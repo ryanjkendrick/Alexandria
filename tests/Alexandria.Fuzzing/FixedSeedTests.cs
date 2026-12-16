@@ -2130,6 +2130,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(10, "B"),
             new CreateLabelStep(11, "B", "l11", "after the completion"),
         ])),
+
+        // Seed 6817 reduced (round twenty-one's closing survey; decision 86, finding 158): B is seeded again from A, and a
+        // backup of B taken before that is restored beside it, so two later incarnations of B exist and A, which has registered
+        // nobody, holds no Site row of B. The convergence has the restore ask A first, so A keeps what that request says of B's
+        // incarnations; A then pulls the seeded instance's whole stream in one batch, B's row first. What was kept is merged at
+        // the end of that transaction, so the fence it sets on the older incarnation counts the batch and no change of it is
+        // turned away (I-3, I-5).
+        ("f158", new History(6817UL, true,
+        [
+            new TakeBackupStep(4, "B", "b4"),
+            new ExportSeedStep(8, "A", "e8"),
+            new SeedSiteStep(9, "e8", "B", false, null),
+            new RestoreBackupStep(22, "b4", true, true, false, true, null),
+            new ConvergeStep(67),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>
@@ -2493,6 +2508,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Restore("B#2"), Fuzzing.Facts.CorroboratedBefore("B#2"), Fuzzing.Facts.Clock("B#2"), Fuzzing.Facts.Alerts("B#2")),
                 "restore Open; mode Open, restore Open, high-water mark of 2 streams; last corroborated 91.00:00:00 before the wall clock; "
                 + "corroborated 00:00:00, read-only ClockUncorroborated; alerts ClockUncorroborated of 0")],
+        },
+        ["f158"] = new(5, 0)
+        {
+            Facts = [(67, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.Incarnations("B#2"), Fuzzing.Facts.Incarnations("B#3")),
+                "no alert; own incarnations 1 current, 2 retired, writes under a retired one; own incarnations 1 current, 2 retired, writes under the current one")],
         },
         ["floors18-derived"] = new(21, 0)
         {

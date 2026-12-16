@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Apply/IdentityRules.cs b/src/Alexandria.Replication/Apply/IdentityRules.cs
+index 2f79125..506fdeb 100644
+--- a/src/Alexandria.Replication/Apply/IdentityRules.cs
++++ b/src/Alexandria.Replication/Apply/IdentityRules.cs
+@@ -117,6 +117,11 @@ internal static class IdentityRules
+             // it set would not count the changes of this batch that follow the row.
+             context.SiteRowsArrived.Add(site);
+             context.Add(row);
++            if (context is ApplyContext applying)
++            {
++                await IncarnationMerge.MergeKept(applying); // Seeded fault (finding 158): what was kept is merged as the row is applied, before the rest of its batch.
++            }
++
+             context.Arrived.Add(change.Entity);
+             return ChangeDisposition.Applied;
+         }
