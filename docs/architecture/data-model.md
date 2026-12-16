@@ -241,12 +241,13 @@ event.
 - **Blobs** live under `<data-root>/blobs/<first 2 hex>/<next 2 hex>/<sha256>` with an adjacent
   `.meta` file. The `Blob` table is the index over them. **Rendered views** live separately under
   `<data-root>/cache/rendered/` and are tracked by `RenderedArtifact`, outside the blob collector.
-- **SQLite specifics:** WAL journal mode, a `busy_timeout`, all writes funnelled through one
-  in-process writer queue, write transactions opened with `BEGIN IMMEDIATE` (including the CLI's
-  backup and migrate commands, so lock upgrades cannot fail with a busy error the timeout does not
-  cover), and the data root on a local disk (never a network share). The extraction child process
-  does not touch the database on either provider; the separate long-running worker *service* is
-  PostgreSQL-only.
+- **SQLite specifics:** WAL journal mode (kept in the database file itself, so it is checked each
+  time a file is opened, and set where it is missing: a file made by `VACUUM INTO` does not have
+  it), a `busy_timeout`, all writes funnelled through one in-process writer queue, write
+  transactions opened with `BEGIN IMMEDIATE` (including the CLI's backup and migrate commands, so
+  lock upgrades cannot fail with a busy error the timeout does not cover), and the data root on a
+  local disk (never a network share). The extraction child process does not touch the database on
+  either provider; the separate long-running worker *service* is PostgreSQL-only.
 
 ## Sizing assumptions
 
