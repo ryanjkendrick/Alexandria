@@ -1,7 +1,7 @@
 # Gate 0: the report
 
 **State: five of the six conditions are met; the sixth, a proof for each race test, is not met for
-seven of them, and the owner is asked to accept those by name. The outside review is in: phase 1A may
+seven of them, which the owner has accepted by name (decision 93). The outside review is in: phase 1A may
 begin, on conditions ("The outside review").** Gate 0
 closes phase 0: the replication protocol and its rules, proved in a simulation harness before any
 page, file or search exists. The terms are those of "Gate 0" in the
