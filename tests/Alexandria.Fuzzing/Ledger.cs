@@ -113,17 +113,17 @@ public sealed class Ledger
                 };
                 return;
             case PutBack put when _backups.TryGetValue(put.Backup, out var from):
-            {
-                var holding = HoldingOf(put.Backup.Site);
-                if (from.Own is { } stream && Highest(holding.Has, stream) > Highest(from.Has, stream))
                 {
-                    holding.WentBack = stream; // it gives again sequences it gave before (I-10)
-                }
+                    var holding = HoldingOf(put.Backup.Site);
+                    if (from.Own is { } stream && Highest(holding.Has, stream) > Highest(from.Has, stream))
+                    {
+                        holding.WentBack = stream; // it gives again sequences it gave before (I-10)
+                    }
 
-                holding.Has.Clear();
-                holding.Has.UnionWith(from.Has);
-                break;
-            }
+                    holding.Has.Clear();
+                    holding.Has.UnionWith(from.Has);
+                    break;
+                }
 
             case RestoreBackup restore when outcome is RestoreReport report && _backups.TryGetValue(restore.Backup, out var from) && !_instances.ContainsKey(report.Instance):
                 _instances[report.Instance] = from.Copy();
