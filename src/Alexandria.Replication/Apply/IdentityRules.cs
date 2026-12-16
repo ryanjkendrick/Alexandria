@@ -111,15 +111,11 @@ internal static class IdentityRules
                 Origin = change.Coordinates,
             };
 
-            // I-5 (decision 58): what exchanges said of the site's incarnations while its row was
-            // not held is merged in the transaction that applies the row, whichever that is, report
-            // by report in the order they came, and then forgotten.
-            foreach (var kept in await context.PendingIncarnationsOf(site))
-            {
-                row = await IncarnationMerge.Evaluate(context, row, IncarnationMerge.Reported(kept));
-            }
-
-            await context.ForgetPendingIncarnations(site);
+            // I-5 (decisions 58 and 86): what exchanges said of the site's incarnations while its row
+            // was not held is merged by the transaction that applies the row, whichever that is, at
+            // its end, after every change it brings (IncarnationMerge.MergeKept): merged here, a fence
+            // it set would not count the changes of this batch that follow the row.
+            context.SiteRowsArrived.Add(site);
             context.Add(row);
             context.Arrived.Add(change.Entity);
             return ChangeDisposition.Applied;

@@ -110,6 +110,9 @@ public sealed class StampedWriter
             await receiver.UpdateWatermarks();
         }
 
+        // A write that applied a site's row where none was held merges what was kept of it (I-5).
+        await IncarnationMerge.MergeKept(_apply);
+
         await DerivedActivity.Refresh(Data, _apply.Activity, Stamp.WallClock, RunTime, _apply.CancellationToken);
     }
 

@@ -312,10 +312,12 @@ exchange says of a site's incarnations only into a `Site` row it holds, whicheve
 exchange it is on: until that row arrives, as its site's own first change (I-9), it knows no
 incarnation of that site (K-1). What exchanges say of that site meanwhile is kept, every report in
 the order it came, and merged in that order by whichever transaction applies the row; it does not
-wait for another exchange, which may never come. Afterwards at most one candidate remains, and every
-other is in the retired map. When none remains, as when a request retires a site's incarnation
-before the site's new one is known, no incarnation of that site is current until an update brings
-one; the `Site` row goes on showing the incarnation it showed last, which the retired map holds.
+wait for another exchange, which may never come. That transaction merges it at its end, after every
+change it brings, so that a fence the merge sets (I-3) counts all of them and turns none of them
+away. Afterwards at most one candidate remains, and every other is in the retired map. When none
+remains, as when a request retires a site's incarnation before the site's new one is known, no
+incarnation of that site is current until an update brings one; the `Site` row goes on showing the
+incarnation it showed last, which the retired map holds.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
