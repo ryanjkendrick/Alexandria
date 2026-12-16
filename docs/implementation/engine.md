@@ -708,9 +708,12 @@ waited in the buffer for skew or as unknown was not held meanwhile (finding 154)
 
 **As built in P0-17 (the fuzzer's eleventh round, decision 58).** What an exchange says of the
 incarnations of a site whose `Site` row is not held is kept, every report in the order it came (the
-site-local `PendingIncarnations`), and merged into the row in that order by the rule that creates
-the row, in whichever transaction applies it (a batch, a handshake, or a write that releases the row
-from the buffer). Before, it was dropped and learnt again only if another exchange came, which may
+site-local `PendingIncarnations`), and merged into the row in that order in whichever transaction
+applies it (a batch, a handshake, or a write that releases the row from the buffer). The rule that
+creates the row only notes the site; the merge runs at the transaction's end, after every change it
+brings and the received cursors moved over them, in the step every such transaction ends with
+(`Receiver.UpdateWatermarks`, `IncarnationMerge.MergeKept`), so that a fence it sets counts the whole
+batch (decision 86, finding 158). Before, it was dropped and learnt again only if another exchange came, which may
 never happen (I-5, K-1). The answer to the incarnation call names the site that answers, and every
 stop at the pruned-history check records the peer that answered, which its alert names, a restore
 that holds no peer row included (decision 51). A job that runs to its end commits and stores the

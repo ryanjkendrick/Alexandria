@@ -2,6 +2,7 @@ using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Derived;
 using Alexandria.Replication.Projections;
+using Alexandria.Replication.Sites;
 
 namespace Alexandria.Replication.Apply;
 
@@ -286,9 +287,15 @@ internal sealed class Receiver
     /// <summary>
     /// Sets the applied watermark of every stream touched: the highest sequence below which nothing
     /// is buffered, never past the received cursor (D-5), with the creation time of the change at
-    /// it, from which lag is read (T-7).
+    /// it, from which lag is read (T-7). Every transaction that receives or releases changes ends
+    /// here, so what was kept of the incarnations of a site whose row it applied is merged first,
+    /// after every change it brought and the received cursors moved over them (I-5; decision 86).
     /// </summary>
-    public Task UpdateWatermarks() => Watermarks.Update(Data, _touched, Cancel);
+    public async Task UpdateWatermarks()
+    {
+        await IncarnationMerge.MergeKept(_context);
+        await Watermarks.Update(Data, _touched, Cancel);
+    }
 
     /// <summary>
     /// The order of judgement of an admitted change (D-7): the purge check, the skew check, an
