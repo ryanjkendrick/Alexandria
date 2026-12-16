@@ -2149,6 +2149,24 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(22, "b4", true, true, false, true, null),
             new ConvergeStep(67),
         ]) { Unregistered = true }),
+
+        // P1A-0, part D: the ledger's shape. A is restored beside its running instance, and the restore retires the old
+        // instance at the peer at what the peer has received of it. The old instance, not yet told, creates a page and updates
+        // it; the peer, on a build that does not know a page update, pulls from it. In that pull the old instance learns it is
+        // retired, fences itself at what it wrote and reports that fence (I-8), and the peer receives the page and holds the
+        // update it cannot read. Each of the ledger's seeded faults loses one of these changes at both sites alike.
+        ("ledger-stale-tail", new History(7001UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new CreatePageStep(5, "A#1", "g5", "r5", "p1", null, "text 5"),
+            new UpdatePageStep(6, "A#1", "g5", "stale title", null, null),
+            new SetBuildStep(7, "B", "Unknown:Page.Update"),
+            new PullStep(8, "B", "A#1", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(9),
+        ])),
     ];
 
     /// <summary>
@@ -2522,6 +2540,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
+        },
+        ["ledger-stale-tail"] = new(9, 0)
+        {
+            Counters = ["Buffer entered UnknownOperation", "I-8 responder fenced in the exchange", Ledger.Received],
+            Facts = [(4, Fuzzing.Facts.Instances(), "A Open, A#2 Open, B Open"), (8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                "pull Completed: Page.Create Applied, PageRevision.AddRevision Applied, Page.Update buffered UnknownOperation; buffer Page.Update UnknownOperation")],
         },
         ["floors18"] = new(24, 0)
         {
