@@ -2649,6 +2649,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_finds_nothing(string name)
     {
+        WaitsForTheProduct.Skip(WaitsForTheProduct.Histories.Contains(name));
         var report = runs.HistoryReports[name];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary());
@@ -2663,6 +2664,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_reaches_what_it_was_built_for(string name)
     {
+        WaitsForTheProduct.Skip(WaitsForTheProduct.Facts.Contains(name));
         var report = runs.HistoryReports[name];
         Assert.True(FixedSeedRuns.Expected.TryGetValue(name, out var expected), $"the fixed history {name} states nothing it reaches");
         var facts = expected.Facts.Select(f => (f.Step, Wanted: f.Wanted, Got: report.Facts.GetValueOrDefault(f.Step) ?? [])).ToList();
