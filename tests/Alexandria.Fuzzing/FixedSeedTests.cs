@@ -1570,19 +1570,23 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(11, "B", "A", "Batch", ["c3.0"], 2, 0L, null, false, null),
         ]) { IdentifiersFall = true }),
 
-        // M73 (seed 1900 reduced): A is restored twice, with logs pruned between; at the convergence point B pulls A's oldest
+        // M73 (seed 1900 reduced): A is restored twice, with logs pruned between; B learns that from A's newest, then pulls A's oldest
         // instance, whose incarnation B holds retired. That answer is not credited to A's current incarnation and leaves what
-        // B noted of A's pruned history (X-3, K-1, I-7).
+        // B noted of A's pruned history (X-3, K-1, I-7). The first restore is isolated since decision 91: one that rejoins
+        // registers B and then prunes nothing that B has not received. The convergence point then no longer makes that pull of
+        // itself, so the history makes it (step 45).
         ("m73", new History(1900UL, false,
         [
             new TakeBackupStep(5, "A", "b5"),
-            new RestoreBackupStep(9, "b5", true, false, false, true, null),
-            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(9, "b5", false, false, false, false, null),
             new ClockChangeStep(25, null, "Elapse", 7862400L, false, 0L),
             new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
             new RunJobStep(30, "B", SiteJob.ChangeLogPruning),
             new TakeBackupStep(37, "A", "b37"),
             new RestoreBackupStep(42, "b37", true, true, true, false, null),
+            new ConfigurePeerStep(43, "A#1", "B", PeerAction.Register),
+            new PullStep(44, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(45, "B", "A#1", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(56),
         ]) { Unregistered = true }),
 
@@ -2267,8 +2271,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["completion-nopeer"] = new(15, 0)
         {
+            // Decision 91: the restore registered the peer it was pointed at, so the site is none without a peer, and its time waits (T-5).
             Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 2 streams"),
-                (15, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Label Create")],
+                (15, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
         },
         ["awaiting-invalid-nopeer"] = new(17, 0)
         {
@@ -2441,7 +2446,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m70"] = new(11, 0) { Facts = [(157, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
         ["m71"] = new(5, 0) { Facts = [(67, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
         ["m72"] = new(11, 0) { Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4")), "job Retention: 2 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; purged g4, g3")] },
-        ["m73"] = new(9, 0) { Facts = [(56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
+        ["m73"] = new(11, 0) { Facts = [(44, Fuzzing.Facts.Alerts("B"), "alerts PrunedHistory of 0"), (45, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: AuditEvent.Create Applied; alerts PrunedHistory of 0"), (56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
         ["m74"] = new(5, 0) { Facts = [(25, Fuzzing.Facts.Outcome("B"), "pull PullerStopped: ")] },
         ["m75"] = new(3, 0) { Facts = [(123, Fuzzing.Facts.All(Fuzzing.Facts.PrincipalKind("A", "u70"), Fuzzing.Facts.PrincipalKind("B", "u74")), "u70 Group at A; u74 Group at B")] },
         ["m76"] = new(8, 0) { Facts = [(92, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.RunningTime("B")), "restore Open; running time 122.00:00:00"), (98, Fuzzing.Facts.RunningTime("B"), "running time 91.00:00:00")] },
