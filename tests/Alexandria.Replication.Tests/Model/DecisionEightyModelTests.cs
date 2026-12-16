@@ -170,7 +170,8 @@ public sealed class DecisionEightyModelTests
     // it (K-4)". Seed 2843, made smaller: the sites start unregistered (B, seeded from A, holds a row for A; A none for B). A is backed up; B writes a page; A is restored
     // in place from its backup (A#2), stopped before its replay, with no peer row, and its mark needs B's page. B deregisters A, prunes the page 91 days on, and registers
     // A again; A#2 pulls B, whose answer shows the page pruned. The restore stops at pruned history and its completion answers so with no refusal. The model required a
-    // peer row for the stop.
+    // peer row for the stop. K-4 (decision 91): a restore that rejoins now registers the peer it was pointed at when that peer first answers, so B is out of reach while
+    // A is restored, and A#2 holds no peer row until B answers the pull that shows the page pruned: the check is made on that answer, before anything else of it.
     [RuleFact("I-7", "I-6", "K-4")]
     public async Task M81_a_restore_with_no_peer_row_stops_at_a_handshake_that_shows_what_its_replay_needs_pruned()
     {
@@ -178,9 +179,11 @@ public sealed class DecisionEightyModelTests
         var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p7", "ops"))).Value;
         var backup = await w.TakeBackup(w.A);
         var page = await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g9", "late 9"));
+        await w.Cut(w.A, w.B);
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true });
         AssertSetup(restored.Step == RestoreStep.Adopted, "A#2 to adopt");
         var a2 = restored.Instance;
+        await w.Heal(a2, w.B);
         AssertSetup((await w.Replication(a2)).Peers.Count == 0, "A#2 to hold no peer row");
         await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
         await w.Elapse(NinetyOneDays);

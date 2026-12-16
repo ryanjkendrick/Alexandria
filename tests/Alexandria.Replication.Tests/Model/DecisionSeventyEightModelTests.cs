@@ -283,15 +283,16 @@ public sealed class DecisionSeventyEightModelTests
     // is the peer's own report, which K-1 and I-7 take from the peer's current incarnation. Seed 1900: A is restored beside its running instance (A#2), pulls from B,
     // and prunes 91 days on; A#2 is restored in place (A#3), and B learns from A#3's request that A#2's stream is served only from above what B holds: the alert of pruned
     // history stands at B (the sites start unregistered, as in the seed, and A's instances register B before that pull). B then pulls from A#1, an old instance of A whose incarnation B holds as retired. That answer records nothing of A, and the alert stays. The
-    // model cleared what it had noted at every answer, whoever gave it.
+    // model cleared what it had noted at every answer, whoever gave it. K-4 (decision 91): a restore that rejoins registers the peer it was pointed at, and its retention
+    // then waits for that peer, so A#2 is restored isolated here, a site with no peer that prunes by age alone, as A#2 did in the seed.
     [RuleFact("X-3", "K-1", "I-7")]
     public async Task M73_an_old_instances_answer_leaves_what_the_site_noted_of_the_peers_pruned_history()
     {
         await using var w = await ModelWorld(WorldSpec.TwoSites with { RegisterPeers = false });
         var siteA = (await w.Replication(w.A)).Site;
         var first = await w.TakeBackup(w.A);
-        var a2 = (await w.Restore(new RestoreBackup(first) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
-        await w.Pull(a2, w.B);
+        var a2 = (await w.Restore(new RestoreBackup(first) { Rejoin = false, ReplaceInstance = false })).Instance;
+        AssertSetup((await w.Replication(a2)).Peers.Count == 0, "A#2 to hold no peer row");
         await w.Elapse(NinetyOneDays);
         await w.RunJob(a2, SiteJob.ChangeLogPruning);
         await w.RunJob(w.B, SiteJob.ChangeLogPruning);
