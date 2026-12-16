@@ -429,31 +429,34 @@ server that lost its last commits) goes on under its old incarnation and gives s
 changes than those it gave them to first. Its peer shows it. Whatever reports how far a side has
 received a stream (either side of an exchange, the answer to the read-only incarnation call) gives
 with that sequence the identifier of the change received there. The identifier is kept with the
-cursor, since the change may since have been pruned. A request for the changes of a stream
-likewise names the change the puller holds at the sequence it asks from.
+cursor, since the change may since have been pruned, and a seed gives it with each starting cursor
+where the exporter holds it. A request for the changes of a stream likewise names the change the
+puller holds at the sequence it asks from.
 
 An instance compares what it is told of every stream of its own site with its own log. It **has
 gone back** where the peer has received more of the stream the instance writes under than the
 instance has written, where the instance holds another change at the sequence reported, or where a
 responder says that it holds another change at the sequence the instance asked from. A responder
 that finds so of a stream of the puller's site serves nothing of it and says so; one that finds so
-of a stream of its own site has gone back itself, and is judged before it serves anything. Nothing
-is concluded where either side has no identifier to give or the instance no longer holds a row
-there: neither is evidence. The comparison is made under the exclusion that allocates sequences
-(T-1), against the head at that moment, and before anything else the exchange brings is merged.
+of a stream of its own site has gone back itself, and is judged before it serves anything. A peer
+that has received more than the instance has written is evidence by the sequence alone. Of two
+changes at one sequence nothing is concluded where either side has no identifier to give or the
+instance no longer holds a row there: neither is evidence. The comparison is made under the
+exclusion that allocates sequences (T-1), against the head at that moment, and before anything
+else the exchange brings is merged.
 
-An instance that has gone back stops for good. It refuses every write as read-only, takes part in
-no exchange, so that whatever calls it finds it out of reach, gives no seed, purges, prunes and
-removes nothing by retention, and raises an alert that stands and names the peer. It goes on
-serving readers. It tells the peer nothing, and its incarnation is not retired by this: the
-restore or seed that replaces it does that. What it wrote since it went back may exist nowhere
-else, and is carried over by hand. A restore that finds so of its loaded rows stops where it
-stands and does not open: before its adoption where the answer to the incarnation call shows it,
-so that it adopts nothing and refuses writes as not adopted (I-9), and in its replay otherwise;
-the remedy is a backup from before the instance went back, or a seed. The comparison comes before
-the pruned-history check (I-7), which judges whether to go on from rows that this one may show are
-wrong. The read-only incarnation call tells the side that answers nothing of what the caller has
-received, and judges nothing there.
+An instance that has gone back stops for good. It refuses every write as read-only for that,
+before any other reason, takes part in no exchange, so that whatever calls it finds it out of
+reach, gives no seed, purges, prunes and removes nothing by retention, and raises an alert that
+stands and names the peer. It goes on serving readers. It tells the peer nothing, and its
+incarnation is not retired by this: the restore or seed that replaces it does that. What it wrote
+since it went back may exist nowhere else, and is carried over by hand. A restore that finds so of
+its loaded rows stops where it stands and does not open: before its adoption where the answer to
+the incarnation call shows it, so that it adopts nothing and refuses writes as not adopted (I-9),
+and in its replay otherwise; the remedy is a backup from before the instance went back, or a seed.
+The comparison comes before the pruned-history check (I-7), which judges whether to go on from
+rows that this one may show are wrong. The read-only incarnation call tells the side that answers
+nothing of what the caller has received, and judges nothing there.
 
 The check is as good as the exchange that makes it. What was written between going back and the next
 exchange is not prevented, only found.
@@ -1493,12 +1496,13 @@ request to register a peer that is registered already is refused as invalid.
 A restore that rejoins registers the peer it was pointed at in the same way, where its loaded rows
 hold no row for it: in its adoption where the peer answers the incarnation call, and otherwise at
 the peer's first answer at which the site may write, the row and its audit event in one
-transaction. An answer here is that of an exchange or of a completion's call, from any instance of
-the peer; a refusal is none. Enabling replication after an isolated restore is such a restore, and
-registers the peer at the answer to the enable's call. A row that says the peer is deregistered is
-a row, and is left as it is. Until the peer is registered, the site is not a site with no peer,
-for its clock (T-5) as for its retention: it purges, prunes and removes nothing by retention. A
-peer that never answers is registered by an operator, who may then deregister it.
+transaction; what that answer reports is then recorded as a registered peer's. An answer here is
+that of an exchange or of a completion's call, from any instance of the peer; a refusal is none.
+Enabling replication after an isolated restore is such a restore, and registers the peer at the
+answer to the enable's call. A row that says the peer is deregistered is a row, and is left as it
+is. Until the peer is registered, the site is not a site with no peer, for its clock (T-5) as for
+its retention: it purges, prunes and removes nothing by retention. A peer that never answers is
+registered by an operator, which ends the wait, and who may then deregister it.
 
 Every replication request from a site that was never registered is refused as not registered, the
 read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
