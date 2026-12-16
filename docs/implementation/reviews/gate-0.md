@@ -1,6 +1,8 @@
 # Gate 0: the report
 
-**State: every condition of the gate is met; the outside review follows this report.** Gate 0
+**State: five of the six conditions are met; the sixth, a proof for each race test, is not met for
+seven of them, and the owner is asked to accept those by name. The outside review is in: phase 1A may
+begin, on conditions ("The outside review").** Gate 0
 closes phase 0: the replication protocol and its rules, proved in a simulation harness before any
 page, file or search exists. The terms are those of "Gate 0" in the
 [implementation plan](../../implementation-plan.md). Nothing here is a product a person can use yet.
@@ -9,12 +11,12 @@ page, file or search exists. The terms are those of "Gate 0" in the
 
 | Condition | Result |
 |---|---|
-| Every case marked phase 0 passes on SQLite and on PostgreSQL, and none is pending | Met. The figures of the run at this commit are under "Verification" |
+| Every case marked phase 0 passes on SQLite and on PostgreSQL, and none is pending | Met. The figures are under "Verification" |
 | The meta-test passes in its enforcing mode | Met. `tests/gate.txt` now lists phase 0. The meta-test reads 71 rules and 130 cases and reports for phase 0 no case without a test, none pending and no rule due without a test that runs. With C-001 put back on the pending list it fails and names the case |
 | The fuzzer finds every seeded fault | Met at `ab0feb8`: 95 of 95, each by what its entry names |
 | Every coverage counter is above its floor | Met at `ab0feb8`: 132 floors and 16 ceilings |
 | The engine and the reference model agree over the fixed seeds and one long run | Met at `ab0feb8`: 13 seeds and 106 fixed histories in 210 s; 76 histories in 1,809 s; all clean and compared to the end |
-| The race tests pass, each with its proof | Met as P0-19 ruled it, with seven exceptions listed below |
+| The race tests pass, each with its proof | They pass. **Not met** for the proofs: seven have none, listed below |
 
 The fuzzer's commit and this one hold the same product code, model and fuzzer. The commits between
 change documents, the gate file and one test of the infrastructure.
@@ -24,7 +26,7 @@ no change was found that makes them fail on real threads alone: C-081, the produ
 and the test that two applies and a local write never deadlock. Two prove nothing as races: D-5, which
 has one writer at the site, and the replicated-retention case of C-105. Two have no database mechanism
 to take away: X-7, and an expunge against a clock jump. The plan asks for a proof of each race, so this
-condition is not met to the letter.
+condition is not met, and the owner is asked to accept these seven or to have them taken further.
 
 ## What the harness proved wrong
 
@@ -108,7 +110,9 @@ corrected by their authors (1, 2). In two the contract was silent, and it gained
 ## What moved from unverified to demonstrated
 
 - Two sites that exchange changes converge, through restores, seeds, purges, redactions and lost
-  sites, within what the harness can express.
+  sites, within what the harness can express. That they end alike is shown; **that nothing was lost on
+  the way is not**. No check follows a committed change to the end, so a loss that the rules themselves
+  prescribe, the same at both sites and in both implementations, is seen by nothing (review, M2).
 - One counter for each site orders its commits on PostgreSQL 19, and writers that meet at it behave
   as the rules need, on real connections.
 - The same model and the same rules run on both databases through EF Core 11.
@@ -139,8 +143,9 @@ settled. The rate did not fall steadily (1 of 600, 5 of 1,200, 6 of 1,200, 1 of 
 differences are there to be found. The owner decided to close on the gate and go on drawing fresh
 ranges on hosted runners beside phase 1A, each finding handled as an ordinary defect.
 
-The two sides were written by agents that did not read each other's code, and they share the rules
-document and the lead. A mistake in a rule both follow shows only where an invariant or the
+The two sides were written by agents told not to read each other's code. The lapses are few and are
+recorded ([P0-17](P0-17.md), "Independence"); in one the lead let a modeller read nineteen tests of the
+product. Both sides share the rules document and the lead. A mistake in a rule both follow shows only where an invariant or the
 comparison of the two sites catches it.
 
 ## Known limits of the design, as built
@@ -156,12 +161,16 @@ Each is a behaviour of the rules and not a defect. The last column says who take
 | A backup older than the minimum age of pruning may be refused as pruned history | P1A-14 |
 | A seed loaded while its exporter is out of reach can lose to an earlier incarnation and fence itself; a restore waiting on its stream replays until an operator acts | Phase 1B, with the second site's tools |
 | Nothing checks the role of the principal who expunges, nor who owns a conversation that is deleted | P1A-4; conversations in phase 2 |
+| A database put back outside the restore tool (a virtual machine reverted, a file copied back) goes on under its old incarnation and reuses sequences. The design tells the operator not to, and nothing detects it (review, M1) | P1A-0 |
+| While a peer is deregistered, retention waits for nobody. What the peer did meanwhile to something purged here is lost when it returns (decision 88; review, M3) | P1A-0 |
+| A peer has one address, and an old instance's late writes are kept only if the peer can still pull from it (review, M4; not shown) | Phase 1B, before the transport |
+| A site restored or seeded without its peer loses the last write to every HLC that ran ahead (T-8) | The operator's documentation |
 | Purged text stays in the database files until the engine reuses the space | The operator's documentation |
 | A site whose build cannot read a message keeps and serves its content until it is upgraded | The upgrade documentation |
 | A source whose chunks no site can supply holds a cut-over until the tool chain is raised | Phase 2 |
 
 **Time under the counter**, at a million changes on the development machine, a debug build: a
-re-projection holds it for 19 to 36 s, a handshake with 5,000 changes buffered for about 20 s, and a
+re-projection holds it for 19 to 36 s, one purge step of retention for 11 to 16 s, a handshake with 5,000 changes buffered for about 20 s, and a
 transaction of activity audit retention for up to 3.4 s. Writers wait meanwhile, and a wait beyond 5 s
 is refused as retryable. Three ways to cut these were left: moving work outside the counter (decision
 56), not judging the whole buffer at every handshake (T-4), and storing the audit class on the
@@ -188,11 +197,11 @@ The full lists are in the fuzzer's records: [P0-17](P0-17.md) ("Not covered"),
 - The history and the fault of the last finding (158) were written by the lead and have had no second
   reader.
 - The whole set of seeded faults has run on Linux only.
+- The restore histories under the other order of incarnations, and mutants of the byte order of
+  incarnations and streams, were never run, though I-7's outcomes depend on that order.
 
 About a dozen small questions were noticed and not ruled, as no run shows a difference that matters.
-They are in the same records. The one to keep in view: the rule for a site row already held computes
-a fence from a cursor that a batch moves only at its end. The product engineer found no way to reach
-a wrong fence by it.
+They are in the same records.
 
 ## Cost by role
 
@@ -215,27 +224,66 @@ what building it took. The fuzzer and the model went on for twenty-one rounds wh
 thought of a few. Phase 1A has no second implementation and no fuzzer of its own, so its cost should
 divide differently.
 
+## The outside review
+
+By a fresh reviewer (Opus, xhigh) who had built and ruled nothing, reading only: the rules on
+incarnations, restores and retention against the product's code, and this report against the files it
+cites. It did not read the model, the fuzzer, derived data, expunge, or the PostgreSQL allocators. The
+lead checked the findings M1, M2, M3 and m1 against the text and the code before ruling; M4 was not
+shown, by the reviewer or since.
+
+| # | Finding | Ruling |
+|---|---|---|
+| M1 | A database rolled back outside the restore tool keeps its incarnation and gives used sequences to new changes. The peer rejects them, or once it has pruned takes them for replays and says nothing, and the sites differ for good. The peer's answer already says how much of this site's stream it holds, and nobody compares | **Accepted.** A rule, a check at a start and in each exchange (the peer holds more of this site's current stream than the site does: fence, and an alert that a restore is required), and a harness step that reverts a database without the tool. P1A-0 |
+| M2 | No check that nothing was lost. The fuzzer compares the sites and the implementations with each other, so a loss both make is not seen; the report did not say so | **Accepted.** The report says so now. A ledger in the harness that follows each committed change to a convergence point: present at every newest instance, or accounted for by a purge or a named loss. P1A-0, before further fresh ranges are reported as a rate |
+| M3 | K-4 promises that a deregistered peer's changes survive if it is registered again in time. They do not where this site purged the entity meanwhile | **Accepted.** K-4 is corrected now (decision 88). Reporting the purges issued meanwhile and asking for an acknowledgement at the registration, and whether a restored site that names a peer has that peer for retention: P1A-0 |
+| M4 | The harness links instances, the product addresses a site by one address. An old instance left without an address is never pulled again | **Accepted as a question.** To be shown or refuted with the harness's links made by site, before phase 1B builds the transport |
+| M5 | The headline said every condition was met; independence was overstated; four limits recorded elsewhere were left out | **Accepted**, and corrected above. One part is not taken: the seed load of 1.2 to 1.9 GB is the size from which the load needs the limits lifted, which the product does, and not a size at which it fails |
+| m1 | The fence from a stored cursor in the middle of a batch cannot be reached through an exchange, for five reasons the reviewer gives, but `PullChanges` is public and checks no fence, so a later caller could reach it | **Accepted.** The received position counts what the batch has admitted, and a check at commit that no fence is below its received cursor. P1A-0 |
+| m2 | P1A-14 is given limits of two sites in a phase of one; some items were given to nobody | **Accepted**, in the cut below |
+| m3 | The rules are past what prose can keep right. Two simplifications: a clock accepted without a peer as a site-local fact or an operator's command, not an event in the first write that can be stamped; and no fresh adoption when replication is enabled | **Accepted as a question to settle in P1A-0**, the first before any handler of phase 1A is written, since each would inherit it |
+
+The reviewer's verdict: phase 1A may begin on these conditions, and none of them blocks a slice on one
+site; M1, M3 and M4 must be settled before a second site is deployed.
+
 ## The cut of phase 1A
 
-The sixteen packages of section 9 of the plan stand. This phase adds to four of them:
+The sixteen packages of section 9 of the plan stand, and one is put before them:
+
+- **P1A-0** (what gate 0 left): rules first, then the product, the model and the harness. The fence of
+  m1; the rollback check of M1; the ledger of M2; the registration of M3; the ruling on m3's two
+  simplifications. It ends with a survey of known seeds and a fresh range under the new ledger.
+
+Four packages gain something:
 
 - **P1A-1** (schema): the audit class on the receipt; a check of the journal mode whenever a database
   file is opened (decision 87); SQLite reads that do not take the write lock; if a database host
   exists, the owner's run of the load tool first.
 - **P1A-4** (access): the role of the principal who expunges.
-- **P1A-14** (backup and restore): the five limits given to it above. The restore tool must say what a
-  restore waits for and what the operator can do. It is the package most exposed to the rules that
-  changed most, so its reviewer should read decisions 41 to 86 on I-5 to I-7, K-2, K-4 and T-5 first.
+- **P1A-14** (backup and restore): a restore says what it waits for and what the operator can do; a
+  backup whose counter disagrees with its rows is refused; the online backup under a held write
+  transaction is tried first, as nobody has confirmed it. The limits above that need two sites are
+  shown by histories in the harness: a completion its peer answers later, and a start while the peer
+  can be reached.
 - **P1A-16** (end to end): a fresh range of the fuzzer's seeds at the gate's commit, reported as a
   rate.
 
+Phase 1B takes M4, judging the whole buffer at every handshake (T-4) and work moved outside the counter
+(decision 56).
+
 ## What is asked of the owner
 
-1. Confirm the cut of phase 1A as above, or change it, once the outside review is in.
-2. Run the load tool on the intended database host, if one exists.
-3. For phase 1A, as the plan lists: approve the download of the PDF viewer, `sudo` in the Linux
+1. Accept the seven race tests without a proof, or have them taken further.
+2. Confirm the cut of phase 1A as above, P1A-0 first, or change it.
+3. Run the load tool on the intended database host before P1A-1, if one exists.
+4. For phase 1A, as the plan lists: approve the download of the PDF viewer, `sudo` in the Linux
    distribution for the systemd sandbox path, and a second Linux distribution.
 
 ## Verification
 
-VERIF
+The lead's, from a clean checkout at `69f09d6`, with phase 0 enforced: the restore in locked mode, the
+build with warnings as errors, the format check and the pull-request guard each exit 0. On SQLite 2,732
+tests passed, 34 were skipped by provider and none failed. Against the reference model 1,200 passed. On
+PostgreSQL 19 in a throwaway container 2,766 ran, none failed, none pending, none excused; the
+replication tests are 2,114 of 2,114. The commits after it change documents only. The fuzzer's gate was
+not taken again, as the product's code, the model and the fuzzer are those of `ab0feb8`.

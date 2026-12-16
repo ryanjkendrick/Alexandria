@@ -360,6 +360,7 @@ viewer on the content host, backup and restore, on PostgreSQL and SQLite, on one
 
 | Package | Content | Role (model, effort) | Spec tests first |
 |---------|---------|----------------------|------------------|
+| **P1A-0** | What [gate 0](implementation/reviews/gate-0.md) left, proposed there and waiting for the owner's word: a fence that counts the batch in hand; a check that finds a database rolled back outside the restore tool; a ledger in the harness that shows no committed change was lost; what registering a peer again reports; two simplifications of T-5 settled | Convergence (Opus, high), reviewed at xhigh; the modeller and the fuzzer's engineer for their parts | yes |
 | **P1A-1** | The schema of the whole slice, added to the phase 0 model in one package so that it has **one owner**: documents, versions, blobs, jobs, sessions, site-local tables; the first migrations; SQLite as a file with single-writer transactions; every handler writing its change. Later packages ask the lead for a schema change and do not make one | Convergence (Opus, high), reviewed at xhigh | yes |
 | **P1A-2** | Logging conventions before there is much to log: identifiers and never content, event identifiers, capabilities removed from recorded paths, and a test that searches all output for marker strings | Platform (Sonnet, medium) | no |
 | **P1A-3** | The sandbox contract: the launcher interface, the clauses of ADR-0015 as one platform-neutral set of hostile fixtures, including two jobs at once, and the refusal to run when the sandbox cannot be built | Security (Opus, high) | they are the tests |
@@ -377,7 +378,7 @@ viewer on the content host, backup and restore, on PostgreSQL and SQLite, on one
 | **P1A-15** | Browser tests in three engines for the frame policies and the viewer | Feature (Sonnet, medium) | they are the tests |
 | **P1A-16** | The end-to-end test on both providers, and the four validation cases of the sixteenth review. The expunge in the third of them is issued through its handler; the command and the screen for it are phase 1B | Verifier (Sonnet, medium), then the lead in a browser | n/a |
 
-**Order.** P1A-1, P1A-2 and P1A-3 first. Then P1A-4, P1A-5 and P1A-6. Then P1A-7, P1A-8 and
+**Order.** P1A-0, then P1A-1, P1A-2 and P1A-3. Then P1A-4, P1A-5 and P1A-6. Then P1A-7, P1A-8 and
 P1A-9. Then P1A-10, P1A-11 and P1A-12. Then P1A-13 and P1A-14. Then P1A-15, and P1A-16 last.
 
 **Gate 1A.** A demonstration to the owner in a browser, on both providers. The sandbox self-test

@@ -1409,8 +1409,10 @@ else is kept, and a removal is a value (R-3).
 `ReplicationPeer` table that has not been deregistered; a peer that is disabled or unreachable still
 holds. **Deregistering** a peer is an explicit, audited operation that releases its holds. It
 reports how many of the peer's changes have not been received and asks for confirmation, because
-those changes are lost unless the peer is re-registered while the pruned-history check still passes;
-after that the peer returns only by being seeded, and seeding does not register it at the surviving
+those changes are lost unless the peer is re-registered while the pruned-history check still passes.
+Even then a change to an entity that this site purged meanwhile is lost: retention waits for no
+deregistered peer (X-3), so it may purge what the peer had restored and worked on, and a purge is
+final (X-1, X-2). After that check fails the peer returns only by being seeded, and seeding does not register it at the surviving
 site: it is registered there again explicitly before the seed is loaded, because loading a seed
 makes the read-only incarnation call, which would otherwise meet the refusal below. From then on the
 deregistering site answers the peer's replication requests with a distinct refusal, and a site that
