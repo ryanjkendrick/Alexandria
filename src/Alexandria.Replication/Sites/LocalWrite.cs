@@ -47,7 +47,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
             return Refuse(refused);
         }
 
-        var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+        var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
         var decision = Stamp.Decide(counter!, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer);
         if (decision.Stamp is not { } stamp)
         {
@@ -169,7 +169,9 @@ internal static class SiteRules
 {
     /// <summary>
     /// The site's own refusals of a write, read under the exclusion before anything is stamped, in
-    /// their order: an instance that fenced itself writes nothing of its own, for good (I-8); one
+    /// their order: an instance that has gone back writes nothing, for good, unless it has adopted no
+    /// incarnation, which is refused as that (I-10, I-9); an instance that fenced itself writes
+    /// nothing of its own, for good (I-8); one
     /// that has adopted no incarnation writes nothing before it does (I-9); one between its
     /// adoption and the open check is in maintenance; and one a peer refused as deregistered writes
     /// nothing that would reach nobody, until the peer registers it again and an exchange with it
@@ -180,6 +182,12 @@ internal static class SiteRules
     public static async Task<WriteRefusal?> RefusalBeforeStamp(
         ISiteReader reader, SiteCounter? counter, SiteId self, CancellationToken cancellationToken, bool liftMaintenance = false)
     {
+        var state = await reader.State(cancellationToken);
+        if (state?.GoneBack == true && counter?.Incarnation is not null)
+        {
+            return WriteRefusal.ReadOnlyBecause(ReadOnlyCause.GoneBack);
+        }
+
         if (await IncarnationMerge.IsFenced(reader, counter, self, cancellationToken))
         {
             return WriteRefusal.ReadOnlyBecause(ReadOnlyCause.IncarnationRetired);
@@ -190,7 +198,6 @@ internal static class SiteRules
             return WriteRefusal.NotAdopted;
         }
 
-        var state = await reader.State(cancellationToken);
         if (state?.Mode == ServiceMode.Maintenance && !liftMaintenance)
         {
             return WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance);
@@ -215,6 +222,13 @@ internal static class SiteRules
     /// alert follows (decisions 57 and 58, the fuzzer's 145 and n134); for a site that holds no row
     /// for the site that refused it, as its state keeps it (decision 61, the fuzzer's l59).
     /// </summary>
+    /// <summary>
+    /// Whether the site has a peer, for the clock guard (T-5) and retention: a registered one, or the
+    /// one a restore that rejoins has yet to register, until it does (K-4).
+    /// </summary>
+    public static bool HasPeer(IEnumerable<ReplicationPeerRow> peers, SiteStateRow? state) =>
+        peers.Any(p => p.IsPeer) || state?.PeerToRegister is not null;
+
     public static bool LastAnsweredDeregistered(IEnumerable<ReplicationPeerRow> peers, SiteStateRow? state) =>
         peers.Any(p => p.IsPeer && p.LastError == PeerError.Deregistered) || state?.LastAnsweredDeregisteredWithoutPeerRow == true;
 

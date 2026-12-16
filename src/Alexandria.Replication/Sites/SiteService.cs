@@ -72,7 +72,7 @@ public sealed partial class SiteService
             await ReprojectIfNeeded(cancellationToken);
         }
 
-        if (counter is not null && state?.RestorePhase == RestorePhase.Loaded)
+        if (counter is not null && state is { RestorePhase: RestorePhase.Loaded, GoneBack: false })
         {
             await Adopt(peer, cancellationToken);
         }
@@ -113,7 +113,14 @@ public sealed partial class SiteService
 
     /// <summary>Registers a site as a peer, with its audit event (K-4).</summary>
     public Task<LocalWriteOutcome<long>> RegisterPeer(EntityRef actor, SiteId peer, CancellationToken cancellationToken = default) =>
-        _transactions.Run(new RegisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer), cancellationToken);
+        RegisterPeer(actor, peer, null, cancellationToken);
+
+    /// <summary>
+    /// Registers a site as a peer, with its audit event, acknowledging the number of purges this site's
+    /// retention issued since it deregistered that peer, as a refusal gave it (K-4).
+    /// </summary>
+    public Task<LocalWriteOutcome<long>> RegisterPeer(EntityRef actor, SiteId peer, long? acknowledgedPurges, CancellationToken cancellationToken = default) =>
+        _transactions.Run(new RegisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer, acknowledgedPurges), cancellationToken);
 
     // ---- Running time (K-2) -----------------------------------------------------------------
 

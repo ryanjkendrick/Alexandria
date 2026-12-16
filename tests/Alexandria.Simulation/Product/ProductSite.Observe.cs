@@ -70,7 +70,7 @@ public sealed partial class ProductSiteHost
         // An instance loaded and not adopted writes under no incarnation (I-9): the contract's
         // current incarnation, which is never absent, is then the empty identifier.
         var incarnation = seen.CurrentIncarnation ?? default;
-        return new ReplicationState(Context.Site, Context.Instance, seen.IsRunning ? Map(seen.Mode) : SiteMode.Stopped, incarnation, clocks, _build.Rules, _build)
+        return new ReplicationState(Context.Site, Context.Instance, !seen.IsRunning ? SiteMode.Stopped : seen.GoneBack ? SiteMode.GoneBack : Map(seen.Mode), incarnation, clocks, _build.Rules, _build)
         {
             ReadOnly = seen.IsRunning ? Map(seen.ReadOnly) : ReadOnlyReason.Stopped,
             LastHlc = seen.LastHlc,
@@ -97,6 +97,7 @@ public sealed partial class ProductSiteHost
                     IsCurrent = seen.CurrentPeers.Contains(p.Site),
                 })),
             RestoreStep = seen.RestorePhase is not { } phase ? null
+                : seen.GoneBack && phase != RestorePhase.Open ? Simulation.RestoreStep.GoneBack
                 : seen.PrunedHistory && phase != RestorePhase.Open ? Simulation.RestoreStep.PrunedHistory
                 : Map(phase, seen.Mode),
             HighWaterMark = seen.HighWaterMark,
@@ -404,6 +405,7 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.GenerationOutputDiffers => AlertKind.GenerationOutputDiffers,
         SiteAlertKind.NoChunksWithRecordedHash => AlertKind.NoChunksWithRecordedHash,
         SiteAlertKind.DeregisteredByPeer => AlertKind.DeregisteredByPeer,
+        SiteAlertKind.GoneBack => AlertKind.GoneBack,
         SiteAlertKind.LostHistory => AlertKind.LostHistory,
         SiteAlertKind.WaitingForUnknownPurge => AlertKind.WaitingForUnknownPurge,
         SiteAlertKind.StubWithoutPurge => AlertKind.StubWithoutPurge,

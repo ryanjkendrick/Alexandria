@@ -63,6 +63,13 @@ public sealed partial class SiteService
     }
 
     /// <summary>
+    /// Whether the site's state stops it removing anything by retention: in maintenance (K-1); gone
+    /// back, for good (I-10); or with a peer its restore has yet to register, until it does (K-4).
+    /// </summary>
+    internal static bool RemovesNothing(SiteStateRow? state) =>
+        state is { Mode: ServiceMode.Maintenance } or { GoneBack: true } or { PeerToRegister: not null };
+
+    /// <summary>
     /// One pass of retention. First the purges X-3 allows, each a transaction of its own that decides
     /// under the exclusion what to purge and issues it through the purge write, with the reason
     /// retention, by the principal background jobs act as, and an administrative audit event (X-4):
@@ -147,7 +154,7 @@ public sealed partial class SiteService
                 return TransactionEnd<PrunedPart>.RolledBack(PrunedPart.None);
             }
 
-            if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+            if (RemovesNothing(await writer.State(cancellationToken)))
             {
                 return TransactionEnd<PrunedPart>.Committed(PrunedPart.None, null);
             }
@@ -251,7 +258,7 @@ public sealed partial class SiteService
                 return TransactionEnd<RemovedPart>.RolledBack(RemovedPart.None);
             }
 
-            if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+            if (RemovesNothing(await writer.State(cancellationToken)))
             {
                 return TransactionEnd<RemovedPart>.Committed(RemovedPart.None, null);
             }
@@ -332,7 +339,7 @@ internal sealed class RetentionPurgeWrite(SiteEnvironment environment, Func<Runn
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         var facts = await RetentionFacts.Read(reader, Environment.WallClock.GetUtcNow(), RunTime(), cancellationToken);
-        if (!facts.PeersAllowPurges(Environment.FreshnessWindow, build))
+        if (!facts.PeersAllowPurges(Environment.FreshnessWindow, build) || SiteService.RemovesNothing(await reader.State(cancellationToken)))
         {
             return null;
         }
@@ -350,6 +357,14 @@ internal sealed class RetentionPurgeWrite(SiteEnvironment environment, Func<Runn
         }
 
         await writer.RecordPurge(target, new PurgePayload(PurgeReason.Retention, null), _jobs, build, target, null);
+
+        // K-4: each purge retention issues is counted for every peer deregistered here, whose
+        // registration again must acknowledge the count.
+        foreach (var deregistered in (await writer.Data.Peers(cancellationToken)).Where(p => !p.IsPeer))
+        {
+            await writer.Data.Put(deregistered with { PurgedSinceDeregistered = deregistered.PurgedSinceDeregistered + 1 }, cancellationToken);
+        }
+
         await writer.Audit(
             AuditClass.Administrative,
             AuditActions.RetentionPurge,
@@ -477,7 +492,7 @@ internal sealed class DeregisterPeerWrite(SiteEnvironment environment, Func<Runn
 
     protected override async Task<long> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
-        await writer.Data.Put(_row! with { DeregisteredAt = writer.Stamp.WallClock, IsEnabled = false }, cancellationToken);
+        await writer.Data.Put(_row! with { DeregisteredAt = writer.Stamp.WallClock, IsEnabled = false, PurgedSinceDeregistered = 0 }, cancellationToken);
         await writer.Audit(
             AuditClass.Administrative,
             AuditActions.PeerChanged,

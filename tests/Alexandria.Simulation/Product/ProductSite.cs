@@ -297,7 +297,7 @@ public sealed partial class ProductSiteHost : ISiteHost
         ArgumentNullException.ThrowIfNull(restore);
         ArgumentNullException.ThrowIfNull(peer);
         _peer = new ChannelLink(peer);
-        var options = new RestoreOptions(restore.Rejoin, restore.OpenDegradedIfUnreachable, restore.StopBeforeReplay);
+        var options = new RestoreOptions(restore.Rejoin, restore.OpenDegradedIfUnreachable, restore.StopBeforeReplay) { Peer = PeerOf(peer) };
         return Map(await _site.RestoreBackup(options, _peer));
     }
 
@@ -347,10 +347,13 @@ public sealed partial class ProductSiteHost : ISiteHost
     /// restore that learned during its replay that its incarnation is retired (I-8). A refused
     /// <c>replication enable</c> reports where the site stands, with the refusal. A state machine
     /// stopped at step 3 reports <see cref="RestoreStep.PrunedHistory"/>, with no refusal: the
-    /// contract has no refusal of that kind, and the step says it.
+    /// contract has no refusal of that kind, and the step says it. One that found it has gone back
+    /// reports <see cref="RestoreStep.GoneBack"/>, with the refusal its writes now meet (I-10).
     /// </summary>
     private RestoreReport Map(RestoreProgress progress) =>
-        new(Context.Instance, progress.PrunedHistory ? RestoreStep.PrunedHistory : Map(progress.Phase, progress.Mode))
+        new(
+            Context.Instance,
+            progress.GoneBack ? RestoreStep.GoneBack : progress.PrunedHistory ? RestoreStep.PrunedHistory : Map(progress.Phase, progress.Mode))
         {
             Incarnation = progress.Phase == RestorePhase.Loaded ? null : progress.Incarnation,
             Refusal = progress.Refusal is { } refusal ? Map(refusal) : null,

@@ -292,8 +292,38 @@ public sealed class ApplyContext : IRuleContext
     }
 
     /// <summary>
+    /// The stream whose batch this transaction receives, if it receives one: its received cursor moves
+    /// over what the transaction admits of it (D-5).
+    /// </summary>
+    public OriginStream? Fetched { get; set; }
+
+    /// <summary>How far this transaction has admitted the fetched stream without a gap above its cursor, if past it.</summary>
+    private Sequence? _admitted;
+
+    /// <summary>
+    /// Notes a change of the batch admitted (I-3): one that follows what the stream's received cursor
+    /// and the changes admitted before it in this transaction hold, without a gap, counts as received
+    /// from now on in this transaction, before the cursor itself moves at its end.
+    /// </summary>
+    public async Task Admitted(ChangeEnvelope change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        if (Fetched != change.Coordinates.Stream)
+        {
+            return;
+        }
+
+        var through = _admitted ?? (await Data.Cursor(change.Coordinates.Stream, _cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+        if (change.Coordinates.Sequence.Value == through.Value + 1)
+        {
+            _admitted = change.Coordinates.Sequence;
+        }
+    }
+
+    /// <summary>
     /// How far this site holds a stream: its own current one to its head, any other to its received
-    /// cursor (I-5 retires an incarnation with a fence of this).
+    /// cursor, counting what this transaction has admitted of it (I-3, decision 92). I-5 retires an
+    /// incarnation with a fence of this.
     /// </summary>
     public async Task<Sequence> Received(OriginStream stream)
     {
@@ -302,7 +332,8 @@ public sealed class ApplyContext : IRuleContext
             return Counter.Head;
         }
 
-        return (await Data.Cursor(stream, _cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+        var cursor = (await Data.Cursor(stream, _cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+        return stream == Fetched && _admitted is { } admitted && admitted > cursor ? admitted : cursor;
     }
 
     public Task Received(ReceiptKind kind, string key)

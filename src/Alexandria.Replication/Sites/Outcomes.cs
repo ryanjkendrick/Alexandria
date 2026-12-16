@@ -11,6 +11,12 @@ public enum WriteRefusalKind
     Purged,
     Forbidden,
     Invalid,
+
+    /// <summary>
+    /// K-4: registering again a peer this site deregistered, while retention has purged since and the
+    /// request does not acknowledge that number (<see cref="WriteRefusal.PurgedEntities"/>).
+    /// </summary>
+    Unacknowledged,
 }
 
 /// <summary>Why a site refuses every write for now.</summary>
@@ -37,6 +43,9 @@ public enum ReadOnlyCause
     /// exchange with that peer completes.
     /// </summary>
     DeregisteredByPeer,
+
+    /// <summary>I-10: this instance has gone back, and is stopped for good.</summary>
+    GoneBack,
 }
 
 /// <summary>A refusal: an outcome the rules require, not a failure.</summary>
@@ -46,6 +55,9 @@ public sealed record WriteRefusal(WriteRefusalKind Kind)
 
     /// <summary>For <see cref="WriteRefusalKind.Purged"/>: the purged entity of the write's scope or purge references (X-2).</summary>
     public EntityRef? Entity { get; init; }
+
+    /// <summary>For <see cref="WriteRefusalKind.Unacknowledged"/>: the purges to acknowledge, counted as the request was judged (K-4).</summary>
+    public long? PurgedEntities { get; init; }
 
     public static WriteRefusal ReadOnlyBecause(ReadOnlyCause cause) => new(WriteRefusalKind.ReadOnly) { ReadOnly = cause };
 
@@ -108,6 +120,9 @@ public sealed record RestoreProgress(RestorePhase Phase)
     /// stream from where this site holds it; nothing was replayed, and the site is to be seeded.
     /// </summary>
     public bool PrunedHistory { get; init; }
+
+    /// <summary>The restore found that its loaded rows have gone back, and stopped where it stood (I-10).</summary>
+    public bool GoneBack { get; init; }
 }
 
 /// <summary>An incarnation this site knows: the current one of a site with its adoption HLC, or a retired one with its fence.</summary>
@@ -119,6 +134,9 @@ public sealed record IncarnationReport(SiteId Site, IncarnationId Incarnation, b
 
     /// <summary>The lowest sequence of the stream this site can serve (restore step 3).</summary>
     public Sequence Lowest { get; init; } = new(1);
+
+    /// <summary>The identifier of the change this site holds or received at <see cref="Head"/>, where it has one (I-10).</summary>
+    public ChangeId? HeadChangeId { get; init; }
 
     public OriginStream Stream => new(Site, Incarnation);
 }
@@ -238,6 +256,12 @@ public enum SiteAlertKind
     /// kept too.
     /// </summary>
     PruningHeldByWaitingSet,
+
+    /// <summary>
+    /// I-10: this instance has gone back, and is stopped for good. It names the peer whose report or
+    /// answer showed it, and stands for good.
+    /// </summary>
+    GoneBack,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -344,6 +368,9 @@ public sealed record ReplicationObservation(
 
     /// <summary>The restore stopped at the pruned-history check (step 3).</summary>
     public bool PrunedHistory { get; init; }
+
+    /// <summary>The instance has gone back, and is stopped for good (I-10).</summary>
+    public bool GoneBack { get; init; }
 
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 

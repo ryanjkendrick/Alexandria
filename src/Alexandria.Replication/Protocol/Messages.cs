@@ -85,6 +85,13 @@ public sealed record ReportedIncarnation(SiteId Site, IncarnationId Incarnation,
     /// </summary>
     public Sequence? Lowest { get; init; }
 
+    /// <summary>
+    /// The identifier of the change the reporting side holds at <see cref="Head"/>: of the stream it
+    /// writes under, the change at its head; of any other, the change its received cursor reached,
+    /// whatever became of it (I-10). None where it kept none, which is no evidence.
+    /// </summary>
+    public ChangeId? HeadChangeId { get; init; }
+
     [JsonIgnore]
     public OriginStream Stream => new(Site, Incarnation);
 
@@ -183,11 +190,25 @@ public sealed record PullAnswer(
 
 /// <summary>A batch: the next changes of one stream after <see cref="After"/>, none above <see cref="Through"/>, at most <see cref="Limit"/>.</summary>
 public sealed record ChangesRequest(DateTimeOffset WallClock, OriginStream Stream, Sequence After, Sequence Through, int Limit)
-    : ReplicationMessage(WallClock);
+    : ReplicationMessage(WallClock)
+{
+    /// <summary>
+    /// The identifier of the change the puller received at <see cref="After"/>, where it kept one
+    /// (I-10). A cursor written before identifiers were kept names none, which is no evidence.
+    /// </summary>
+    public ChangeId? AfterChangeId { get; init; }
+}
 
 /// <summary>The changes of a batch, in sequence order.</summary>
 public sealed record ChangesAnswer(DateTimeOffset WallClock, OriginStream Stream, IReadOnlyList<WireChange> Changes)
-    : ReplicationMessage(WallClock);
+    : ReplicationMessage(WallClock)
+{
+    /// <summary>
+    /// The responder holds another change than the one the request named where it asks from, of a
+    /// stream of the puller's site, and serves nothing of it (I-10).
+    /// </summary>
+    public bool HoldsAnother { get; init; }
+}
 
 /// <summary>A generation whose chunk set the puller asks for, with the output hash its row records there (G-8).</summary>
 public sealed record RequestedChunkSet(EntityId Generation, ContentHash OutputHash);

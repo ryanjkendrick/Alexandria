@@ -11,7 +11,14 @@ namespace Alexandria.Replication.Sites;
 /// <param name="Rejoin">Rejoin the peer: replay to the high-water mark and open. Without it the restore opens isolated.</param>
 /// <param name="OpenDegradedIfUnreachable">The operator's acknowledgement to open degraded if the peer cannot be reached (I-6).</param>
 /// <param name="StopBeforeReplay">Stop once adopted, in maintenance, before the replay; an isolated restore then opens when completed.</param>
-public sealed record RestoreOptions(bool Rejoin, bool OpenDegradedIfUnreachable, bool StopBeforeReplay);
+public sealed record RestoreOptions(bool Rejoin, bool OpenDegradedIfUnreachable, bool StopBeforeReplay)
+{
+    /// <summary>
+    /// The site the restore is pointed at, as the transport knows it. A restore that rejoins and whose
+    /// loaded rows hold no row for it registers it (K-4).
+    /// </summary>
+    public SiteId? Peer { get; init; }
+}
 
 // The restore state machine (backup document, "Restore state machine"), shared by a restore from a
 // backup and a seed. Each step is a transaction of its own and records where the machine stands in
@@ -111,7 +118,13 @@ public sealed partial class SiteService
     /// </summary>
     public async Task<RestoreProgress> CompleteRestore(IPeerLink? peer, CancellationToken cancellationToken = default)
     {
-        var state = await _store.Read(r => r.State(cancellationToken), cancellationToken);
+        var (state, counter) = await _store.Read(async r => (await r.State(cancellationToken), await r.Counter(cancellationToken)), cancellationToken);
+        if (state?.GoneBack == true)
+        {
+            // I-10: an instance that has gone back has stopped for good, and asks its peer nothing.
+            return GoneBackProgress(state, counter);
+        }
+
         if (state?.RestorePhase == RestorePhase.Loaded)
         {
             var adopted = await Adopt(peer, cancellationToken);
@@ -159,7 +172,7 @@ public sealed partial class SiteService
 
     /// <summary>Whether <c>replication enable</c> applies: the site is opened isolated and writes under an incarnation.</summary>
     private static bool OpenedIsolated(SiteStateRow? state, SiteCounter? counter) =>
-        state?.Mode == ServiceMode.OpenIsolated && counter?.Stream is not null;
+        state is { Mode: ServiceMode.OpenIsolated, GoneBack: false } && counter?.Stream is not null;
 
     /// <summary>
     /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
@@ -277,6 +290,16 @@ public sealed partial class SiteService
         var reported = call?.Incarnations ?? [];
         var isSeed = state.Loaded == LoadKind.Seed;
 
+        // I-10: where the answer to the incarnation call shows that the loaded rows have gone back,
+        // the restore stops before it adopts, so it adopts nothing and refuses writes as not adopted
+        // (I-9; decision 94). The comparison comes before the pruned-history check (decision 95).
+        if (!fresh && call is not null && await GoneBackCheck.Shown(writer, counter, self, reported, cancellationToken))
+        {
+            var stopped = state with { GoneBack = true, GoneBackPeer = call.Responder, AdoptionRefusal = null };
+            await writer.Put(stopped, cancellationToken);
+            return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stopped, counter), null);
+        }
+
         // Step 3 for a restore that rejoins, before it writes anything: a peer that cannot serve a
         // stream from where the loaded rows hold it cannot make the site coherent, so nothing is
         // adopted or replayed and the site is to be seeded instead. Once found, it stands until
@@ -324,7 +347,7 @@ public sealed partial class SiteService
 
         // A seed's exporter is this site's peer from this adoption on (K-4); a restored site keeps
         // the peers its backup holds.
-        var hasPeer = isSeed || (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+        var hasPeer = isSeed || SiteRules.HasPeer(await writer.Peers(cancellationToken), state);
         Func<bool>? peerClockAgrees = call is null
             ? null
             : () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, environment.SkewBound);
@@ -399,8 +422,8 @@ public sealed partial class SiteService
         foreach (var incarnation in retired.Keys.Where(i => !held.ContainsKey(i)))
         {
             var reached = fresh && incarnation == counter.Incarnation ? counter.Head : Sequence.Zero;
-            var createdAt = reached > Sequence.Zero
-                ? (await writer.ChangeAt(new Coordinates(self, incarnation, reached), cancellationToken))?.CreatedAt
+            var atReached = reached > Sequence.Zero
+                ? await writer.ChangeAt(new Coordinates(self, incarnation, reached), cancellationToken)
                 : null;
             await writer.Put(
                 new ReplicationCursorRow
@@ -408,8 +431,9 @@ public sealed partial class SiteService
                     OriginSite = self,
                     OriginIncarnation = incarnation,
                     ReceivedSequence = reached,
+                    ReceivedChangeId = atReached?.Id,
                     AppliedWatermark = reached,
-                    AppliedCreatedAt = createdAt,
+                    AppliedCreatedAt = atReached?.CreatedAt,
                 },
                 cancellationToken);
         }
@@ -438,6 +462,19 @@ public sealed partial class SiteService
         if (isSeed && !fresh && state.Exporter is { } exporter)
         {
             await RegisterPeerWrite.WriteRegistration(stamped, null, exporter, cancellationToken);
+        }
+
+        // K-4: a restore that rejoins registers the peer it was pointed at, where its rows hold no row
+        // for it, in its adoption where the peer answers the incarnation call, as a seed registers its
+        // exporter (decisions 91 and 95).
+        if (call is not null && state.PeerToRegister is { } pointedAt)
+        {
+            if (!(await writer.Peers(cancellationToken)).Any(p => p.Site == pointedAt))
+            {
+                await RegisterPeerWrite.WriteRegistration(stamped, null, pointedAt, cancellationToken);
+            }
+
+            state = state with { PeerToRegister = null };
         }
 
         // K-4: a call refused as deregistered reached a peer that refuses this site; the load went on
@@ -576,18 +613,23 @@ public sealed partial class SiteService
             if (counter.Stream is { } stream)
             {
                 var head = counter.Head;
-                var createdAt = head > Sequence.Zero
-                    ? (await writer.ChangeAt(new Coordinates(self, stream.Incarnation, head), cancellationToken))?.CreatedAt
+                var atHead = head > Sequence.Zero
+                    ? await writer.ChangeAt(new Coordinates(self, stream.Incarnation, head), cancellationToken)
                     : null;
                 var existing = await writer.Cursor(stream, cancellationToken);
+                var received = Max(head, existing?.ReceivedSequence ?? Sequence.Zero);
                 await writer.Put(
                     new ReplicationCursorRow
                     {
                         OriginSite = self,
                         OriginIncarnation = stream.Incarnation,
-                        ReceivedSequence = Max(head, existing?.ReceivedSequence ?? Sequence.Zero),
+                        ReceivedSequence = received,
+
+                        // I-10: the change the loaded rows hold at the head, which the replay names
+                        // where it asks its own stream from.
+                        ReceivedChangeId = received == head ? atHead?.Id : existing?.ReceivedChangeId,
                         AppliedWatermark = Max(head, existing?.AppliedWatermark ?? Sequence.Zero),
-                        AppliedCreatedAt = createdAt ?? existing?.AppliedCreatedAt,
+                        AppliedCreatedAt = atHead?.CreatedAt ?? existing?.AppliedCreatedAt,
                     },
                     cancellationToken);
             }
@@ -597,6 +639,12 @@ public sealed partial class SiteService
             // So does it keep a deregistered refusal the state holds for a site with no peer row,
             // the fence and the alert, as a backup's peer rows keep theirs (K-4; decision 61).
             var loaded = await writer.State(cancellationToken);
+
+            // K-4: a restore that rejoins registers the peer it was pointed at where the loaded rows
+            // hold no row for it; until then it is not a site with no peer (decision 95).
+            var toRegister = options.Rejoin && options.Peer is { } pointedAt && !(await writer.Peers(cancellationToken)).Any(p => p.Site == pointedAt)
+                ? options.Peer
+                : null;
             var last = LoadedLastHlc(counter.LastHlc, await writer.Find<SiteRow>(new EntityId(self.Value), cancellationToken));
             await writer.Put(
                 new SiteStateRow
@@ -610,6 +658,7 @@ public sealed partial class SiteService
                     ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
                     FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
                     LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,
+                    PeerToRegister = toRegister,
                 },
                 cancellationToken);
             // T-8 (decisions 52 and 53, the fuzzer's 108 and 115): after a load the alert of an HLC
@@ -663,6 +712,11 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
             }
 
+            if (state.GoneBack)
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(GoneBackProgress(state, counter));
+            }
+
             return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: false, cancellationToken, deregistered);
         }
     }
@@ -684,6 +738,11 @@ public sealed partial class SiteService
         {
             var self = site._environment.Site;
             var state = await writer.State(cancellationToken);
+            if (state?.GoneBack == true)
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(GoneBackProgress(state, counter));
+            }
+
             if (state?.Mode != ServiceMode.OpenIsolated || counter?.Stream is not { } stream)
             {
                 // Nothing is stored; the answer says where the restore stands, as its completion does:
@@ -699,6 +758,15 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
             }
 
+            // I-10: the answer to the enable's call is compared with this site's log before anything
+            // else it brings is used; having gone back, the instance stops where it stands.
+            if (call is not null && await GoneBackCheck.Shown(writer, counter, self, reported, cancellationToken))
+            {
+                var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder };
+                await writer.Put(stoppedGoneBack, cancellationToken);
+                return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
+            }
+
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
             // The site stays opened isolated, and the report of pruned history stands. A site whose
             // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
@@ -707,6 +775,13 @@ public sealed partial class SiteService
                 var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call?.Responder };
                 await writer.Put(stopped, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(Progress(stopped, counter) with { PrunedHistory = true }, null);
+            }
+
+            // K-4: enabling after an isolated restore registers the peer that answered, where this
+            // site's rows hold no row for it, as a restore that rejoins does (decision 95).
+            if (call?.Responder is { } answered && !(await writer.Peers(cancellationToken)).Any(p => p.Site == answered))
+            {
+                state = state with { PeerToRegister = answered };
             }
 
             // Enabling as things stand would retire the isolated incarnation with a fence of zero
@@ -718,8 +793,12 @@ public sealed partial class SiteService
             }
 
             var mark = await CaptureMark(writer, reported, stream, cancellationToken);
+            var peerClockAgrees = call is not null
+                ? () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound)
+                : (Func<bool>?)null;
+            var (registered, enabled) = await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
             await writer.Put(
-                state with
+                enabled with
                 {
                     Mode = ServiceMode.Maintenance,
                     RestorePhase = RestorePhase.Adopted,
@@ -729,6 +808,10 @@ public sealed partial class SiteService
                     HighWaterMark = mark,
                 },
                 cancellationToken);
+            if (registered is not null)
+            {
+                return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Adopted) { Incarnation = stream.Incarnation }, registered);
+            }
 
             // T-5 (decision 85): the answer to the call shows the instance its peer's clock whether or
             // not the enable adopts afresh. Where the time awaits corroboration after a reboot and that
@@ -757,9 +840,17 @@ public sealed partial class SiteService
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             var state = await writer.State(cancellationToken);
-            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } || counter?.Stream is not { } stream)
+            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, GoneBack: false } || counter?.Stream is not { } stream)
             {
                 return TransactionEnd<bool>.RolledBack(false);
+            }
+
+            // I-10: the answer is compared with this site's log before anything else it brings is
+            // used; having gone back in its replay, the restore stops where it stands.
+            if (await GoneBackCheck.Shown(writer, counter, site._environment.Site, call.Incarnations, cancellationToken))
+            {
+                await writer.Put(state with { GoneBack = true, GoneBackPeer = call.Responder }, cancellationToken);
+                return TransactionEnd<bool>.Committed(false, null);
             }
 
             if ((await Unservable(writer, call.Incarnations, stream, cancellationToken)).Count != 0)
@@ -775,8 +866,10 @@ public sealed partial class SiteService
             }
 
             var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
-            await writer.Put(state with { MarkPending = false, PrunedHistory = false, HighWaterMark = mark }, cancellationToken);
-            return TransactionEnd<bool>.Committed(true, null);
+            var (registered, captured) = await RegisterPendingPeer(
+                site, writer, counter, state, () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound), cancellationToken);
+            await writer.Put(captured with { MarkPending = false, PrunedHistory = false, HighWaterMark = mark }, cancellationToken);
+            return TransactionEnd<bool>.Committed(true, registered);
         }
     }
 
@@ -793,6 +886,11 @@ public sealed partial class SiteService
         {
             var state = await writer.State(cancellationToken)
                 ?? throw new InvalidOperationException("The site has no state to complete.");
+            if (state.GoneBack)
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(GoneBackProgress(state, counter));
+            }
+
             if (state.RestorePhase == RestorePhase.Loaded)
             {
                 if (state.PrunedHistory)
@@ -893,7 +991,7 @@ public sealed partial class SiteService
             return null;
         }
 
-        var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+        var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
         var decision = Stamp.Decide(counter, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
         if (decision.Stamp is not { } stamp)
         {
@@ -908,4 +1006,81 @@ public sealed partial class SiteService
 
     private static RestoreProgress Progress(SiteStateRow? state, SiteCounter? counter) =>
         new(state?.RestorePhase ?? RestorePhase.Open) { Mode = state?.Mode ?? ServiceMode.Open, Incarnation = counter?.Incarnation };
+
+    /// <summary>
+    /// Where an instance that has gone back stands (I-10): stopped for good, refusing writes as not
+    /// adopted where it adopted nothing (I-9), and otherwise as gone back.
+    /// </summary>
+    private static RestoreProgress GoneBackProgress(SiteStateRow state, SiteCounter? counter) =>
+        Progress(state, counter) with
+        {
+            GoneBack = true,
+            Refusal = counter?.Incarnation is null ? WriteRefusal.NotAdopted : WriteRefusal.ReadOnlyBecause(ReadOnlyCause.GoneBack),
+        };
+
+    /// <summary>
+    /// K-4 (decision 95): the peer a restore that rejoins, or an enable after an isolated restore, has
+    /// yet to register is registered at an answer of the peer at which the site may write, the row and
+    /// its audit event in this transaction: the site's own refusals but maintenance pass, its own
+    /// replay being what keeps it in maintenance, and the clock guard stamps. A row that says the peer
+    /// is deregistered is a row, and is left as it is. Returns the counter to store, null where nothing
+    /// was written, and the state to write, which no longer names a peer to register once it is
+    /// registered.
+    /// </summary>
+    private static async Task<(SiteCounter? Stored, SiteStateRow State)> RegisterPendingPeer(
+        SiteService site, ISiteWriter writer, SiteCounter counter, SiteStateRow state, Func<bool>? peerClockAgrees, CancellationToken cancellationToken)
+    {
+        var environment = site._environment;
+        if (state.PeerToRegister is not { } pending)
+        {
+            return (null, state);
+        }
+
+        if ((await writer.Peers(cancellationToken)).Any(p => p.Site == pending))
+        {
+            return (null, state with { PeerToRegister = null });
+        }
+
+        if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken, liftMaintenance: true) is not null)
+        {
+            return (null, state);
+        }
+
+        var decision = Stamp.Decide(counter, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer: true, peerClockAgrees);
+        if (decision.Stamp is not { } stamp)
+        {
+            return (null, state);
+        }
+
+        var runTime = site.CurrentRunTime();
+        var stamped = await StampedWriter.Open(environment, writer, stamp, runTime, cancellationToken);
+        await RegisterPeerWrite.WriteRegistration(stamped, null, pending, cancellationToken);
+        return (stamp.Complete(runTime), state with { PeerToRegister = null });
+    }
+
+    /// <summary>
+    /// K-4: the peer's first answer in an exchange, from any instance of it, registers the peer this
+    /// site's restore has yet to register, where the site may write (<see cref="RegisterPendingPeer"/>).
+    /// </summary>
+    private sealed class PendingPeerRegistration(SiteService site, SiteId answered) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            if (counter?.Incarnation is null || await writer.State(cancellationToken) is not { PeerToRegister: { } pending } state || pending != answered)
+            {
+                return TransactionEnd<bool>.RolledBack(false);
+            }
+
+            var (registered, next) = await RegisterPendingPeer(site, writer, counter, state, null, cancellationToken);
+            if (next == state)
+            {
+                return TransactionEnd<bool>.RolledBack(false);
+            }
+
+            await writer.Put(next, cancellationToken);
+            return TransactionEnd<bool>.Committed(registered is not null, registered);
+        }
+    }
 }

@@ -372,10 +372,13 @@ public sealed class SetGlobalSettingWrite(SiteEnvironment environment, Func<Runn
 /// <summary>
 /// Registers a site as a peer (K-4): a site-local <c>ReplicationPeer</c> row, enabled, and an
 /// administrative audit event (<see cref="AuditActions.PeerChanged"/>). Registering a site that is
-/// already a peer, or this site itself, is invalid. The result is the number of the peer's changes
-/// not received, which for a new registration is none this site can count.
+/// already a peer, or this site itself, is invalid. Registering again a peer this site deregistered,
+/// where its retention has purged since, is refused with that number until the request acknowledges
+/// it, the number as it stands now and no other; that refusal comes last (K-4; decisions 91 and 94).
+/// The result is the number of the peer's changes not received, which for a new registration is
+/// none this site can count.
 /// </summary>
-public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, SiteId peer)
+public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, SiteId peer, long? acknowledgedPurges = null)
     : LocalWrite<long>(environment, runTime)
 {
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
@@ -386,7 +389,13 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
         }
 
         var existing = (await reader.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
-        return existing is { IsPeer: true } ? WriteRefusal.Invalid : null;
+        return existing switch
+        {
+            { IsPeer: true } => WriteRefusal.Invalid,
+            { PurgedSinceDeregistered: > 0 and var purged } when acknowledgedPurges != purged =>
+                new WriteRefusal(WriteRefusalKind.Unacknowledged) { PurgedEntities = purged },
+            _ => null,
+        };
     }
 
     protected override async Task<long> Write(StampedWriter writer, CancellationToken cancellationToken)

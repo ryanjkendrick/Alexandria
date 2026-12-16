@@ -49,6 +49,7 @@ public sealed partial class SiteService
                     Buffer = await BufferOf(reader, cancellationToken),
                     RestorePhase = state?.RestorePhase,
                     PrunedHistory = state?.PrunedHistory ?? false,
+                    GoneBack = state?.GoneBack ?? false,
                     HighWaterMark = state?.HighWaterMark ?? ValueMap<OriginStream, Sequence>.Empty,
                     Alerts = [.. RefusalAlerts(counter, state, peers, readOnly)],
                 };
@@ -85,10 +86,17 @@ public sealed partial class SiteService
                 var readOnly = SiteRules.AlertOf(readOnlyCause);
                 alerts.AddRange(RefusalAlerts(counter, state, peers, readOnlyCause).Select(kind => new SiteAlert(kind)));
 
+                // I-10: the alert of an instance that has gone back stands for good, adopted or not,
+                // and names the peer whose report or answer showed it.
+                if (state?.GoneBack == true)
+                {
+                    alerts.Add(new SiteAlert(SiteAlertKind.GoneBack) { Origin = state.GoneBackPeer });
+                }
+
                 // The guard's own alert stands at an instance whose writes are refused first for
                 // something else, in maintenance for its replay or fenced, as at any other (T-5;
                 // decision 51, the fuzzer's 97).
-                if (ClockAlert(counter, peers) is { } clock && clock != readOnly)
+                if (ClockAlert(counter, peers, state) is { } clock && clock != readOnly)
                 {
                     alerts.Add(new SiteAlert(clock));
                 }
@@ -437,6 +445,11 @@ public sealed partial class SiteService
     /// </summary>
     private ReadOnlyCause? ReadOnlyNow(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, bool fenced)
     {
+        if (state?.GoneBack == true && counter?.Incarnation is not null)
+        {
+            return ReadOnlyCause.GoneBack;
+        }
+
         if (fenced)
         {
             return ReadOnlyCause.IncarnationRetired;
@@ -458,7 +471,7 @@ public sealed partial class SiteService
         }
 
         var decision = Stamp.Decide(
-            counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
+            counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, SiteRules.HasPeer(peers, state));
         return decision.Refusal is { } refusal ? SiteRules.RefusalOf(refusal).ReadOnly : null;
     }
 
@@ -466,7 +479,7 @@ public sealed partial class SiteService
     /// The alert of the clock guard now (T-5), at any instance that has an incarnation, whatever else
     /// refuses its writes: a jump, a time awaiting corroboration, or the logical counter exhausted.
     /// </summary>
-    private SiteAlertKind? ClockAlert(SiteCounter? counter, IReadOnlyList<ReplicationPeerRow> peers)
+    private SiteAlertKind? ClockAlert(SiteCounter? counter, IReadOnlyList<ReplicationPeerRow> peers, SiteStateRow? state)
     {
         if (counter?.Incarnation is null)
         {
@@ -474,7 +487,7 @@ public sealed partial class SiteService
         }
 
         var decision = Stamp.Decide(
-            counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
+            counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, SiteRules.HasPeer(peers, state));
         return decision.Refusal is { } refusal ? SiteRules.AlertOf(SiteRules.RefusalOf(refusal).ReadOnly) : null;
     }
 
@@ -483,14 +496,21 @@ public sealed partial class SiteService
     /// its adoption HLC, and the retired ones with their fences, each with how far this site holds
     /// its stream (its own counter for its own current incarnation, its received cursor otherwise)
     /// and the lowest sequence of it this site can serve (restore step 3): its first change row of
-    /// the stream, or the sequence after what it holds where it holds no row of it.
+    /// the stream, or the sequence after what it holds where it holds no row of it. Each head comes
+    /// with the identifier of the change there (I-10): for its own current stream, the change its log
+    /// holds at its head, where it is not pruned; for any other, the one kept with the cursor.
     /// </summary>
     private static async Task<IReadOnlyList<IncarnationReport>> KnownIncarnations(ISiteReader reader, CancellationToken cancellationToken)
     {
         var counter = await reader.Counter(cancellationToken);
-        var received = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        var cursors = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream);
         Sequence HeadOf(OriginStream stream) =>
-            counter?.Stream == stream ? counter.Head : received.GetValueOrDefault(stream, Sequence.Zero);
+            counter?.Stream == stream ? counter.Head : cursors.GetValueOrDefault(stream)?.ReceivedSequence ?? Sequence.Zero;
+        var ownHeadChange = counter?.Stream is { } own && counter.Head > Sequence.Zero
+            ? (await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, counter.Head), cancellationToken))?.Id
+            : null;
+        ChangeId? HeadChangeOf(OriginStream stream) =>
+            counter?.Stream == stream ? ownHeadChange : cursors.GetValueOrDefault(stream)?.ReceivedChangeId;
 
         // Pruning (K-1) removes a prefix of each stream and nothing above it, so the first row held
         // is where the stream can be served from, up to its head; a row held beyond the head, such as
@@ -509,13 +529,14 @@ public sealed partial class SiteService
                 {
                     AdoptionHlc = row.CurrentIncarnationHlc,
                     Lowest = LowestOf(current),
+                    HeadChangeId = HeadChangeOf(current),
                 });
             }
 
             foreach (var (incarnation, fence) in row.RetiredIncarnations)
             {
                 var stream = new OriginStream(row.Id, incarnation);
-                known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(stream)) { Fence = fence, Lowest = LowestOf(stream) });
+                known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(stream)) { Fence = fence, Lowest = LowestOf(stream), HeadChangeId = HeadChangeOf(stream) });
             }
         }
 
