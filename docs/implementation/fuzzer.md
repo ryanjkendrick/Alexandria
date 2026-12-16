@@ -1978,7 +1978,7 @@ budget.
 | M70 | `m70` (1801, 11) | step 157: the expunge refused `Invalid` | X8-X7 | step 157, `[exception] product threw` | none |
 | M71 | `m71` (1519, 5) | step 67: the creation refused `Invalid` | D11-D1 | step 67, `outcome.Changes` | none |
 | M72 | `m72` (by hand, 11) | step 10: retention purges `g4`, then `g3` | X9-X3 | step 11, `outcome` (`delivered`) | none |
-| M73 | `m73` (1900, 9) | step 56: no alert at B, the instances' modes | I8-I7 | step 56, `outcome` (`action`) | none |
+| M73 | `m73` (1900, 11; rebuilt at P1A-0, since a restore that rejoins now registers its peer) | steps 44 and 45: the alert of pruned history at B, before and after the answer of A's oldest instance; step 56: no alert at B, the instances' modes | I8-I7 | step 45, `outcome`, seen again with the fault in the model | none |
 | M74 | `m74` (2490, 5) | step 25: the pull stopped (`PullerStopped`) | X10-X3 | step 25, `Replication.Cursors` | none |
 | M75 | `m75` (2466, 3) | step 123: `u70` and `u74` a group at both sites | N3-N2 | step 123, `State.Registers.Principals` | none |
 | M76 | `m76` (2076, 8) | steps 92 and 98: the running time 122 days, then 91 | K5-K2 | step 98, `Replication.Clocks.RunningTime.Elapsed` | none |
