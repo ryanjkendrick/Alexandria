@@ -27,6 +27,17 @@ public interface ISiteDatabaseProvider
     Task<SiteDatabase> Restore(DatabaseSnapshot snapshot);
 
     /// <summary>
+    /// Puts <paramref name="database"/> back, in place, to the snapshot's content (<see cref="Simulation.PutBack"/>
+    /// of the contract, I-10): the same database under the same connection string, holding afterwards
+    /// what the snapshot holds and nothing of what was written since. The engine calls it only while
+    /// the instance on the database is stopped and no client has a connection to it in use; the
+    /// snapshot is kept. A provider that cannot do it yet throws
+    /// <see cref="SiteHostNotImplementedException"/>, which the engine turns into "not implemented".
+    /// </summary>
+    Task PutBack(SiteDatabase database, DatabaseSnapshot snapshot) =>
+        throw new SiteHostNotImplementedException($"{nameof(ISiteDatabaseProvider)}.{nameof(PutBack)} of {Name}", "P1A-0");
+
+    /// <summary>
     /// What the server says of its sessions <paramref name="sessions"/> now: for each, what it is doing and
     /// what it waits for, and of every session that blocks one of them, what that one is doing. For the
     /// report of a stalled race; null from a provider that has no sessions. It never waits long.

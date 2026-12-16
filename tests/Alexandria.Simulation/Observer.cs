@@ -391,4 +391,16 @@ public enum AlertKind
     /// (decision 51, finding 96; decision 56, finding 139).
     /// </summary>
     PrunedHistory,
+
+    /// <summary>
+    /// I-10: this instance has gone back. An exchange, on either side, or the answer to a restore's
+    /// read-only incarnation call, showed that its peer has received more of the stream it writes
+    /// under than it has written, or a change other than the one it holds at a sequence of a stream of
+    /// its own site; or the peer said that it holds another change at the sequence this instance asked
+    /// from. <see cref="Alert.Origin"/> names the peer whose report or answer showed it. It stands for
+    /// good, while the instance is stopped and after it starts again, as the instance stays stopped
+    /// for good (<see cref="SiteMode.GoneBack"/>); a restore or a seed replaces the instance, and the
+    /// new instance starts without it. The instance tells the peer nothing of it.
+    /// </summary>
+    GoneBack,
 }

@@ -40,6 +40,23 @@ public sealed class SqliteMemoryDatabaseProvider : ISiteDatabaseProvider
         return Task.FromResult<SiteDatabase>(restored);
     }
 
+    /// <summary>
+    /// SQLite's online backup copies the snapshot over the database through the connection that
+    /// keeps it alive, so its name, and so its connection string, stay as they were.
+    /// </summary>
+    public Task PutBack(SiteDatabase database, DatabaseSnapshot snapshot)
+    {
+        var target = Require(database);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot is not SqliteSnapshot sqlite)
+        {
+            throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
+        }
+
+        sqlite.Copy.KeepAlive.BackupDatabase(target.KeepAlive);
+        return Task.CompletedTask;
+    }
+
     private static SqliteMemoryDatabase Open()
     {
         var name = "alexandria-" + Interlocked.Increment(ref s_lastName).ToString(System.Globalization.CultureInfo.InvariantCulture);

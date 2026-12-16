@@ -61,7 +61,10 @@ public interface ISiteHost : IAsyncDisposable
     /// <summary>
     /// Starts the service again after a stop (a restart, a reboot, or a start after a crash), on the
     /// database it ran on before. Never called on a new instance: initialising, loading a seed and
-    /// restoring a backup each start the service themselves, as the procedure decides.
+    /// restoring a backup each start the service themselves, as the procedure decides. After
+    /// <see cref="Simulation.PutBack"/> the database is the same one, put back while the service was
+    /// stopped to what a backup of it holds: the host is not told, as a service whose machine was
+    /// reverted is not, and reads what it needs from the database as at any start (I-10).
     /// </summary>
     Task Start();
 
@@ -134,7 +137,11 @@ public interface ISiteHost : IAsyncDisposable
     /// by an adoption or a check. A stale instance fences itself here (I-8). <paramref name="caller"/>
     /// is the calling site, as a transport knows it from its certificate: the site, not which of
     /// its instances calls, so that no answer can depend on the engine's instance numbers. The
-    /// refusals of K-4 and "not registered" depend on it.
+    /// refusals of K-4 and "not registered" depend on it. A responder that finds in the request that it
+    /// has gone back (I-10) stops before it serves anything and reports <see cref="SiteMode.GoneBack"/>
+    /// from then on, and its answer then says nothing but that it takes part in no exchange: the
+    /// caller's host treats it as no answer, as from a peer out of reach, and records nothing of it.
+    /// From then on the engine finds the instance out of reach by its mode and calls it no more.
     /// </summary>
     Task<ExchangeMessage> Respond(SiteId caller, ExchangeMessage request);
 

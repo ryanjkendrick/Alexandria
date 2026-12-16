@@ -22,6 +22,28 @@ public sealed partial class SimulatedWorld
     }
 
     /// <summary>
+    /// Puts the database of the instance the backup was taken of back to the backup's copy, in place:
+    /// the instance is stopped if it runs, the provider overwrites its database, and its service is
+    /// started again within the same boot. Its machine's clocks, links and build are not touched, and
+    /// the host is not told: it starts as after any stop.
+    /// </summary>
+    private async Task<Done> PutBack(PutBack putBack)
+    {
+        ArgumentNullException.ThrowIfNull(putBack.Backup);
+        var backup = GetBackup(putBack.Backup);
+        var instance = Get(putBack.Backup.Site);
+        using (await Lifecycle(instance))
+        {
+            await StopHeld(instance);
+            await _databases.PutBack(instance.Database, backup.Snapshot);
+            Record($"put {instance} back to {backup.Ref}");
+            await StartHeld(instance);
+        }
+
+        return default;
+    }
+
+    /// <summary>
     /// With <see cref="Simulation.RestoreBackup.ReplaceInstance"/> the replaced instance is the most
     /// recent instance of the backed-up site: it is stopped first, and the new one takes its links,
     /// its machine's wall clock (unless an offset is given) and its build. Without it, the new one

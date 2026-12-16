@@ -36,6 +36,18 @@
 // - **An instance in maintenance** (a restore or seed stopped before its replay) is unreachable as
 //   a responder and is never a puller in `Settle`; explicit pulls drive its replay. **An instance
 //   opened isolated** takes part in no exchange until `EnableReplication`.
+// - **`PutBack`** puts an instance's database back, in place, to what a backup taken of that very
+//   instance holds (I-10): no restore, the same instance, links, machine, build and incarnation. The
+//   instance is stopped if it runs, its database is overwritten, and its service starts again within
+//   the same boot; the machine's clocks are not moved, while everything the database stored (the
+//   last HLC with its evidence, the running-time counter, cursors, peers and their reports) is the
+//   backup's. The host is not told. Nothing is found until an exchange shows it.
+// - **An instance that has gone back** (I-10) is stopped for good, `SiteMode.GoneBack`: it serves
+//   readers, refuses every write (`ReadOnly`, `GoneBack`; not adopted first where it adopted
+//   nothing), takes part in no exchange in either role, is never in a pair of `Settle`, receives no
+//   forged delivery (`Unreachable`), purges and prunes nothing, and raises `AlertKind.GoneBack`
+//   naming the peer. Its incarnation stays as it was, current where it was current: the restore or
+//   seed that replaces it retires it.
 // - **Principals.** `ISimulation.Administrator` exists at both sites from the start; it is a local
 //   principal whose credential is not break-glass. No break-glass account exists unless a test
 //   creates one with `SetCredential { IsBreakGlass = true }`. `ISimulation.Jobs` is the actor of
@@ -83,8 +95,19 @@
 //   included (`DeliveryReport.ResponderFenced`). A puller that finds its own current incarnation
 //   retired in the answer fences itself the same way (`DeliveryReport.PullerFenced`). Both are
 //   facts reported, not refusals.
+// - **Going back (I-10).** Whatever either side reports of how far it has received a stream gives
+//   the identifier of the change received there, kept with the cursor, and a request for a stream's
+//   changes names the change the puller holds where it asks from. Each side compares what it is
+//   told of the streams of its own site with its own log, under the exclusion that allocates
+//   sequences and before anything else the exchange brings is merged. A puller that finds it has
+//   gone back stops, and the exchange ends `GoneBack`. A responder that finds it has gone back stops
+//   before it serves anything, and the puller finds it out of reach (`Unreachable`). A responder
+//   that finds a stream of the puller's site has gone back serves nothing of it and says so, and the
+//   puller, told so, has gone back. Nothing is concluded where either side has no identifier to give
+//   or the instance no longer holds a row at the sequence reported. A forged change
+//   (`DeliverForged`) moves no cursor and is no part of what is reported.
 // - **`Settle`** runs rounds. In each round, for every ordered pair (X, Y) of open instances of
-//   different sites (running, neither in maintenance nor opened isolated) whose link is up and
+//   different sites (running, neither in maintenance nor opened isolated nor gone back) whose link is up and
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
 //   go in order of site name, then instance number, puller first. It stops after a round that
 //   brought no change, fence or incarnation, or after `MaxRounds`.
@@ -366,6 +389,11 @@
 //    deregistered until it is registered again and an exchange completes (K-4).
 // 5. **Open.** `CompleteRestore`, or the action itself without `StopBeforeReplay`: open once the
 //    high-water mark is reached and nothing below it is buffered; otherwise `Replaying`.
+//
+// A restore that finds its loaded rows have gone back (I-10), from the answer to the read-only
+// incarnation call or in its replay, stops where it stands and does not open: it reports
+// `RestoreStep.GoneBack` with the refusal its writes meet, shows `SiteMode.GoneBack` and the alert,
+// and every later completion answers the same.
 //
 // An isolated restore runs steps 1 and 2 and opens isolated. The wait for break-glass passwords
 // (`WaitingForBreakGlassPasswords`) sits between steps 4 and 5 and is phase 1A; in phase 0 no step
