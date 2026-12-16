@@ -1,0 +1,15 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index abd372c..ac147e5 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -735,9 +735,7 @@ public sealed partial class SiteService
+             // clock agrees within the bound, the bound included, the time is accepted on it, as an
+             // exchange accepts it, with no audit event. Only an enable that commits accepts: one
+             // refused above, or not given an answer, accepts nothing.
+-            var accepted = call is not null && ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound)
+-                ? site.AcceptedOnAgreeingPeerClock(counter, site._environment.Now())
+-                : null;
++            SiteCounter? accepted = null; // Seeded fault (finding 157): an enable that keeps its incarnation accepts nothing on its answer.
+             return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Adopted) { Incarnation = stream.Incarnation }, accepted);
+         }
+     }

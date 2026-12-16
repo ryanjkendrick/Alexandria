@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+index f95f997..c92341d 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+@@ -318,7 +318,7 @@ public sealed partial class SiteService
+             .SelectMany(s => s.RetiredIncarnations.Select(r => KeyValuePair.Create(new OriginStream(s.Id, r.Key), r.Value)))
+             .ToDictionary();
+         Sequence Needed(OriginStream stream, Sequence head) =>
+-            fences.TryGetValue(stream, out var fence) && fence < head ? fence : head;
++            head; // Seeded fault (finding 156): the need of a retired stream is not bounded by the fence the site knows.
+         foreach (var peer in peers.Where(p => p.IsPeer && !named.Contains(p.Site)))
+         {
+             var unservable = peer.LastReportedIncarnations.Any(i =>

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 72d932b..4902d47 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -639,7 +639,7 @@ public sealed partial class SiteService
+     /// through changes that pass the skew check (T-4).
+     /// </summary>
+     private static Hlc? LoadedLastHlc(Hlc? taken, SiteRow? own) =>
+-        own is { CurrentIncarnationHlc: var adoption } && (taken is not { } last || adoption > last) ? adoption : taken;
++        taken; // Seeded fault (finding 155): a load does not merge the adoption HLC its own rows give for its site.
+ 
+     /// <summary>Step 2 after a load, under the exclusion: once, and only after a load.</summary>
+     private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered) : ISiteTransaction<RestoreProgress>
