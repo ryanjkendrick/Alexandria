@@ -376,11 +376,8 @@ public sealed class GoneBackTests
         }
         else
         {
-            // Found in the answer to the incarnation call or in the replay: whether the restore had
-            // adopted by then decides between the two refusals.
-            Assert.True(
-                refused.Refusal is { Kind: RefusalKind.NotAdopted } or { Kind: RefusalKind.ReadOnly, ReadOnlyReason: ReadOnlyReason.GoneBack },
-                $"I-10: a restore that has gone back refuses writes, as not adopted or as gone back, but this one answered {refused.Refusal?.Kind.ToString() ?? "committed"}.");
+            // Found in the answer to the incarnation call, before the adoption (I-9, decision 94).
+            refused.AssertRefused(RefusalKind.NotAdopted);
         }
 
         Assert.Equal(RestoreStep.GoneBack, (await w.Act(new CompleteRestore(a2))).Step);

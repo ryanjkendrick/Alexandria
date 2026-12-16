@@ -21,9 +21,8 @@ public sealed record ConfigurePeer(SiteRef Site, EntityRef Actor, SiteRef Peer, 
     /// operator acknowledges in registering it again (K-4): the number a refusal gave. Null
     /// acknowledges nothing. Read only by <see cref="PeerAction.Register"/>; the other actions
     /// ignore it. The number is counted when the request is judged: a request that acknowledges
-    /// fewer is refused again with the number counted then, so an acknowledgement given before a
-    /// further purge does not cover it. One that acknowledges more than is counted is not defined
-    /// yet, and tests and generators do not give one.
+    /// any other number, higher or lower, is refused again with the number counted then, so an
+    /// acknowledgement given before a further purge does not cover it (decision 94).
     /// </summary>
     public long? AcknowledgedPurges { get; init; }
 }

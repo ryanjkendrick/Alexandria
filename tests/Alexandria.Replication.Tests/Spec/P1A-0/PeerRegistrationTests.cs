@@ -51,6 +51,8 @@ public sealed class PeerRegistrationTests
         Assert.Equal(PeerStatus.Deregistered, (await w.Replication(w.A)).PeerOf(siteB)?.Status);
         (await w.Act(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPurges = 0 }))
             .AssertRefused(RefusalKind.Unacknowledged);
+        Assert.Equal(1, (await w.Act(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPurges = 2 }))
+            .AssertRefused(RefusalKind.Unacknowledged).PurgedEntities);
 
         // A second page, deleted at A after the refusal and purged once it is old enough, makes the
         // number 2: the acknowledgement of 1 no longer covers it.
