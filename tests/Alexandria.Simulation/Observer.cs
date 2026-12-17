@@ -190,6 +190,12 @@ public sealed record Alert(AlertKind Kind, bool IsActive)
 
     /// <summary>A figure the alert carries: for each condition of T-8, its own figure.</summary>
     public TimeSpan? Figure { get; init; }
+
+    /// <summary>
+    /// <see cref="AlertKind.StreamParted"/>: the stream the older instance told of, and the lowest
+    /// sequence it was told of (I-10).
+    /// </summary>
+    public Coordinates? Position { get; init; }
 }
 
 /// <summary>
@@ -403,4 +409,19 @@ public enum AlertKind
     /// new instance starts without it. The instance tells the peer nothing of it.
     /// </summary>
     GoneBack,
+
+    /// <summary>
+    /// I-10 (decision 98): an older instance of the peer, one this instance knows is not the peer's
+    /// current incarnation, told it in an exchange, on either side, of a stream of its own site that it
+    /// does not write under, at a sequence where it holds another change: in what that instance reports
+    /// it has received, in a request that asks the stream from there, or in an answer that it holds
+    /// another change where this instance asked from. The instance goes on, and neither serves the
+    /// other anything of that stream. From somewhere at or below that sequence on, the older instance
+    /// holds other changes than this site, and they are lost with it unless they are carried over by
+    /// hand. One alert for each stream: <see cref="Alert.Origin"/> names the peer and
+    /// <see cref="Alert.Position"/> the stream and the lowest sequence it was told of. It stands for
+    /// good, since nothing the site can see ends it; dismissing it is an operator's, which the contract
+    /// does not hold. Nothing is refused on it.
+    /// </summary>
+    StreamParted,
 }
