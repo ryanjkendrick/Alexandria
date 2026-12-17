@@ -1665,6 +1665,7 @@ public static partial class Oracle
             // of its site, the site converges only once it is replaced: as an operator would, by a seed from the instance of
             // the other site that answers (SeedExporter), replayed from it. What the instance wrote after going back exists
             // only there, and is carried over by hand in the rule; the ledger names it.
+            var left = new Dictionary<string, string>();
             async Task<bool> ReplaceGoneBack()
             {
                 var replaced = false;
@@ -1673,17 +1674,20 @@ public static partial class Oracle
                     var newest = world.Site(name)!;
                     if ((await world.Observe.Replication(newest)).Mode != SiteMode.GoneBack)
                     {
+                        left.Remove(name);
                         continue;
                     }
 
                     var other = await SeedExporter(world, world.Site(name == "A" ? "B" : "A")!);
                     if (!await Answers(world, other) || !world.HasAdopted(other))
                     {
-                        world.GoneBackLeft++;
-                        world.GoneBackLeftBeside.Add($"{other}: {(await world.Observe.Replication(other)).Mode}{(world.HasAdopted(other) ? string.Empty : ", not adopted")}");
+                        // Left for now: the rounds below may still replay or complete the peer's instance, so it is counted only if
+                        // the site is still gone back when the convergence point ends (P1A-0, seed 100108).
+                        left[name] = $"{other}: {(await world.Observe.Replication(other)).Mode}{(world.HasAdopted(other) ? string.Empty : ", not adopted")}";
                         continue;
                     }
 
+                    left.Remove(name);
                     var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
                     await Do(new SeedSite(seed, newest));
                     var seeded = world.Site(name)!;
@@ -1807,6 +1811,12 @@ public static partial class Oracle
                     break;
                 }
             }
+            foreach (var beside in left.Values)
+            {
+                world.GoneBackLeft++;
+                world.GoneBackLeftBeside.Add(beside);
+            }
+
             return new StepResult(new ConvergeOutcome(new ValueList<SimulationAction>(actions), new ValueList<object?>(outcomes)));
         }
 
