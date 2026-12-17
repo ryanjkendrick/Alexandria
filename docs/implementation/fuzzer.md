@@ -666,7 +666,7 @@ Each run's baseline, the fixed seeds and histories with every comparison and the
 392 to 570 s). The first runs of T5-T5, T7-T5 and I8-I7 failed before their baseline, on a path too long for the native
 SQLite library under an output directory named after the fault; with a short `-Out` each ran as above.
 
-**Measures.** The fixed set whole (13 seeds and 109 histories, run one after another by the faults script's own
+**Measures.** The fixed set whole (its seeds and histories, 122 in all, run one after another as the faults script runs
 way): with every comparison but the ledger, 122 histories in 366 s, all clean and compared to the end; with the ledger,
 390 s, the same. The ledger costs about 7% there, most of it in reading every instance's log after each action. In the
 suite, where the fixed set runs in lanes, it took 496 s and reached 4,026 received, 142 a stub or purged, 14 above a fence,
