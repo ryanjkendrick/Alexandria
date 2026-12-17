@@ -341,10 +341,12 @@ public sealed class Ledger
                     continue;
                 }
 
-                // Decision 97 (I-10, seed 100,143): a change written after going back, where the instance judged holds another
-                // change at its coordinates, held by an older instance of the peer: neither serves the other anything of that
-                // stream, so the older instance owes it to nobody. It is named below as written after going back.
-                if (noted.AfterGoingBack && displaced && other.Name != noted.Writer.Name && !newest.Contains(other))
+                // Decision 97 (I-10, seed 100,143): a change written after going back, held by an older instance of the peer that
+                // holds, somewhere in that stream, a change written after going back where the instance judged holds another
+                // change at the same coordinates (this one's own, or one below it): the two have parted in that stream, and
+                // neither serves the other anything of it, so the older instance owes it to nobody. It is named below as written
+                // after going back.
+                if (noted.AfterGoingBack && other.Name != noted.Writer.Name && !newest.Contains(other) && Parted(held, holding, at.Stream))
                 {
                     continue;
                 }
@@ -405,6 +407,14 @@ public sealed class Ledger
 
         return findings;
     }
+
+    /// <summary>
+    /// Whether <paramref name="older"/> holds a change of <paramref name="stream"/> written after going back at coordinates where
+    /// <paramref name="judged"/> holds another noted change (decision 97: the two have parted in that stream).
+    /// </summary>
+    private bool Parted(Holding older, Holding judged, OriginStream stream) =>
+        older.Has.Any(id => _noted.TryGetValue(id, out var n) && n.AfterGoingBack && n.Envelope.Coordinates.Stream == stream
+            && _at[n.Envelope.Coordinates].Any(other => other != id && judged.Has.Contains(other)));
 
     /// <summary>What differs between a change as committed and as stored, or null. A form other than whole is judged apart.</summary>
     private static string? Differs(ChangeEnvelope committed, ChangeEnvelope stored, StoredForm form)
