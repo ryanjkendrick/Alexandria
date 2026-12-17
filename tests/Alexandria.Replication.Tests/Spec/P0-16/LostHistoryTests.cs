@@ -76,7 +76,7 @@ public sealed class LostHistoryTests
     // never arrives as well, after p was expunged. p is in the purge set, which settles a dependency
     // (D-2): the change waits for the other page alone, and the report of lost history names that page
     // and no other, as the buffer does.
-    [CaseFact("C-057", "D-10", "D-2")]
+    [CaseFact("C-057", "D-10")]
     public async Task C057_a_purged_entity_is_not_among_the_missing_ones_a_report_of_lost_history_names()
     {
         await using var w = await SpecWorld.TwoSites();

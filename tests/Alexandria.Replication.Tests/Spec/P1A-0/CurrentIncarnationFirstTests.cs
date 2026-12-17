@@ -85,7 +85,7 @@ public sealed class CurrentIncarnationFirstTests
     // heard B while B was current. Both sites are then restored beside their running instances, and A
     // hears of both at once from the older B: B#2 is the peer's current instance now, and has not
     // reported to A, so A takes nothing of A#2's stream from B. Once B#2 has answered it, it does.
-    [CaseFact("C-138", "I-10", "I-5", Phase = "1A")]
+    [CaseFact("C-138", "I-10", Phase = "1A")]
     public async Task C138_a_report_of_an_incarnation_that_is_no_longer_the_peers_current_one_counts_no_more()
     {
         await using var w = await SpecWorld.TwoSites();
