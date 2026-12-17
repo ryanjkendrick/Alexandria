@@ -31,8 +31,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// out 26, 63, 107 and 150, the first finders of no seeded fault, after the histories of decisions 70 to 74 joined:
     /// what they gave toward the floors is held by <c>floors18</c>, <c>floors18-derived</c> and the second completion of
     /// <c>fresh-adoption-pull-first</c>.
+    /// P1A-0, part D, second half: 100013 and 100028, two short seeds from the boundary up that put a site back, find it
+    /// gone back and replace it at the convergence point, clean when they joined.
     /// </summary>
-    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 16];
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 16, 100013, 100028];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
@@ -2968,8 +2970,8 @@ public sealed class GeneratorBoundaryTests
     [Fact]
     public void A_seed_below_the_boundary_draws_what_it_drew_before_the_steps_of_P1A_0()
     {
-        var seeds = FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds).Concat(Enumerable.Range(1, 400).Select(i => (ulong)i))
-            .Append(Generator.FirstSeedThatGoesBack - 1);
+        var seeds = FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds).Where(s => s < Generator.FirstSeedThatGoesBack)
+            .Concat(Enumerable.Range(1, 400).Select(i => (ulong)i)).Append(Generator.FirstSeedThatGoesBack - 1);
         foreach (var weights in new[] { FixedSeedRuns.Weights, new Weights() })
         {
             foreach (var seed in seeds)
