@@ -2306,6 +2306,50 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(13),
         ])),
+        // Decision 97, C-136: B restored beside its running instance; A writes a page that B#2 alone receives, is put back, and
+        // writes another at its sequences, which the older B receives (11); B#2 shows A that it has gone back (12), and A is seeded
+        // from B#2 (14). The older B, holding what A wrote after going back, stops the new A neither as the puller (15) nor as the
+        // responder (16), and neither serves the other anything of that stream; the ledger names that page written after going back.
+        ("c136-older-peer-instance", new History(7011UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new TakeBackupStep(5, "A", "b5"),
+            new CreatePageStep(6, "A", "g6", "r6", "p1", null, "kept"),
+            new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(9, "b5"),
+            new CreatePageStep(10, "A", "g10", "r10", "p1", null, "written after going back"),
+            new PullStep(11, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ExportSeedStep(13, "B", "e13"),
+            new SeedSiteStep(14, "e13", "A", false, null),
+            new PullStep(15, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(16, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(17),
+        ])),
+        // Finding 161 (decision 97): A put back below what B received and written past it; a backup of that is restored isolated
+        // with B out of reach (11); enabling replication finds the loaded rows have gone back and stops, the step shown GoneBack (13).
+        ("f161-enable-gone-back", new History(7012UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "received"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "other"),
+            new CreateLabelStep(8, "A", "l8", "past it"),
+            new TakeBackupStep(9, "A", "b9"),
+            new LinkStep(10, "A", "B", false),
+            new RestoreBackupStep(11, "b9", false, false, true, false, null),
+            new LinkStep(12, "A", "B", true),
+            new EnableReplicationStep(13, "A", false),
+            new CreateLabelStep(14, "A", "l14", "refused"),
+            new ConvergeStep(15),
+        ])),
     ];
 
     /// <summary>
@@ -2732,6 +2776,18 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(7, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 13 pruned, 0 collected, 0 vectors removed, 0 queued"), (9, Fuzzing.Facts.Outcome("B"), "restore Open"), (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances()), "pull Completed: ; A Open, B Stopped, B#2 Open"),
                 (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; A Open, B Stopped, B#2 Open")],
+        },
+        ["c136-older-peer-instance"] = new(17, 0)
+        {
+            Counters = [Ledger.AfterGoingBack],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull GoneBack: ; A GoneBack, B Open, read-only IncarnationRetired, B#2 Open"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: ; A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open"), (16, Fuzzing.Facts.Outcome("B#1"), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied")],
+        },
+        ["f161-enable-gone-back"] = new(15, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "restore OpenIsolated; A Stopped, A#2 OpenIsolated, B Open"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B"), (14, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/GoneBack, nothing logged")],
         },
         ["floors18"] = new(24, 0)
         {

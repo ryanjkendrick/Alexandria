@@ -276,6 +276,7 @@ public sealed class Ledger
         {
             var c = noted.Envelope;
             var at = c.Coordinates;
+            var displaced = _at[at].Any(other => other != c.Id && holding.Has.Contains(other));
             bool received;
             if (at.Stream == own)
             {
@@ -284,7 +285,6 @@ public sealed class Ledger
             else
             {
                 var cursor = replication.Cursors.TryGetValue(at.Stream, out var s) ? s.Received : Sequence.Zero;
-                var displaced = _at[at].Any(other => other != c.Id && holding.Has.Contains(other));
                 if (cursor >= at.Sequence)
                 {
                     received = holding.Has.Contains(c.Id);
@@ -337,6 +337,14 @@ public sealed class Ledger
             foreach (var (other, held) in _instances)
             {
                 if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
+                {
+                    continue;
+                }
+
+                // Decision 97 (I-10, seed 100,143): a change written after going back, where the instance judged holds another
+                // change at its coordinates, held by an older instance of the peer: neither serves the other anything of that
+                // stream, so the older instance owes it to nobody. It is named below as written after going back.
+                if (noted.AfterGoingBack && displaced && other.Name != noted.Writer.Name && !newest.Contains(other))
                 {
                     continue;
                 }
