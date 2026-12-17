@@ -250,6 +250,12 @@
           "xunit.v3.extensibility.core": "[4.0.3, )"
         }
       },
+      "alexandria.testing": {
+        "type": "Project",
+        "dependencies": {
+          "xunit.v3.extensibility.core": "[4.0.3, )"
+        }
+      },
       "Microsoft.Data.Sqlite": {
         "type": "CentralTransitive",
         "requested": "[11.0.0, )",

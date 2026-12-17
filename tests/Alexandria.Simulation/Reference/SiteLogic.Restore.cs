@@ -137,10 +137,11 @@ internal sealed partial class SiteLogic
         Store.AdoptionRefused = false;
         Store.NotAdopted = false;
         SiteId? registered = null;
-        if (rejoins && Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed))
+        if (Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed))
         {
-            // K-4 (decision 91): a row that says the peer is deregistered is a row, and is left as it is.
-            if (peer is not null)
+            // K-4 (decision 91): a row that says the peer is deregistered is a row, and is left as it is. Decision 98: an isolated restore waits for the peer it was
+            // pointed at from its load on, while it is open isolated too, and registers it only when its replication is enabled.
+            if (rejoins && peer is not null)
             {
                 Store.Peers[pointed] = new PeerRecord();
                 Store.PeerToRegister = null;
@@ -345,6 +346,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.Mode = SiteMode.Maintenance;
+        NoteReport(peer); // I-10 (decision 98).
         if (refusedAsDeregistered)
         {
             EndNotRegisteredFor(seed.Exporter); // K-4 (decision 82, M84).
@@ -374,6 +376,9 @@ internal sealed partial class SiteLogic
         Store.AcknowledgedDegraded = restore.OpenDegradedIfUnreachable;
         Store.GoneBackFrom = null; // I-10: the instance the backup was taken of may have stopped for it; this one is judged afresh.
         Store.PeerToRegister = null;
+        Store.CurrentPeerReport = null; // I-10 (decision 98): what the peer's current incarnation reported counts from the load on.
+        Store.Rejoins = restore.Rejoin;
+        Store.LastReportByOlder = false;
 
         // I-10, decision 94: a restore whose loaded rows the answer to the incarnation call shows have gone back stops before its adoption, adopting nothing. The loaded
         // rows are compared by identifier alone: a peer that holds more of a stream than a backup is no evidence. The check comes first: the answer is merged by nothing
@@ -382,6 +387,8 @@ internal sealed partial class SiteLogic
         {
             return StopGoneBackBeforeAdoption(peer.Peer);
         }
+
+        NoteReport(peer);
 
         // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
         // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
@@ -502,6 +509,8 @@ internal sealed partial class SiteLogic
             return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, on what the peer answers now, before the adoption.
         }
 
+        NoteReport(peer);
+
         if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
         {
             // I-7, as at the load and at a completion (M25): the check is made on what the peer answers now, before the adoption.
@@ -586,6 +595,8 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = Store.Incarnation };
         }
 
+        NoteReport(peer); // I-10 (decision 98): an enabling is a restore that rejoins, and opens only after the peer's current incarnation has reported.
+        Store.Rejoins = true;
         var (wasRefusedAsPruned, wasIsolated, wasStep) = (Store.EnableRefusedAsPruned, Store.IsolatedRestore, Store.RestoreStep);
         var clockBefore = Store.Awaiting ? Store.Clone() : null;
 
@@ -697,6 +708,8 @@ internal sealed partial class SiteLogic
                 return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, before the adoption attempted again.
             }
 
+            NoteReport(askedAgain ? answer : null);
+
             if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
             {
                 // T-5, I-7, K-1, I-9 (round sixteen, M25): an adoption attempted again is the whole adoption: it asks the peer again and makes the pruned-history check on
@@ -739,6 +752,7 @@ internal sealed partial class SiteLogic
                 return StopGoneBackAfterAdoption(markAnswer.Peer);
             }
 
+            NoteReport(markAnswer);
             RegisterThePeerPointedAt(markAnswer.Peer);
         }
 
@@ -835,6 +849,16 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.PrunedHistory); // I-7: it does not replay for good.
         }
 
+        if (AwaitsThePeersCurrentIncarnation && Store.LastReportByOlder && Store.AcknowledgedDegraded)
+        {
+            // I-6, I-10 (decision 98): while only an instance it knows to be an older one of the peer answers, the peer is out of reach: the restore opens degraded on
+            // the operator's acknowledgement, whatever its mark says, or waits (below).
+            WriteOwnRowIfStale();
+            Store.Mode = SiteMode.OpenDegraded;
+            Store.RestoreStep = RestoreStep.OpenDegraded;
+            return Report(RestoreStep.OpenDegraded);
+        }
+
         var buffered = Buffered();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
@@ -851,11 +875,23 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
+        if (AwaitsThePeersCurrentIncarnation)
+        {
+            Store.RestoreStep = RestoreStep.Replaying;
+            return Report(RestoreStep.Replaying);
+        }
+
         WriteOwnRowIfStale();
         Store.Mode = SiteMode.Open;
         Store.RestoreStep = RestoreStep.Open;
         return Report(RestoreStep.Open);
     }
+
+    /// <summary>
+    /// I-6, I-10 (decision 98): a restore that rejoins, or an enabling, opens only after the peer's current incarnation has reported to it since its load, unless it
+    /// asks nothing of its peer (K-4).
+    /// </summary>
+    private bool AwaitsThePeersCurrentIncarnation => Store.Rejoins && Store.CurrentPeerReport is null && !LeftWithNoPeer();
 
     /// <summary>
     /// R-7, I-9 (ruling of P0-17, finding 94): when a restored or seeded site opens, after a replay, degraded, or isolated and then enabled, it writes

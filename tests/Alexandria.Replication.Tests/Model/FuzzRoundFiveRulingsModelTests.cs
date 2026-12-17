@@ -103,6 +103,7 @@ public sealed class FuzzRoundFiveRulingsModelTests
         var backup = await w.TakeBackup(w.A);
         await ServeSpace(w);
         var restored = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true, OpenDegradedIfUnreachable = true })).Instance;
+        await OpenAfterOneExchangeMore(w, restored);
         var incarnation = (await w.CurrentStream(restored)).Incarnation;
 
         var reports = await w.Settle();
@@ -125,6 +126,7 @@ public sealed class FuzzRoundFiveRulingsModelTests
         var before = (await w.Registers(w.B)).SiteRows[siteA].ServedEmbeddingSpaces;
         AssertSetup(before.Value.Count == 1, "the earlier incarnation's row to say it serves the space");
         var restored = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true, OpenDegradedIfUnreachable = true })).Instance;
+        await OpenAfterOneExchangeMore(w, restored);
 
         await w.Settle();
 
@@ -134,6 +136,16 @@ public sealed class FuzzRoundFiveRulingsModelTests
             Assert.Empty(served.Value);
             Assert.True(served.Hlc > before.Hlc, $"the row at {site} is written above what the restore replayed");
         }
+    }
+
+    /// <summary>
+    /// I-10 (decision 98): a restore whose loaded rows hold no row of its peer opens only after one exchange more once that row has arrived. The backups of F94 are
+    /// taken before A has pulled from B, so the restore pulls again and completes.
+    /// </summary>
+    private static async Task OpenAfterOneExchangeMore(SpecWorld w, SiteRef restored)
+    {
+        (await w.Pull(restored, w.B)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Act(new CompleteRestore(restored))).Step == RestoreStep.Open, "the restore to open after one exchange more");
     }
 
     // ---- 95: T-4, D-10 -----------------------------------------------------------------------------

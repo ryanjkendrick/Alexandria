@@ -718,6 +718,7 @@ public sealed class FuzzRoundFifteenModelTests
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
         await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p32", "Before"));
+        await LeaveWithNoPeer(w);
         var backup = await w.TakeBackup(w.A);
         var a2 = (await w.Restore(new RestoreBackup(backup) { StopBeforeReplay = true, ReplaceInstance = true })).Instance;
         AssertSetup((await w.Replication(a2)).Mode == SiteMode.Maintenance, "the restore to stop in maintenance");
@@ -751,6 +752,7 @@ public sealed class FuzzRoundFifteenModelTests
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p34", "Before"))).Value!;
+        await LeaveWithNoPeer(w);
         var backup = await w.TakeBackup(w.A);
         var a2 = (await w.Restore(new RestoreBackup(backup) { StopBeforeReplay = true, ReplaceInstance = true })).Instance;
         await w.Elapse(a2, TimeSpan.FromSeconds(300));
@@ -765,6 +767,16 @@ public sealed class FuzzRoundFifteenModelTests
         Assert.Equal(target == "a project" ? 3 : 2, expunged.Changes.Count);
         var audit = Assert.Single((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
         Assert.Equal(audit.AuditEvent.Id, (await w.StoredChange(a2, expunged.Changes[0]))!.Envelope.EntityId);
+    }
+
+    /// <summary>
+    /// K-4 (decision 98): an isolated restore pointed at a peer its loaded rows hold no row for waits for it from its load on, and is not a site with no peer; one whose
+    /// rows hold the peer deregistered waits for no one, and is. A registers B and deregisters it before its backup, so that the backup restores as a site with no peer.
+    /// </summary>
+    private static async Task LeaveWithNoPeer(SpecWorld w)
+    {
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
     }
 
     // ---- M35: decision 66, I-6, I-7 ------------------------------------------------------------------------------------------------------

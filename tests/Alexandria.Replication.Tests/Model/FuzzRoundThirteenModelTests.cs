@@ -32,6 +32,7 @@ public sealed class FuzzRoundThirteenModelTests
         var b2 = (await w.SeedFrom(a2, w.B)).Instance;
 
         (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed); // I-10 (decision 98): one exchange more once B#2's row has arrived.
         var completed = await w.Act(new CompleteRestore(a2));
 
         Assert.Equal(RestoreStep.Open, completed.Step);

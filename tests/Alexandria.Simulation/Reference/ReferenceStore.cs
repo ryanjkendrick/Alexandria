@@ -492,6 +492,22 @@ internal sealed class ReferenceStore
     /// </summary>
     public SiteId? PeerToRegister { get; set; }
 
+    /// <summary>
+    /// I-10 (decision 98): what the peer's current incarnation, as this site knew it then, last reported of the streams of this site, each at the sequence it has
+    /// received; null until such a report has come since the instance's load. Until then, and while it has received less of a stream than this shows, the instance asks
+    /// an older instance of the peer for nothing of a stream of its own site that it does not write under, and a restore that rejoins does not open.
+    /// </summary>
+    public Dictionary<OriginStream, Sequence>? CurrentPeerReport { get; set; }
+
+    /// <summary>I-10 (decision 98): the instance is a restore that rejoins, or an enabling after an isolated restore, which opens only after such a report.</summary>
+    public bool Rejoins { get; set; }
+
+    /// <summary>I-6 (decision 98): the last report came from an instance this site knows to be an older one of the peer, so that the peer is out of reach.</summary>
+    public bool LastReportByOlder { get; set; }
+
+    /// <summary>I-10 (decision 98): each stream of this site that an older instance of the peer told of a change other than the one held, with that peer and the lowest sequence told.</summary>
+    public Dictionary<OriginStream, (SiteId Peer, Sequence Sequence)> Parted { get; private set; } = [];
+
     public Hlc? LastHlc { get; set; }
 
     /// <summary>T-5: the last HLC this site itself stamped. A received change raises LastHlc and is no evidence for the guard, so the guard's first reference is this one.</summary>
@@ -689,6 +705,10 @@ internal sealed class ReferenceStore
         OwnHeadId = OwnHeadId,
         GoneBackFrom = GoneBackFrom,
         PeerToRegister = PeerToRegister,
+        CurrentPeerReport = CurrentPeerReport is null ? null : new(CurrentPeerReport),
+        Rejoins = Rejoins,
+        LastReportByOlder = LastReportByOlder,
+        Parted = new(Parted),
         LastHlc = LastHlc,
         LastStamped = LastStamped,
         AdoptionRefused = AdoptionRefused,
@@ -781,6 +801,10 @@ internal sealed class ReferenceStore
         OwnHeadId = other.OwnHeadId;
         GoneBackFrom = other.GoneBackFrom;
         PeerToRegister = other.PeerToRegister;
+        CurrentPeerReport = other.CurrentPeerReport;
+        Rejoins = other.Rejoins;
+        LastReportByOlder = other.LastReportByOlder;
+        Parted = other.Parted;
         LastHlc = other.LastHlc;
         LastStamped = other.LastStamped;
         AdoptionRefused = other.AdoptionRefused;

@@ -270,6 +270,18 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
                 return new BatchOutcome(ExchangeResult.GoneBack, ValueList<DeliveredChange>.Empty);
             }
 
+            if (fetch.Stream.Site == Observe(l => l.Site) && Observe(l => l.KnownAsOlder(peerSite, SiteLogic.ReadBy(another), [])))
+            {
+                // I-10 (decision 98): told so by an older instance of the peer, of a stream of its own site that it does not write under, the instance goes on and
+                // raises the alert that names the stream and the sequence it asked from.
+                var after = (long)request["After"]!;
+                await Transact(l =>
+                {
+                    l.NoteParted(peerSite, fetch.Stream, new Sequence(after));
+                    return 0;
+                });
+            }
+
             return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
@@ -287,8 +299,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var fromBuffer = new List<DeliveredChange>();
         while (true)
         {
-            var outcome = await Transact(l => l.ApplyBatch(json, fetch, progress), rollsBackWhen: _ => progress.Stopped);
-            if (progress.Stopped)
+            var outcome = await Transact(l => l.ApplyBatch(json, fetch, progress), rollsBackWhen: o => progress.Stopped || o.Result != ExchangeResult.Completed);
+            if (progress.Stopped || outcome.Result != ExchangeResult.Completed)
             {
                 return outcome;
             }
@@ -387,6 +399,18 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var answer = kind == "Pull"
             ? await Transact(l => l.Respond(caller, json), storesWhen: a => (string?)a["Result"] is not ("NotRegistered" or "Deregistered"))
             : Observe(l => l.Respond(caller, json));
+        if (kind == "Changes" && (string?)answer["Result"] == SiteLogic.HoldsAnother && Payload.ParseStream((string)json["Stream"]!) is var asked
+            && Observe(l => asked.Site == l.Site && l.KnownAsOlder(caller, SiteLogic.ReadBy(json), [])))
+        {
+            // I-10 (decision 98): an older instance of the peer asked a stream of this site from a change other than the one held there. Serving is a read; the alert is
+            // recorded by a transaction of its own.
+            await Transact(l =>
+            {
+                l.NoteParted(caller, asked, new Sequence((long)json["After"]!));
+                return 0;
+            });
+        }
+
         if (kind != "Pull" && (string?)answer["Result"] == SiteLogic.OutOfExchange)
         {
             // I-10: a request for changes of this site's own stream showed that it has gone back. Serving is a read; the stop is committed by a transaction of its own.
