@@ -301,10 +301,11 @@ public sealed class LedgerTests(ITestOutputHelper output)
 
     /// <summary>
     /// A change written at A, which is then stopped before B receives it: lost with its instance. Planted: B shown holding A's
-    /// incarnation retired with a fence at the change, so that B waits for it for good with nothing left to give it (D-5).
+    /// incarnation retired with a fence at the change: still lost with its instance (I-7: a mark set there falls with what the
+    /// peer reports), and counted apart as at or below a fence.
     /// </summary>
     [Fact]
-    public async Task A_change_at_or_below_a_fence_with_nothing_left_to_give_it_is_found()
+    public async Task A_change_at_or_below_a_fence_with_nothing_left_to_give_it_is_lost_with_its_instance()
     {
         foreach (var planted in new[] { false, true })
         {
@@ -329,8 +330,9 @@ public sealed class LedgerTests(ITestOutputHelper output)
                 continue;
             }
 
-            Objects(findings, "a committed change not received at or below a fence, and nothing left to give it");
-            Assert.Equal(0, coverage[Ledger.LostWithItsInstance] + coverage[Ledger.AboveAFence]);
+            Assert.Empty(findings);
+            Assert.True(coverage[Ledger.LostWithItsInstance] > 0, "the change was not named lost with its instance");
+            Assert.True(coverage[Ledger.LostAtOrBelowAFence] > 0, "the change was not counted at or below a fence");
         }
     }
 

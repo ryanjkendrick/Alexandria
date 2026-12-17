@@ -267,6 +267,10 @@ public static partial class Oracle
 
     public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
 
+    public const string RestoredAgainKey = "Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded";
+
+    public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
+
     public const string GoneBackAtRestKey = "Gone back at rest: an instance stopped for good, left out of the checks at rest";
 
     public const string SeedFromOtherThanNewestKey = "Convergence F-10: a site seeded from an instance of its peer other than the newest";
@@ -820,6 +824,10 @@ public static partial class Oracle
             coverage.Count(GoneBackReplacedKey, world.GoneBackReplaced);
             coverage.Count(RegisteredAcknowledgingKey, world.RegisteredWithPurgesAcknowledged);
             coverage.Count(GoneBackLeftKey, world.GoneBackLeft);
+            coverage.Count(RestoredAgainKey, world.RestoredAgainBesideGoneBack);
+            coverage.Count(SeedLeftKey, world.SeedLeftBesideGoneBack);
+            world.RestoredAgainBesideGoneBack = 0;
+            world.SeedLeftBesideGoneBack = 0;
             world.GoneBackReplaced = 0;
             world.RegisteredWithPurgesAcknowledged = 0;
             world.GoneBackLeft = 0;
@@ -1678,8 +1686,59 @@ public static partial class Oracle
                 return replaced;
             }
 
+            // P1A-0 (ruling on seed 100023): a peer gone back takes part in no exchange, so to a restore it is out of reach, and
+            // I-6 gives the answer: the operator restores the same backup again, rejoining, replacing, opening degraded,
+            // registers the peer by hand if K-4's wait needs it, and then seeds the peer's site from it (ReplaceGoneBack). A
+            // seed has no such answer, and is left and counted.
+            async Task<bool> RestoreAgainBesideGoneBack()
+            {
+                var restored = false;
+                foreach (var name in new[] { "A", "B" })
+                {
+                    var newest = world.Site(name)!;
+                    if ((await world.Observe.Replication(newest)).Mode != SiteMode.Maintenance)
+                    {
+                        continue;
+                    }
+
+                    var peers = world.Sim.Sites.Where(s => s.Name != name).ToList();
+                    var goneBack = 0;
+                    var others = 0;
+                    foreach (var peer in peers)
+                    {
+                        if ((await world.Observe.Replication(peer)).Mode == SiteMode.GoneBack)
+                        {
+                            goneBack++;
+                        }
+                        else if (await world.IsRunning(peer))
+                        {
+                            others++;
+                        }
+                    }
+
+                    if (goneBack == 0 || others > 0)
+                    {
+                        continue;
+                    }
+
+                    if (world.RestoredBy(newest) is not { } restore)
+                    {
+                        world.SeedLeftBesideGoneBack++;
+                        continue;
+                    }
+
+                    await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
+                    await RegisterPeers(world, Do);
+                    world.RestoredAgainBesideGoneBack++;
+                    restored = true;
+                }
+
+                return restored;
+            }
+
             await Do(new Settle());
             await SeedWherePruned();
+            await RestoreAgainBesideGoneBack();
             await ReplaceGoneBack();
 
             // Until nothing changes, at most three rounds: the skew deferred anywhere accepted (T-6, which may
@@ -1723,6 +1782,7 @@ public static partial class Oracle
 
                 await Do(new Settle());
                 acted |= await SeedWherePruned();
+                acted |= await RestoreAgainBesideGoneBack();
                 acted |= await ReplaceGoneBack();
                 if (!acted)
                 {

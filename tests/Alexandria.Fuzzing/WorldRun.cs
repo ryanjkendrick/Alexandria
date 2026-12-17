@@ -191,6 +191,15 @@ public sealed class WorldRun : IAsyncDisposable
 
     public int GoneBackLeft { get; set; }
 
+    /// <summary>P1A-0 (I-6, I-10): restores a convergence point made again, degraded, because every instance of the peer had gone back.</summary>
+    public int RestoredAgainBesideGoneBack { get; set; }
+
+    /// <summary>P1A-0 (I-10): seeds left replaying at a convergence point because every instance of the peer had gone back.</summary>
+    public int SeedLeftBesideGoneBack { get; set; }
+
+    /// <summary>The restore that made this instance, if a restore made it.</summary>
+    public RestoreBackup? RestoredBy(SiteRef site) => _restoredBy.GetValueOrDefault(site);
+
     // ---- Steps ------------------------------------------------------------------------------------
 
     /// <summary>Performs one step (a race or a convergence is the oracle's) and records its symbols.</summary>
@@ -321,6 +330,7 @@ public sealed class WorldRun : IAsyncDisposable
     private readonly Dictionary<SiteRef, SiteRef> _from = [];
     private readonly Dictionary<BackupRef, SiteRef> _backupOf = [];
     private readonly Dictionary<SeedRef, SiteRef> _seedOf = [];
+    private readonly Dictionary<SiteRef, RestoreBackup> _restoredBy = [];
 
     /// <summary>
     /// P1A-0 (I-10): where each instance came from. A put back marks its instance; a restored or seeded instance comes from the
@@ -341,6 +351,7 @@ public sealed class WorldRun : IAsyncDisposable
                 break;
             case RestoreBackup restore when result is RestoreReport report && report.Instance != restore.Backup.Site:
                 _from.TryAdd(report.Instance, restore.Backup.Site);
+                _restoredBy[report.Instance] = restore;
                 break;
             case SeedSite seeded when result is RestoreReport report && _seedOf.TryGetValue(seeded.Seed, out var exporter):
                 _from.TryAdd(report.Instance, exporter);

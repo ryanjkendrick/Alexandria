@@ -29,6 +29,9 @@ public sealed class Ledger
     public const string LostWithItsInstance = "Ledger lost with its instance";
     public const string AboveAFence = "Ledger above a fence";
     public const string AfterGoingBack = "Ledger written after going back";
+
+    /// <summary>Of the changes lost with their instance, those at or below a fence the judged instance holds (I-7).</summary>
+    public const string LostAtOrBelowAFence = "Ledger lost with its instance, at or below a fence held";
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
     private readonly WorldRun _world;
@@ -375,8 +378,11 @@ public sealed class Ledger
             {
                 if (fence >= at.Sequence)
                 {
-                    // The instance waits for a change it is owed by a fence, and nothing is left to give it (D-5, I-3).
-                    Find("a committed change not received at or below a fence, and nothing left to give it", $"{Describe(c)}, committed by {noted.Writer}; the fence is {fence.Value.ToString(CultureInfo.InvariantCulture)}");
+                    // I-7: what lies between the peer's head and a fence was never reported before its instance was lost, and a
+                    // mark set there falls with what the peer reports, so nothing waits for it. Lost with its instance, and
+                    // counted apart as well.
+                    coverage.Count(LostWithItsInstance);
+                    coverage.Count(LostAtOrBelowAFence);
                 }
                 else
                 {
