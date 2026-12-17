@@ -270,6 +270,9 @@ public static partial class Oracle
     /// <summary>What a site gone back was left beside, by the instance of the peer and its mode. Not an exclusion: GoneBackLeftKey counts it.</summary>
     public const string GoneBackLeftBesideKey = "Convergence I-10: a site gone back left beside ";
 
+    /// <summary>Decision 98: of those restored again, those beside an older instance of the peer that answers but cannot let it open.</summary>
+    public const string RestoredAgainBesideAnOlderPeerKey = "Convergence I-6: a restore restored again beside a peer gone back and an older instance of it that answers";
+
     public const string RestoredAgainKey = "Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded";
 
     public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
@@ -840,6 +843,8 @@ public static partial class Oracle
 
             world.GoneBackLeftBeside.Clear();
             coverage.Count(RestoredAgainKey, world.RestoredAgainBesideGoneBack);
+            coverage.Count(RestoredAgainBesideAnOlderPeerKey, world.RestoredAgainBesideAnOlderPeer);
+            world.RestoredAgainBesideAnOlderPeer = 0;
             coverage.Count(SeedLeftKey, world.SeedLeftBesideGoneBack);
             world.RestoredAgainBesideGoneBack = 0;
             world.SeedLeftBesideGoneBack = 0;
@@ -1722,19 +1727,28 @@ public static partial class Oracle
                     }
 
                     var peers = world.Sim.Sites.Where(s => s.Name != name).ToList();
+                    var restoring = await world.Observe.Replication(newest);
                     var goneBack = 0;
                     var others = 0;
+                    var older = 0;
                     foreach (var peer in peers)
                     {
-                        if ((await world.Observe.Replication(peer)).Mode == SiteMode.GoneBack)
+                        var state = await world.Observe.Replication(peer);
+                        if (state.Mode == SiteMode.GoneBack)
                         {
                             goneBack++;
                         }
-                        else if (await Answers(world, peer))
+                        else if (await Answers(world, peer) && !KnownAsOlder(restoring, state))
                         {
                             // Only an instance that answers is one the restore can be replayed from (seed 100366: one in
-                            // maintenance runs and answers nobody).
+                            // maintenance runs and answers nobody), and of those only one the restore does not know as an older
+                            // instance of its peer: a restore that rejoins opens only after the peer's current incarnation has
+                            // reported to it (I-10, decision 98; seed 100,356, where the only other was retired).
                             others++;
+                        }
+                        else if (await Answers(world, peer))
+                        {
+                            older++;
                         }
                     }
 
@@ -1752,6 +1766,7 @@ public static partial class Oracle
                     await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
                     await RegisterPeers(world, Do);
                     world.RestoredAgainBesideGoneBack++;
+                    world.RestoredAgainBesideAnOlderPeer += older > 0 ? 1 : 0;
                     restored = true;
                 }
 
@@ -1920,6 +1935,13 @@ public static partial class Oracle
 
             return false;
         }
+
+        /// <summary>
+        /// I-10 (decision 98): whether <paramref name="restoring"/> knows <paramref name="peer"/>'s incarnation as an older one of the
+        /// peer: it holds another incarnation of that site as current. Without the peer's row it knows neither.
+        /// </summary>
+        private static bool KnownAsOlder(ReplicationState restoring, ReplicationState peer) =>
+            restoring.Incarnations.FirstOrDefault(i => i.Site == peer.Site && i.IsCurrent) is { } current && current.Incarnation != peer.CurrentIncarnation;
 
         /// <summary>Ruling F7: an instance answers when it runs and is neither in maintenance nor open isolated (every link is up at rest).</summary>
         private static async Task<bool> Answers(WorldRun world, SiteRef candidate) =>

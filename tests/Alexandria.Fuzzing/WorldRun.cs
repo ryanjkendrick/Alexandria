@@ -197,6 +197,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>P1A-0 (I-6, I-10): restores a convergence point made again, degraded, because every instance of the peer had gone back.</summary>
     public int RestoredAgainBesideGoneBack { get; set; }
 
+    /// <summary>Decision 98: of those, the restores beside an older instance of the peer that answers (seed 100,356).</summary>
+    public int RestoredAgainBesideAnOlderPeer { get; set; }
+
     /// <summary>P1A-0 (I-10): seeds left replaying at a convergence point because every instance of the peer had gone back.</summary>
     public int SeedLeftBesideGoneBack { get; set; }
 
