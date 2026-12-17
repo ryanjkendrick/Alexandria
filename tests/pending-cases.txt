@@ -58,18 +58,4 @@
 # restore (K-4). The tests are written from the rules; the product and the model implement them in
 # parts B and C of the package. The product passes C-131 to C-135 in part B, and decision 97's C-136,
 # with C-133's test of an enabling, in a pull request of its own after the model.
-# Decision 98: C-137 to C-141. The model passes them; the product does not yet:
-# - C-137: an isolated restore pointed at a peer its rows hold no row for does not wait for it: it
-#   purges and prunes by age, and accepts its clock as a site with no peer (K-4, T-5).
-# - C-138: a rejoining restore opens before the peer's current incarnation has reported, and does not
-#   wait or open degraded while only an older instance answers (I-10, I-6).
-# - C-139: a restore whose backup holds no row of its peer opens before the exchange after that row
-#   arrives, so it opens where it had gone back instead of stopping (I-10).
-# - C-140: no alert of a parted stream (StreamParted) is raised (I-10).
-# - C-141: the mark does not fall to what the peer's current incarnation reports of its own current
-#   stream after it is put back (I-7).
-C-137 1A
-C-138 1A
-C-139 1A
-C-140 1A
-C-141 1A
+# Decision 98's C-137 to C-141 pass in the product's pull request after the model's.

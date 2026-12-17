@@ -304,11 +304,20 @@ public sealed partial class SiteService
         // (I-9; decision 94). The comparison comes before the pruned-history check (decision 95). A
         // load writes under no incarnation, so only the peer's current incarnation is heard of the
         // loaded rows' streams: the link may lead to an older instance (decision 97).
-        if (!fresh && call is not null && await GoneBackCheck.Shown(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken))
+        if (!fresh && call is not null)
         {
-            var stopped = state with { GoneBack = true, GoneBackPeer = call.Responder, AdoptionRefusal = null };
-            await writer.Put(stopped, cancellationToken);
-            return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stopped, counter), null);
+            var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken);
+            if (verdict.GoneBack)
+            {
+                var stopped = state with { GoneBack = true, GoneBackPeer = call.Responder, AdoptionRefusal = null };
+                await writer.Put(stopped, cancellationToken);
+                return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stopped, counter), null);
+            }
+
+            // I-10, I-6 (decision 98): the answer of the peer's current incarnation is a report that
+            // counts for the opening and for what an older instance may be asked; an older one's
+            // leaves the peer out of reach. The incarnation call raises no alert of a parted stream.
+            state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, reported);
         }
 
         // Step 3 for a restore that rejoins, before it writes anything: a peer that cannot serve a
@@ -477,8 +486,9 @@ public sealed partial class SiteService
 
         // K-4: a restore that rejoins registers the peer it was pointed at, where its rows hold no row
         // for it, in its adoption where the peer answers the incarnation call, as a seed registers its
-        // exporter (decisions 91 and 95).
-        if (call is not null && state.PeerToRegister is { } pointedAt)
+        // exporter (decisions 91 and 95); an isolated restore registers it only when replication is
+        // enabled, whose fresh adoption this may be (decision 98).
+        if (call is not null && (fresh || state.Rejoin) && state.PeerToRegister is { } pointedAt)
         {
             if (!(await writer.Peers(cancellationToken)).Any(p => p.Site == pointedAt))
             {
@@ -651,9 +661,11 @@ public sealed partial class SiteService
             // the fence and the alert, as a backup's peer rows keep theirs (K-4; decision 61).
             var loaded = await writer.State(cancellationToken);
 
-            // K-4: a restore that rejoins registers the peer it was pointed at where the loaded rows
-            // hold no row for it; until then it is not a site with no peer (decision 95).
-            var toRegister = options.Rejoin && options.Peer is { } pointedAt && !(await writer.Peers(cancellationToken)).Any(p => p.Site == pointedAt)
+            // K-4: a restore registers the peer it was pointed at where the loaded rows hold no row for
+            // it, one that rejoins in its adoption or at the peer's first answer, an isolated one when
+            // replication is enabled; until then it is not a site with no peer, an isolated restore
+            // from its load on (decisions 95 and 98). A restore pointed at no peer waits for none.
+            var toRegister = options.Peer is { } pointedAt && !(await writer.Peers(cancellationToken)).Any(p => p.Site == pointedAt)
                 ? options.Peer
                 : null;
             var last = LoadedLastHlc(counter.LastHlc, await writer.Find<SiteRow>(new EntityId(self.Value), cancellationToken));
@@ -670,6 +682,10 @@ public sealed partial class SiteService
                     FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
                     LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,
                     PeerToRegister = toRegister,
+
+                    // I-10 (decision 98): the alert of a stream that has parted stands for good, through
+                    // a restore of a backup as through a restart.
+                    PartedStreams = loaded?.PartedStreams ?? ValueList<PartedStream>.Empty,
                 },
                 cancellationToken);
             // T-8 (decisions 52 and 53, the fuzzer's 108 and 115): after a load the alert of an HLC
@@ -774,11 +790,18 @@ public sealed partial class SiteService
             // enabling takes the restore up again as one that rejoins, which has adopted, so it stops
             // in its replay, as such a restore does, and its step shows it, not only its answer
             // (decision 97, finding 161). Its mode is left as it was: it serves readers as before.
-            if (call is not null && await GoneBackCheck.Shown(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken))
+            if (call is not null)
             {
-                var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder, RestorePhase = RestorePhase.Replaying };
-                await writer.Put(stoppedGoneBack, cancellationToken);
-                return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
+                var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken);
+                if (verdict.GoneBack)
+                {
+                    var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder, RestorePhase = RestorePhase.Replaying };
+                    await writer.Put(stoppedGoneBack, cancellationToken);
+                    return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
+                }
+
+                // Decision 98: the answer heard as at a restore's adoption.
+                state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, reported);
             }
 
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
@@ -861,11 +884,15 @@ public sealed partial class SiteService
 
             // I-10: the answer is compared with this site's log before anything else it brings is
             // used; having gone back in its replay, the restore stops where it stands.
-            if (await GoneBackCheck.Shown(writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, cancellationToken))
+            var verdict = await GoneBackCheck.Judge(writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
+            if (verdict.GoneBack)
             {
                 await writer.Put(state with { GoneBack = true, GoneBackPeer = call.Responder }, cancellationToken);
                 return TransactionEnd<bool>.Committed(false, null);
             }
+
+            // Decision 98: the answer heard as at a restore's adoption.
+            state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations);
 
             if ((await Unservable(writer, call.Incarnations, stream, cancellationToken)).Count != 0)
             {
@@ -952,10 +979,20 @@ public sealed partial class SiteService
             }
             else
             {
+                // I-10, I-6 (decision 98): a restore that rejoins, an enabling among them, opens only
+                // after the peer's current incarnation has reported to it since its load, whatever its
+                // mark says; while only an instance it knows to be older has answered, the peer is out
+                // of reach, and it opens degraded on the operator's acknowledgement, or waits. A seed,
+                // and a restore that asks nothing of its peer (K-4), are not held back.
+                var heard = state.Loaded == LoadKind.Seed
+                    || NoPeerLeft(await writer.Peers(cancellationToken))
+                    || await GoneBackCheck.ReportCounts(writer, state, site._environment.Site, cancellationToken);
                 var applied = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
                 var reached = state.HighWaterMark.All(m => applied.GetValueOrDefault(m.Key, Sequence.Zero) >= m.Value);
-                next = reached
+                next = reached && heard
                     ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open }
+                    : !heard && state.OlderPeerAnswered && state.OpenDegradedIfUnreachable
+                    ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open }
                     : state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
             }
 

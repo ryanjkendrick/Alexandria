@@ -16,6 +16,9 @@ public interface IBatchObserver
 public sealed record BatchResult(IReadOnlyList<ReceivedChange> Received, IReadOnlyList<ReceivedChange> FromBuffer)
 {
     public static BatchResult Empty { get; } = new([], []);
+
+    /// <summary>The instance took no part: it had gone back when the batch came to be applied, and applied nothing (I-10).</summary>
+    public bool TookNoPart { get; init; }
 }
 
 /// <summary>
@@ -35,6 +38,12 @@ internal sealed class ReceiveTransaction(
     Func<RunningTime> runTime,
     IBatchObserver? observer) : ISiteTransaction<BatchResult>
 {
+    /// <summary>
+    /// Whether the batch's changes are admitted at all, judged under the exclusion before any is
+    /// (I-10, decision 98); where not, nothing is applied and nothing is stored.
+    /// </summary>
+    public Func<ISiteWriter, SiteCounter, CancellationToken, Task<bool>>? Admits { get; init; }
+
     public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task<TransactionEnd<BatchResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
@@ -42,6 +51,18 @@ internal sealed class ReceiveTransaction(
         // An instance that has adopted no incarnation receives nothing (I-9): its clock stays at the
         // last HLC its loaded rows hold, which its adoption is judged against (T-5).
         if (counter?.Incarnation is null)
+        {
+            return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty);
+        }
+
+        // An instance that has gone back applies nothing of an exchange that was under way when it
+        // stopped (I-10, finding 162): the batch was asked for before it stopped, and answered after.
+        if ((await writer.State(cancellationToken))?.GoneBack == true)
+        {
+            return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty with { TookNoPart = true });
+        }
+
+        if (Admits is { } admits && !await admits(writer, counter, cancellationToken))
         {
             return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty);
         }

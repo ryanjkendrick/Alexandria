@@ -100,6 +100,14 @@ public sealed partial class SiteService
                     }
                 }
 
+                // I-10 (decision 98): the alert of each stream of this site an older instance of the peer
+                // showed has parted stands for good, one per stream.
+                alerts.AddRange((state?.PartedStreams ?? ValueList<PartedStream>.Empty).Select(p => new SiteAlert(SiteAlertKind.StreamParted)
+                {
+                    Origin = p.Peer,
+                    Position = new Coordinates(p.Stream.Site, p.Stream.Incarnation, p.Sequence),
+                }));
+
                 // The guard's own alert stands at an instance whose writes are refused first for
                 // something else, in maintenance for its replay or fenced, as at any other (T-5;
                 // decision 51, the fuzzer's 97).
