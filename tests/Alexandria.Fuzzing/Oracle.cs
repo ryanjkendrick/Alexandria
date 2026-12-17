@@ -276,6 +276,9 @@ public static partial class Oracle
     /// <summary>Decision 98: of those restored again, those beside an older instance of the peer that answers but cannot let it open.</summary>
     public const string RestoredAgainBesideAnOlderPeerKey = "Convergence I-6: a restore restored again beside a peer gone back and an older instance of it that answers";
 
+    /// <summary>Decision 98: a replay at the convergence point that pulled the peer's newest instance before an older one.</summary>
+    public const string CurrentPulledBeforeAnOlderKey = "Convergence I-10: a replay pulled the peer's newest instance before an older one";
+
     public const string RestoredAgainKey = "Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded";
 
     public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
@@ -810,6 +813,12 @@ public static partial class Oracle
             }
 
             world.OlderPeerReplays = 0;
+            for (var i = 0; i < world.CurrentPulledBeforeAnOlder; i++)
+            {
+                coverage.Count(CurrentPulledBeforeAnOlderKey);
+            }
+
+            world.CurrentPulledBeforeAnOlder = 0;
 
             // Ruling F-10: each seed the convergence point exported from an instance of the other site other than its newest.
             for (var i = 0; i < world.SeedsFromOtherThanNewest; i++)
@@ -1626,7 +1635,7 @@ public static partial class Oracle
                 {
                     if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
-                        await Do(Pull.Everything(site, await ReplayPeer(world, site)));
+                        await ReplayFrom(world, site, Do);
                         await Do(new CompleteRestore(site));
                     }
                     else if (await AdoptionDueAgain(world, site, state))
@@ -1824,7 +1833,7 @@ public static partial class Oracle
                 {
                     if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
-                        await Do(Pull.Everything(site, await ReplayPeer(world, site)));
+                        await ReplayFrom(world, site, Do);
                         await Do(new CompleteRestore(site));
                         acted = true;
                     }
@@ -1897,6 +1906,26 @@ public static partial class Oracle
         /// still needs comes first, by the test decision 57's excuse reads, so that the two cannot disagree.
         /// Any other instance in maintenance is replayed from the newest instance of the other site, as before.
         /// </summary>
+        /// <summary>
+        /// The pull of a restore's replay at the convergence point. Decision 98 (I-10): a restore takes nothing from an older
+        /// instance of its peer, of a stream of its own site it does not write under, and does not open, until the peer's
+        /// current incarnation has reported to it; and decision 100: what an older one has pruned of such a stream stops
+        /// nothing. Where the instance chosen is an older one, the newest instance of the peer, if it answers, is pulled
+        /// first, as an operator would, so that its report counts and its own pruned history is judged (m77).
+        /// </summary>
+        private static async Task ReplayFrom(WorldRun world, SiteRef site, Func<SimulationAction, Task> perform)
+        {
+            var peer = await ReplayPeer(world, site);
+            var newest = world.Site(site.Name == "A" ? "B" : "A")!;
+            if (peer != newest && await Answers(world, newest))
+            {
+                world.CurrentPulledBeforeAnOlder++;
+                await perform(Pull.Everything(site, newest));
+            }
+
+            await perform(Pull.Everything(site, peer));
+        }
+
         private static async Task<SiteRef> ReplayPeer(WorldRun world, SiteRef site)
         {
             var name = site.Name == "A" ? "B" : "A";
