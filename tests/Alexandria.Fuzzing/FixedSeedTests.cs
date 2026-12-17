@@ -2167,6 +2167,143 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(8, "B", "A#1", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(9),
         ])),
+
+        // P1A-0, part D, second half: I-10 and K-4. Each is described at its Expectation.
+        ("i10-responder-identifier", new History(7002UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "first"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "after going back"),
+            new PullStep(8, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(9, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(10, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(11, "A", SiteJob.Retention),
+            new CreateLabelStep(12, "A", "l12", "refused"),
+            new ConvergeStep(13),
+        ])),
+        ("i10-responder-sequence", new History(7003UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(8),
+        ])),
+        ("i10-restore-before-adoption", new History(7004UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "received"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "other"),
+            new TakeBackupStep(8, "A", "b8"),
+            new RestoreBackupStep(9, "b8", true, false, true, false, null),
+            new CreateLabelStep(10, "A", "l10", "refused"),
+            new ConvergeStep(11),
+        ])),
+        ("i10-restore-in-replay", new History(7005UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "received"),
+            new CreateLabelStep(5, "A", "l5", "beyond"),
+            new SettleStep(6, 20),
+            new PutBackStep(7, "b3"),
+            new CreatePageStep(8, "A", "g8", "r8", "p1", null, "other"),
+            new TakeBackupStep(9, "A", "b9"),
+            new RestoreBackupStep(10, "b9", true, false, true, false, null),
+            new CreateLabelStep(11, "A", "l11", "refused"),
+            new ConvergeStep(12),
+        ])),
+        ("i10-seeded-puller-identifier", new History(7006UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "seeded"),
+            new SettleStep(5, 20),
+            new ExportSeedStep(6, "A", "e6"),
+            new SeedSiteStep(7, "e6", "B", false, null),
+            new PutBackStep(8, "b3"),
+            new CreatePageStep(9, "A", "g9", "r9", "p1", null, "other"),
+            new CreateLabelStep(10, "A", "l10", "past the seed"),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(12),
+        ])),
+        ("f159-fenced-then-gone-back", new History(7007UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "B", "g2", "r2", "p1", null, "at B"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new CreateLabelStep(5, "B", "l5", "lost at B#1"),
+            new TakeBackupStep(6, "B", "b6"),
+            new PutBackStep(7, "b4"),
+            new RestoreBackupStep(8, "b6", true, false, false, false, null),
+            new PullStep(9, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(11, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(12),
+        ])),
+        ("k4-acknowledge", new History(7008UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Deregister),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "purged by retention"),
+            new DeleteStep(5, "A", "g4"),
+            new CreatePageStep(6, "A", "g6", "r6", "p1", null, "expunged"),
+            new ExpungeStep(7, "A", ["g6"]),
+            new ClockChangeStep(8, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(9, "A", SiteJob.Retention),
+            new RegisterPeerStep(10, "A", "B", "None"),
+            new RegisterPeerStep(11, "A", "B", "High"),
+            new RegisterPeerStep(12, "A", "B", "Low"),
+            new RegisterPeerStep(13, "A", "B", "Exact"),
+            new ConvergeStep(14),
+        ])),
+        ("k4-restore-registers", new History(7009UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new TakeBackupStep(2, "A", "b2"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Register),
+            new SettleStep(4, 20),
+            new LinkStep(5, "A", "B", false),
+            new RestoreBackupStep(6, "b2", true, false, true, true, null),
+            new LinkStep(7, "A", "B", true),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new LinkStep(9, "A", "B", false),
+            new RestoreBackupStep(10, "b2", true, false, true, true, null),
+            new RegisterPeerStep(11, "A", "B", "None"),
+            new LinkStep(12, "A", "B", true),
+            new ConvergeStep(13),
+        ]) { Unregistered = true }),
+        ("i10-no-identifier", new History(7010UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "pruned"),
+            new SettleStep(3, 20),
+            new ClockChangeStep(4, null, "Elapse", 91 * 86400, false, 0),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "A", "b6"),
+            new RunJobStep(7, "A", SiteJob.ChangeLogPruning),
+            new ExportSeedStep(8, "A", "e8"),
+            new SeedSiteStep(9, "e8", "B", false, null),
+            new PutBackStep(10, "b6"),
+            new PullStep(11, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(13),
+        ])),
     ];
 
     /// <summary>
@@ -2547,6 +2684,53 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(4, Fuzzing.Facts.Instances(), "A Open, A#2 Open, B Open"), (8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
                 "pull Completed: Page.Create Applied, PageRevision.AddRevision Applied, Page.Update buffered UnknownOperation; buffer Page.Update UnknownOperation")],
         },
+        ["i10-responder-identifier"] = new(13, 0)
+        {
+            Counters = [Ledger.AfterGoingBack, Oracle.GoneBackReplacedKey],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "pull Unreachable: ; A GoneBack, B Open; alerts GoneBack naming B"),
+                (10, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (11, Fuzzing.Facts.Outcome("A"), "job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (12, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/GoneBack, nothing logged")],
+        },
+        ["i10-responder-sequence"] = new(8, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "pull Unreachable: ; A GoneBack, B Open; alerts GoneBack naming B")],
+        },
+        ["i10-restore-before-adoption"] = new(11, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "restore GoneBack, refused NotAdopted; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B"), (10, Fuzzing.Facts.Outcome("A"), "refused NotAdopted, nothing logged")],
+        },
+        ["i10-restore-in-replay"] = new(12, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 2 streams; alerts GoneBack naming B"), (11, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/GoneBack, nothing logged")],
+        },
+        ["i10-seeded-puller-identifier"] = new(12, 0)
+        {
+            Counters = [Ledger.AfterGoingBack, Oracle.GoneBackReplacedKey],
+            Facts = [(7, Fuzzing.Facts.Outcome("B"), "restore Open"), (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "pull GoneBack: ; A GoneBack, B Stopped, B#2 Open; alerts GoneBack naming B")],
+        },
+        ["f159-fenced-then-gone-back"] = new(12, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.Instances(), "A Open, B Open, B#2 Open"), (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B#1"), Fuzzing.Facts.AlertsNaming("B#1")), "pull Completed: ; alerts SelfFenced naming none"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B#1"), Fuzzing.Facts.AlertsNaming("B#1"), Fuzzing.Facts.Instances()), "pull GoneBack: ; alerts GoneBack naming A, SelfFenced naming none; A Open, B GoneBack, B#2 Open")],
+        },
+        ["k4-acknowledge"] = new(14, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.Outcome("A"), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (10, Fuzzing.Facts.Outcome("A"), "refused Unacknowledged (1 purged), nothing logged"), (11, Fuzzing.Facts.Outcome("A"), "refused Unacknowledged (1 purged), nothing logged"),
+                (12, Fuzzing.Facts.Outcome("A"), "refused Unacknowledged (1 purged), nothing logged"), (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "committed: PeerChanged; peers B Enabled")],
+        },
+        ["k4-restore-registers"] = new(13, 0)
+        {
+            Facts = [(1, Fuzzing.Facts.All(Fuzzing.Facts.Peers("A"), Fuzzing.Facts.Peers("B")), "no peer; peers A Enabled"), (6, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "restore OpenDegraded; no peer"),
+                (8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "pull Completed: Site.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; peers B Enabled"), (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "restore OpenDegraded; no peer"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "committed: PeerChanged; peers B Enabled")],
+        },
+        ["i10-no-identifier"] = new(13, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 13 pruned, 0 collected, 0 vectors removed, 0 queued"), (9, Fuzzing.Facts.Outcome("B"), "restore Open"), (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances()), "pull Completed: ; A Open, B Stopped, B#2 Open"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; A Open, B Stopped, B#2 Open")],
+        },
         ["floors18"] = new(24, 0)
         {
             Counters = ["Exchange RefusedDeregistered", "Exchange Unreachable", "Mode OpenIsolated", "Refusal Purged", "Restore mode isolated, through, beside",
@@ -2642,7 +2826,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         Elapsed = clock.Elapsed;
     }
 
-    private static Dictionary<int, Func<WorldRun, StepResult, Task<string>>>? WatchOf(string name) =>
+    internal static Dictionary<int, Func<WorldRun, StepResult, Task<string>>>? WatchOf(string name) =>
         Expected.TryGetValue(name, out var expected) && expected.Facts.Length > 0 ? expected.Facts.ToDictionary(f => f.Step, f => f.Fact) : null;
 
     private RunReport Gathered(RunReport report)
@@ -2772,5 +2956,34 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
                 }
             }
         }
+    }
+}
+
+/// <summary>
+/// P1A-0, part D: the steps that put an instance back and register a peer again are drawn only from
+/// <see cref="Generator.FirstSeedThatGoesBack"/> up, so that no seed known before draws anything other than it did.
+/// </summary>
+public sealed class GeneratorBoundaryTests
+{
+    [Fact]
+    public void A_seed_below_the_boundary_draws_what_it_drew_before_the_steps_of_P1A_0()
+    {
+        var seeds = FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds).Concat(Enumerable.Range(1, 400).Select(i => (ulong)i))
+            .Append(Generator.FirstSeedThatGoesBack - 1);
+        foreach (var weights in new[] { FixedSeedRuns.Weights, new Weights() })
+        {
+            foreach (var seed in seeds)
+            {
+                Assert.Equal(Generator.Draw(seed, weights with { GoneBack = 0 }).ToJson(), Generator.Draw(seed, weights with { GoneBack = 50 }).ToJson());
+            }
+        }
+    }
+
+    [Fact]
+    public void Seeds_from_the_boundary_up_put_instances_back_and_register_peers_again()
+    {
+        var drawn = Enumerable.Range(0, 20).Select(i => Generator.Draw(Generator.FirstSeedThatGoesBack + (ulong)i, new Weights())).ToList();
+        Assert.Contains(drawn, h => h.Steps.OfType<PutBackStep>().Any());
+        Assert.Contains(drawn, h => h.Steps.OfType<RegisterPeerStep>().Any(r => r.Acknowledge != "None"));
     }
 }

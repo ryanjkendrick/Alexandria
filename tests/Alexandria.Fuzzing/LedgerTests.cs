@@ -262,6 +262,78 @@ public sealed class LedgerTests(ITestOutputHelper output)
         Assert.Equal(0, coverage[Ledger.AfterGoingBack]);
     }
 
+    /// <summary>
+    /// A change written at A and not yet received at B, while A answers: owed to B and not lost. Planted: A, newest and open, no
+    /// longer shows the row it once held, which X-3 removes only once the peer has received it.
+    /// </summary>
+    [Fact]
+    public async Task A_change_not_received_whose_row_was_removed_where_it_was_held_is_found()
+    {
+        foreach (var planted in new[] { false, true })
+        {
+            var lie = new Lie();
+            await using var world = await World(lie);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var written = await Page(world, A, project, "removed");
+            if (planted)
+            {
+                lie.At = A;
+                lie.Hidden.UnionWith(written.Select(c => c.Coordinates));
+            }
+            else
+            {
+                await Settle(world);
+            }
+
+            var (findings, coverage) = await Judge(world);
+            if (!planted)
+            {
+                Assert.Empty(findings);
+                continue;
+            }
+
+            Objects(findings, "a committed change not received, its row removed where it was held");
+            Assert.Equal(0, coverage[Ledger.LostWithItsInstance] + coverage[Ledger.AboveAFence]);
+        }
+    }
+
+    /// <summary>
+    /// A change written at A, which is then stopped before B receives it: lost with its instance. Planted: B shown holding A's
+    /// incarnation retired with a fence at the change, so that B waits for it for good with nothing left to give it (D-5).
+    /// </summary>
+    [Fact]
+    public async Task A_change_at_or_below_a_fence_with_nothing_left_to_give_it_is_found()
+    {
+        foreach (var planted in new[] { false, true })
+        {
+            var lie = new Lie();
+            await using var world = await World(lie);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var written = await Page(world, A, project, "owed");
+            await world.Perform(new StopInstance(A));
+            if (planted)
+            {
+                lie.At = B;
+                lie.Fence = (written[^1].Coordinates.Stream, written[^1].Coordinates.Sequence);
+            }
+
+            var (findings, coverage) = await Judge(world);
+            if (!planted)
+            {
+                Assert.Empty(findings);
+                Assert.True(coverage[Ledger.LostWithItsInstance] > 0, "the change was not named lost with its instance");
+                continue;
+            }
+
+            Objects(findings, "a committed change not received at or below a fence, and nothing left to give it");
+            Assert.Equal(0, coverage[Ledger.LostWithItsInstance] + coverage[Ledger.AboveAFence]);
+        }
+    }
+
     // ---- What is received is what was committed ---------------------------------------------------
 
     /// <summary>The peer's cursor passes the change, and its rows are planted away from the start, its cursor left as it is: never stored.</summary>

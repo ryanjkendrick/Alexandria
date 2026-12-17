@@ -260,6 +260,15 @@ public static partial class Oracle
     /// exported from an instance of the other site other than its newest, because the newest did not answer or was fenced
     /// as retired. Not an exclusion, so no ceiling.
     /// </summary>
+    /// <summary>P1A-0 (I-10, K-4): what a convergence point does with a site gone back and a peer deregistered, and what the checks at rest leave out.</summary>
+    public const string GoneBackReplacedKey = "Convergence I-10: a site gone back replaced by a seed from its peer";
+
+    public const string RegisteredAcknowledgingKey = "Convergence K-4: a peer registered again with the purges acknowledged";
+
+    public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
+
+    public const string GoneBackAtRestKey = "Gone back at rest: an instance stopped for good, left out of the checks at rest";
+
     public const string SeedFromOtherThanNewestKey = "Convergence F-10: a site seeded from an instance of its peer other than the newest";
 
     /// <summary>
@@ -816,10 +825,6 @@ public static partial class Oracle
             world.GoneBackLeft = 0;
         }
 
-        public const string GoneBackReplacedKey = "Convergence I-10: a site gone back replaced by a seed from its peer";
-        public const string RegisteredAcknowledgingKey = "Convergence K-4: a peer registered again with the purges acknowledged";
-        public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
-        public const string GoneBackAtRestKey = "Gone back at rest: an instance stopped for good, left out of the checks at rest";
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
         private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
@@ -2322,9 +2327,11 @@ public static partial class Oracle
                     // loaded and not adopted, shows nothing defined but its restore step and its alert; that it
                     // refuses every write and takes part in no exchange is compared in the outcomes. Decision 73 (round
                     // eighteen): such an instance shows no current incarnation, so that is compared too, and nothing more.
+                    // P1A-0 (I-10, decision 94): a restore that stopped before its adoption because its loaded rows had gone back
+                    // shows that mode and its alert as well, which the contract defines there.
                     CompareLines(step.Id, site, "Replication",
-                        new { productReplication.RestoreStep, CurrentIncarnation = Shown(productReplication.CurrentIncarnation) },
-                        new { modelReplication.RestoreStep, CurrentIncarnation = Shown(modelReplication.CurrentIncarnation) });
+                        new { productReplication.RestoreStep, CurrentIncarnation = Shown(productReplication.CurrentIncarnation), GoneBack = productReplication.Mode == SiteMode.GoneBack },
+                        new { modelReplication.RestoreStep, CurrentIncarnation = Shown(modelReplication.CurrentIncarnation), GoneBack = modelReplication.Mode == SiteMode.GoneBack });
                     report.Coverage.Count("E11 current incarnation compared");
                     _e11Seen.Add(site);
                     CompareLines(step.Id, site, "Report", PrunedHistoryAlerts(await product.Observe.Report(site)), PrunedHistoryAlerts(await model.Observe.Report(site)));
@@ -2700,9 +2707,9 @@ public static partial class Oracle
         /// </summary>
         private static object Shown(IncarnationId incarnation) => incarnation == default ? "none" : incarnation;
 
-        /// <summary>What E11 leaves of the report: the alert of pruned history.</summary>
+        /// <summary>What E11 leaves of the report: the alert of pruned history, and since P1A-0 that of having gone back.</summary>
         private static List<Alert> PrunedHistoryAlerts(SiteReport report) =>
-            [.. report.Alerts.Where(a => a.Kind == AlertKind.PrunedHistory)];
+            [.. report.Alerts.Where(a => a.Kind is AlertKind.PrunedHistory or AlertKind.GoneBack)];
 
         /// <summary>
         /// The log as compared: every row with its form, envelope and disposition. Since round fifteen (ruling F5) an

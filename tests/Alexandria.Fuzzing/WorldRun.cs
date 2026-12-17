@@ -237,7 +237,9 @@ public sealed class WorldRun : IAsyncDisposable
         var result = await task;
         // Round fifteen (the shape enable-not-adopted): a command refused outright (invalid, or not adopted) changes
         // nothing, so it leaves what is known of the instance's adoption as it was.
-        if (result is RestoreReport report && report.Refusal is not { Kind: RefusalKind.Invalid or RefusalKind.NotAdopted })
+        // P1A-0 (I-10, decision 94): a restore that stops before its adoption because its loaded rows have gone back reports its
+        // writes refused as not adopted; the restore ran, and the instance has adopted nothing.
+        if (result is RestoreReport report && (report.Refusal is not { Kind: RefusalKind.Invalid or RefusalKind.NotAdopted } || report.Step == RestoreStep.GoneBack))
         {
             // Whether the instance has adopted an incarnation: ExportSeed is defined only then (decision 49).
             _adopted[report.Instance] = report.Incarnation is not null;
