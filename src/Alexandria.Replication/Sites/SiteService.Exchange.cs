@@ -527,6 +527,8 @@ public sealed partial class SiteService
     private static async Task KeepWhereOlderInstanceServesFrom(
         ISiteWriter writer, SiteId peer, IncarnationId? reporter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
     {
+        // The report just put on the row is read back with it, so that this write keeps it.
+        await writer.Flush(cancellationToken);
         if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is not { } row)
         {
             return;
@@ -547,7 +549,7 @@ public sealed partial class SiteService
         }
 
         var next = new ValueMap<IncarnationId, Sequence>(kept);
-        if (next != row.OlderInstancesServeFrom)
+        if (!next.Equals(row.OlderInstancesServeFrom))
         {
             await writer.Put(row with { OlderInstancesServeFrom = next }, cancellationToken);
             await writer.Flush(cancellationToken);
