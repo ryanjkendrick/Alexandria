@@ -199,6 +199,10 @@ public static class Floors
         // its acceptance at the convergence point refused as not adopted; the fixed set does not reach it.
         [Oracle.SkewHeldNotAdopted] = 0,
 
+        // P1A-0 (seed 100,142): an unknown operation held at rest by an older instance opened isolated, its enabling at the
+        // convergence point leaving it isolated; the fixed set does not reach it.
+        [Oracle.UnknownAtOlderIsolatedKey] = 0,
+
         // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
         // instance of the other site answers; the fixed set does not reach it.
         [Oracle.OlderWithNoPeerAnswering] = 0,

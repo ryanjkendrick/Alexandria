@@ -2306,10 +2306,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(13),
         ])),
-        // Decision 97, C-136: B restored beside its running instance; A writes a page that B#2 alone receives, is put back, and
-        // writes another at its sequences, which the older B receives (11); B#2 shows A that it has gone back (12), and A is seeded
-        // from B#2 (14). The older B, holding what A wrote after going back, stops the new A neither as the puller (15) nor as the
-        // responder (16), and neither serves the other anything of that stream; the ledger names that page written after going back.
+        // Decision 97, C-136: B restored beside its running instance; A writes a page that B#2 alone receives, is backed up (9),
+        // put back, and writes another at its sequences, which the older B receives (12); B#2 shows A that it has gone back (13),
+        // and A is replaced by the backup from before it went back, rejoining (14). The older B, holding what A wrote after going
+        // back, stops the new A neither as the puller (15) nor as the responder (16), and neither serves the other anything of that
+        // stream; the ledger names that page written after going back. A seed would not reach the check: it holds no row of the
+        // lost instance's stream to compare.
         ("c136-older-peer-instance", new History(7011UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -2320,12 +2322,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreatePageStep(6, "A", "g6", "r6", "p1", null, "kept"),
             new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
             new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
-            new PutBackStep(9, "b5"),
-            new CreatePageStep(10, "A", "g10", "r10", "p1", null, "written after going back"),
-            new PullStep(11, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
-            new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
-            new ExportSeedStep(13, "B", "e13"),
-            new SeedSiteStep(14, "e13", "A", false, null),
+            new TakeBackupStep(9, "A", "b9"),
+            new PutBackStep(10, "b5"),
+            new CreatePageStep(11, "A", "g11", "r11", "p1", null, "written after going back"),
+            new PullStep(12, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(14, "b9", true, false, true, false, null),
             new PullStep(15, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
             new PullStep(16, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(17),
@@ -2780,8 +2782,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["c136-older-peer-instance"] = new(17, 0)
         {
             Counters = [Ledger.AfterGoingBack],
-            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull GoneBack: ; A GoneBack, B Open, read-only IncarnationRetired, B#2 Open"),
-                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: ; A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open"), (16, Fuzzing.Facts.Outcome("B#1"), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied")],
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull GoneBack: ; A GoneBack, B Open, read-only IncarnationRetired, B#2 Open"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: ; A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open"), (16, Fuzzing.Facts.Outcome("B#1"), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, Site.Update Applied, AuditEvent.Create Applied")],
         },
         ["f161-enable-gone-back"] = new(15, 0)
         {

@@ -191,6 +191,9 @@ public sealed class WorldRun : IAsyncDisposable
 
     public int GoneBackLeft { get; set; }
 
+    /// <summary>For each site gone back left at a convergence point: the mode of the instance of its peer it would be seeded from.</summary>
+    public List<string> GoneBackLeftBeside { get; } = [];
+
     /// <summary>P1A-0 (I-6, I-10): restores a convergence point made again, degraded, because every instance of the peer had gone back.</summary>
     public int RestoredAgainBesideGoneBack { get; set; }
 
@@ -441,9 +444,15 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public bool ConvergenceEnableLeftIsolated(SiteRef site) => _enableLeftIsolated.Contains(site);
 
+    private readonly HashSet<SiteRef> _enabledAtConvergence = [];
+
+    /// <summary>P1A-0 (seed 100,142): whether the last convergence point enabled this instance, whatever it answered.</summary>
+    public bool ConvergenceEnabled(SiteRef site) => _enabledAtConvergence.Contains(site);
+
     /// <summary>Notes what a convergence point's enable of an instance left (<see cref="ConvergenceEnableLeftIsolated"/>).</summary>
     public void NoteConvergenceEnable(SiteRef site, bool leftIsolated)
     {
+        _enabledAtConvergence.Add(site);
         if (leftIsolated)
         {
             _enableLeftIsolated.Add(site);
@@ -479,6 +488,7 @@ public sealed class WorldRun : IAsyncDisposable
     public void ClearConvergenceEnables()
     {
         _enableLeftIsolated.Clear();
+        _enabledAtConvergence.Clear();
         _skewRefusedNotAdopted.Clear();
     }
 

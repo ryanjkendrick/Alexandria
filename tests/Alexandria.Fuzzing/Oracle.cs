@@ -267,9 +267,18 @@ public static partial class Oracle
 
     public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
 
+    /// <summary>What a site gone back was left beside, by the instance of the peer and its mode. Not an exclusion: GoneBackLeftKey counts it.</summary>
+    public const string GoneBackLeftBesideKey = "Convergence I-10: a site gone back left beside ";
+
     public const string RestoredAgainKey = "Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded";
 
     public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
+
+    /// <summary>
+    /// P1A-0 (seed 100,142): a change buffered as an unknown operation, left out at rest at an instance that is not the newest of
+    /// its site, opened isolated, enabled at the convergence point and still isolated: no exchange reaches it.
+    /// </summary>
+    public const string UnknownAtOlderIsolatedKey = "Excluded: an unknown operation held at rest by an older instance opened isolated, whose enabling at the convergence point left it isolated";
 
     public const string GoneBackAtRestKey = "Gone back at rest: an instance stopped for good, left out of the checks at rest";
 
@@ -824,6 +833,12 @@ public static partial class Oracle
             coverage.Count(GoneBackReplacedKey, world.GoneBackReplaced);
             coverage.Count(RegisteredAcknowledgingKey, world.RegisteredWithPurgesAcknowledged);
             coverage.Count(GoneBackLeftKey, world.GoneBackLeft);
+            foreach (var beside in world.GoneBackLeftBeside)
+            {
+                coverage.Count(GoneBackLeftBesideKey + beside);
+            }
+
+            world.GoneBackLeftBeside.Clear();
             coverage.Count(RestoredAgainKey, world.RestoredAgainBesideGoneBack);
             coverage.Count(SeedLeftKey, world.SeedLeftBesideGoneBack);
             world.RestoredAgainBesideGoneBack = 0;
@@ -1665,6 +1680,7 @@ public static partial class Oracle
                     if (!await Answers(world, other) || !world.HasAdopted(other))
                     {
                         world.GoneBackLeft++;
+                        world.GoneBackLeftBeside.Add($"{other}: {(await world.Observe.Replication(other)).Mode}{(world.HasAdopted(other) ? string.Empty : ", not adopted")}");
                         continue;
                     }
 
@@ -3306,8 +3322,19 @@ public static partial class Oracle
                     coverage.Count(UnknownHeldCounterRefusedKey);
                 }
 
+                // P1A-0 (seed 100,142): an instance opened isolated that is not the newest of its site, which this convergence point
+                // enabled and which is still isolated (its call unanswered or refused), is reached by no exchange, and so never
+                // judges its buffer again (R9's reason). What it holds as unknown it holds at rest. The UnknownOperation branch
+                // only, no wider.
+                var unknownHeldOlderIsolated = state.Mode == SiteMode.OpenIsolated && world.Site(site.Name) != site && world.ConvergenceEnabled(site)
+                    && state.Buffer.Any(b => b.Reason is BufferReason.UnknownOperation);
+                if (unknownHeldOlderIsolated && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused)
+                {
+                    coverage.Count(UnknownAtOlderIsolatedKey);
+                }
+
                 foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld && !notAdoptedHeld)
-                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused)))
+                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused && !unknownHeldOlderIsolated)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
