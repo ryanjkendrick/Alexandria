@@ -2397,7 +2397,34 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ExportSeedStep(74, "A", "e74"),
             new SeedSiteStep(75, "e74", "B", true, null),
         ])),
-                // I-7, decision 80, and the planted fault I11-I7 (restore step 3): A is restored (A#2) beside itself with the link down, so its
+        // Seed 100366 reduced (I-6, I-10): A restored from a backup and left in maintenance (75 to 77), B restored beside itself (80, one
+        // instance, B#2, of a restore whose peer is out of reach), then put back and written to (160, 161), so that B's newest instance is
+        // gone back at the convergence point, with A's restore in maintenance and B#2 running and answering nobody. The count of other
+        // instances took B#2, which runs, for one a restore could be replayed from, and left A replaying; counting those that answer
+        // (Answers), A is restored again, opening degraded (A#3), and B is replaced by a seed from it (B#4).
+        ("i6-restore-again-beside-a-peer-that-answers-nobody", new History(7016UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new LinkStep(10, "B", "A", false),
+            new TakeBackupStep(34, "B", "b34"),
+            new RestoreBackupStep(35, "b34", true, false, true, false, null),
+            new TakeBackupStep(70, "A", "b70"),
+            new RestoreBackupStep(75, "b70", true, true, true, false, null),
+            new CompleteRestoreStep(77, "A"),
+            new TakeBackupStep(78, "B", "b78"),
+            new CreatePageStep(79, "B", "g79", "r79", "p71", null, "before 79"),
+            new RestoreBackupStep(80, "b78", true, false, false, true, null),
+            new TakeBackupStep(86, "B", "b86"),
+            new CreatePageStep(87, "B", "g87", "r87", "p2", null, "put back 87"),
+            new LinkStep(114, "A", "B", true),
+            new SettleStep(115, 20),
+            new PullStep(116, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(160, "b86"),
+            new CreateConversationStep(161, "B", "c161", ConversationKind.General, null),
+            new ConvergeStep(162),
+        ])),
+        // I-7, decision 80, and the planted fault I11-I7 (restore step 3): A is restored (A#2) beside itself with the link down, so its
         // adoption is unanswered and it holds no row for B; restored again (A#3, a minute later), it adopts and B hears of it
         // (10, 12) and receives all A#3 holds; after 91 days B prunes what it holds of its own stream (14); A#2's first pull (16)
         // is answered by a B that holds A#3 as A's current incarnation and has pruned past what A#2 holds: A#2 is retired and
@@ -2864,6 +2891,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["k1-holder-pruned-past-the-cursor"] = new(6, 0) { Counters = [Ledger.HeldWhereNoneCanServe] },
         ["x2-stub-whose-purge-is-above-a-fence"] = new(12, 0) { Counters = [Ledger.StubWhosePurgeIsLost] },
         ["f4-seed-inherits-the-tie"] = new(8, 0) { Counters = ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] },
+        ["i6-restore-again-beside-a-peer-that-answers-nobody"] = new(19, 0) { Counters = ["Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded"] },
         ["i11-first-restore-retired-at-its-first-pull"] = new(17, 0)
         {
             Counters = ["Alert PrunedHistory", "I-8 puller fenced in the exchange"],

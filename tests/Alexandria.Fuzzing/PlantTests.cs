@@ -1275,6 +1275,40 @@ public sealed class PlantTests(ITestOutputHelper output)
             "product-model", "Derived differs at");
 
     /// <summary>
+    /// Seed 100366 reduced: A restored and left in maintenance, B put back and written to so that the instance put back is gone back,
+    /// and B#2, an older instance of B from a restore whose peer was out of reach. With <paramref name="answering"/> B is restored
+    /// again beside, opening degraded (B#4), after the put back, so that an instance of B runs and answers.
+    /// </summary>
+    private static History RestoreBesideAPeerGoneBack(bool answering)
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "i6-restore-again-beside-a-peer-that-answers-nobody").History;
+        return answering
+            ? history with { Steps = [.. history.Steps.Where(s => s.Id < 162), new RestoreBackupStep(1161, "b78", true, false, false, true, null), .. history.Steps.Where(s => s.Id >= 162)] }
+            : history;
+    }
+
+    /// <summary>
+    /// Seed 100366 (I-6): the restore in maintenance beside a peer gone back is restored again where no other instance of the peer
+    /// answers, though one runs in maintenance, and the point counts it.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_nobody_is_restored_again()
+    {
+        var report = await Run(RestoreBesideAPeerGoneBack(answering: false), null);
+        Assert.False(report.Failed, "Seed 100366's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.RestoredAgainKey] > 0, "the restore was not made again");
+    }
+
+    /// <summary>Seed 100366, no wider: where another instance of the peer answers, the restore is replayed from it and not made again.</summary>
+    [Fact]
+    public async Task A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_is_not_restored_again()
+    {
+        var report = await Run(RestoreBesideAPeerGoneBack(answering: true), null);
+        Assert.False(report.Failed, "The history must be clean: " + report.Summary());
+        Assert.Equal(0, report.Coverage[Oracle.RestoredAgainKey]);
+    }
+
+    /// <summary>
     /// Round eighteen, part twelve (ruling F-8): seed 1970 reduced. An export of A; a convergence point; B seeded from it
     /// (B#2, its clock 120 s ahead); a backup of A restored as A#2, rejoining, stopped before its replay; B seeded again from
     /// the same export (B#3), adopting at the same HLC, B#2 stopped; a convergence point. A#2's request names B#2's
