@@ -60,3 +60,7 @@
 # with C-133's test of an enabling, in a pull request of its own after the model.
 # Decisions 98 to 100 (C-137 to C-141, and C-131 and C-132 as decision 100 has them) pass in the product's pull
 # request after the model's.
+# Decision 102: C-142. The model passes it; the product does not yet: a peer that needs what an older
+# instance of it pruned of the stream it writes under itself raises no alert of pruned history (K-1).
+# It passes in the product's pull request for decision 102.
+C-142 1A
