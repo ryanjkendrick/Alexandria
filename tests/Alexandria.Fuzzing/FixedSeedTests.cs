@@ -2584,6 +2584,51 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new UpdateProjectStep(116, "A", "p2", "dev", null, null, true),
             new ConvergeStep(117),
         ])),
+        // I-7, decisions 80 and 100: A is backed up; B writes a page and the sites settle; B is restored beside its running
+        // instance (B#2), and A in place from its backup, stopped before its replay (A#2), so its mark needs B#1's page. A#2
+        // learns from B#2's handshake that B#2 is current (10). 91 days on, B#1 prunes the page; A#2 pulls B#1, an older
+        // instance it may ask for B's own stream, whose answer shows the page pruned; the restore stops at pruned history (14).
+        ("i7-older-instance-shows-the-peers-own-stream-pruned", new History(7024UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreatePageStep(4, "B", "g4", "r4", "p1", null, "needed by the mark"),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "B", "bB"),
+            new RestoreBackupStep(7, "bB", true, false, false, true, null),
+            new RestoreBackupStep(8, "bA", true, true, true, false, null),
+            new PullStep(10, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new ClockChangeStep(11, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(12, "B#1", SiteJob.ChangeLogPruning),
+            new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(14, "A"),
+            new ConvergeStep(15),
+        ])),
+        // Decision 100 (I-7, I-10): B restored beside its running instance (B#2 current, B#1 older, both open), and the sites
+        // settle; A writes a label both receive; 91 days on, B#1 prunes it. A is restored from a backup from before the label,
+        // rejoining, stopped before its replay (11); B#2's answer to its call is its report. The older B#1 has pruned the label,
+        // of A's old stream, which A asks only of B#2 since B#2 holds it: B#1's answer (12) stops nothing, and A replays the
+        // label from B#2 (14) and opens (15).
+        ("i7-older-instance-pruned-a-stream-not-asked-for", new History(7025UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, true, null),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "A", "b6"),
+            new CreateLabelStep(7, "A", "l7", "received by both instances of B"),
+            new SettleStep(8, 20),
+            new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(10, "B#1", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(11, "b6", true, true, true, false, null),
+            new PullStep(12, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(13, "A"),
+            new PullStep(14, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(15, "A"),
+            new ConvergeStep(16),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3088,6 +3133,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Ledger.BeforeGoingBackReported],
             Facts = [(117, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")), "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert")],
+        },
+        ["i7-older-instance-shows-the-peers-own-stream-pruned"] = new(14, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (12, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 6 pruned, 0 collected, 0 vectors removed, 0 queued"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore PrunedHistory, high-water mark of 3 streams"), (15, Fuzzing.Facts.Instances(), "A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")],
+        },
+        ["i7-older-instance-pruned-a-stream-not-asked-for"] = new(16, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 7 pruned, 0 collected, 0 vectors removed, 0 queued"), (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"), (13, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 3 streams"), (14, Fuzzing.Facts.Outcome("A"), "pull Completed: Label.Create Applied"), (15, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
         },
         ["c141-peer-put-back-during-a-restore"] = new(10, 0)
         {
