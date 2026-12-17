@@ -143,14 +143,7 @@ internal static class IncarnationMerge
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(row);
-        var current = reported.FirstOrDefault(r => r.IsCurrent && r.AdoptionHlc is not null);
-        IncarnationCandidate? incoming = current is null ? null : new IncarnationCandidate(current.Incarnation, current.AdoptionHlc!.Value);
-        var incomingRetired = new Dictionary<IncarnationId, Sequence>();
-        foreach (var retired in reported.Where(r => !r.IsCurrent))
-        {
-            var fence = retired.Fence ?? Sequence.Zero;
-            incomingRetired[retired.Incarnation] = incomingRetired.TryGetValue(retired.Incarnation, out var known) && known > fence ? known : fence;
-        }
+        var (incoming, incomingRetired) = Incoming(reported);
 
         // I-3: every fence is at least this site's received sequence for its incarnation, read for
         // every incarnation the update names.
@@ -169,7 +162,7 @@ internal static class IncarnationMerge
             new IncarnationCandidate(row.CurrentIncarnation, row.CurrentIncarnationHlc),
             row.RetiredIncarnations,
             incoming,
-            new ValueMap<IncarnationId, Sequence>(incomingRetired),
+            incomingRetired,
             i => received.GetValueOrDefault(i, Sequence.Zero));
         return row with
         {
@@ -177,5 +170,24 @@ internal static class IncarnationMerge
             CurrentIncarnationHlc = outcome.Shown.AdoptionHlc,
             RetiredIncarnations = outcome.Retired,
         };
+    }
+
+    /// <summary>
+    /// What one report says of a site's incarnations, as I-5 takes it: the current one with its
+    /// adoption HLC, where it names one, and the retired ones, each with the highest fence it gives.
+    /// </summary>
+    public static (IncarnationCandidate? Current, ValueMap<IncarnationId, Sequence> Retired) Incoming(IReadOnlyList<ReportedIncarnation> reported)
+    {
+        ArgumentNullException.ThrowIfNull(reported);
+        var current = reported.FirstOrDefault(r => r.IsCurrent && r.AdoptionHlc is not null);
+        IncarnationCandidate? incoming = current is null ? null : new IncarnationCandidate(current.Incarnation, current.AdoptionHlc!.Value);
+        var retired = new Dictionary<IncarnationId, Sequence>();
+        foreach (var report in reported.Where(r => !r.IsCurrent))
+        {
+            var fence = report.Fence ?? Sequence.Zero;
+            retired[report.Incarnation] = retired.TryGetValue(report.Incarnation, out var known) && known > fence ? known : fence;
+        }
+
+        return (incoming, new ValueMap<IncarnationId, Sequence>(retired));
     }
 }
