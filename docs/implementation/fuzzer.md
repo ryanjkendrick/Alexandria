@@ -1001,7 +1001,7 @@ holds and the alerting one lacks). Where no instance raises the alert it stays a
 `LedgerTests.A_change_held_only_by_an_older_instance_from_which_its_stream_parted_is_named_so_only_where_the_alert_reports_it`
 (the alert hidden, and moved 1000 above). Seed 100,190 is now clean.
 
-**Seed 100,403 stays a finding, by the rules.** Reduced to 9 steps: B restored beside its running instance (B#2 current,
+**Seed 100,403 stayed a finding, by the rules of then** (settled by decision 100, next section). Reduced to 9 steps: B restored beside its running instance (B#2 current,
 B#1 older); A writes an audit event that only B#1 receives; A is put back and writes again at that sequence; at the
 convergence point B#1 shows A that it has gone back and A is replaced by a **seed** from B#2. The seeded A holds no row of
 the lost instance's stream, so B#1's change at that sequence is no evidence ("Of two changes at one sequence nothing is
@@ -1057,7 +1057,7 @@ core seed 148 of the fixed set, I22 by `c136`), except **I9-I7**: `m77`, which f
 with I9 applied (the model now skips what I9 skips; see below), so nothing finds it alone. G16-G3, which named m77 first, is
 found by `m82`.
 
-**Differences found, not settled.**
+**Differences found** (both settled by decision 100; see the next section).
 
 1. `m77`, step 175 (`outcome differs at action`). A#2, an isolated restore in maintenance (Adopted), holds A's old stream to 8
    with a mark of 19; B#1, an older instance that has pruned that stream below 17, answers its pull while B#2's current
@@ -1078,6 +1078,59 @@ tests) and `c139` (finds nothing), the two differences above; the floors and cei
 and compared to the end. Seed 100,403: compared to the end, not clean (the ledger's finding above). Seeds 100,001 to 100,060:
 60 clean, 60 compared to the end. The faults script was not run; each new or touched fault was run alone as above.
 `dotnet format` finds nothing to change.
+
+### P1A-0, after decision 100
+
+Decision 100 settled the three open points: what an older instance of the peer has pruned of a stream it is not asked for
+(I-10) stops no restore, at adoption, enabling or replay (the model was right in `m77`); an instance that has gone back treats
+no peer as current, whatever mode it stopped in (the product was right in `c139`); and the alert GoneBack of the instance that
+stopped is also the notice that what it wrote before may be held by an older instance of the peer alone (seed 100,403).
+
+**Harness.** With the first ruling both worlds left m77's A#2 replaying: the convergence point replayed it only from the older
+B#1, which it chose as the instance holding what the mark needs, and never let B's current incarnation report. A replay at the
+point now pulls the peer's newest instance first, where it answers and the instance chosen is an older one (`ReplayFrom`,
+counted as `Convergence I-10: a replay pulled the peer's newest instance before an older one`, floor 1, held by m77). B#2 has
+pruned the stream too, so A#2 stops at pruned history there and A is seeded; m77's fact now reads a mark of 4 streams. c139
+runs clean as it stands.
+
+**Ledger.** `Ledger written before going back, held by an older instance, reported by GoneBack` (floor 1): a change its writer
+committed before a put back, above the state put back to, held only by an older instance of the other site, where the writer's
+report shows GoneBack. It stays a finding where the writer raised no GoneBack, where the change is at or below the state put back
+to (no put back lost it), and where the peer's newest instance holds it (it is then owed). Planted in
+`LedgerTests.A_change_written_before_going_back_held_only_by_an_older_instance_is_named_so_only_where_GoneBack_reports_it`
+(GoneBack hidden: a finding). Seed 100,403's reduction is kept as `s100403-written-before-going-back-seeded` (100403, 9).
+
+**Fixed histories.** `i7-older-instance-shows-the-peers-own-stream-pruned` (7024, 14): A#2, stopped before its replay, hears
+B#2 by a handshake; 91 days on, B#1 prunes B's page that A#2's mark needs, and its answer stops A#2 at pruned history (14),
+since B's own stream may be asked of an older instance. `i7-older-instance-pruned-a-stream-not-asked-for` (7025, 16): B#1
+prunes A's label, which B#2 also holds; A#2's pull from B#1 stops nothing (12) and it replays the label from B#2 and opens (15).
+
+**Seeded faults**, each found alone:
+
+| Fault | What it breaks | Found by | First finding |
+|---|---|---|---|
+| I9-I7 (finder again) | the pruned-history check only at a credited handshake | `i7-older-instance-shows-the-peers-own-stream-pruned`, step 13 | Replication differs |
+| I29-I7 | an older instance's pruned stream it is not asked for stops a restore | `i7-older-instance-pruned-a-stream-not-asked-for`, step 12 | Replication differs |
+| X12-X3 | an instance gone back, open when it stopped, treats its peer as current | `i10-responder-identifier`, step 8 | Replication differs at Replication.Peers |
+
+m77 does not find I29 now: B#2 has pruned the stream too, so the restore stops either way. c139 does not find X12: its
+instance stopped in maintenance, which no peer is current in anyway. I6, I9, I11 and K4 were made again on the moved code
+and found again alone (I6 by `f149`, I11 by `i11-first-restore-retired-at-its-first-pull`, K4 by `f151`); all 118 patches
+apply.
+
+**A new difference, not settled (seed 100,654).** Reduced to 12 steps (an unregistered world): B deregisters A, prunes 91 days
+on and registers it again; A is restored isolated (A#2) and its enabling stops at pruned history; B is seeded from A#2; A#2 is
+backed up and that backup restored rejoining (A#3). B's old incarnation is retired with a fence of 3, which A#3 holds, and
+A#3 adopts from B's seeded instance. The model shows A#3 an alert of pruned history from B (the loaded peer record keeps the
+old report of B's retired incarnation, head 5, served from 4, and judges the need against that head); the product shows
+none (it caps the need at the fence it knows). The sentence that decides: "Nor does it need what it would not admit: of a
+retired incarnation's stream it needs nothing above the fence it knows when it is asked (I-2), whatever head the report
+gives, and the need begins when that fence rises". The model's record of the report keeps the head as it then needed it.
+
+**Measures.** The whole `tests/Alexandria.Fuzzing` project: 413 tests passed, none failed (7 min 44 s); the floors and ceilings
+hold. Seeds 100,190, 100,356 and 100,403: each clean and compared to the end. Seeds 100,601 to 100,660: 59 clean, 59 compared
+to the end, and 100,654 compared until step 254 (the difference above). The faults script was not run; each new or touched
+fault was run alone. `dotnet format` finds nothing to change.
 
 ## Round twenty-one
 
