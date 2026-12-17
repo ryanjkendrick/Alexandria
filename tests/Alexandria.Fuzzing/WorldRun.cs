@@ -179,6 +179,18 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int FencedPullsWithPeerNotEnabled { get; set; }
 
+    /// <summary>
+    /// P1A-0 (I-10): how many times a convergence point replaced a site's newest instance that had gone back, by a seed from the
+    /// other site; how many times it registered a peer again with the number of purges a refusal gave (K-4); and how many
+    /// times it found no instance of the other site to seed such a site from. The oracle counts and clears them after each
+    /// convergence point.
+    /// </summary>
+    public int GoneBackReplaced { get; set; }
+
+    public int RegisteredWithPurgesAcknowledged { get; set; }
+
+    public int GoneBackLeft { get; set; }
+
     // ---- Steps ------------------------------------------------------------------------------------
 
     /// <summary>Performs one step (a race or a convergence is the oracle's) and records its symbols.</summary>
@@ -269,6 +281,22 @@ public sealed class WorldRun : IAsyncDisposable
             }
         }
 
+        NoteLineage(action, result);
+
+        // K-4 (P1A-0): the number of purges an instance gave in refusing, the last time it was asked, to register a peer
+        // again, for the step that acknowledges it (RegisterPeerStep); any other answer leaves no number to give.
+        if (action is ConfigurePeer { Action: PeerAction.Register } register)
+        {
+            if (result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged, PurgedEntities: { } purged } })
+            {
+                _purgesShown[(register.Site, register.Peer.Name)] = purged;
+            }
+            else
+            {
+                _purgesShown.Remove((register.Site, register.Peer.Name));
+            }
+        }
+
         // Round fifteen (seed 91, M4, T-5): an acceptance of the skew whose audit event the logical counter cannot
         // stamp is refused read-only, and what waits for skew waits on until the instance's clock has moved.
         if (action is AcceptSkew accept && result is WriteOutcome<Done> accepted)
@@ -285,6 +313,58 @@ public sealed class WorldRun : IAsyncDisposable
 
         return result;
     }
+
+    private readonly Dictionary<(SiteRef Site, string Peer), long> _purgesShown = [];
+    private readonly HashSet<SiteRef> _putBack = [];
+    private readonly Dictionary<SiteRef, SiteRef> _from = [];
+    private readonly Dictionary<BackupRef, SiteRef> _backupOf = [];
+    private readonly Dictionary<SeedRef, SiteRef> _seedOf = [];
+
+    /// <summary>
+    /// P1A-0 (I-10): where each instance came from. A put back marks its instance; a restored or seeded instance comes from the
+    /// instance its backup or seed was taken of, whose put backs, earlier or later, are in its past too.
+    /// </summary>
+    private void NoteLineage(SimulationAction action, object? result)
+    {
+        switch (action)
+        {
+            case PutBack put:
+                _putBack.Add(put.Backup.Site);
+                break;
+            case TakeBackup taken when result is BackupRef backup:
+                _backupOf[backup] = taken.Site;
+                break;
+            case ExportSeed export when result is SeedRef seed:
+                _seedOf[seed] = export.Exporter;
+                break;
+            case RestoreBackup restore when result is RestoreReport report && report.Instance != restore.Backup.Site:
+                _from.TryAdd(report.Instance, restore.Backup.Site);
+                break;
+            case SeedSite seeded when result is RestoreReport report && _seedOf.TryGetValue(seeded.Seed, out var exporter):
+                _from.TryAdd(report.Instance, exporter);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// P1A-0 (I-10): whether this instance, or an instance its artefact came from, was ever put back. An instance can go back only
+    /// then: an instance started again without going back, a site just seeded and a restored site must never stop.
+    /// </summary>
+    public bool PutBackInItsPast(SiteRef site)
+    {
+        for (var at = (SiteRef?)site; at is { } s; at = _from.TryGetValue(s, out var parent) ? parent : null)
+        {
+            if (_putBack.Contains(s))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The number of purges the instance last gave in refusing to register the peer again (K-4), if it gave one.</summary>
+    public long? PurgesShown(SiteRef site, string peer) => _purgesShown.TryGetValue((site, peer), out var n) ? n : null;
 
     /// <summary>
     /// Round twenty (seed 4546, decision 83, T-5): of the instances recorded as not adopted, each running one that a start
@@ -680,6 +760,7 @@ public sealed class WorldRun : IAsyncDisposable
             }, "conversations " + s.Id.ToString(CultureInfo.InvariantCulture)),
             DismissFlagStep s => await Dismiss(s, At(s.Site), E(s.Conversation)),
             ConfigurePeerStep s => new ConfigurePeer(At(s.Site), admin, At(s.Peer), s.Action),
+            RegisterPeerStep s => RegisterOf(s, At(s.Site), At(s.Peer), ref missing),
             AcceptSkewStep s => new AcceptSkew(At(s.Site), admin, At(s.Origin)),
             RunJobStep s => new RunJob(At(s.Site), s.Job),
             SetBuildStep s => new SetBuild(At(s.Site), BuildOf(s.Build)),
@@ -698,6 +779,7 @@ public sealed class WorldRun : IAsyncDisposable
                 })
                 : null,
             TakeBackupStep s => new TakeBackup(At(s.Site)),
+            PutBackStep s => _backups.TryGetValue(s.Backup, out var putBack) ? new PutBack(putBack) : null,
             RestoreBackupStep s => _backups.TryGetValue(s.Backup, out var backup)
                 ? new RestoreBackup(backup)
                 {
@@ -752,6 +834,9 @@ public sealed class WorldRun : IAsyncDisposable
                 return "stopped " + complete.Site;
             case ExportSeed export when !await IsRunning(export.Exporter):
                 return "stopped " + export.Exporter;
+            case ExportSeed export when (await Observe.Replication(export.Exporter)).Mode == SiteMode.GoneBack:
+                // The contract on ExportSeed (I-10, decision 95): an instance that has gone back gives no seed.
+                return "gone back " + export.Exporter;
             case ExportSeed export when !HasAdopted(export.Exporter) || (await Observe.Replication(export.Exporter)).RestoreStep == RestoreStep.PrunedHistory:
                 // Decision 49: exporting a seed is defined only for an instance that has adopted an incarnation.
                 return "not adopted " + export.Exporter;
@@ -777,9 +862,51 @@ public sealed class WorldRun : IAsyncDisposable
                 // the forged coordinates, and the genuine creation is then the fault: the two sites
                 // differ by design of the attack. The fuzzer forges only changes the receiver holds.
                 return "the receiver does not hold the original";
+            case DeliverForged { Forgery: Forgery.ReusedCoordinates } reused when !await ReceivedThrough(reused.Receiver, reused.Original):
+                // Decision 95: a forgery that reuses coordinates is defined only where the receiver has received the stream
+                // through the original. Holding the row says so, but for a put back: checked against the cursor as well.
+                return "the receiver has not received the stream through the original";
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// Decision 95: whether the receiver has received the original's stream through it: its writer, holding it in the stream it
+    /// writes under, or a received cursor at or past it, with the change held there.
+    /// </summary>
+    private async Task<bool> ReceivedThrough(SiteRef receiver, ChangeRef original)
+    {
+        var state = await Observe.Replication(receiver);
+        var stream = original.Coordinates.Stream;
+        if (stream == new OriginStream(state.Site, state.CurrentIncarnation))
+        {
+            return true;
+        }
+
+        return state.Cursors.TryGetValue(stream, out var cursor) && cursor.Received >= original.Coordinates.Sequence;
+    }
+
+    private ConfigurePeer? RegisterOf(RegisterPeerStep step, SiteRef site, SiteRef peer, ref string? missing)
+    {
+        long? acknowledged = null;
+        if (step.Acknowledge != "None")
+        {
+            if (PurgesShown(site, peer.Name) is not { } shown)
+            {
+                missing ??= "no number of purges shown";
+                return null;
+            }
+
+            acknowledged = step.Acknowledge switch
+            {
+                "Exact" => shown,
+                "High" => shown + 1,
+                _ => shown - 1,
+            };
+        }
+
+        return new ConfigurePeer(site, Sim.Administrator, peer, PeerAction.Register) { AcknowledgedPurges = acknowledged };
     }
 
     /// <summary>The name of the site a backup was taken of, if the history took it.</summary>
