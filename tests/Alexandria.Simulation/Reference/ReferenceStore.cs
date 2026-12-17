@@ -60,7 +60,21 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
             throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
         }
 
-        target.CopyFrom(StoreOf(reference.Copy).Clone());
+        // The contract on PutBack: the instance keeps its machine's build; only what the database stored goes back. Where that build's rule version is not the one the
+        // put back projections were computed under, its start re-projects them, as any start of a build does (P-9); the model records the rule version alone.
+        var build = target.Build;
+        var copy = StoreOf(reference.Copy).Clone();
+        var under = copy.ProjectedUnder ?? copy.Build?.Rules.Current;
+        target.CopyFrom(copy);
+        if (build is not null)
+        {
+            target.Build = build;
+            if (under is { } projected && projected != build.Rules.Current)
+            {
+                target.ProjectedUnder = build.Rules.Current;
+            }
+        }
+
         return Task.CompletedTask;
     }
 
