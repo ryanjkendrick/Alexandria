@@ -1,0 +1,35 @@
+diff --git a/src/Alexandria.Replication/Sites/IncarnationMerge.cs b/src/Alexandria.Replication/Sites/IncarnationMerge.cs
+index ae8202e..3baa1b8 100644
+--- a/src/Alexandria.Replication/Sites/IncarnationMerge.cs
++++ b/src/Alexandria.Replication/Sites/IncarnationMerge.cs
+@@ -51,6 +51,15 @@ internal static class IncarnationMerge
+             {
+                 context.Replace(merged);
+             }
++
++            // Seeded fault L2: the received cursor of an incarnation of another site is moved up to its fence as the fence is merged.
++            foreach (var (incarnation, fence) in merged.RetiredIncarnations)
++            {
++                if (ofSite.Key != self && await context.Data.Cursor(new OriginStream(ofSite.Key, incarnation), context.CancellationToken) is { } cursor && cursor.ReceivedSequence < fence)
++                {
++                    await context.Data.Put(cursor with { ReceivedSequence = fence, AppliedWatermark = fence, ReceivedChangeId = null }, context.CancellationToken);
++                }
++            }
+         }
+ 
+         await context.Data.Flush(context.CancellationToken);
+diff --git a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
+index ace2bae..8f9e449 100644
+--- a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
++++ b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
+@@ -226,6 +226,10 @@ internal sealed partial class SiteLogic
+             var received = Received(entry.Stream);
+             var merged = new Sequence(Math.Max(fence.Value, received.Value));
+             Store.Retired[entry.Incarnation] = Store.Retired.TryGetValue(entry.Incarnation, out var held) && held.Fence >= merged ? held : (entry.Site, merged);
++            if (entry.Site != Site && Store.Cursors.TryGetValue(entry.Stream, out var cursor) && cursor.Received < Store.Retired[entry.Incarnation].Fence)
++            {
++                Store.Cursors[entry.Stream] = cursor with { Received = Store.Retired[entry.Incarnation].Fence, ReceivedId = null }; // Seeded fault L2: the received cursor moved up to the fence as it is merged.
++            }
+         }
+ 
+         foreach (var site in incoming.Where(e => e.IsCurrent).Select(e => e.Site).Distinct().ToList())

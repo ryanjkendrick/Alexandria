@@ -106,11 +106,21 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>A hand-built history may name its identifier order; otherwise it is drawn from the seed.</summary>
     public static bool IdentifiersFall(History history) => history.IdentifiersFall ?? IdentifiersFall(history.Seed);
 
-    public static async Task<WorldRun> Create(Implementation implementation, History history, Func<Implementation, ISimulation, ISimulation>? plant = null)
+    public static async Task<WorldRun> Create(Implementation implementation, History history, Func<Implementation, ISimulation, ISimulation>? plant = null, bool ledger = false)
     {
         var simulation = await FactoryFor(implementation).CreateAsync(SpecFor(history));
-        return new(implementation, plant is null ? simulation : plant(implementation, simulation));
+        var world = new WorldRun(implementation, plant is null ? simulation : plant(implementation, simulation));
+        if (ledger)
+        {
+            world.Ledger = new Ledger(world);
+            await world.Ledger.Start();
+        }
+
+        return world;
     }
+
+    /// <summary>The harness's record of what was committed and where it went (P1A-0, part D), when the run keeps one.</summary>
+    public Ledger? Ledger { get; private set; }
 
     public ValueTask DisposeAsync() => Sim.DisposeAsync();
 
@@ -416,7 +426,16 @@ public sealed class WorldRun : IAsyncDisposable
         return !HasAdopted(other) || (await Observe.Replication(other)).RestoreStep == RestoreStep.PrunedHistory;
     }
 
-    private async Task<object?> Act<T>(SimulationAction<T> action) => await Sim.Act(action);
+    private async Task<object?> Act<T>(SimulationAction<T> action)
+    {
+        var result = await Sim.Act(action);
+        if (Ledger is not null)
+        {
+            await Ledger.After(action, result);
+        }
+
+        return result;
+    }
 
     public static Type ResultType(Type actionType)
     {

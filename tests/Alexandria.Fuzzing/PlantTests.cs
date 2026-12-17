@@ -63,7 +63,9 @@ public sealed class PlantTests(ITestOutputHelper output)
 
     private async Task<RunReport> Run(History history, Plant? plant)
     {
-        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant is null ? null : plant.Wrap });
+        // P1A-0: the ledger reads every instance after each action, and a plant that counts the oracle's readings would count its
+        // readings too; the ledger has planted tests of its own (LedgerTests), so these run every other comparison.
+        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant is null ? null : plant.Wrap, Comparisons = Comparisons.All & ~Comparisons.Ledger });
         output.WriteLine(report.Summary());
         foreach (var finding in report.Findings)
         {
@@ -546,7 +548,6 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task An_older_instance_while_no_instance_of_the_other_site_answers_is_left_out_of_the_comparison_of_sites()
     {
-        WaitsForTheProduct.Skip();
         var report = await Run(OlderInstancesWithNoPeerAnswering(false), null);
         Assert.False(report.Failed, "Seed 1347's shape must be left out: " + report.Summary());
         Assert.True(report.Coverage[Oracle.OlderWithNoPeerAnswering] > 0, "the exclusion was not counted");
@@ -560,7 +561,6 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task An_older_instance_beside_an_answering_instance_of_the_other_site_is_still_compared()
     {
-        WaitsForTheProduct.Skip();
         var settles = 0;
         var answering = false;
         var history = OlderInstancesWithNoPeerAnswering(true);
@@ -1418,7 +1418,6 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task A_site_is_seeded_from_its_peers_instance_that_answers_and_is_not_retired()
     {
-        WaitsForTheProduct.Skip();
         var report = await Run(SeedBesideARetiredNewest(), null);
         Assert.False(report.Failed, "Seed 2718's shape must come to rest with the sites agreeing: " + report.Summary());
         Assert.True(report.Coverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the choice was not counted");
@@ -1433,7 +1432,6 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task With_no_instance_of_the_peer_that_answers_unfenced_a_site_is_seeded_from_the_newest_as_before()
     {
-        WaitsForTheProduct.Skip();
         var pruned = false;
         var report = await Run(SeedBesideARetiredNewest(), new Plant
         {
