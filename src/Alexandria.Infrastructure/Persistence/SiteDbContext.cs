@@ -77,8 +77,8 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
     /// <summary>
     /// I-3 (decision 92), checked as a transaction that saved a site row or a received cursor
     /// commits, everything it wrote saved: no fence of a retired incarnation is below the received
-    /// sequence this site holds for that incarnation's stream. A transaction that would commit one is
-    /// refused, and rolls back.
+    /// sequence this site holds for that incarnation's stream, which for the stream the instance itself
+    /// writes is its head (finding 160). A transaction that would commit one is refused, and rolls back.
     /// </summary>
     internal async Task CheckFencesBeforeCommit(CancellationToken cancellationToken)
     {
@@ -90,6 +90,11 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         _fencesOrCursorsSaved = false;
         var received = (await Set<ReplicationCursorRow>().AsNoTracking().ToListAsync(cancellationToken))
             .ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        if (await Set<SiteCounter>().AsNoTracking().SingleOrDefaultAsync(cancellationToken) is { Stream: { } own } counter)
+        {
+            received[own] = counter.Head;
+        }
+
         foreach (var site in await Set<SiteRow>().AsNoTracking().ToListAsync(cancellationToken))
         {
             foreach (var (incarnation, fence) in site.RetiredIncarnations)
