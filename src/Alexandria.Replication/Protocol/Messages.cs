@@ -71,6 +71,14 @@ public sealed record IncarnationsAnswer(DateTimeOffset WallClock, IReadOnlyList<
     /// (decision 51, the fuzzer's e68); absent from an answer of a build that does not say it.
     /// </summary>
     public SiteId? Responder { get; init; }
+
+    /// <summary>
+    /// The incarnation the answering instance writes under, so that a load hears what it reports of
+    /// a stream of the load's own site only from the peer's current incarnation (I-10, decision 97).
+    /// An answer without it, from a build before it was added, is from none, and shows nothing of such
+    /// a stream.
+    /// </summary>
+    public IncarnationId? Reporter { get; init; }
 }
 
 /// <summary>
@@ -197,6 +205,14 @@ public sealed record ChangesRequest(DateTimeOffset WallClock, OriginStream Strea
     /// (I-10). A cursor written before identifiers were kept names none, which is no evidence.
     /// </summary>
     public ChangeId? AfterChangeId { get; init; }
+
+    /// <summary>
+    /// The incarnation the puller's instance writes under: the responder hears what the request names
+    /// of a stream of its own site that it does not write under only from the peer's current
+    /// incarnation (I-10, decision 97). A request without it, from a build before it was added, is
+    /// from none.
+    /// </summary>
+    public IncarnationId? Reporter { get; init; }
 }
 
 /// <summary>The changes of a batch, in sequence order.</summary>
@@ -208,6 +224,13 @@ public sealed record ChangesAnswer(DateTimeOffset WallClock, OriginStream Stream
     /// stream of the puller's site, and serves nothing of it (I-10).
     /// </summary>
     public bool HoldsAnother { get; init; }
+
+    /// <summary>
+    /// The incarnation the responder's instance writes under: the puller hears that it holds another
+    /// change, of a stream of the puller's site that the puller does not write under, only from the
+    /// peer's current incarnation (I-10, decision 97). An answer without it is from none.
+    /// </summary>
+    public IncarnationId? Reporter { get; init; }
 }
 
 /// <summary>A generation whose chunk set the puller asks for, with the output hash its row records there (G-8).</summary>
