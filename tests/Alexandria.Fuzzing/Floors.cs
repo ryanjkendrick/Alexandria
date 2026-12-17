@@ -113,6 +113,13 @@ public static class Floors
         // P1A-0, after seeds 100,372 and 100,477: the two names added to the ledger, each held by a fixed history of its own.
         [Ledger.HeldWhereNoneCanServe] = 1,
         [Ledger.StubWhosePurgeIsLost] = 1,
+        // P1A-0, after decisions 98 and 99: the StreamParted alert (C-140), the ledger's name for what an older instance alone
+        // holds where that alert reports it, and a restore waiting for the peer's current incarnation with its mark reached
+        // (I-10); held by the fixed histories c136, c140 and c138. A restore restored again beside an older instance of a peer
+        // gone back has no floor: only seed 100,356 reaches it, outside the fixed set.
+        ["Alert StreamParted"] = 1,
+        [Ledger.PartedAndReported] = 1,
+        [Oracle.WaitingForThePeersCurrentKey] = 1,
         // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
         // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
         ["Alert GoneBack"] = 6,

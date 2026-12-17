@@ -270,6 +270,9 @@ public static partial class Oracle
     /// <summary>What a site gone back was left beside, by the instance of the peer and its mode. Not an exclusion: GoneBackLeftKey counts it.</summary>
     public const string GoneBackLeftBesideKey = "Convergence I-10: a site gone back left beside ";
 
+    /// <summary>Decision 98: a restore completed with its mark reached that stays replaying, waiting for the peer's current incarnation.</summary>
+    public const string WaitingForThePeersCurrentKey = "Restore replaying with its mark reached, waiting for the peer's current incarnation";
+
     /// <summary>Decision 98: of those restored again, those beside an older instance of the peer that answers but cannot let it open.</summary>
     public const string RestoredAgainBesideAnOlderPeerKey = "Convergence I-6: a restore restored again beside a peer gone back and an older instance of it that answers";
 
@@ -977,6 +980,21 @@ public static partial class Oracle
                 case SeedSiteStep:
                     _restored.Add(world.Implementation);
                     break;
+                case CompleteRestoreStep complete when outcome is RestoreReport { Step: RestoreStep.Replaying } && world.Site(complete.Site) is { } completed
+                    && await world.IsRunning(completed):
+                    {
+                        // Decision 98 (I-10, I-6): a restore that rejoins opens only after the peer's current incarnation has reported to
+                        // it. Completed with its mark reached, nothing buffered and its incarnation not retired, a restore that stays
+                        // replaying waits for that report.
+                        var state = await world.Observe.Replication(completed);
+                        if (state.HighWaterMark.Count > 0 && state.Buffer.Count == 0 && state.ReadOnly is not ReadOnlyReason.IncarnationRetired
+                            && state.HighWaterMark.All(m => (state.Cursors.TryGetValue(m.Key, out var cursor) ? cursor.Applied : Sequence.Zero) >= m.Value))
+                        {
+                            coverage.Count(WaitingForThePeersCurrentKey);
+                        }
+
+                        break;
+                    }
                 case RunJobStep { Job: SiteJob.Retention or SiteJob.ChangeLogPruning } job when _restored.Contains(world.Implementation):
                     coverage.Count($"Job {job.Job} after a restore or a seed");
                     break;
