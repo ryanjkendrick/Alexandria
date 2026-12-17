@@ -159,6 +159,7 @@ public sealed partial class ProductSiteHost
         ExchangeOutcome.NotRegistered => ExchangeResult.NotRegistered,
         ExchangeOutcome.RefusedDeregistered => ExchangeResult.RefusedDeregistered,
         ExchangeOutcome.RefusedRuleVersion => ExchangeResult.RefusedRuleVersion,
+        ExchangeOutcome.GoneBack => ExchangeResult.GoneBack,
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null),
     };
 

@@ -86,7 +86,7 @@ public sealed partial class ProductSiteHost
                 await _site.PublishEmbeddings(actor, p.Source, p.Root, p.Generation.Id, p.Space.Id, p.EmbeddedOutputHash, chunk => VectorOf(p.VectorSeed, chunk)),
                 Nothing),
             ConfigurePeer { Action: PeerAction.Register } peer =>
-                Map(await _site.RegisterPeer(actor, Context.Directory.IdOf(peer.Peer)), unreceived => new PeerResult(unreceived)),
+                Map(await _site.RegisterPeer(actor, Context.Directory.IdOf(peer.Peer), peer.AcknowledgedPurges), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Enable or PeerAction.Disable } peer =>
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Deregister } peer =>
@@ -204,11 +204,13 @@ public sealed partial class ProductSiteHost
         WriteRefusalKind.Purged => RefusalKind.Purged,
         WriteRefusalKind.Forbidden => RefusalKind.Forbidden,
         WriteRefusalKind.Invalid => RefusalKind.Invalid,
+        WriteRefusalKind.Unacknowledged => RefusalKind.Unacknowledged,
         _ => throw new ArgumentOutOfRangeException(nameof(refusal), refusal.Kind, null),
     })
     {
         ReadOnlyReason = Map(refusal.ReadOnly),
         Entity = refusal.Entity,
+        PurgedEntities = refusal.PurgedEntities,
     };
 
     private static ReadOnlyReason? Map(ReadOnlyCause? cause) => cause switch
@@ -220,6 +222,7 @@ public sealed partial class ProductSiteHost
         ReadOnlyCause.Maintenance => ReadOnlyReason.Maintenance,
         ReadOnlyCause.IncarnationRetired => ReadOnlyReason.IncarnationRetired,
         ReadOnlyCause.DeregisteredByPeer => ReadOnlyReason.DeregisteredByPeer,
+        ReadOnlyCause.GoneBack => ReadOnlyReason.GoneBack,
         _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null),
     };
 

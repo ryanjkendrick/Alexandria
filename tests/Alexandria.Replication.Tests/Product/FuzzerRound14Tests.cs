@@ -153,8 +153,10 @@ public sealed class FuzzerRound14Tests
     // is not yet open a refusal as not registered is no answer, whichever request met it. In a world
     // whose sites did not register each other, A is backed up, registers B, and then deregisters it;
     // B's pull is refused as deregistered, and B is backed up holding that refusal. A is restored
-    // from its first backup, isolated, and enabled: A#2 holds no row for B and refuses it as not
-    // registered. B is restored from its backup beside, rejoining, stopped: its incarnation call and
+    // from its first backup, rejoining, with B out of reach and the operator's acknowledgement: A#2
+    // opens degraded, holds no row for B, since it registers B only at B's answer (K-4; decision 95),
+    // never pulls from B, and refuses it as not registered. B is restored from its backup beside,
+    // rejoining, stopped: its incarnation call and
     // then its replay's pull are refused as not registered, the pull's outcome says so, and neither
     // records anything: no alert. Opened degraded, B#2 shows the fence and the alert its loaded rows
     // hold. It is then a running site: its own exchange so refused raises the alert of not
@@ -169,8 +171,12 @@ public sealed class FuzzerRound14Tests
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
         var refusedB = await w.TakeBackup(w.B);
-        var a2 = (await w.Restore(new RestoreBackup(beforeRegistration) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
-        AssertSetup((await w.Act(new EnableReplication(a2))).Refusal is null, "A#2 to be enabled");
+        await w.Cut(w.A, w.B);
+        var restoredA = await w.Restore(new RestoreBackup(beforeRegistration) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        AssertSetup(restoredA.Step == RestoreStep.OpenDegraded, $"A#2 to open degraded ({restoredA.Step})");
+        var a2 = restoredA.Instance;
+        await w.Heal(w.A, w.B);
+        await w.Heal(a2, w.B);
         var b2 = await w.Restore(new RestoreBackup(refusedB) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
         AssertSetup(b2.Step == RestoreStep.Adopted && (await w.Replication(b2.Instance)).HighWaterMark.Count == 0, "B#2 adopted, its mark pending");
 

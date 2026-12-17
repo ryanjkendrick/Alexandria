@@ -30,14 +30,32 @@ public sealed partial class SiteService
                     return null;
                 }
 
+                // I-10 (decision 95): an instance that has gone back gives no seed, which would carry
+                // the state its peer has passed to that peer.
+                if ((await reader.State(cancellationToken))?.GoneBack == true)
+                {
+                    return new SeedRead(own, default, counter.LastHlc, [], [], new HashSet<EntityId>()) { GoneBack = true };
+                }
+
                 var head = counter.Head;
-                var headCreatedAt = head > Sequence.Zero
-                    ? (await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken))?.CreatedAt
+                var atHead = head > Sequence.Zero
+                    ? await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken)
                     : null;
-                var cursors = new List<StartingCursor> { new(own, head, headCreatedAt) };
-                cursors.AddRange((await reader.Cursors(cancellationToken))
-                    .Where(c => c.Stream != own)
-                    .Select(c => new StartingCursor(c.Stream, c.AppliedWatermark, c.AppliedCreatedAt)));
+                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = atHead?.Id } };
+                foreach (var cursor in (await reader.Cursors(cancellationToken)).Where(c => c.Stream != own))
+                {
+                    // I-10 (decision 96): each starting cursor names the change where it starts, where
+                    // this site holds that row or its own cursor names the change at that sequence.
+                    var at = cursor.AppliedWatermark;
+                    var held = at > Sequence.Zero
+                        ? await reader.ChangeAt(new Coordinates(cursor.OriginSite, cursor.OriginIncarnation, at), cancellationToken)
+                        : null;
+                    cursors.Add(new StartingCursor(cursor.Stream, at, cursor.AppliedCreatedAt)
+                    {
+                        ChangeId = held?.Id ?? (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null),
+                    });
+                }
+
                 var exportedAt = _environment.WallClock.GetUtcNow();
                 var rows = await reader.ReplicatedRows(cancellationToken);
                 return new SeedRead(own, exportedAt, counter.LastHlc, cursors, rows, await CarriedGenerations(reader, rows, cancellationToken));
@@ -46,6 +64,11 @@ public sealed partial class SiteService
         if (read is null)
         {
             return new SeedExport(null, WriteRefusal.NotAdopted);
+        }
+
+        if (read.GoneBack)
+        {
+            return new SeedExport(null, WriteRefusal.ReadOnlyBecause(ReadOnlyCause.GoneBack));
         }
 
         // The document is built once the read has ended (P0-19, part 3): sorting a million rows into their
@@ -75,7 +98,11 @@ public sealed partial class SiteService
         Hlc? Clock,
         IReadOnlyList<StartingCursor> Cursors,
         IReadOnlyList<ReplicatedRow> Rows,
-        IReadOnlySet<EntityId> Carried);
+        IReadOnlySet<EntityId> Carried)
+    {
+        /// <summary>The instance has gone back, and gives no seed (I-10).</summary>
+        public bool GoneBack { get; init; }
+    }
 
     /// <summary>
     /// The generations whose derived rows a seed carries, of the rows read: of derived rows only the
@@ -191,6 +218,7 @@ public sealed partial class SiteService
                         OriginSite = cursor.Stream.Site,
                         OriginIncarnation = cursor.Stream.Incarnation,
                         ReceivedSequence = cursor.Sequence,
+                        ReceivedChangeId = cursor.ChangeId,
                         AppliedWatermark = cursor.Sequence,
                         AppliedCreatedAt = cursor.AppliedCreatedAt,
                     },

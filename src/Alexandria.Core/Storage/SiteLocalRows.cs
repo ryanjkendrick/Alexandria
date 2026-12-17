@@ -311,6 +311,25 @@ public sealed record SiteStateRow
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>
+    /// I-10: this instance has gone back. An exchange, or the answer to a restore's incarnation call,
+    /// showed that its database was put back to a state its peer has passed. It is stopped for good:
+    /// it refuses every write, takes part in no exchange, gives no seed, and purges, prunes and
+    /// removes nothing by retention. Nothing clears it; a restore or a seed replaces the instance.
+    /// </summary>
+    public bool GoneBack { get; init; }
+
+    /// <summary>The peer whose report or answer showed that this instance has gone back, which its alert names.</summary>
+    public SiteId? GoneBackPeer { get; init; }
+
+    /// <summary>
+    /// K-4: the peer a restore that rejoins was pointed at, where its loaded rows hold no row for it,
+    /// until the restore registers it: in its adoption, or at the peer's first answer at which the
+    /// site may write. Until then the site is not a site with no peer (T-5) and removes nothing by
+    /// retention.
+    /// </summary>
+    public SiteId? PeerToRegister { get; init; }
+
+    /// <summary>
     /// K-4 for a site that holds no row for the site that refused it as deregistered (decision 61,
     /// the fuzzer's l59): the fence that <see cref="ReplicationPeerRow.FencedAsDeregistered"/> keeps
     /// where the row is held. Set when that refusal is recorded, at an exchange or at a restore's or
@@ -452,6 +471,12 @@ public sealed record ReplicationPeerRow
     /// (I-3, I-5); this keeps the last report for the dashboard and for diagnosis.
     /// </summary>
     public ValueList<PeerIncarnation> LastReportedIncarnations { get; init; } = ValueList<PeerIncarnation>.Empty;
+
+    /// <summary>
+    /// K-4: how many purges this site's retention issued since it deregistered the peer, which a
+    /// request registering the peer again must acknowledge. Zero while the peer is registered.
+    /// </summary>
+    public long PurgedSinceDeregistered { get; init; }
 
     public bool IsPeer => DeregisteredAt is null;
 }
@@ -657,6 +682,13 @@ public sealed record ReplicationCursorRow
     public required IncarnationId OriginIncarnation { get; init; }
 
     public required Sequence ReceivedSequence { get; init; }
+
+    /// <summary>
+    /// The identifier of the change received at <see cref="ReceivedSequence"/>, kept though that change
+    /// is pruned since (I-10). Null where none is known, as for a cursor from before it was kept: no
+    /// evidence of anything.
+    /// </summary>
+    public ChangeId? ReceivedChangeId { get; init; }
 
     public required Sequence AppliedWatermark { get; init; }
 

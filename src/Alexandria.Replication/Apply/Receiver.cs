@@ -85,6 +85,10 @@ internal sealed class Receiver
             return await RejectAtAdmission(change, RejectionReason.AboveFence);
         }
 
+        // Past the fence check, the change is admitted as far as the received cursor goes: the cursor
+        // passes it whatever follows, so a fence set in this transaction counts it (I-3).
+        await _context.Admitted(change);
+
         // 2: already seen by its identifier: replayed, and not stored again.
         if (await Data.ChangeById(change.Id, Cancel) is not null)
         {
@@ -252,17 +256,20 @@ internal sealed class Receiver
     /// <summary>
     /// Moves the received cursor of a stream over the changes of a batch that follow it without a
     /// gap (D-5): stored, applied or buffered, or turned away at admission as held already or for
-    /// reused coordinates. The caller gives no change rejected above a fence, nor any after it.
+    /// reused coordinates. The caller gives no change rejected above a fence, nor any after it. The
+    /// cursor keeps the identifier of the change it reaches, whatever became of it (I-10).
     /// </summary>
     public async Task AdvanceReceived(OriginStream stream, IEnumerable<ChangeEnvelope> batch)
     {
         var cursor = await Data.Cursor(stream, Cancel);
         var received = cursor?.ReceivedSequence ?? Sequence.Zero;
-        foreach (var sequence in batch.Where(c => c.Coordinates.Stream == stream).Select(c => c.Coordinates.Sequence).Order())
+        var receivedId = cursor?.ReceivedChangeId;
+        foreach (var change in batch.Where(c => c.Coordinates.Stream == stream).OrderBy(c => c.Coordinates.Sequence))
         {
-            if (sequence.Value == received.Value + 1)
+            if (change.Coordinates.Sequence.Value == received.Value + 1)
             {
-                received = sequence;
+                received = change.Coordinates.Sequence;
+                receivedId = change.Id;
             }
         }
 
@@ -274,6 +281,7 @@ internal sealed class Receiver
                     OriginSite = stream.Site,
                     OriginIncarnation = stream.Incarnation,
                     ReceivedSequence = received,
+                    ReceivedChangeId = receivedId,
                     AppliedWatermark = cursor?.AppliedWatermark ?? Sequence.Zero,
                     AppliedCreatedAt = cursor?.AppliedCreatedAt,
                 },

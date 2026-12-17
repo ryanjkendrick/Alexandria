@@ -53,7 +53,7 @@ public sealed partial class SiteService
                 return Refuse(before);
             }
 
-            var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+            var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
             var now = environment.Now();
             var guard = Stamp.Decide(counter!, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
             if (guard.Refusal is { } refused)

@@ -46,7 +46,7 @@ internal sealed class ReceiveTransaction(
             return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty);
         }
 
-        var context = new ApplyContext(writer, counter, cancellationToken);
+        var context = new ApplyContext(writer, counter, cancellationToken) { Fetched = stream };
         var receiver = new Receiver(context, build, skewBound, wallClock(), runTime());
 
         // The stream's changes held for skew go first, so that no later change of the stream passes

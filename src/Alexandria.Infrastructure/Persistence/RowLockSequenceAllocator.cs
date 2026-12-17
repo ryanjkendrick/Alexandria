@@ -60,6 +60,7 @@ internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, str
             }
 
             await context.SaveChangesAsync(cancellationToken);
+            await context.CheckFencesBeforeCommit(cancellationToken);
             await database.CommitAsync(cancellationToken);
             return end.Result;
         }
