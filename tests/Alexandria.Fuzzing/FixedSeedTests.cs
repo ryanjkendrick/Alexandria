@@ -2629,6 +2629,40 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(15, "A"),
             new ConvergeStep(16),
         ])),
+        // I-10 (decision 98), seed 100,382 reduced: A restored isolated beside its running instance (A#2; A#1 runs on); B's page,
+        // exported to a seed that replaces A#2 (A#3); B put back to before the page, and a label written at the page's sequence
+        // after going back. At the convergence point the older A#1 receives the label; A#3 finds B gone back, and B is replaced by
+        // a seed from A#3. The label is held by A#1 alone, which serves it to nobody: B#2 asks an older instance of its peer
+        // nothing of B's old stream, and A#3 exchanges with no instance of A. B's GoneBack is the notice (ledger).
+        ("s100382-written-after-going-back-held-by-an-older-instance", new History(100382UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(33, "A", "b33"),
+            new SettleStep(36, 20),
+            new RestoreBackupStep(37, "b33", false, false, false, false, null),
+            new TakeBackupStep(150, "B", "b150"),
+            new CreatePageStep(151, "B", "g151", "r151", "p2", null, "put back 151"),
+            new ExportSeedStep(152, "B", "e152"),
+            new SeedSiteStep(153, "e152", "A", false, null),
+            new PutBackStep(154, "b150"),
+            new CreateLabelStep(155, "B", "l155", "after 155"),
+            new ConvergeStep(159),
+        ])),
+        // Decisions 57 and 98, seed 100,091 reduced: B restored beside its running instance (B#2, opened degraded; B#1 runs on),
+        // then again from B#2's backup, stopped before its replay (B#3); A restored, stopped before its replay (A#2). At the
+        // convergence point A#2 and B#3 wait on each other (decision 57's limit); B#1 answers and holds what A#2's mark needs, but
+        // A#2 knows it as an older instance of B and may not open from it, so it is no way out (excluded, counted).
+        ("s100091-two-restores-beside-an-older-peer-instance", new History(100091UL, false,
+        [
+            new TakeBackupStep(29, "B", "b29"),
+            new RestoreBackupStep(30, "b29", true, false, false, true, null),
+            new LinkStep(53, "B", "A", false),
+            new TakeBackupStep(57, "B", "b57"),
+            new RestoreBackupStep(62, "b57", true, true, true, false, null),
+            new TakeBackupStep(66, "A", "b66"),
+            new RestoreBackupStep(71, "b66", true, true, true, false, null),
+            new ConvergeStep(75),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3137,6 +3171,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["i7-older-instance-shows-the-peers-own-stream-pruned"] = new(14, 0)
         {
             Facts = [(10, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (12, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 6 pruned, 0 collected, 0 vectors removed, 0 queued"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore PrunedHistory, high-water mark of 3 streams"), (15, Fuzzing.Facts.Instances(), "A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")],
+        },
+        ["s100382-written-after-going-back-held-by-an-older-instance"] = new(11, 0)
+        {
+            Counters = [Ledger.NotAskedReportedByGoneBack],
+        },
+        ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
+        {
+            Counters = [Oracle.Decision57BesideOlderKey],
         },
         ["i7-older-instance-pruned-a-stream-not-asked-for"] = new(16, 0)
         {

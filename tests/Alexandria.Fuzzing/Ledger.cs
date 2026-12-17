@@ -41,6 +41,7 @@ public sealed class Ledger
     /// <summary>A change held as a stub whose purge is a noted change the ledger names lost (above a fence, or lost with its instance).</summary>
     public const string StubWhosePurgeIsLost = "Ledger a stub whose purge is lost";
 
+
     /// <summary>
     /// Decision 98 (I-10, C-140): a change of a stream that parted between the newest instances and an older instance of the other site,
     /// held only by that older instance, where the instance judged or the newest instance of the stream's site raises the alert
@@ -55,6 +56,15 @@ public sealed class Ledger
     /// it wrote before may be held by an older instance of the peer alone. Not where the peer's current incarnation holds it.
     /// </summary>
     public const string BeforeGoingBackReported = "Ledger written before going back, held by an older instance, reported by GoneBack";
+
+    /// <summary>
+    /// I-10 (decision 98; seeds 100,382, 101,200 and 101,468): a change of a stream of its writer's site, held only by older instances
+    /// of the other site, which serve it to nobody: the newest instance of their own site never exchanges with them, and the newest
+    /// instance of the writer's site asks an older instance of its peer nothing of that stream while it has received as much of it as
+    /// the peer's newest instance has. Only where the writer raised GoneBack, whose alert is the notice that what it wrote, since it
+    /// went back or before, held by an older instance of the peer alone, is carried over by hand.
+    /// </summary>
+    public const string NotAskedReportedByGoneBack = "Ledger held by an older instance the newest may not ask (I-10), reported by GoneBack";
 
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
@@ -72,6 +82,9 @@ public sealed class Ledger
 
     /// <summary>The writers of <see cref="_lostAtPutBack"/> whose report shows the alert GoneBack, as read at the last judgement.</summary>
     private readonly HashSet<SiteRef> _goneBackAlerted = [];
+
+    /// <summary>Every writer of a noted change whose report shows the alert GoneBack, as read at the last judgement.</summary>
+    private readonly HashSet<SiteRef> _writersGoneBack = [];
 
     internal Ledger(WorldRun world) => _world = world;
 
@@ -268,6 +281,15 @@ public sealed class Ledger
             }
         }
 
+        _writersGoneBack.Clear();
+        foreach (var writer in _noted.Values.Select(n => n.Writer).Distinct())
+        {
+            if ((await _world.Observe.Report(writer)).Alerts.Any(a => a.Kind == AlertKind.GoneBack))
+            {
+                _writersGoneBack.Add(writer);
+            }
+        }
+
         foreach (var site in newest.OrderBy(s => s.Name, StringComparer.Ordinal))
         {
             var seen = _seen[site];
@@ -435,6 +457,9 @@ public sealed class Ledger
                 case Gone.BeforeGoingBack:
                     coverage.Count(BeforeGoingBackReported);
                     break;
+                case Gone.NotAsked:
+                    coverage.Count(NotAskedReportedByGoneBack);
+                    break;
                 case Gone.AboveAFence:
                     coverage.Count(AboveAFence);
                     break;
@@ -476,6 +501,9 @@ public sealed class Ledger
 
         /// <summary>Written before going back, above the state put back to, held only by an older instance, as GoneBack reports.</summary>
         BeforeGoingBack,
+
+        /// <summary>Held only by older instances of the other site that the newest may not ask (I-10), as the writer's GoneBack reports.</summary>
+        NotAsked,
         AboveAFence,
         LostAtOrBelowAFence,
         Lost,
@@ -503,6 +531,7 @@ public sealed class Ledger
         var cannotServe = new List<SiteRef>();
         var partedFrom = new List<SiteRef>();
         var heldBeforeGoingBack = new List<SiteRef>();
+        var notAsked = new List<SiteRef>();
         foreach (var (other, held) in _instances)
         {
             if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
@@ -527,6 +556,16 @@ public sealed class Ledger
                 && _lostAtPutBack.TryGetValue(c.Id, out var writer) && writer == noted.Writer && _goneBackAlerted.Contains(writer))
             {
                 heldBeforeGoingBack.Add(other);
+                continue;
+            }
+
+            // I-10 (decision 98; seeds 100,382, 101,200, 101,468): an older instance of the other site gives a change of a stream of the
+            // writer's site to nobody while the newest instance of the writer's site may not ask it (NotAskedOf). Only where the writer
+            // raised GoneBack, which stands for good and is the notice of what it wrote that an older instance of the peer alone holds.
+            if (other.Name != noted.Writer.Name && !newest.Contains(other) && _writersGoneBack.Contains(noted.Writer)
+                && NotAskedOf(at.Stream, noted.Writer.Name, newest))
+            {
+                notAsked.Add(other);
                 continue;
             }
 
@@ -576,6 +615,11 @@ public sealed class Ledger
             return new Missed(Gone.BeforeGoingBack, heldBeforeGoingBack);
         }
 
+        if (notAsked.Count > 0)
+        {
+            return new Missed(Gone.NotAsked, notAsked);
+        }
+
         if (noted.AfterGoingBack)
         {
             return new Missed(Gone.AfterGoingBack, []);
@@ -587,6 +631,28 @@ public sealed class Ledger
         }
 
         return new Missed(Gone.Lost, []);
+    }
+
+    /// <summary>
+    /// I-10 (decision 98): whether the newest instance of the stream's site, which does not write under it, asks an older instance of
+    /// its peer nothing of it: it has received of the stream at least what the newest instance of the other site has (whose report
+    /// counts as the peer's current incarnation's), both open. The newest of the other site never exchanges with an older instance of
+    /// its own site, so then nobody is given what only such an older instance holds.
+    /// </summary>
+    private bool NotAskedOf(OriginStream stream, string writerSite, HashSet<SiteRef> newest)
+    {
+        if (newest.FirstOrDefault(s => s.Name == writerSite) is not { } own || newest.FirstOrDefault(s => s.Name != writerSite) is not { } peer
+            || !_seen.TryGetValue(own, out var mine) || !_seen.TryGetValue(peer, out var theirs)
+            || mine.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded) || theirs.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded)
+            || stream == new OriginStream(mine.Replication.Site, mine.Replication.CurrentIncarnation))
+        {
+            return false;
+        }
+
+        static long ReceivedOf(ReplicationState state, OriginStream stream) =>
+            state.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received.Value : 0;
+
+        return ReceivedOf(mine.Replication, stream) >= ReceivedOf(theirs.Replication, stream);
     }
 
     /// <summary>

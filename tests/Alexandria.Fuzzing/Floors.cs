@@ -125,6 +125,9 @@ public static class Floors
         // older one (held by m77).
         [Ledger.BeforeGoingBackReported] = 1,
         [Oracle.CurrentPulledBeforeAnOlderKey] = 1,
+        // Seeds 100,382, 101,200 and 101,468 (I-10, decision 98): a change held only by an older instance the newest may not ask,
+        // reported by its writer's GoneBack (held by s100382-written-after-going-back-held-by-an-older-instance).
+        [Ledger.NotAskedReportedByGoneBack] = 1,
         // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
         // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
         ["Alert GoneBack"] = 6,
@@ -206,8 +209,10 @@ public static class Floors
 
         // Ruling F7 (round eighteen): the excuse of decision 57, two newest instances replaying and waiting on each
         // other with no open instance of either site in reach to hold what the other's mark needs; the fixed set does
-        // not reach it.
-        ["Excluded: a restore left replaying under decision 57's limit"] = 0,
+        // not reach it. P1A-0 (decision 98, seed 100,091): s100091-two-restores-beside-an-older-peer-instance reaches it beside an
+        // older instance of the peer, which is no way out since decision 98; it counts 2, and 1 of them beside that instance.
+        ["Excluded: a restore left replaying under decision 57's limit"] = 2,
+        [Oracle.Decision57BesideOlderKey] = 1,
 
         // Round eighteen, part nine (seed 1085): finding 63's shape reached past the executor's check, a rejoining restore
         // left replaying beside its peer's isolated restore, whose enable at the convergence point was not answered; the

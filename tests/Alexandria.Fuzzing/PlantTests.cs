@@ -1308,6 +1308,35 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(0, report.Coverage[Oracle.RestoredAgainKey]);
     }
 
+    /// <summary>Decisions 57 and 98: seed 100,091 reduced (the fixed history), two restores waiting on each other beside an older B#1.</summary>
+    private static History TwoRestoresBesideAnOlderPeer() =>
+        FixedSeedRuns.Histories.Single(h => h.Name == "s100091-two-restores-beside-an-older-peer-instance").History;
+
+    /// <summary>Decision 98: an older instance of the peer that A#2 knows as older is no way out of decision 57's limit; counted.</summary>
+    [Fact]
+    public async Task Two_restores_waiting_on_each_other_beside_an_instance_known_as_an_older_one_of_the_peer_are_excused_and_counted()
+    {
+        var report = await Run(TwoRestoresBesideAnOlderPeer(), null);
+        Assert.False(report.Failed, "Seed 100091's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.Decision57BesideOlderKey] > 0, "the excuse beside an older instance was not counted");
+    }
+
+    /// <summary>
+    /// Decision 98, no wider: the model's A#2 shown knowing no current incarnation of B, so that B#1, which answers and holds what
+    /// its mark needs, is not known as older: a way out, and A#2 left replaying is still reported.
+    /// </summary>
+    [Fact]
+    public Task Two_restores_waiting_on_each_other_beside_an_instance_not_known_as_older_are_still_reported() =>
+        AssertReported(TwoRestoresBesideAnOlderPeer(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site != new SiteRef("A", 2) ? state : state with
+            {
+                Incarnations = new ValueList<KnownIncarnation>([.. state.Incarnations.Where(i => i.Site == state.Site || !i.IsCurrent)]),
+            },
+        },
+            "invariant", "Model a restore left replaying");
+
     /// <summary>
     /// Round eighteen, part twelve (ruling F-8): seed 1970 reduced. An export of A; a convergence point; B seeded from it
     /// (B#2, its clock 120 s ahead); a backup of A restored as A#2, rejoining, stopped before its replay; B seeded again from

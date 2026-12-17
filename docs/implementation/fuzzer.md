@@ -1134,6 +1134,47 @@ hold. Seeds 100,190, 100,356 and 100,403: each clean and compared to the end. Se
 to the end, and 100,654 compared until step 254 (the difference above, before the model was corrected). The faults script was not run; each new or touched
 fault was run alone. `dotnet format` finds nothing to change.
 
+### P1A-0, two hosted surveys after decision 100
+
+Two hosted surveys left seventeen histories with findings; each was replayed here and found the same. By cause:
+
+**Harness, the ledger (seeds 100,382, 101,200, 101,468).** A change of a stream of the writer's site, held only by an older
+instance of the other site. The newest instance of the holder's site exchanges with no instance of its own site, and the newest
+instance of the writer's site may ask that older one nothing of the stream, since it has received as much of it as the peer's
+current incarnation reported (I-10, decision 98). Nothing ever serves it, and the writer's GoneBack is the notice (decision
+100). `Ledger held by an older instance the newest may not ask (I-10), reported by GoneBack` (floor 1) names it so only where
+the writer's report shows GoneBack, the writer's newest has received at least what the other site's newest has, and both newest
+instances are open. Seed 100,382 is kept reduced as `s100382-written-after-going-back-held-by-an-older-instance` (100382, 11).
+Planted in `LedgerTests.A_change_held_by_an_older_instance_the_newest_may_not_ask_is_named_so_only_where_GoneBack_reports_it`:
+GoneBack hidden, or the writer's newest shown behind, and it is a finding again.
+
+**Harness, decision 57's limit beside an older instance (seeds 100,091, 100,170, 100,226, 100,270).** Two rejoining restores
+replay at once, each waiting on the other, while an older instance of one peer answers and holds what the other's mark needs.
+Ruling F7 counted that holder as a way out; since decision 98 a rejoining restore takes nothing of its own site's stream from
+an instance it knows as older, and opens only after the current incarnation reports, so it is none. `WaitingOnEachOther` now
+passes over a holder known as older, counted as `Excluded: a restore left replaying under decision 57's limit beside an older
+instance of the peer (decision 98)`. Seed 100,091 is kept reduced as `s100091-two-restores-beside-an-older-peer-instance`
+(100091, 8). Planted in `PlantTests`: with A#2 shown knowing no current incarnation of B, B#1 is a way out and the restore
+left replaying is reported. These four were clean in the run of 100,001 to 100,600, before decision 98.
+
+**Harness, the convergence point's replay (seeds 100,086, 101,234).** `ReplayFrom` took the peer's newest instance by number;
+there the newest by number is an older incarnation (retired by a later adoption), and the current one is another instance.
+The restore pulled only the older one and stayed replaying. It now prefers an instance holding what the mark needs that the
+restore does not know as older (`Convergence I-10: a replay from the peer's current instance, passing over a newer-numbered
+older one`).
+
+**Harness, an isolated instance beside a peer gone back (seed 101,429).** B's only instance went back while A's newest was
+open isolated, so no seed could replace B and A#4 held a purge as unknown for good. `RestoreAgainBesideGoneBack` now restores
+an isolated newest again too, as it did one in maintenance (`Convergence I-6: an isolated restore beside a peer gone back,
+restored again degraded`), as foreseen under "P1A-0, after decision 100".
+
+**For the lead.** Seed 101,100 (reduced to 14 steps): A#1, revived by a put back of its own backup after A was replaced, never
+registered B and is fenced as retired, so B's pulls are refused as not registered and A#1's changes reach nobody; I-8 ("its
+peer still pulls from it") against K-4 ("Every replication request from a site that was never registered is refused"); a rules
+question. Seed 101,502: the model raises A#3's mark of B's stream to 13 at a fall, the product keeps 8; I-7 says "The fall is
+of that part alone: a mark never falls below what the site itself has received", which lowers and never raises: the model's
+error, not reduced. Seeds 101,373, 101,559, 101,259, 101,109 and 101,467 are traced but not reduced; see the report.
+
 ## Round twenty-one
 
 Against decision 84, at the fuzzer branch with the product's fixes for findings 155 and 156 and the model's M88 to M91
