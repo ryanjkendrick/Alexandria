@@ -265,13 +265,12 @@ internal sealed partial class SiteLogic
         }
 
         // A change waiting for an entity named by a purge buffered as unknown is reported with that purge, not as lost history.
-        var existing = Recomputation.ExistingInRows(Rows());
-        var waiters = WaitingNaming(unknownPurges, buffered, existing).ToList();
+        var waiters = WaitingNaming(unknownPurges, buffered).ToList();
         // D-10, decision 56 (141): every report of D-10 has one shape. One alert for each origin of the waiting changes, naming that origin; its subjects are the missing
         // identifiers those changes wait for, all of them; its changes are the waiting changes and each buffered purge that names one of those identifiers.
         foreach (var byOrigin in waiters.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
-            var missing = byOrigin.SelectMany(w => Recomputation.MissingDependencies(w.Envelope, existing)).ToHashSet();
+            var missing = byOrigin.SelectMany(WaitsFor).ToHashSet();
             var named = unknownPurges.Where(p => missing.Contains(p.Envelope.Entity)).ToList();
             yield return new Alert(AlertKind.WaitingForUnknownPurge, true)
             {
@@ -326,8 +325,7 @@ internal sealed partial class SiteLogic
                 // D-7: a change buffered for skew has not reached the dependency check. D-5 (decision 75): one judged to wait shows what it was judged to wait for until
                 // it is next judged, whatever the site's own writes created meanwhile.
                 MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty
-                    : r.WaitedFor is { } waited ? new ValueSet<EntityRef>(waited)
-                    : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))),
+                    : new ValueSet<EntityRef>(WaitsFor(r)),
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,
@@ -389,10 +387,9 @@ internal sealed partial class SiteLogic
             });
         }
 
-        var existing = Recomputation.ExistingInRows(Rows());
         var lost = buffered
             .Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build) && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound)
-            .Where(r => !Recomputation.MissingDependencies(r.Envelope, existing).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m))) // D-10: reported with the purge it waits for.
+            .Where(r => !WaitsFor(r).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m))) // D-10: reported with the purge it waits for.
             .ToList();
         if (lost.Count != 0)
         {
@@ -402,7 +399,7 @@ internal sealed partial class SiteLogic
                 {
                     Origin = byOrigin.Key,
                     Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref)),
-                    Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(r => Recomputation.MissingDependencies(r.Envelope, existing))),
+                    Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(WaitsFor)),
                 });
             }
         }

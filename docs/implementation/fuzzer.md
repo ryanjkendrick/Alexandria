@@ -948,8 +948,8 @@ at pruned history with no peer row. It finds the fault: in a scratch copy with t
 stops). Without the fault it runs clean and compared to its end. Two earlier tries did not: with the second restore at the same wall
 clock as the first (equal adoption HLCs) B did not retire the first restore at its pull, and with the first restore's link healed
 by the step meant for the second's the pull completed and replayed all of B's rows. Added as `i11-first-restore-retired-at-its-first-pull`
-(7017, 17), with the fact of step 16 held. `faults.txt` is unchanged (the fault stays caught first by `m81`, which runs earlier
-in the set); the faults script was not run, since no patch or product code was touched.
+(7017, 17), with the fact of step 16 held. `faults.txt` is unchanged; `m81`, which found the fault
+before, no longer does, since decision 95 registers the peer before it meets pruned history. The faults script was not run, since no patch or product code was touched.
 
 **What the counter "a site gone back left beside ..." showed.** It was counted at the first pass of the point's replacing
 of a site gone back, not at its end. In seed 100,108 (`A#3: Maintenance`) and in the 100,366 of the first part (`A#3: Maintenance`,
@@ -965,15 +965,16 @@ returns the restore), and a history built by hand to exercise it. A peer in main
 and counted as `Excluded I-10: a seed left replaying beside a peer gone back`, as before: its exporter is gone back and
 nothing else can seed it. That counter is still counted at each pass.
 
-**A finding that the corrections uncovered (not fixed here).** After the correction to `RestoreAgainBesideGoneBack`, seed
-100,561 takes another path and shows a product and model difference at step 82: the alert `LostHistory` at A names
-`Page:#58, Page:#72` in the product and also `Project:#19` in the model (`Report.Alerts`). Its reduction (40 steps, 20 minutes) is
-kept outside the repository, for the ruling; whether the model or the product is right is not decided here.
+**A finding that the corrections uncovered.** After the correction to `RestoreAgainBesideGoneBack`, seed 100,561 takes another
+path and parted at step 82: the report of lost history at A named two pages in the product, and in the model also a project that A
+had purged. The model was wrong: a purged entity settles a dependency (D-2), as the model's own buffer shows. Each of its reports
+of a waiting change worked out afresh what was missing and left the purge set out. They now show what the buffer shows; a rule test on
+C-057 fails without the correction.
 
 **Measures.** The whole `tests/Alexandria.Fuzzing` project: 391 tests passed, none failed (12 min 46 s under load), the fixed set (15 seeds and
 123 histories, the new ones 7013 to 7017) all clean and compared to the end, the floors and ceilings holding. Seeds 100,282,
 100,366, 100,372, 100,477 and 100,142: clean and compared to the end; 100,561: compared until step 82, where the finding above
-stands (6 seeds in 957 s, 5 clean). Seeds 100,001 to 100,030: 30 clean, 30 compared to the end (1781 s); the "left beside" counter there
+stood, and clean and compared to its end once the model was corrected. Seeds 100,001 to 100,030: 30 clean, 30 compared to the end (1781 s); the "left beside" counter there
 shows both sites gone back only (2 entries). The build has 0 warnings and `dotnet format` finds nothing to change. No patch or product code was
 touched, so the faults script was not run.
 

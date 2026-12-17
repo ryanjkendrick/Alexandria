@@ -72,6 +72,31 @@ public sealed class LostHistoryTests
 
     // ---- C-057: rule tests of D-10 ---------------------------------------------------------------
 
+    // The creation of a page below p reaches B again under a new identifier, depending on a page that
+    // never arrives as well, after p was expunged. p is in the purge set, which settles a dependency
+    // (D-2): the change waits for the other page alone, and the report of lost history names that page
+    // and no other, as the buffer does.
+    [CaseFact("C-057", "D-10", "D-2")]
+    public async Task C057_a_purged_entity_is_not_among_the_missing_ones_a_report_of_lost_history_names()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (project, page, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var below = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Below", "Text") { RequestedParent = page });
+        await w.Settle();
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "reason"));
+        await w.Settle();
+
+        var forged = Assert.Single((await w.DeliverForged(w.B, below.Changes[0], new Forgery.ExtraDependency(NeverArrives))).Delivered);
+        forged.AssertBuffered(BufferReason.MissingDependencies, "the creation again, also depending on a page that never arrives");
+        Assert.Equal([NeverArrives], (await w.Replication(w.B)).AssertBufferHolds(forged.Change, BufferReason.MissingDependencies).MissingDependencies);
+
+        await w.Elapse(PastTheBound);
+
+        var lost = Assert.Single((await w.Report(w.B)).AssertAlertActive(AlertKind.LostHistory));
+        Assert.Equal([NeverArrives], lost.Subjects);
+    }
+
     // The same forgery, depending on a page that never arrives. B's wall clock then jumps two days:
     // its running time has not moved, so nothing is lost history yet. 25 hours of running time later
     // it is.
