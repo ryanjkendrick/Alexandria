@@ -1118,18 +1118,20 @@ instance stopped in maintenance, which no peer is current in anyway. I6, I9, I11
 and found again alone (I6 by `f149`, I11 by `i11-first-restore-retired-at-its-first-pull`, K4 by `f151`); all 118 patches
 apply.
 
-**A new difference, not settled (seed 100,654).** Reduced to 12 steps (an unregistered world): B deregisters A, prunes 91 days
+**A difference found here, the model's error (seed 100,654).** Reduced to 12 steps (an unregistered world): B deregisters A, prunes 91 days
 on and registers it again; A is restored isolated (A#2) and its enabling stops at pruned history; B is seeded from A#2; A#2 is
 backed up and that backup restored rejoining (A#3). B's old incarnation is retired with a fence of 3, which A#3 holds, and
 A#3 adopts from B's seeded instance. The model shows A#3 an alert of pruned history from B (the loaded peer record keeps the
 old report of B's retired incarnation, head 5, served from 4, and judges the need against that head); the product shows
 none (it caps the need at the fence it knows). The sentence that decides: "Nor does it need what it would not admit: of a
 retired incarnation's stream it needs nothing above the fence it knows when it is asked (I-2), whatever head the report
-gives, and the need begins when that fence rises". The model's record of the report keeps the head as it then needed it.
+gives, and the need begins when that fence rises". The product was right. The model's record of the report kept the need as it
+was when the report came; it now keeps the head, and judges the need when asked. A rule test of I-7 (Spec/P0-16) fails without
+that.
 
 **Measures.** The whole `tests/Alexandria.Fuzzing` project: 413 tests passed, none failed (7 min 44 s); the floors and ceilings
 hold. Seeds 100,190, 100,356 and 100,403: each clean and compared to the end. Seeds 100,601 to 100,660: 59 clean, 59 compared
-to the end, and 100,654 compared until step 254 (the difference above). The faults script was not run; each new or touched
+to the end, and 100,654 compared until step 254 (the difference above, before the model was corrected). The faults script was not run; each new or touched
 fault was run alone. `dotnet format` finds nothing to change.
 
 ## Round twenty-one

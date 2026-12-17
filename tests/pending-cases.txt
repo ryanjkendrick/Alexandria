@@ -68,6 +68,12 @@
 # - C-140: no alert of a parted stream (StreamParted) is raised (I-10).
 # - C-141: the mark does not fall to what the peer's current incarnation reports of its own current
 #   stream after it is put back (I-7).
+# Decision 100: C-131 and C-132 wait again until the product's next pull request, for one assertion the
+# helper of their tests gained: a site that has gone back treats no peer as current (X-3), where the
+# product still shows one that was open when it stopped with its peer current. What they asserted before
+# passes.
+C-131 1A
+C-132 1A
 C-137 1A
 C-138 1A
 C-139 1A
