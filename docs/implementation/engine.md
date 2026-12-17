@@ -741,6 +741,8 @@ and a write that is not refused but keeps nothing stores the counter in a transa
 nothing. The test host gives each instance's forgeries a sequence span of their own, by instance
 number, so that an instance restored from a backup holding a forgery is never given that forgery's
 coordinates again.
+What an older instance of the peer has pruned of a stream it is not asked for is left out of that
+check, at the adoption, at an enabling and in the replay (`GoneBackCheck.Asked`, decision 100).
 
 **As built in P0-17 (the fuzzer's twelfth round, decision 59).** The fence of a refusal as
 deregistered is kept on the peer row apart from the last refusal (`FencedAsDeregistered`). It is set
