@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Alexandria.Core\Alexandria.Core.csproj" />
     <ProjectReference Include="..\..\tests\Alexandria.Simulation\Alexandria.Simulation.csproj" />
+    <ProjectReference Include="..\..\tests\Alexandria.Testing\Alexandria.Testing.csproj" />
   </ItemGroup>
 
 </Project>
