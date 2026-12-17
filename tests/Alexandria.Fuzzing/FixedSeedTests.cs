@@ -3262,7 +3262,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Seeds))]
     public void A_fixed_seed_finds_nothing_but_the_known_disagreements(ulong seed)
     {
-        WaitsForTheProduct.Skip(WaitsForTheProduct.Seeds.Contains(seed));
         var report = runs.Reports[seed];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary() + Environment.NewLine + "The history, to replay or reduce:" + Environment.NewLine + report.History.ToJson());
@@ -3278,7 +3277,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_finds_nothing(string name)
     {
-        WaitsForTheProduct.Skip(WaitsForTheProduct.Histories.Contains(name));
         var report = runs.HistoryReports[name];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary());
@@ -3293,7 +3291,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_reaches_what_it_was_built_for(string name)
     {
-        WaitsForTheProduct.Skip(WaitsForTheProduct.Facts.Contains(name));
         var report = runs.HistoryReports[name];
         Assert.True(FixedSeedRuns.Expected.TryGetValue(name, out var expected), $"the fixed history {name} states nothing it reaches");
         var facts = expected.Facts.Select(f => (f.Step, Wanted: f.Wanted, Got: report.Facts.GetValueOrDefault(f.Step) ?? [])).ToList();
@@ -3331,7 +3328,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [Fact]
     public void Every_counter_reaches_its_floor_over_the_fixed_seeds()
     {
-        WaitsForTheProduct.Skip();
         output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{FixedSeedRuns.Seeds.Length} fixed seeds in {runs.Elapsed.TotalSeconds:0} s"));
         output.WriteLine(runs.Coverage.Describe(Floors.All));
         var below = Floors.All.Where(f => runs.Coverage[f.Key] < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();
@@ -3346,7 +3342,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [Fact]
     public void The_fixed_seeds_compared_product_and_model_and_reached_every_family()
     {
-        WaitsForTheProduct.Skip();
         var text = new StringBuilder();
         foreach (var family in Enum.GetValues<Family>())
         {
