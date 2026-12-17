@@ -251,17 +251,26 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             ["AfterId"] = Observe(l => l.ReceivedId(fetch.Stream)) is { } afterId ? afterId.Value.ToString("D") : null, // I-10: the change this site holds where it asks from.
             ["Through"] = fetch.Through.Value,
             ["Limit"] = fetch.Limit ?? SiteLogic.BatchLimit,
+            ["By"] = Observe(l => l.Store.Incarnation)?.Value.ToString("D"), // I-10 (decision 97): the responder hears a request of a stream it does not write under only from the peer's current incarnation.
         };
         var answer = await responder.Send(Wire.Message(request));
-        if (answer is not null && (string?)Wire.Read(answer)["Result"] == SiteLogic.HoldsAnother)
+        if (answer is not null && Wire.Read(answer) is { } another && (string?)another["Result"] == SiteLogic.HoldsAnother)
         {
-            // I-10: the responder holds another change of this site's stream where this site asked from: this instance has gone back, and stops for good.
-            await Transact(l =>
+            // I-10: the responder holds another change where this site asked from, and serves nothing of the stream. Of a stream of this site that is a word that this
+            // instance has gone back, and it stops for good; of one it does not write under, only where the responder is the peer's current incarnation as this site knows
+            // it (decision 97). Otherwise it goes on, and takes nothing of that stream from that responder.
+            var peerSite = PeerSite(responder.Peer);
+            if (Observe(l => fetch.Stream.Site == l.Site && (l.WritesUnder(fetch.Stream) || l.IsCurrentOnceMerged(peerSite, SiteLogic.ReadBy(another), []))))
             {
-                l.StopGoneBack(PeerSite(responder.Peer));
-                return 0;
-            });
-            return new BatchOutcome(ExchangeResult.GoneBack, ValueList<DeliveredChange>.Empty);
+                await Transact(l =>
+                {
+                    l.StopGoneBack(peerSite);
+                    return 0;
+                });
+                return new BatchOutcome(ExchangeResult.GoneBack, ValueList<DeliveredChange>.Empty);
+            }
+
+            return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
         if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok" || Observe(OutOfExchange))
@@ -416,7 +425,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         return (new PeerAnswer(
             [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
             new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero),
-            PeerSite(peer.Peer)), false);
+            PeerSite(peer.Peer))
+        { By = SiteLogic.ReadBy(json) }, false);
     }
 
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
@@ -434,6 +444,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
     {
+        if (Observe(l => l.HasGoneBack))
+        {
+            return Observe(l => l.EnableReplication(null)); // I-10 (decision 97): answered for having gone back before any other reason; it asks the peer nothing and stores nothing.
+        }
+
         var (answer, _) = await CallIncarnations(peer);
         _pointedAt = peer;
         return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: StoresStep);
