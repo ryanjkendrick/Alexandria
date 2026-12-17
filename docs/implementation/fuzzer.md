@@ -978,6 +978,107 @@ stood, and clean and compared to its end once the model was corrected. Seeds 100
 shows both sites gone back only (2 entries). The build has 0 warnings and `dotnet format` finds nothing to change. No patch or product code was
 touched, so the faults script was not run.
 
+### P1A-0, after decisions 98 and 99
+
+On the product and model of decisions 98 and 99 (I-10: nothing is taken from an older instance of the peer, of a stream of
+the site's own that it does not write under, until the peer's current incarnation has reported since the load; a restore
+that rejoins opens only after such a report; decision 99: a report counts only while the incarnation that gave it is
+still the peer's current one).
+
+**Fixed histories changed.** `mark-s4`: step 17 now opens degraded (`restore OpenDegraded`), since the older B#1's answer
+gives the mark but not the opening. `m73`: an isolated restore pointed at a peer it holds no row for now waits for it, so
+the history is rebuilt in a registered world with B deregistered before the backup and registered again (13 steps); it
+still finds I8-I7. `i11-first-restore-retired-at-its-first-pull`: the backup now holds B's site row (B writes, A pulls,
+before it), so the first restore is again stopped at pruned history; it finds I11-I7 alone. The seed-2718 plant histories
+(`PlantTests.SeedBesideARetiredNewest`) are rebuilt the same way as m73. `c136-older-peer-instance` now holds the
+StreamParted alert and the ledger's parted name in place of "written after going back".
+
+**Ledger (C-140, seeds 100,190 and 100,403).** A change held only by an older instance from which its stream parted is
+named `Ledger parted from an older instance, reported by StreamParted` where the instance judged, or the newest instance of
+the stream's site, raises StreamParted for that stream at or below the change's sequence, or at a sequence the older
+instance's divergence explains (every sequence from the change's to the alert's holds a noted change the older instance
+holds and the alerting one lacks). Where no instance raises the alert it stays a finding. Planted both ways in
+`LedgerTests.A_change_held_only_by_an_older_instance_from_which_its_stream_parted_is_named_so_only_where_the_alert_reports_it`
+(the alert hidden, and moved 1000 above). Seed 100,190 is now clean.
+
+**Seed 100,403 stays a finding, by the rules.** Reduced to 9 steps: B restored beside its running instance (B#2 current,
+B#1 older); A writes an audit event that only B#1 receives; A is put back and writes again at that sequence; at the
+convergence point B#1 shows A that it has gone back and A is replaced by a **seed** from B#2. The seeded A holds no row of
+the lost instance's stream, so B#1's change at that sequence is no evidence ("Of two changes at one sequence nothing is
+concluded where either side has no identifier to give or the instance no longer holds a row there"), no StreamParted alert
+is raised in either implementation, and the change is held by B#1 alone, lost without an alert. `c140-written-before-going-back`
+is the same shape with a **restore** from a backup in place of the seed: there the alert is raised and the ledger names it.
+Whether a change lost so needs an alert is for the rules; the ledger reports it as the brief asks.
+
+**Seed 100,356 was the harness's.** B#4, restored rejoining, stayed replaying beside A#5 gone back, because
+`RestoreAgainBesideGoneBack` counted the retired, older A#4 as an instance that answers. It now counts as "others" only peers
+that answer and that the restoring instance does not know as older; a restore beside only an older one is restored again
+and counted (`Convergence I-6: a restore restored again beside a peer gone back and an older instance of it that answers`,
+no floor: only that seed reaches it). The seed is clean and compared to the end.
+
+**New fixed histories**, each clean and compared to its end unless said:
+
+| History (seed, steps) | What it holds |
+|---|---|
+| `c137-isolated-restore-waits-for-its-peer` (7018, 13) | A's backup holds no row of B; restored isolated, replacing; B changes a page A deletes; 91 days; retention and pruning at A remove nothing (10, 11); enabling registers B (12) and B's change is not lost |
+| `c138-older-instance-answers-first` (7019, 20) | A restored rejoining from a backup with B#2 out of reach; the older B#1 answers (15, Adopted); the completion stays replaying with its mark reached (16); with B#2 in reach its pull opens it (19) |
+| `c138-older-instance-answers-first-degraded` (7019, 20) | the same, acknowledged: opens degraded at 16 |
+| `c139-gone-back-backup-without-a-peer-row` (7020, 13) | a backup of an instance gone back, holding no row of B, restored rejoining: the pull with B's row stops it gone back (9) and nothing is written. **Fails**: see the difference below |
+| `c140-written-before-going-back` (7021, 15) | what A wrote before going back held by B#1 alone; A restored from a backup; B#1 tells the new A of the parted stream; A goes on and raises StreamParted (13) |
+| `c141-peer-put-back-during-a-restore` (7022, 10) | A stopped before its replay with a mark from B; B put back below it; the mark falls to B's current stream as reported (8) and A opens (9) |
+| `i10-older-instance-not-asked-first` (7023, 16) | a label only the older B#1 holds; A restored from before it with B#2 out of reach; its pull from B#1 takes nothing of A's old stream (10); after B#2 reports (13) the label comes from B#1 (14) |
+
+Decision 99 is held by `m87`, clean since the model's correction, which finds I28 below.
+
+**Counters and floors.** `Alert StreamParted` (floor 1), `Ledger parted from an older instance, reported by StreamParted`
+(floor 1) and `Restore replaying with its mark reached, waiting for the peer's current incarnation` (floor 1, counted at a
+completion that stays replaying with nothing buffered, the incarnation not retired and every stream of the mark applied).
+`Ledger written after going back` keeps its floor of 16.
+
+**Seeded faults**, each found alone by `ProductAgainstModel` in its history, in a scratch copy with the patch applied:
+
+| Fault | What it breaks | Found by | First finding |
+|---|---|---|---|
+| K10-K4 | an isolated restore does not wait for the peer it holds no row for | `c137`, step 10 | outcome differs at outcome.PurgesIssued |
+| I24-I10 | an older instance is asked before the current one has reported | `i10-older-instance-not-asked-first`, step 10 | outcome differs at delivered |
+| I25-I10 | a restore opens without the current incarnation's report | `c138-older-instance-answers-first`, step 16 | outcome differs at outcome.Step |
+| I26-I10 | no StreamParted alert | `c136`, step 15; `c140`, step 13 | Report differs at Report.Alerts |
+| I27-I7 | the mark does not fall for the peer's current stream | `c141`, step 8 | Replication differs at Replication.HighWaterMark |
+| I28-I10 | a stale report still counts (decision 99) | `m87`, step 123 | outcome differs at delivered |
+
+c138 and c136 do not find I24: in both the older instance holds nothing above what the restore holds of the old stream.
+An instance gone back that still applies a batch under way (finding 162) has no fault here: the simulation never runs two
+exchanges at once, so no history can stop an instance in the middle of one; the product's direct test holds it.
+
+Eight patches no longer applied and were made again on the moved code (I17, I18, I23, I9, K4, K9, OF3, X10); all 116
+apply. Each was run alone and found by its history again (I17 by `i10-seeded-puller-identifier`, I18 by
+`i10-responder-identifier`, I23 by `f161-enable-gone-back`, K4 by `f151`, K9 by `k4-restore-registers`, X10 by `m74`, OF3 by
+core seed 148 of the fixed set, I22 by `c136`), except **I9-I7**: `m77`, which found it, runs clean and compared to its end
+with I9 applied (the model now skips what I9 skips; see below), so nothing finds it alone. G16-G3, which named m77 first, is
+found by `m82`.
+
+**Differences found, not settled.**
+
+1. `m77`, step 175 (`outcome differs at action`). A#2, an isolated restore in maintenance (Adopted), holds A's old stream to 8
+   with a mark of 19; B#1, an older instance that has pruned that stream below 17, answers its pull while B#2's current
+   incarnation has not reported to it. The product's pruned-history check judges every stream the answer reports and stops
+   A#2 at pruned history, and the convergence point then seeds A from B#2. The model first skips the streams it may not ask
+   an older instance for (decision 98) and keeps replaying. I-7 says "The check is made at every handshake and the restore
+   stops at the handshake that shows it… It stops only for what its replay still needs"; I-10 (decision 98) says an instance
+   "asks an older instance of the peer for nothing, and admits nothing from one, until the peer's current incarnation has
+   reported". Neither says whether a stream withheld so is one the replay "still needs" at that handshake.
+2. `c139`, step 9 (`Replication differs at Replication.Peers`). A#2, a restore rejoining, stops gone back in its replay at
+   its pull from B. The product then shows B not current (its stored mode is maintenance); the model shows B current (its
+   mode is `GoneBack`, which its X-3 test does not exclude). X-3: "A site opened isolated or in maintenance takes part in no
+   exchange and treats no peer as current"; I-10: an instance that has gone back "takes part in no exchange". The rules do
+   not say in so many words that an instance gone back treats no peer as current.
+
+**Measures.** The whole `tests/Alexandria.Fuzzing` project: 406 tests, 403 passed, 3 failed (7 min 46 s): `m77` (both its
+tests) and `c139` (finds nothing), the two differences above; the floors and ceilings hold. Seeds 100,190 and 100,356: clean
+and compared to the end. Seed 100,403: compared to the end, not clean (the ledger's finding above). Seeds 100,001 to 100,060:
+60 clean, 60 compared to the end. The faults script was not run; each new or touched fault was run alone as above.
+`dotnet format` finds nothing to change.
+
 ## Round twenty-one
 
 Against decision 84, at the fuzzer branch with the product's fixes for findings 155 and 156 and the model's M88 to M91
