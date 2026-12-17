@@ -2193,7 +2193,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost"),
             new SettleStep(5, 20),
             new PutBackStep(6, "b3"),
-            new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(7, "B", "A", "Handshake", [], 0, 0L, null, false, null),
             new ConvergeStep(8),
         ])),
         ("i10-restore-before-adoption", new History(7004UL, false,
