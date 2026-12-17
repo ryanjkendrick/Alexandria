@@ -439,24 +439,37 @@ instance has written, where the instance holds another change at the sequence re
 responder says that it holds another change at the sequence the instance asked from. A responder
 that finds so of a stream of the puller's site serves nothing of it and says so; one that finds so
 of a stream of its own site has gone back itself, and is judged before it serves anything. A peer
-that has received more than the instance has written is evidence by the sequence alone. Of two
+that has received more than the instance has written is evidence by the sequence alone. Of a stream
+of its own site that the instance does not write under, only the peer's current incarnation shows
+it, as this site knows that incarnation once the report is merged (I-5); a load that has adopted
+nothing yet still counts as writing under the incarnation its loaded rows wrote under. An older
+instance of the peer that still runs may be the only one to hold what a lost instance of this site
+wrote after it went back, and would otherwise stop every instance that replaces it, one after the
+other. Told of such a stream by an older one, the instance goes on; neither then serves the other
+anything of that stream, and the rest of the exchange is as any other. Of two
 changes at one sequence nothing is concluded where either side has no identifier to give or the
 instance no longer holds a row there: neither is evidence. The comparison is made under the
 exclusion that allocates sequences (T-1), against the head at that moment, and before anything
 else the exchange brings is merged.
 
 An instance that has gone back stops for good. It refuses every write as read-only for that,
-before any other reason, takes part in no exchange, so that whatever calls it finds it out of
+before any other reason, and answers a completion and an enabling for that too, before any other
+reason. It takes part in no exchange, so that whatever calls it finds it out of
 reach, gives no seed, purges, prunes and removes nothing by retention, and raises an alert that
 stands and names the peer. It goes on serving readers. It tells the peer nothing, and its
 incarnation is not retired by this: the restore or seed that replaces it does that. What it wrote
 since it went back may exist nowhere else, and is carried over by hand. A restore that finds so of
-its loaded rows stops where it stands and does not open: before its adoption where the answer to
+its loaded rows, an enabling after an isolated restore included, stops where it stands and does not
+open: before its adoption where the answer to
 the incarnation call shows it, so that it adopts nothing and refuses writes as not adopted (I-9),
 and in its replay otherwise; the remedy is a backup from before the instance went back, or a seed.
 The comparison comes before the pruned-history check (I-7), which judges whether to go on from
 rows that this one may show are wrong. The read-only incarnation call tells the side that answers
 nothing of what the caller has received, and judges nothing there.
+
+To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
+and the other is being restored, the operator restores again, opening degraded, and then seeds the
+site that has gone back from it.
 
 The check is as good as the exchange that makes it. What was written between going back and the next
 exchange is not prevented, only found.
@@ -1697,3 +1710,4 @@ named after the rules it exercises.
 | C-133 | A backup taken of an instance that had gone back and written, restored with rejoin; the restore stops and does not open, whether the peer holds more or less of the stream than the backup | I-10 | 1A |
 | C-134 | A peer deregistered, an entity purged here by retention meanwhile that the peer had restored; registering the peer again is refused with the number until it is acknowledged, and is not refused where nothing was purged | K-4, X-3 | 1A |
 | C-135 | A backup from before the peer was registered, restored with rejoin; the peer is registered in the adoption, or when it first answers, and until then nothing is purged or pruned | K-4, X-3, K-1 | 1A |
+| C-136 | A site that went back, wrote, and was replaced by a seed, meeting an older instance of its peer that received what it wrote after going back; the new instance goes on, whichever side asks, takes nothing of that stream from the older one, and stops where the peer's current incarnation shows the same | I-10, I-8 | 1A |
