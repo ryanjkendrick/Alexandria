@@ -103,61 +103,29 @@ internal static class GoneBackCheck
     /// <summary>
     /// Whether <paramref name="sender"/> is the current incarnation of <paramref name="peer"/> as this
     /// site knows it once <paramref name="reported"/> is merged (I-5), judged without merging it, since
-    /// the comparison comes before anything else of the exchange is merged. Where this site holds the
-    /// peer's row the report is evaluated against it. Where it holds none yet, it knows the peer's
-    /// incarnations from what exchanges have said of them, kept until the row arrives, and from this
-    /// report: the row is the first change of the peer's first incarnation, which every later one
-    /// adopts above (I-6), so evaluating those reports in the order they came is what the merge will
-    /// show. A site that has heard of no incarnation of the peer at all knows none to be current,
-    /// and a message that names no sender, as an older build's, is from none: neither is evidence of
-    /// a stream this instance does not write under.
+    /// the comparison comes before anything else of the exchange is merged. A site that does not hold
+    /// the peer's row knows no incarnation of it (I-5): what exchanges have said of them is kept until
+    /// the row arrives, and shows nothing until then. A message that names no sender, as an older
+    /// build's, is from none. Neither is evidence of a stream this instance does not write under.
     /// </summary>
     public static async Task<bool> FromPeersCurrent(
         ISiteReader reader, SiteId? peer, IncarnationId? sender, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
     {
-        if (peer is not { } site || sender is not { } incarnation)
+        if (peer is not { } site || sender is not { } incarnation
+            || await reader.Find<SiteRow>(new EntityId(site.Value), cancellationToken) is not { } row)
         {
             return false;
         }
 
-        var reports = new List<IReadOnlyList<ReportedIncarnation>>();
-        IncarnationCandidate? shown = null;
-        var retired = ValueMap<IncarnationId, Sequence>.Empty;
-        if (await reader.Find<SiteRow>(new EntityId(site.Value), cancellationToken) is { } row)
-        {
-            shown = new IncarnationCandidate(row.CurrentIncarnation, row.CurrentIncarnationHlc);
-            retired = row.RetiredIncarnations;
-        }
-        else
-        {
-            reports.AddRange((await reader.PendingIncarnations(cancellationToken))
-                .Where(p => p.Site == site)
-                .OrderBy(p => p.Number)
-                .Select(IncarnationMerge.Reported));
-        }
-
-        var ofPeer = reported.Where(r => r.Site == site).ToList();
-        if (ofPeer.Count != 0)
-        {
-            reports.Add(ofPeer);
-        }
-
-        foreach (var report in reports)
-        {
-            var (incoming, incomingRetired) = IncarnationMerge.Incoming(report);
-            if (shown is null && incoming is null)
-            {
-                // Only which incarnations are retired counts here, not their fences.
-                retired = new ValueMap<IncarnationId, Sequence>(retired.Concat(incomingRetired).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.First().Value));
-                continue;
-            }
-
-            var outcome = IncarnationUpdate.Evaluate(shown, retired, incoming, incomingRetired, _ => Sequence.Zero);
-            shown = outcome.Shown;
-            retired = outcome.Retired;
-        }
-
-        return shown?.Incarnation == incarnation && !retired.ContainsKey(incarnation);
+        // Only which incarnations are retired counts here, not their fences.
+        var (incoming, retired) = IncarnationMerge.Incoming([.. reported.Where(r => r.Site == site)]);
+        var outcome = IncarnationUpdate.Evaluate(
+            new IncarnationCandidate(row.CurrentIncarnation, row.CurrentIncarnationHlc),
+            row.RetiredIncarnations,
+            incoming,
+            retired,
+            _ => Sequence.Zero);
+        return outcome.Shown.Incarnation == incarnation && !outcome.Retired.ContainsKey(incarnation);
     }
 
     /// <summary>
