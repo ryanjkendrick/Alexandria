@@ -745,7 +745,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(13, "A"),
         ])),
 
-        // Residual shape 4: the older B#1 answers A's pull; B#2 is completed; A's completion asks B#1, which answered last.
+        // Residual shape 4: the older B#1 answers A's pull; B#2 is completed; A's completion asks B#1, which answered last. Since
+        // decision 98 that answer gives the mark and opens nothing: A, acknowledged, opens degraded.
         ("mark-s4", new History(7UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -1576,21 +1577,25 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // instance, whose incarnation B holds retired. That answer is not credited to A's current incarnation and leaves what
         // B noted of A's pruned history (X-3, K-1, I-7). The first restore is isolated since decision 91: one that rejoins
         // registers B and then prunes nothing that B has not received. The convergence point then no longer makes that pull of
-        // itself, so the history makes it (step 45).
+        // itself, so the history makes it (step 45). Since decision 98 an isolated restore whose rows hold no row of its peer
+        // waits for it and prunes nothing (K-4), so the rows hold B deregistered (4): the isolated restore waits for nobody, and
+        // the second restore, rejoining, asks nothing of B, opens, and registers it again (43) before it pulls.
         ("m73", new History(1900UL, false,
         [
+            new ConfigurePeerStep(4, "A", "B", PeerAction.Deregister),
             new TakeBackupStep(5, "A", "b5"),
             new RestoreBackupStep(9, "b5", false, false, false, false, null),
             new ClockChangeStep(25, null, "Elapse", 7862400L, false, 0L),
             new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
             new RunJobStep(30, "B", SiteJob.ChangeLogPruning),
             new TakeBackupStep(37, "A", "b37"),
-            new RestoreBackupStep(42, "b37", true, true, true, false, null),
-            new ConfigurePeerStep(43, "A#1", "B", PeerAction.Register),
+            new ConfigurePeerStep(38, "A#1", "B", PeerAction.Register),
+            new RestoreBackupStep(42, "b37", true, false, true, false, null),
+            new ConfigurePeerStep(43, "A", "B", PeerAction.Register),
             new PullStep(44, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new PullStep(45, "B", "A#1", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(56),
-        ]) { Unregistered = true }),
+        ])),
 
         // M74 (seed 2490 reduced): B creates and expunges a project; A expunges it again; B pulls A in batches of one, told to
         // stop after two changes, so the batch holding only A's purge stops before the purge's transaction commits (the
@@ -2428,11 +2433,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // adoption is unanswered and it holds no row for B; restored again (A#3, a minute later), it adopts and B hears of it
         // (10, 12) and receives all A#3 holds; after 91 days B prunes what it holds of its own stream (14); A#2's first pull (16)
         // is answered by a B that holds A#3 as A's current incarnation and has pruned past what A#2 holds: A#2 is retired and
-        // stopped at pruned history at once, and with no peer row at A#2 the stop is the only record of it.
+        // stopped at pruned history at once, and with no peer row at A#2 the stop is the only record of it. Since decision 98 the
+        // history no longer reached it: A#2, retired, was served all of B's stream at its first pull. With B's site row in the
+        // backup (A pulls B first, 2) it does again, and finds the fault I11-I7 again.
         ("i11-first-restore-retired-at-its-first-pull", new History(7017UL, false,
         [
-            new CreateProjectStep(1, "A", "p1", "ops"),
-            new CreateLabelStep(2, "B", "l2", "b writes"),
+            new CreateLabelStep(1, "B", "l2", "b writes"),
+            new PullStep(2, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new TakeBackupStep(3, "A", "bA"),
             new CreateLabelStep(4, "B", "l4", "more"),
             new LinkStep(5, "A", "B", false),
@@ -2628,7 +2635,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["mark-s4"] = new(13, 0)
         {
-            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 3 streams")],
+            // Decision 98: B#1's answer still gives the mark (I-6), but the opening waits for B#2, the peer's current incarnation,
+            // which has not reported to A: acknowledged, A opens degraded.
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 3 streams")],
         },
         ["fresh-adoption"] = new(9, 0)
         {
@@ -2746,7 +2755,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m70"] = new(11, 0) { Facts = [(157, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
         ["m71"] = new(5, 0) { Facts = [(67, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
         ["m72"] = new(11, 0) { Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4")), "job Retention: 2 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; purged g4, g3")] },
-        ["m73"] = new(11, 0) { Facts = [(44, Fuzzing.Facts.Alerts("B"), "alerts PrunedHistory of 0"), (45, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: AuditEvent.Create Applied; alerts PrunedHistory of 0"), (56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
+        ["m73"] = new(13, 0) { Facts = [(44, Fuzzing.Facts.Alerts("B"), "alerts PrunedHistory of 0"), (45, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: AuditEvent.Create Applied, AuditEvent.Create Applied; alerts PrunedHistory of 0"), (56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
         ["m74"] = new(5, 0) { Facts = [(25, Fuzzing.Facts.Outcome("B"), "pull PullerStopped: ")] },
         ["m75"] = new(3, 0) { Facts = [(123, Fuzzing.Facts.All(Fuzzing.Facts.PrincipalKind("A", "u70"), Fuzzing.Facts.PrincipalKind("B", "u74")), "u70 Group at A; u74 Group at B")] },
         ["m76"] = new(8, 0) { Facts = [(92, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.RunningTime("B")), "restore Open; running time 122.00:00:00"), (98, Fuzzing.Facts.RunningTime("B"), "running time 91.00:00:00")] },

@@ -1500,20 +1500,24 @@ public sealed class PlantTests(ITestOutputHelper output)
     /// same backup restored rejoining beside it as A#3; a convergence point. A#2's enable adopts an incarnation above A#3's, which fences A#3 as retired;
     /// B meets pruned history and is seeded. Before the ruling the seed was exported from A#3, the newest, which lacks
     /// what A#2 holds.
+    /// Since decision 98 an isolated restore whose rows hold no row of its peer waits for it (K-4) and prunes nothing, so the
+    /// rows hold B deregistered (11), A#2 prunes with no peer to wait for, and then registers B again (25); A#3 asks nothing of B, so
+    /// it registers B too and B hears of A#3 (37, 38) before A#2 is enabled at the convergence point and adopts afresh above it.
     /// </summary>
     private static History SeedBesideARetiredNewest() => new(2718UL, false,
     [
+        new ConfigurePeerStep(11, "A", "B", PeerAction.Deregister),
         new TakeBackupStep(12, "A", "b12"),
         new RestoreBackupStep(16, "b12", false, true, true, false, null),
         new EnableReplicationStep(17, "A", false),
         new ClockChangeStep(20, null, "Elapse", 7862400, false, 0),
         new RunJobStep(24, "A", SiteJob.ChangeLogPruning),
+        new ConfigurePeerStep(25, "A", "B", PeerAction.Register),
         new RestoreBackupStep(36, "b12", true, false, false, false, null),
+        new ConfigurePeerStep(37, "A", "B", PeerAction.Register),
+        new PullStep(38, "B", "A", "Everything", [], 0, 0L, null, false, null),
         new ConvergeStep(70),
-    ])
-    {
-        Unregistered = true,
-    };
+    ]);
 
     /// <summary>Ruling F-10: seed 2718's shape is seeded from the instance that answers and is not retired, comes to rest agreeing, and is counted.</summary>
     [Fact]
