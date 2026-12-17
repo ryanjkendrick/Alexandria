@@ -441,8 +441,9 @@ that finds so of a stream of the puller's site serves nothing of it and says so;
 of a stream of its own site has gone back itself, and is judged before it serves anything. A peer
 that has received more than the instance has written is evidence by the sequence alone. Of a stream
 of its own site that the instance does not write under, only the peer's current incarnation shows
-it, as this site knows that incarnation once the report is merged (I-5); a load that has adopted
-nothing yet still counts as writing under the incarnation its loaded rows wrote under. An older
+it, as this site knows that incarnation once the report is merged (I-5). A load that has adopted
+nothing yet writes under none: its loaded rows may be behind what the peer has received, as those of
+any old backup are, and only another change at one sequence shows that they have gone back. An older
 instance of the peer that still runs may be the only one to hold what a lost instance of this site
 wrote after it went back, and would otherwise stop every instance that replaces it, one after the
 other. Told of such a stream by an older one, the instance goes on; neither then serves the other
