@@ -97,6 +97,7 @@ public sealed class FuzzRoundNineModelTests
         await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g19", "after the backup 19"));
         var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false })).Instance;
         await w.Pull(a2, w.B);
+        await w.Pull(a2, w.B); // I-10 (decision 98): the backup holds no row of B, so the restore opens only after one exchange more once B's row has arrived.
         await w.Act(new CompleteRestore(a2));
         await w.Elapse(NinetyOneDays);
         await w.Settle();

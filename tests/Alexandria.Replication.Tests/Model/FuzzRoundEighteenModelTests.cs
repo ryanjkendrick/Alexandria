@@ -262,7 +262,10 @@ public sealed class FuzzRoundEighteenModelTests
 
         var b1Stream = await StreamOf(w, w.B);
         var b2Stream = await StreamOf(w, b2);
-        Assert.Equal(pull == "everything" ? RestoreStep.Open : RestoreStep.Replaying, completed.Step);
+
+        // I-6, I-10 (decision 98): only B#1 answers, which A#2 knows, once the answer is merged, to be an older instance of B: the peer is out of reach and the restore
+        // waits, whatever its mark says.
+        Assert.Equal(RestoreStep.Replaying, completed.Step);
         Assert.Equal(3, mark.Count);
         Assert.Equal(Sequence.Zero, mark[b2Stream]);
         Assert.Equal(await HeadOf(w, w.B, b1Stream), mark[b1Stream]);
@@ -276,13 +279,16 @@ public sealed class FuzzRoundEighteenModelTests
     // q5, the fuzzer's reduced difference: A is backed up (b43) and restored beside, rejoining, a day ahead (A#2); A#2 is backed up (b53); B's backup is restored beside
     // (B#2); the sites settle; b53 is restored beside, rejoining and stopped before its replay, a day ahead (A#3). A#3 pulls everything from B#1, the older instance of B,
     // and completes. The completion asks over A#3's link, which follows B#1, the instance that last answered its pull (M39), and takes its mark from that answer alone (M38):
-    // it lists B's new incarnation, which B#1 has received nothing of, at nothing, and A#3 opens.
+    // it lists B's new incarnation, which B#1 has received nothing of, at nothing. Since decision 98, while only an instance the site knows to be an older one of its peer
+    // answers, the peer is out of reach (I-6), and A#3 opens degraded on its acknowledgement.
     [RuleFact("I-6", "K-4", "I-7")]
     public async Task M38_q5_the_mark_lists_the_peers_new_incarnation_at_nothing_and_the_restore_opens()
     {
         await using var w = await ModelWorld();
         var dayAhead = TimeSpan.FromSeconds(86400);
         var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true, WallClockOffset = dayAhead })).Instance;
+        await w.Pull(a2, w.B); // I-10 (decision 98): b43 holds no row of B, so A#2 opens after one exchange more, as it opened at once in the seed.
+        AssertSetup((await w.Act(new CompleteRestore(a2))).Step == RestoreStep.Open, "A#2 to open");
         var b53 = await w.TakeBackup(a2);
         var b2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
         await w.Settle();
@@ -291,7 +297,7 @@ public sealed class FuzzRoundEighteenModelTests
 
         var completed = await w.Act(new CompleteRestore(a3));
 
-        Assert.Equal(RestoreStep.Open, completed.Step);
+        Assert.Equal(RestoreStep.OpenDegraded, completed.Step);
         var mark = (await w.Replication(a3)).HighWaterMark;
         Assert.Equal(Sequence.Zero, mark[await StreamOf(w, b2)]);
         Assert.Equal(await HeadOf(w, w.B, await StreamOf(w, w.B)), mark[await StreamOf(w, w.B)]);

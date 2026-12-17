@@ -316,7 +316,10 @@ public sealed class FuzzRoundTenModelTests
     {
         var backup = await w.TakeBackup(w.A);
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true });
-        AssertSetup(restored.Step == RestoreStep.Open, "A's restored instance to open");
+
+        // I-10 (decision 98): the backup holds no row of B, so the restore opens only after one exchange more than its replay, once B's row has arrived.
+        await w.Pull(restored.Instance, w.B);
+        AssertSetup((await w.Act(new CompleteRestore(restored.Instance))).Step == RestoreStep.Open, "A's restored instance to open");
         return restored.Instance;
     }
 }

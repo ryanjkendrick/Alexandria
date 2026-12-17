@@ -352,6 +352,7 @@ public sealed class FuzzRoundFourteenModelTests
         (await w.Pull(a, w.B)).AssertExchange(ExchangeResult.Completed);
         if (site == "restored")
         {
+            (await w.Pull(a, w.B)).AssertExchange(ExchangeResult.Completed); // I-10 (decision 98): one exchange more once B's row has arrived.
             AssertSetup((await w.Act(new CompleteRestore(a))).Step == RestoreStep.Open, "A#2 to open once its replay has reached its mark");
         }
 

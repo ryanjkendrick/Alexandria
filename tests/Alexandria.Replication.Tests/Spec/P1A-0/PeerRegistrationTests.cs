@@ -123,6 +123,7 @@ public sealed class PeerRegistrationTests
             (await w.Registers(a2)).AuditEvents.Values,
             e => e.Action == AuditActions.PeerChanged && e.Site == siteA && e.Origin.Stream == new OriginStream(siteA, incarnation));
 
+        await w.Pull(a2, w.B); // I-10 (decision 98): the backup holds no row of B, so the restore opens only after one exchange more once that row has arrived.
         await w.CompleteAssertOpen(a2, w.B);
         Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(siteB)?.Status);
         await w.AssertFreshOk(w.B, a2);
