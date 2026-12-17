@@ -563,7 +563,7 @@ public sealed class Ledger
             // writer's site to nobody while the newest instance of the writer's site may not ask it (NotAskedOf). Only where the writer
             // raised GoneBack, which stands for good and is the notice of what it wrote that an older instance of the peer alone holds.
             if (other.Name != noted.Writer.Name && !newest.Contains(other) && _writersGoneBack.Contains(noted.Writer)
-                && NotAskedOf(at.Stream, noted.Writer.Name, newest))
+                && NotAskedOf(at, noted.Writer.Name, newest))
             {
                 notAsked.Add(other);
                 continue;
@@ -636,11 +636,13 @@ public sealed class Ledger
     /// <summary>
     /// I-10 (decision 98): whether the newest instance of the stream's site, which does not write under it, asks an older instance of
     /// its peer nothing of it: it has received of the stream at least what the newest instance of the other site has (whose report
-    /// counts as the peer's current incarnation's), both open. The newest of the other site never exchanges with an older instance of
+    /// counts as the peer's current incarnation's), both open, and the writer's newest holding no row at the change's sequence (a
+    /// seed holds none), so that no identifiers are compared there. The newest of the other site never exchanges with an older instance of
     /// its own site, so then nobody is given what only such an older instance holds.
     /// </summary>
-    private bool NotAskedOf(OriginStream stream, string writerSite, HashSet<SiteRef> newest)
+    private bool NotAskedOf(Coordinates at, string writerSite, HashSet<SiteRef> newest)
     {
+        var stream = at.Stream;
         if (newest.FirstOrDefault(s => s.Name == writerSite) is not { } own || newest.FirstOrDefault(s => s.Name != writerSite) is not { } peer
             || !_seen.TryGetValue(own, out var mine) || !_seen.TryGetValue(peer, out var theirs)
             || mine.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded) || theirs.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded)
@@ -652,7 +654,10 @@ public sealed class Ledger
         static long ReceivedOf(ReplicationState state, OriginStream stream) =>
             state.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received.Value : 0;
 
-        return ReceivedOf(mine.Replication, stream) >= ReceivedOf(theirs.Replication, stream);
+        // Where the newest of the writer's site holds a row at that sequence, the two identifiers are compared once either asks the
+        // other, and a stream that parted is reported by StreamParted (decision 98, C-140; c136-older-peer-instance): not this.
+        return ReceivedOf(mine.Replication, stream) >= ReceivedOf(theirs.Replication, stream)
+            && mine.Log?.Changes.Any(r => r.Envelope.Coordinates == at) != true;
     }
 
     /// <summary>

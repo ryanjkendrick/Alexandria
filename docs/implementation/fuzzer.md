@@ -1144,7 +1144,7 @@ instance of the writer's site may ask that older one nothing of the stream, sinc
 current incarnation reported (I-10, decision 98). Nothing ever serves it, and the writer's GoneBack is the notice (decision
 100). `Ledger held by an older instance the newest may not ask (I-10), reported by GoneBack` (floor 1) names it so only where
 the writer's report shows GoneBack, the writer's newest has received at least what the other site's newest has, and both newest
-instances are open. Seed 100,382 is kept reduced as `s100382-written-after-going-back-held-by-an-older-instance` (100382, 11).
+instances are open, and the writer's newest holds no row at that sequence (a seed holds none; where it holds one the identifiers are compared and StreamParted is the notice, `c136-older-peer-instance`). Seed 100,382 is kept reduced as `s100382-written-after-going-back-held-by-an-older-instance` (100382, 11).
 Planted in `LedgerTests.A_change_held_by_an_older_instance_the_newest_may_not_ask_is_named_so_only_where_GoneBack_reports_it`:
 GoneBack hidden, or the writer's newest shown behind, and it is a finding again.
 
