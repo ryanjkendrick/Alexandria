@@ -120,6 +120,10 @@ public sealed class FuzzerRound13Tests
         Assert.Equal(loaded, (await w.Replication(a2)).HighWaterMark[oldA]);
         (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
         Assert.Equal(loaded, (await w.Replication(a2)).HighWaterMark[oldA]);
+        // Decision 98: A's backup holds no row of B, so the restore opens only after an exchange that
+        // follows the one that brought that row, in which B's current incarnation reports to it.
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(loaded, (await w.Replication(a2)).HighWaterMark[oldA]);
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
     }
 
@@ -165,6 +169,10 @@ public sealed class FuzzerRound13Tests
         (await w.Pull(a3, w.B)).AssertExchange(ExchangeResult.Completed);
 
         Assert.False((await w.Replication(w.B)).Cursors.TryGetValue(streamA2, out var atB) && atB.Received > Sequence.Zero, "B never received A#2's stream.");
+        Assert.Equal(held, (await w.Replication(a3)).HighWaterMark[streamA2]);
+        // Decision 98: A#2's backup holds no row of B, so the restore opens only after an exchange that
+        // follows the one that brought that row, in which B's current incarnation reports to it.
+        (await w.Pull(a3, w.B)).AssertExchange(ExchangeResult.Completed);
         Assert.Equal(held, (await w.Replication(a3)).HighWaterMark[streamA2]);
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a3))).Step);
     }
@@ -387,6 +395,9 @@ public sealed class FuzzerRound13Tests
         (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
 
         Assert.Equal(Sequence.Zero, (await w.Replication(a2)).HighWaterMark[oldB]);
+        // Decision 98: A's backup holds no row of B, so the restore opens only after an exchange that
+        // follows the one that brought that row, in which B's current incarnation reports to it.
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
         await w.ActAssertCommitted(new CreateProject(a2, w.Admin, "p2", "ops"));
     }

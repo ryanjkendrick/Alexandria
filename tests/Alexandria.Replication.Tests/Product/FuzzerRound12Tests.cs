@@ -67,6 +67,9 @@ public sealed class FuzzerRound12Tests
 
         Assert.True((await w.Replication(a2)).HighWaterMark[oldB] < asked, "The mark falls to what B's current incarnation reports of its old stream.");
         (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        // Decision 98: A's backup holds no row of B, so the restore opens only after an exchange that
+        // follows the one that brought that row, in which B's current incarnation reports to it.
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
     }
 
