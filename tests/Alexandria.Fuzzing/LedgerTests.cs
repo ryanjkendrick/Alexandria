@@ -472,6 +472,36 @@ public sealed class LedgerTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// Decision 100 (seed 100,403): a change written before its writer went back, above the state it was put back to, held only by
+    /// an older instance of the other site, is named reported by the writer's GoneBack; with that alert hidden it is owed, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_change_written_before_going_back_held_only_by_an_older_instance_is_named_so_only_where_GoneBack_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s100403-written-before-going-back-seeded").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.BeforeGoingBackReported] > 0, "the change was not named reported by GoneBack");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with
+                {
+                    Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.GoneBack)]),
+                },
+            },
+        });
+        output.WriteLine($"GoneBack hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.BeforeGoingBackReported]);
+    }
+
     // ---- What is received is what was committed ---------------------------------------------------
 
     /// <summary>The peer's cursor passes the change, and its rows are planted away from the start, its cursor left as it is: never stored.</summary>

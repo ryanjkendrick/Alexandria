@@ -1633,8 +1633,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(98, "b94", true, false, true, true, null),
         ])),
 
-        // M77 (seed 1385 reduced): at the convergence point a restore of A pulls an instance of B, which shows what A's
-        // replay needs pruned; the restore stops at that handshake, whichever instance answers (I-7, decision 80).
+        // M77 (seed 1385 reduced): at the convergence point a restore of A pulls the older B#1, which has pruned what A's
+        // replay needs of A's old stream; since decision 100 that stops nothing, as B#1 is not asked for that stream (I-10).
+        // The convergence point pulls B#2, B's current incarnation, first; it has pruned that stream too, so the restore
+        // stops there (I-7) and A is seeded (A#3).
         ("m77", new History(1385UL, true,
         [
             new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
@@ -2565,6 +2567,23 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(15, "A"),
             new ConvergeStep(16),
         ])),
+        // Decision 100 (seed 100,403 reduced): B restored beside its running instance (B#2 current, B#1 older); A writes an audit
+        // event that only B#1 receives, is put back to a backup from before it and writes again at that sequence; at the
+        // convergence point B#1 shows A that it has gone back and A is replaced by a seed from B#2, which holds no row of the lost
+        // stream, so no StreamParted is raised. A's GoneBack is the notice that the audit event is held by B#1 alone: the ledger
+        // names it so.
+        ("s100403-written-before-going-back-seeded", new History(100403UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(57, "B", "b57"),
+            new RestoreBackupStep(59, "b57", false, true, false, true, null),
+            new TakeBackupStep(79, "A", "b79"),
+            new WriteAuditEventStep(81, "A", "a81", AuditClass.Administrative, "Viewed", null),
+            new SettleStep(114, 20),
+            new PutBackStep(115, "b79"),
+            new UpdateProjectStep(116, "A", "p2", "dev", null, null, true),
+            new ConvergeStep(117),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -2893,7 +2912,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m74"] = new(5, 0) { Facts = [(25, Fuzzing.Facts.Outcome("B"), "pull PullerStopped: ")] },
         ["m75"] = new(3, 0) { Facts = [(123, Fuzzing.Facts.All(Fuzzing.Facts.PrincipalKind("A", "u70"), Fuzzing.Facts.PrincipalKind("B", "u74")), "u70 Group at A; u74 Group at B")] },
         ["m76"] = new(8, 0) { Facts = [(92, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.RunningTime("B")), "restore Open; running time 122.00:00:00"), (98, Fuzzing.Facts.RunningTime("B"), "running time 91.00:00:00")] },
-        ["m77"] = new(36, 3) { Facts = [(175, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 3 streams; A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")] },
+        ["m77"] = new(36, 3) { Facts = [(175, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 4 streams; A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")] },
         ["m78"] = new(12, 0) { Facts = [(49, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued")] },
         ["m80"] = new(8, 0) { Facts = [(61, Fuzzing.Facts.Removals("A"), "removals Purge of Page PageRevision, Purge of Page Page")] },
         ["m81"] = new(38, 11) { Facts = [(116, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 5 streams; A Stopped, A#2 Maintenance, read-only IncarnationRetired, A#3 Stopped, A#4 Open, B Open, read-only IncarnationRetired, B#2 OpenDegraded")] },
@@ -3064,6 +3083,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["i10-older-instance-not-asked-first"] = new(16, 0)
         {
             Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"), (11, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 3 streams"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: Site.Update Applied, AuditEvent.Create Applied"), (14, Fuzzing.Facts.Outcome("A"), "pull Completed: Label.Create Applied"), (15, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["s100403-written-before-going-back-seeded"] = new(9, 0)
+        {
+            Counters = [Ledger.BeforeGoingBackReported],
+            Facts = [(117, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")), "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert")],
         },
         ["c141-peer-put-back-during-a-restore"] = new(10, 0)
         {

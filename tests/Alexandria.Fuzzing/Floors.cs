@@ -120,6 +120,11 @@ public static class Floors
         ["Alert StreamParted"] = 1,
         [Ledger.PartedAndReported] = 1,
         [Oracle.WaitingForThePeersCurrentKey] = 1,
+        // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
+        // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an
+        // older one (held by m77).
+        [Ledger.BeforeGoingBackReported] = 1,
+        [Oracle.CurrentPulledBeforeAnOlderKey] = 1,
         // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
         // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
         ["Alert GoneBack"] = 6,

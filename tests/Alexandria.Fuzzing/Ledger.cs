@@ -49,6 +49,13 @@ public sealed class Ledger
     /// </summary>
     public const string PartedAndReported = "Ledger parted from an older instance, reported by StreamParted";
 
+    /// <summary>
+    /// Decision 100 (I-10, seed 100,403): a change its writer committed before it was put back, above the state it was put back to,
+    /// held only by an older instance of the other site, where the writer raised GoneBack: that alert is also the notice that what
+    /// it wrote before may be held by an older instance of the peer alone. Not where the peer's current incarnation holds it.
+    /// </summary>
+    public const string BeforeGoingBackReported = "Ledger written before going back, held by an older instance, reported by GoneBack";
+
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
     private readonly WorldRun _world;
@@ -59,6 +66,12 @@ public sealed class Ledger
     private readonly Dictionary<BackupRef, Holding> _backups = [];
     private readonly Dictionary<SeedRef, Holding> _seeds = [];
     private readonly Dictionary<SiteRef, Seen> _seen = [];
+
+    /// <summary>Changes a put back lost from their writer's holding, above the state put back to, by the writer (decision 100).</summary>
+    private readonly Dictionary<ChangeId, SiteRef> _lostAtPutBack = [];
+
+    /// <summary>The writers of <see cref="_lostAtPutBack"/> whose report shows the alert GoneBack, as read at the last judgement.</summary>
+    private readonly HashSet<SiteRef> _goneBackAlerted = [];
 
     internal Ledger(WorldRun world) => _world = world;
 
@@ -138,6 +151,12 @@ public sealed class Ledger
                     if (from.Own is { } stream && Highest(holding.Has, stream) > Highest(from.Has, stream))
                     {
                         holding.WentBack = stream; // it gives again sequences it gave before (I-10)
+                        var putBackTo = Highest(from.Has, stream);
+                        foreach (var id in holding.Has.Where(id => _noted.TryGetValue(id, out var n) && n.Writer == put.Backup.Site
+                            && n.Envelope.Coordinates.Stream == stream && n.Envelope.Coordinates.Sequence.Value > putBackTo))
+                        {
+                            _lostAtPutBack[id] = put.Backup.Site;
+                        }
                     }
 
                     holding.Has.Clear();
@@ -240,6 +259,15 @@ public sealed class Ledger
         await LookAll();
         var findings = new List<Finding>();
         var newest = new HashSet<SiteRef>(_world.Sim.Sites.GroupBy(s => s.Name).Select(g => g.OrderBy(s => s.Instance).Last()));
+        _goneBackAlerted.Clear();
+        foreach (var writer in _lostAtPutBack.Values.Distinct())
+        {
+            if ((await _world.Observe.Report(writer)).Alerts.Any(a => a.Kind == AlertKind.GoneBack))
+            {
+                _goneBackAlerted.Add(writer);
+            }
+        }
+
         foreach (var site in newest.OrderBy(s => s.Name, StringComparer.Ordinal))
         {
             var seen = _seen[site];
@@ -404,6 +432,9 @@ public sealed class Ledger
                 case Gone.Parted:
                     coverage.Count(PartedAndReported);
                     break;
+                case Gone.BeforeGoingBack:
+                    coverage.Count(BeforeGoingBackReported);
+                    break;
                 case Gone.AboveAFence:
                     coverage.Count(AboveAFence);
                     break;
@@ -442,6 +473,9 @@ public sealed class Ledger
 
         /// <summary>Held only by an older instance of the other site from which the stream has parted, as an alert reports.</summary>
         Parted,
+
+        /// <summary>Written before going back, above the state put back to, held only by an older instance, as GoneBack reports.</summary>
+        BeforeGoingBack,
         AboveAFence,
         LostAtOrBelowAFence,
         Lost,
@@ -468,6 +502,7 @@ public sealed class Ledger
         var pruned = new List<SiteRef>();
         var cannotServe = new List<SiteRef>();
         var partedFrom = new List<SiteRef>();
+        var heldBeforeGoingBack = new List<SiteRef>();
         foreach (var (other, held) in _instances)
         {
             if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
@@ -483,6 +518,15 @@ public sealed class Ledger
             if (other.Name != noted.Writer.Name && !newest.Contains(other) && PartedAsReported(parted, held, at))
             {
                 partedFrom.Add(other);
+                continue;
+            }
+
+            // Decision 100 (seed 100,403): what the writer committed before it went back, above the state it was put back to, held
+            // by an older instance of the other site, is reported by the writer's GoneBack, which stands for good.
+            if (other.Name != noted.Writer.Name && !newest.Contains(other)
+                && _lostAtPutBack.TryGetValue(c.Id, out var writer) && writer == noted.Writer && _goneBackAlerted.Contains(writer))
+            {
+                heldBeforeGoingBack.Add(other);
                 continue;
             }
 
@@ -525,6 +569,11 @@ public sealed class Ledger
         if (partedFrom.Count > 0)
         {
             return new Missed(Gone.Parted, partedFrom);
+        }
+
+        if (heldBeforeGoingBack.Count > 0)
+        {
+            return new Missed(Gone.BeforeGoingBack, heldBeforeGoingBack);
         }
 
         if (noted.AfterGoingBack)
