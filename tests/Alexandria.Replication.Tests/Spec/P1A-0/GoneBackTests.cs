@@ -14,7 +14,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_0;
 // Cases: C-131 (put back below what the peer received), C-132 (and written past it since), C-133 (a
 // backup of such an instance restored with rejoin, the peer holding more or less of the stream than
 // the backup). C-131 and C-132 are each shown from both sides: the site that has gone back as the one
-// that pulls, and as the one that answers.
+// that pulls, and as the one that answers. C-136 (an older instance of the peer, which received what
+// the site wrote after going back, meets the instance that replaced it) is the last part.
 //
 // What must not stop a site sits on the case it is the edge of: a service restarted without going
 // back, a site just seeded, a peer that is behind, history pruned at either side, a state put back to
@@ -437,6 +438,176 @@ public sealed class GoneBackTests
     }
 
     // ---- Setups and assertions -------------------------------------------------------------------
+
+    // ---- C-136 -----------------------------------------------------------------------------------
+
+    // B is restored beside its running instance, so B#2 is the peer's current instance and B an older
+    // one that still runs. A writes three projects, which B#2 receives and B does not; A is put back,
+    // writes others from the first of the same sequences, and B receives those, to a sequence past the
+    // three or short of it: it is the request of the new instance that names another change than B holds
+    // there, or the position B reports. B#2 shows A that it
+    // has gone back, and A is replaced: by a seed from B#2, or by a backup from before it went back.
+    // The new instance is sound: whichever side asks, an exchange with the older B does not stop it,
+    // and neither takes from the other anything of the lost instance's stream. It writes, and
+    // converges with B#2.
+    [CaseTheory("C-136", "I-10", Phase = "1A")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task C136_an_older_instance_of_the_peer_does_not_stop_the_instance_that_replaces_a_site_gone_back(bool seeded, bool olderHoldsMore)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var streamA = await w.CurrentStream(w.A);
+        var (b2, sound, kept, since) = await OlderInstanceHoldsWhatWasWrittenSince(w, olderHoldsMore ? 5 : 2);
+
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.GoneBack);
+        var replaced = seeded ? await w.SeedFrom(b2, w.A) : await w.Restore(new RestoreBackup(sound) { Rejoin = true });
+        Assert.Equal(RestoreStep.Open, replaced.Step);
+        var a2 = replaced.Instance;
+        var received = (await w.Replication(a2)).CursorOf(streamA)?.Received;
+
+        var pulled = await w.Pull(a2, w.B);
+        pulled.AssertExchange(ExchangeResult.Completed);
+        Assert.DoesNotContain(pulled.Delivered, d => d.Change.Coordinates.Stream == streamA);
+        var asked = await w.Pull(w.B, a2);
+        asked.AssertExchange(ExchangeResult.Completed);
+        Assert.DoesNotContain(asked.Delivered, d => d.Change.Coordinates.Stream == streamA);
+        await AssertNotGoneBack(w, a2, w.B);
+        Assert.Equal(received, (await w.Replication(a2)).CursorOf(streamA)?.Received);
+
+        var after = (await w.ActAssertCommitted(new CreateProject(a2, w.Admin, "after", "After"))).Value;
+        await w.Pull(b2, a2);
+        await w.Pull(a2, b2);
+        await AssertNotGoneBack(w, a2, b2);
+        foreach (var instance in new[] { a2, b2 })
+        {
+            var projects = (await w.Registers(instance)).Projects;
+            Assert.All(kept.Append(after), p => Assert.True(projects.ContainsKey(p.Id), $"{instance} holds what A wrote before it went back, and what its replacement wrote."));
+            Assert.All(since, p => Assert.False(projects.ContainsKey(p.Id), "I-10: what A wrote after going back reaches no one through the older instance."));
+        }
+    }
+
+    // The edge of it: the peer's current incarnation is still heard of a stream the instance no longer
+    // writes under. A backup of A taken after it went back and wrote is restored while B is out of
+    // reach, so A#2 opens degraded on rows that differ from B's; the first exchange with B, the peer's
+    // current instance, stops it, whichever side asks.
+    [CaseTheory("C-136", "I-10", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C136_the_peers_current_incarnation_is_still_heard_of_a_stream_the_instance_no_longer_writes_under(bool restoredAsks)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        await PutBackAndWritePast(w);
+        var wentBack = await w.TakeBackup(w.A);
+        await w.Act(SetLink.Partition(w.A, w.B));
+
+        var restored = await w.Restore(new RestoreBackup(wentBack) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        Assert.Equal(RestoreStep.OpenDegraded, restored.Step);
+        var a2 = restored.Instance;
+        await w.Act(SetLink.Heal(a2, w.B));
+
+        if (restoredAsks)
+        {
+            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.GoneBack);
+        }
+        else
+        {
+            (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Unreachable);
+        }
+
+        await AssertGoneBack(w, a2, siteB);
+    }
+
+    // Decision 97: an instance that has gone back answers an enabling for that, before any other
+    // reason, though it was never isolated; and an enabling after an isolated restore that finds it of
+    // its loaded rows stops, reporting its own step, as a restore that rejoins does (C-133).
+    [CaseFact("C-133", "I-10", Phase = "1A")]
+    public async Task C133_an_enabling_is_answered_for_having_gone_back_and_stops_where_it_finds_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        await PutBackAndWritePast(w);
+        var wentBack = await w.TakeBackup(w.A);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.GoneBack);
+        var enabled = await w.Act(new EnableReplication(w.A));
+        Assert.Equal(RestoreStep.GoneBack, enabled.Step);
+        Assert.Equal(ReadOnlyReason.GoneBack, enabled.Refusal?.ReadOnlyReason);
+
+        await w.Act(SetLink.Partition(w.A, w.B)); // Otherwise the isolated restore finds it in the answer to its own call, as C133 shows.
+        var isolated = await w.Restore(new RestoreBackup(wentBack));
+        Assert.Equal(RestoreStep.OpenIsolated, isolated.Step);
+        var a2 = isolated.Instance;
+        await w.Act(SetLink.Heal(a2, w.B));
+        for (var i = 0; i < 2; i++)
+        {
+            var found = await w.Act(new EnableReplication(a2));
+            Assert.Equal(RestoreStep.GoneBack, found.Step);
+            Assert.Equal(ReadOnlyReason.GoneBack, found.Refusal?.ReadOnlyReason);
+            Assert.Equal(RestoreStep.GoneBack, (await w.Replication(a2)).RestoreStep);
+        }
+
+        await AssertGoneBack(w, a2, siteB);
+    }
+
+    // PutBack's contract: the instance is the same one, with its build. What changed since the backup
+    // is the machine's, not the database's.
+    [CaseFact("C-131", "I-10", Phase = "1A")]
+    public async Task C131_a_database_put_back_leaves_the_machines_build_as_it_is()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Act(new SetBuild(w.A, new SiteBuild(new RuleVersions(new RuleVersion(2), new RuleVersion(1)))));
+        await w.PutBack(backup);
+        await w.Pull(w.B, w.A);
+
+        var reported = (await w.Replication(w.B)).Peers.Single().ReportedRules;
+        Assert.Equal(new RuleVersion(2), reported?.Current);
+    }
+
+    /// <summary>
+    /// C-136's history: B restored beside its running instance; A writes three projects, received by the
+    /// new one alone; a backup of A; A put back to before them, writing others, received by the older B
+    /// alone. Returns the new instance of B, the backup, the three projects and the others.
+    /// </summary>
+    private static async Task<(SiteRef Current, BackupRef Sound, IReadOnlyList<EntityRef> Kept, IReadOnlyList<EntityRef> Since)> OlderInstanceHoldsWhatWasWrittenSince(
+        SpecWorld w, int written)
+    {
+        var streamA = await w.CurrentStream(w.A);
+        var ofB = await w.TakeBackup(w.B);
+        var restored = await w.Restore(new RestoreBackup(ofB) { Rejoin = true, ReplaceInstance = false });
+        Assert.Equal(RestoreStep.Open, restored.Step);
+        var b2 = restored.Instance;
+        var before = await w.TakeBackup(w.A);
+        var kept = new List<EntityRef>();
+        for (var i = 1; i <= 3; i++)
+        {
+            kept.Add((await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, $"kept{i}", $"Kept {i}"))).Value);
+        }
+
+        await w.Pull(b2, w.A);
+        await w.Pull(w.A, b2);
+        var sound = await w.TakeBackup(w.A);
+        await w.PutBack(before);
+        var since = new List<EntityRef>();
+        for (var i = 1; i <= written; i++)
+        {
+            since.Add((await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, $"since{i}", $"Since {i}"))).Value);
+        }
+
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Registers(w.B)).Projects.ContainsKey(since[^1].Id), "the older instance of B to hold what A wrote after going back");
+        AssertSetup((await w.Registers(b2)).Projects.ContainsKey(kept[^1].Id), "the current instance of B to hold what A wrote before");
+        AssertSetup(
+            (await w.Replication(w.B)).CursorOf(streamA)?.Received > (await w.Replication(b2)).CursorOf(streamA)?.Received == written > 3,
+            "the older instance to hold more of A's stream than the current one, or less, as asked");
+        return (b2, sound, kept, since);
+    }
 
     /// <summary>
     /// A backed up, writes "seen", which B receives; A put back; A writes two projects, the first at

@@ -57,3 +57,7 @@
 # P1A-0 (Spec/P1A-0): a site that has gone back (I-10) and a peer registered again or rejoined by a
 # restore (K-4). The tests are written from the rules; the product and the model implement them in
 # parts B and C of the package. The product passes C-131 to C-135 in part B.
+# Decision 97: C-136, and C-133 again for its test of an enabling; the product passes them in its own
+# pull request, after the model.
+C-133 1A
+C-136 1A

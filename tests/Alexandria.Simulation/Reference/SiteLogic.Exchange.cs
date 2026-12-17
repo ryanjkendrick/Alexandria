@@ -326,9 +326,10 @@ internal sealed partial class SiteLogic
         {
             // I-10: the puller's request reports how far it has received every stream it knows, with the identifier of the change there. A responder that finds there
             // that it has gone back is judged before it serves anything and before it merges anything else of the request, its rule version included: it stops, and
-            // tells the puller nothing.
+            // tells the puller nothing. Of a stream of this site that it does not write under, only the peer's current incarnation is heard, as this site knows that
+            // incarnation once the request is merged (decision 97); told of one by an older instance, it goes on, and serves it nothing of that stream.
             var reported = ((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
-            if (ShowsGoneBack(reported))
+            if (ShowsGoneBack(caller, ReadBy(request), reported))
             {
                 StopGoneBack(caller);
                 return Refusal(OutOfExchange);
@@ -393,22 +394,25 @@ internal sealed partial class SiteLogic
     /// <summary>
     /// I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds. I-10: the request names the change the puller holds
     /// where it asks from. Of a stream of this responder's own site that is a report like any other, judged before anything is served: one that shows the responder has
-    /// gone back is answered as out of exchange, and the host stops the responder (this is a read). Of a stream of the puller's site, a responder that holds another change
-    /// there serves nothing of it and says so.
+    /// gone back is answered as out of exchange, and the host stops the responder (this is a read); of a stream this responder does not write under that is so only where
+    /// the puller is the peer's current incarnation as this site knows it, and otherwise it serves nothing of that stream and says so, and goes on (decision 97). Of a
+    /// stream of the puller's site, a responder that holds another change there serves nothing of it and says so.
     /// </summary>
     private JsonObject Serve(SiteId caller, JsonObject request)
     {
         var stream = Payload.ParseStream((string)request["Stream"]!);
         var after = (long)request["After"]!;
         var afterId = request["AfterId"] is { } named ? new ChangeId(Guid.Parse((string)named!)) : (ChangeId?)null;
-        if (PassedBy(stream, new Sequence(after), afterId))
+        if (Differs(stream, new Sequence(after), afterId))
         {
-            return new JsonObject { ["Result"] = OutOfExchange };
+            return WritesUnder(stream) || IsCurrentOnceMerged(caller, ReadBy(request), [])
+                ? new JsonObject { ["Result"] = OutOfExchange }
+                : HoldsAnotherAnswer();
         }
 
         if (stream.Site == caller && HoldsAnotherAt(stream, new Sequence(after), afterId))
         {
-            return new JsonObject { ["Result"] = HoldsAnother };
+            return HoldsAnotherAnswer();
         }
 
         var through = Math.Min((long)request["Through"]!, Received(stream).Value);
@@ -451,8 +455,10 @@ internal sealed partial class SiteLogic
         var result = (string)answer["Result"]!;
 
         // I-10: the answer reports how far the responder has received every stream it knows, with the identifier of the change there. The puller compares what it says of
-        // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back.
-        if (result == "Ok" && ShowsGoneBack(((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))))
+        // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back. Of a stream of
+        // its site that it does not write under, only the peer's current incarnation is heard, as this site knows it once the answer is merged (decision 97); told of one by
+        // an older instance, it goes on, and that instance serves it nothing of the stream, which it asks for from where it holds it.
+        if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), [.. ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))]))
         {
             StopGoneBack(peerSite);
             return new PullHandshake(ExchangeResult.GoneBack);
