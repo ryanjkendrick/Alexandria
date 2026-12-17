@@ -442,7 +442,6 @@ public sealed class LedgerTests(ITestOutputHelper output)
     [Fact]
     public async Task A_change_held_only_by_an_older_instance_from_which_its_stream_parted_is_named_so_only_where_the_alert_reports_it()
     {
-        WaitsForTheProduct.Skip();
         var history = FixedSeedRuns.Histories.Single(h => h.Name == "c136-older-peer-instance").History;
         var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
         output.WriteLine(plain.Summary());
