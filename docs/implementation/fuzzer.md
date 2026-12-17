@@ -501,9 +501,10 @@ backup's.
   A change held only at a newest instance that is in maintenance or isolated is left out and counted
   (`Excluded ledger: ...`, with a ceiling). A cursor at or past a change whose row the instance never held, with
   no other noted change at those coordinates held there, is a finding, as is a change held above its cursor.
-  Two more are findings, not names: a change whose row was removed at a newest instance that is open and once held it
-  (X-3 removes a row only once the peer has received it), and a change at or below the fence the instance judged holds,
-  with nothing left to give it, since that instance waits for it for good (D-5).
+  One more is a finding, not a name: a change whose row was removed at a newest instance that is open and once held it
+  (X-3 removes a row only once the peer has received it). A change lost with its instance at or below the fence the
+  instance judged holds is counted apart as well (`Ledger lost with its instance, at or below a fence held`): I-7 lets a
+  fence name changes nobody can give, since a mark set there falls with what the peer reports.
 
 A newest instance that is not open is not judged, and is counted by its mode. Each name has a counter, and each
 counter a floor over the fixed seeds; the ledger's findings come after every other comparison's at a convergence
@@ -747,9 +748,9 @@ fence is merged before any batch, so no batch the harness can bring holds more o
 case decision 92 covers is `PullChanges` called with no handshake before it, which no action reaches. All 108 patches
 apply (`git apply --check`).
 
-**Ledger.** Two findings that had no planted test now have one (`LedgerTests`): a committed change not received whose
-row was removed where it was held, and a committed change not received at or below a fence with nothing left to give
-it.
+**Ledger.** The finding of a change whose row was removed where it was held has a planted test (`LedgerTests`). After
+the rulings below, a change at or below a fence with nothing left to give it is no finding: it is lost with its
+instance and counted apart, and its test holds that.
 
 **What was found.** Six shapes, each reduced by the reducer (the seed, then the history as it left it; the numbers are
 the steps' identifiers). None is excused; each is left for the lead. The search stopped at six, as the brief asks.
@@ -792,6 +793,17 @@ the steps' identifiers). None is excused; each is left for the lead. The search 
    update (168); b157 put back (177). The product keeps the build set at 168; the model goes back to the backup's.
    Contract: `PutBack` says what the database stored goes back with it and that the service starts again in the same
    boot; whether the build is the database's or the machine's is not written.
+
+**Rulings.** 1, 4 and 5: the ledger's check was wrong. I-7 lets a fence name changes nobody can give, since a mark
+set there falls with what the peer reports; such a change is lost with its instance, counted apart as
+`Ledger lost with its instance, at or below a fence held`. 2: the product is right; an instance gone back answers every
+restore step, an enable included, for that, before any other reason; the model is to follow. 3: no rule changes; I-6
+answers it. The convergence point now restores the same backup again, rejoining, replacing and opening degraded,
+registers the peer by hand if K-4's wait needs it, and then seeds the peer's site from it
+(`Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded`); a seed left so is
+counted (`Excluded I-10: a seed left replaying beside a peer gone back`, ceiling 0). 6: `PutBack`'s comment says the
+build stays; the product is right and the model is to follow. Shapes 2 and 6 are not excused in the code. The reduced
+histories of 1, 3, 4 and 5 run clean after these changes.
 
 One more was the harness's own and is mended: at a convergence point, a site that met pruned history was seeded from
 its peer's instance even where that instance had gone back before its adoption, and the product, rightly, refused the
