@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index 71242c9..67f452b 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -196,7 +196,7 @@ internal static class GoneBackCheck
+         var state = await reader.State(cancellationToken);
+         if (!await ReportCounts(reader, state, self, cancellationToken))
+         {
+-            return true;
++            return false; // Seeded fault I24: an older instance is asked before the peer's current incarnation has reported.
+         }
+ 
+         var received = (await reader.Cursor(stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;

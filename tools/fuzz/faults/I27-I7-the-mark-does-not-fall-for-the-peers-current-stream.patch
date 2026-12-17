@@ -1,0 +1,17 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index cf1ffca..3931543 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -730,6 +730,12 @@ public sealed partial class SiteService
+             var fell = false;
+             foreach (var (stream, asked) in state.HighWaterMark)
+             {
++                if (reported.Any(r => r.Stream == stream && r.IsCurrent))
++                {
++                    mark[stream] = asked; // Seeded fault I27: the mark does not fall for the peer's current stream.
++                    continue;
++                }
++
+                 Sequence? reportedNow = heads.TryGetValue(stream, out var head) ? head
+                     : stream.Site == peer ? Sequence.Zero
+                     : null;
