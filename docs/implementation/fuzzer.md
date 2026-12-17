@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 118 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 123 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 118 fixed histories first without any fault (they must find nothing), then each of the 107 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 123 fixed histories first without any fault (they must find nothing), then each of the 107 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -495,6 +495,11 @@ backup's.
     fence below the change, and no instance of any other site ever held it: the writer never reported it (I-8);
   - **lost with its instance** (`Ledger lost with its instance`): every instance that held it is stopped, gone
     back, replaced or put back, or no longer holds it.
+  - **held only where it cannot be served from** (`Ledger held only where it cannot be served from`): the only holders that
+    answer exchanges have pruned the stream below the instance judged's next sequence (their lowest row of it is above the
+    cursor plus one), so they cannot serve it (I-7, K-1); a holder that can serve still makes it a finding.
+  - a change held as a stub whose purge is a noted change named above a fence or lost with its instance is counted as
+    `Ledger a stub whose purge is lost`, not found.
 
   Before any name is given, the ledger asks who could still give the change, and to whom: if an instance that
   answers exchanges (open or degraded) holds its row, the change is not lost, and not receiving it is a finding.
@@ -910,6 +915,62 @@ source put back, or a seed replacing an instance beside a restore, shapes 1 and 
 **Measures.** The fixed set in the suite (`FixedSeedTests`, its two lanes), with a long verification sharing the machine:
 254 tests passed, the 15 seeds and 118 histories all clean and compared to the end; the floors' run took 374 s. The
 whole project, 375 tests, exceeded 600 s under that load and was run in two parts: the fixed set, and the other 121 tests (7 min 2 s), all passed.
+
+### P1A-0, the 600 histories (seeds 100,001 to 100,600)
+
+Of 600 histories eight were left unexplained; each was traced. Five of them, by four causes, were the harness's; the other
+three (seeds 100,190, 100,356 and 100,403) belong to decision 98's rules and stay failing. The four corrections, each with a planted test beside the
+existing ones of its kind that shows what it counts and what it still finds, and a fixed history from the seed's reduction:
+
+| Seed | What the harness did wrong | Correction | Planted test | Fixed history (seed, steps) |
+|---|---|---|---|---|
+| 100,477, 100,561 | The ledger called a change owed by an instance that answers exchanges but has pruned the stream below what the instance judged needs next (its lowest row of the stream is above the cursor plus one: it serves a stream only from where it holds it without a gap, I-7, K-1) | Such a holder is not one who can serve (`Ledger.CanServe`). Where no holder can, the change is counted as `Ledger held only where it cannot be served from`, with a floor of 1; a holder that can serve still makes it a finding | `LedgerTests.A_change_held_only_by_an_instance_that_has_pruned_the_rows_before_it_is_counted_apart_and_one_that_can_serve_is_found` (the older B shown whole, shown from the row the peer needs next, and from the row above it) | `k1-holder-pruned-past-the-cursor` (7013, 6), from 100,477 |
+| 100,372 | A change held as a stub whose purge is a noted change that the ledger itself names lost (above a fence, lost with its instance) was a finding | `Ledger a stub whose purge is lost`, floor 1: the stub's scope names an entity a noted purge is committed for, that purge is not held here, and the ledger classifies it above a fence or lost. A stub whose purge is owed (an instance that answers holds it) or has no noted purge stays a finding | `LedgerTests.A_change_held_as_a_stub_whose_purge_is_lost_is_counted_apart_and_one_whose_purge_is_owed_is_found` | `x2-stub-whose-purge-is-above-a-fence` (7014, 12), from 100,372 |
+| 100,366 | `RestoreAgainBesideGoneBack` counted as "another instance" any peer that runs, one in maintenance included, which answers nobody | It counts the peers that answer (`Answers`) | `PlantTests.A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_nobody_is_restored_again` and, with an instance of B restored beside after the put back, which runs and answers, `..._and_an_instance_that_answers_is_not_restored_again` | `i6-restore-again-beside-a-peer-that-answers-nobody` (7016, 18 performed, 1 skipped; the seed's reduction, 17 steps after a further reduction of 25 minutes in a scratch copy of the tree before the correction) |
+| 100,282 | A seed carries only the chunks of the active generation of a source (G-6), and where its generations tie on configuration identifiers each world's own P-8 names another: the exclusion of F-4 reached only an instance restored from a backup, or an instance that had collected | At an `ExportSeed` the sources tied at the exporter (read in that world, as it prints them) join the lineage the exporter's collections gave (`_tiedTaken`), so the instance seeded inherits them. **Also** for a seed the convergence point makes itself (to replace a site gone back or a site refused at pruned history), which no step exports: the lineage is taken from the seed's exporter when the point ends, and a restore the point makes again inherits its backup's | `PlantTests.An_instance_seeded_from_an_export_taken_where_generations_tie_inherits_the_exclusion_though_nothing_was_collected` and `Chunks_that_differ_at_an_instance_seeded_where_generations_do_not_tie_are_still_reported` (the second generation at a higher extractor version, a difference planted) | `f4-seed-inherits-the-tie` (7015, 8), from 100,282 |
+
+The reduction of 100,282 (8 steps) needed only the first part. The whole seed failed again after it at step 110, at
+instances seeded by the convergence point's own `SeedSite`, whose export is made outside the listed actions: the second part
+was found by running the whole seed; its test is the whole seed (replayed below), and the planted test above covers the
+export a step makes.
+
+**The ceiling changed.** The history for 100,282 reaches `Excluded: P-8 decided by configuration identifiers each
+implementation derives its own way`, which the fixed set did not reach (ceiling 0); its ceiling is now **4**, what that
+history gives. Nothing else about a floor or ceiling moved: the two new ledger names have a floor of 1.
+`Ledger lost with its instance, at or below a fence held` is now reached by `k1-holder-pruned-past-the-cursor` (2); it has no floor.
+
+**The planted fault I11-I7 on its own.** The history set (a world with no peer registered): A restored beside itself with the
+link down (A#2, its adoption unanswered, no row for B); B writes; A restored again (A#3, a minute later) adopts, completes
+its replay, and B pulls from it; 91 days; B prunes its log; A#2's link up and its first pull. B holds A#3 as A's current
+incarnation and has pruned past what A#2 holds, so A#2 is retired (`SelfFenced`, read-only `IncarnationRetired`) and stopped
+at pruned history with no peer row. It finds the fault: in a scratch copy with the patch applied, run alone with
+`ProductAgainstModel`, it stops at step 16 (`outcome differs at delivered`: the product receives B's five rows, the model
+stops). Without the fault it runs clean and compared to its end. Two earlier tries did not: with the second restore at the same wall
+clock as the first (equal adoption HLCs) B did not retire the first restore at its pull, and with the first restore's link healed
+by the step meant for the second's the pull completed and replayed all of B's rows. Added as `i11-first-restore-retired-at-its-first-pull`
+(7017, 17), with the fact of step 16 held. `faults.txt` is unchanged (the fault stays caught first by `m81`, which runs earlier
+in the set); the faults script was not run, since no patch or product code was touched.
+
+**What the counter "a site gone back left beside ..." showed.** It was counted at the first pass of the point's replacing
+of a site gone back, not at its end. In seed 100,108 (`A#3: Maintenance`) and in the 100,366 of the first part (`A#3: Maintenance`,
+before the correction above) the peer's instance was still replaying at that first pass, and the rounds that follow
+completed it; the site gone back was then replaced after all. It is now counted when the point ends, for a site still gone
+back (`world.GoneBackLeft` and `GoneBackLeftBeside` are filled from what remains). In seeds 100,001 to 100,061 and 100,106 to
+100,120 (76 seeds, with the four corrections) the only entries left are both sites gone back (an end the rules allow); none was left beside
+an instance in maintenance or opened isolated after the point, and **no run showed an instance opened isolated at all**, so
+there was nothing to widen and nothing was. By the code an isolated peer would arise where its enabling is unanswered
+because its peer is the instance gone back; the remedy would be the restore again that `RestoreAgainBesideGoneBack` makes
+for an instance in maintenance, extended to `OpenIsolated` (a three-line change to its mode test; `RestoredBy` already
+returns the restore), and a history built by hand to exercise it. A peer in maintenance that is a seed (not a restore) is left
+and counted as `Excluded I-10: a seed left replaying beside a peer gone back`, as before: its exporter is gone back and
+nothing else can seed it. That counter is still counted at each pass.
+
+**A finding that the corrections uncovered (not fixed here).** After the correction to `RestoreAgainBesideGoneBack`, seed
+100,561 takes another path and shows a product and model difference at step 82: the alert `LostHistory` at A names
+`Page:#58, Page:#72` in the product and also `Project:#19` in the model (`Report.Alerts`). Its reduction (40 steps, 20 minutes) is
+kept outside the repository, for the ruling; whether the model or the product is right is not decided here.
+
+**Measures.** @@MEASURES@@
 
 ## Round twenty-one
 
