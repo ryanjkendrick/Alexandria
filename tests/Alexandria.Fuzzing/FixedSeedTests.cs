@@ -2310,8 +2310,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // put back, and writes another at its sequences, which the older B receives (12); B#2 shows A that it has gone back (13),
         // and A is replaced by the backup from before it went back, rejoining (14). The older B, holding what A wrote after going
         // back, stops the new A neither as the puller (15) nor as the responder (16), and neither serves the other anything of that
-        // stream; the ledger names that page written after going back. A seed would not reach the check: it holds no row of the
-        // lost instance's stream to compare.
+        // stream; the ledger names that page written after going back. A seed would not reach the check here: it holds no row of
+        // the lost instance's stream, and only an older instance that holds more than it is told of its position there (C-136).
         ("c136-older-peer-instance", new History(7011UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),

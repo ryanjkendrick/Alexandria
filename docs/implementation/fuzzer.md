@@ -877,7 +877,7 @@ convergence point left it isolated.
 
 | History (seed, steps) | What it holds |
 |---|---|
-| `c136-older-peer-instance` (7011, 17) | B restored beside its running instance; A writes a page that B#2 alone receives, is backed up, put back, and writes another at its sequences, which the older B receives; B#2 shows A that it has gone back (13); A is replaced by its backup, rejoining (14); the older B stops the new A neither as puller (15) nor as responder (16). A seed in place of the backup would not reach the check: a seed holds no row of the lost instance's stream, and with no row nothing is concluded |
+| `c136-older-peer-instance` (7011, 17) | B restored beside its running instance; A writes a page that B#2 alone receives, is backed up, put back, and writes another at its sequences, which the older B receives; B#2 shows A that it has gone back (13); A is replaced by its backup, rejoining (14); the older B stops the new A neither as puller (15) nor as responder (16). With a seed in place of the backup this history would not reach the check: the seeded instance holds no row of the lost instance's stream to compare, and is told only of the change at its position there, where the older instance holds more. That case is in the specification tests of C-136 |
 | `f161-enable-gone-back` (7012, 15) | A put back below what B received and written past it; a backup of that restored isolated with B out of reach (11); enabling finds the loaded rows have gone back and stops, the step shown `GoneBack` (13); a write refused `ReadOnly/GoneBack` (14) |
 
 **Seeded faults.** Each in the product alone, found by `ProductAgainstModel` in its history run alone:
