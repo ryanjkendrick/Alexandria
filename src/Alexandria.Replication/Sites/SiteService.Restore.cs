@@ -326,7 +326,7 @@ public sealed partial class SiteService
         // the peer answers otherwise; a peer out of reach does not lift it.
         if (!fresh && !isSeed && state.Rejoin)
         {
-            if (call is not null && (await Unservable(writer, reported, null, cancellationToken)).Count != 0)
+            if (call is not null && (await Unservable(writer, counter, self, call, null, cancellationToken)).Count != 0)
             {
                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder, AdoptionRefusal = null }, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true }, null);
@@ -590,13 +590,15 @@ public sealed partial class SiteService
 
     /// <summary>
     /// Step 3 against what the peer reported: the streams it cannot serve from where this site
-    /// holds them, by the received cursors this site keeps, its own current stream apart.
+    /// holds them, by the received cursors this site keeps, its own current stream apart, and apart
+    /// from those it would not ask of the instance that answered (I-7, I-10, decision 100).
     /// </summary>
     private static async Task<IReadOnlyList<OriginStream>> Unservable(
-        ISiteReader reader, IReadOnlyList<ReportedIncarnation> reported, OriginStream? ownStream, CancellationToken cancellationToken)
+        ISiteReader reader, SiteCounter? counter, SiteId self, IncarnationCall call, OriginStream? ownStream, CancellationToken cancellationToken)
     {
         var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
-        return PrunedHistoryCheck.Unservable(reported, held, ownStream);
+        return await GoneBackCheck.Asked(
+            reader, counter, self, call.Responder, call.Reporter, call.Incarnations, PrunedHistoryCheck.Unservable(call.Incarnations, held, ownStream), cancellationToken);
     }
 
     /// <summary>Whether the peer reports an incarnation of this site current and adopted above the one this site writes under (I-6).</summary>
@@ -807,9 +809,9 @@ public sealed partial class SiteService
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
             // The site stays opened isolated, and the report of pruned history stands. A site whose
             // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
-            if ((await Unservable(writer, reported, stream, cancellationToken)).Count != 0)
+            if (call is not null && (await Unservable(writer, counter, self, call, stream, cancellationToken)).Count != 0)
             {
-                var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call?.Responder };
+                var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder };
                 await writer.Put(stopped, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(Progress(stopped, counter) with { PrunedHistory = true }, null);
             }
@@ -894,7 +896,7 @@ public sealed partial class SiteService
             // Decision 98: the answer heard as at a restore's adoption.
             state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations);
 
-            if ((await Unservable(writer, call.Incarnations, stream, cancellationToken)).Count != 0)
+            if ((await Unservable(writer, counter, site._environment.Site, call, stream, cancellationToken)).Count != 0)
             {
                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder }, cancellationToken);
                 return TransactionEnd<bool>.Committed(false, null);

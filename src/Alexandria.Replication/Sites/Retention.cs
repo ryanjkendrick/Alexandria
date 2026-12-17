@@ -26,6 +26,7 @@ internal sealed class RetentionFacts
         IReadOnlyDictionary<OriginStream, Sequence> applied,
         bool holdingBuffered,
         ServiceMode? mode,
+        bool goneBack,
         OriginStream? ownStream,
         DateTimeOffset wallClock,
         RunningTime runningTime)
@@ -35,6 +36,7 @@ internal sealed class RetentionFacts
         _applied = applied;
         HoldingBuffered = holdingBuffered;
         Mode = mode;
+        GoneBack = goneBack;
         OwnStream = ownStream;
         WallClock = wallClock;
         RunningTime = runningTime;
@@ -47,6 +49,9 @@ internal sealed class RetentionFacts
     public bool HoldingBuffered { get; }
 
     public ServiceMode? Mode { get; }
+
+    /// <summary>This instance has gone back (I-10): it takes part in no exchange, and treats no peer as current (X-3, decision 100).</summary>
+    public bool GoneBack { get; }
 
     public OriginStream? OwnStream { get; }
 
@@ -63,7 +68,7 @@ internal sealed class RetentionFacts
         var sites = (await reader.Sites(cancellationToken)).ToDictionary(s => s.Id);
         var applied = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
         var holding = (await reader.Buffer(cancellationToken)).Any(b => Watermarks.HoldingTheWatermark.Contains(b.Reason));
-        return new RetentionFacts(peers, sites, applied, holding, state?.Mode, counter?.Stream, wallClock, runningTime);
+        return new RetentionFacts(peers, sites, applied, holding, state?.Mode, state?.GoneBack == true, counter?.Stream, wallClock, runningTime);
     }
 
     /// <summary>
@@ -142,7 +147,7 @@ internal sealed class RetentionFacts
     public bool IsCurrent(ReplicationPeerRow peer, TimeSpan freshnessWindow)
     {
         ArgumentNullException.ThrowIfNull(peer);
-        if (!peer.IsPeer || !peer.IsEnabled || Mode is ServiceMode.OpenIsolated or ServiceMode.Maintenance or null || HoldingBuffered)
+        if (!peer.IsPeer || !peer.IsEnabled || GoneBack || Mode is ServiceMode.OpenIsolated or ServiceMode.Maintenance or null || HoldingBuffered)
         {
             return false;
         }

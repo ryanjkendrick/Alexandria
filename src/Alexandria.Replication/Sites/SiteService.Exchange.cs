@@ -633,7 +633,7 @@ public sealed partial class SiteService
             }
 
             var streams = await Select(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
-            await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
+            await StopReplayAtPrunedHistory(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
@@ -757,10 +757,11 @@ public sealed partial class SiteService
         /// It stops only for what the replay still needs (I-7): a stream still below its mark, or,
         /// while the mark is pending, any stream, since a pending mark names none yet and the mark
         /// the completion captures will ask for every stream the peer holds beyond the site
-        /// (finding 149).
+        /// (finding 149). What an older instance of the peer has pruned of a stream this site does
+        /// not ask it for stops nothing (decision 100).
         /// </summary>
         private static async Task StopReplayAtPrunedHistory(
-            ISiteWriter writer, SiteCounter counter, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+            ISiteWriter writer, SiteCounter counter, SiteId self, SiteId peer, IncarnationId? responder, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
         {
             if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state)
             {
@@ -769,8 +770,9 @@ public sealed partial class SiteService
 
             var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
             var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
-                .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
-            if (needed.Any())
+                .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))
+                .ToList();
+            if ((await GoneBackCheck.Asked(writer, counter, self, peer, responder, reported, needed, cancellationToken)).Count != 0)
             {
                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = peer }, cancellationToken);
             }

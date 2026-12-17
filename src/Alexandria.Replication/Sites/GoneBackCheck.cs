@@ -181,7 +181,7 @@ internal static class GoneBackCheck
         ISiteReader reader,
         SiteCounter? counter,
         SiteId self,
-        SiteId peer,
+        SiteId? peer,
         IncarnationId? sender,
         IReadOnlyList<ReportedIncarnation> reported,
         OriginStream stream,
@@ -201,6 +201,34 @@ internal static class GoneBackCheck
 
         var received = (await reader.Cursor(stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
         return received < state!.PeerReportedHeads.GetValueOrDefault(stream, Sequence.Zero);
+    }
+
+    /// <summary>
+    /// Of <paramref name="streams"/>, those this instance would ask of <paramref name="sender"/>, by
+    /// <see cref="Withheld"/>: what an older instance of the peer has pruned of a stream it is not
+    /// asked for is no pruned history, since the peer's current incarnation may serve it (decision 100).
+    /// </summary>
+    public static async Task<IReadOnlyList<OriginStream>> Asked(
+        ISiteReader reader,
+        SiteCounter? counter,
+        SiteId self,
+        SiteId? peer,
+        IncarnationId? sender,
+        IReadOnlyList<ReportedIncarnation> reported,
+        IReadOnlyList<OriginStream> streams,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(streams);
+        var asked = new List<OriginStream>(streams.Count);
+        foreach (var stream in streams)
+        {
+            if (!await Withheld(reader, counter, self, peer, sender, reported, stream, cancellationToken))
+            {
+                asked.Add(stream);
+            }
+        }
+
+        return asked;
     }
 
     /// <summary>
