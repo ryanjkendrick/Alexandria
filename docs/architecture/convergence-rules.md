@@ -468,14 +468,16 @@ peer for nothing, and admits nothing from one, until the peer's current incarnat
 it since its load, and while it has received less of the stream than that incarnation last reported.
 Such a report counts where the site, as it makes the comparison, knows the instance that gave it as
 the peer's current incarnation, and so holds the peer's row (I-5); it may come in an exchange,
-whichever side asked, or in the answer to the incarnation call. Otherwise what a lost instance wrote
-after it went back, received by an older instance alone, could come in first, and the peer's current
-incarnation would then stop a site that was restored from a sound backup. For the same reason a
-restore that rejoins opens only after such a report, unless it opens degraded (I-6) or asks nothing
-of its peer (K-4): a restore whose loaded rows hold no row of the peer needs one exchange more after
-that row has arrived, and a backup of a site that had gone back is found by it before anyone writes.
-None of this helps a site that does not know that a newer instance of its peer exists. An older
-instance of the peer that still runs is therefore to be stopped, or cut off, before a restore.
+whichever side asked, or in the answer to the incarnation call. It counts while the instance that
+gave it is the peer's current incarnation: a newer one has to report for itself. Otherwise what a
+lost instance wrote after it went back, received by an older instance alone, could come in first,
+and the peer's current incarnation would then stop a site that was restored from a sound backup. For
+the same reason a restore that rejoins opens only after such a report, unless it opens degraded
+(I-6) or asks nothing of its peer (K-4): a restore whose loaded rows hold no row of the peer needs
+one exchange more after that row has arrived, and a backup of a site that had gone back is found by
+it before anyone writes. None of this helps a site that does not know that a newer instance of its
+peer exists. An older instance of the peer that still runs is therefore to be stopped, or cut off,
+before a restore.
 
 An instance that has gone back stops for good. It refuses every write as read-only for that,
 before any other reason, and answers a completion and an enabling for that too, before any other
