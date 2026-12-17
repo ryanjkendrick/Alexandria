@@ -11,7 +11,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_0;
 // number is none; and a restore that rejoins a peer its loaded rows hold no row for registers it, in
 // its adoption where the peer answers the incarnation call and otherwise when the peer first answers,
 // purging and pruning nothing by retention until then.
-// Cases: C-134 (K-4, X-3), C-135 (K-4, X-3, K-1).
+// Cases: C-134 (K-4, X-3), C-135 (K-4, X-3, K-1), C-137 (an isolated restore pointed at a peer its loaded
+// rows hold no row for waits for it from its load on, for its retention as for its clock; K-4, X-3, K-1).
 //
 // K-4 also says the deregistering site asks for confirmation when it deregisters: the contract's
 // ConfigurePeer has no such step, so that clause is not asserted (as in Spec/P0-16).
@@ -156,6 +157,87 @@ public sealed class PeerRegistrationTests
         await w.Heal(a2, w.B);
         (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
         Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(siteB)?.Status);
+    }
+
+    // ---- C-137 -----------------------------------------------------------------------------------
+
+    // A has no row for B when it is backed up, then registers B, and B receives page p. The backup is
+    // restored isolated (A#2), pointed at B as every restore is. It waits for B from its load on: a
+    // page it deletes, past the minimum age, is not purged, and no change row is pruned, while B goes
+    // on writing to p. Replication is then enabled: B is registered, and what B wrote to p is not lost
+    // at either site once they have exchanged.
+    [CaseFact("C-137", "K-4", "X-3", "K-1", Phase = "1A")]
+    public async Task C137_an_isolated_restore_from_a_backup_from_before_the_peer_was_registered_purges_and_prunes_nothing_and_loses_nothing_of_the_peers_when_enabled()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteB = (await w.Replication(w.B)).Site;
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.Settle();
+        AssertSetup((await w.Registers(w.B)).Pages.ContainsKey(page.Id), "B to hold p");
+
+        var isolated = await w.Restore(new RestoreBackup(backup));
+        Assert.Equal(RestoreStep.OpenIsolated, isolated.Step);
+        var a2 = isolated.Instance;
+        Assert.Null((await w.Replication(a2)).PeerOf(siteB));
+        await w.ActAssertCommitted(new Delete(a2, w.Admin, page));
+        await w.Elapse(PastTheAge);
+        var work = (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, page, revision, "B's work"))).Value;
+        Assert.Empty((await w.RunJob(a2, SiteJob.Retention)).PurgesIssued);
+        Assert.Empty((await w.RunJob(a2, SiteJob.ChangeLogPruning)).ChangesPruned);
+
+        Assert.Null((await w.Act(new EnableReplication(a2))).Refusal);
+        await w.CompleteAssertOpen(a2, w.B);
+        Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(siteB)?.Status);
+        await w.Settle();
+        foreach (var instance in new[] { a2, w.B })
+        {
+            var registers = await w.Registers(instance);
+            Assert.True(registers.Pages.ContainsKey(page.Id), $"K-4: p is not purged at {instance}.");
+            Assert.True(registers.Revisions.ContainsKey(work.Id), $"K-4: what B wrote to p meanwhile is not lost at {instance}.");
+        }
+    }
+
+    // The clock's side of it (T-5): until the peer is registered the isolated restore is not a site
+    // with no peer. A#2 reboots with its wall clock two hours on and the operating system's flag off: a
+    // site with no peer would accept that time with an audit event; A#2 refuses writes as
+    // uncorroborated, and writes no such event.
+    [CaseFact("C-137", "K-4", "T-5", Phase = "1A")]
+    public async Task C137_an_isolated_restore_waiting_for_its_peer_is_not_a_site_with_no_peer_for_its_clock()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var isolated = await w.Restore(new RestoreBackup(backup));
+        AssertSetup(isolated.Step == RestoreStep.OpenIsolated, "A#2 to open isolated");
+        var a2 = isolated.Instance;
+
+        await w.Clock(a2, new ClockStep.Reboot(TimeSpan.FromHours(2), OperatingSystemSynchronised: false));
+
+        (await w.Act(new CreateProject(a2, w.Admin, "after", "After the reboot"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        Assert.DoesNotContain((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+    }
+
+    // What must not wait: a restore whose loaded rows hold the peer deregistered asks nothing of it,
+    // and is a site with no peer (K-4). A deregisters B and is backed up; restored isolated, a page it
+    // deletes is purged once the minimum age has passed.
+    [CaseFact("C-137", "K-4", "X-3", Phase = "1A")]
+    public async Task C137_an_isolated_restore_whose_rows_hold_the_peer_deregistered_waits_for_no_one()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        var backup = await w.TakeBackup(w.A);
+
+        var isolated = await w.Restore(new RestoreBackup(backup));
+        AssertSetup(isolated.Step == RestoreStep.OpenIsolated, "A#2 to open isolated");
+        var a2 = isolated.Instance;
+        await w.ActAssertCommitted(new Delete(a2, w.Admin, page));
+        await w.Elapse(PastTheAge);
+
+        Assert.True((await w.RunJob(a2, SiteJob.Retention)).PurgesIssued.SequenceEqual([page]), "K-4: with the peer deregistered in its rows, retention waits for no one.");
     }
 
     private static void AssertSetup(bool holds, string what) =>
