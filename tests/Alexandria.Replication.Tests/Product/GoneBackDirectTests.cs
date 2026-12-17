@@ -55,6 +55,46 @@ public sealed class GoneBackDirectTests
         Assert.False(row.RetiredIncarnations.ContainsKey(stream.Incarnation));
     }
 
+    // I-3, second sentence, at the instance's own stream: what it has received of it is what it wrote
+    // (finding 160).
+    [Fact]
+    public async Task No_transaction_commits_a_fence_of_the_instances_own_incarnation_below_its_head()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        var counter = (await a.Read(r => r.Counter(default)))!;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => a.Store.Transactions.Run(new Retiring(counter.Stream!.Value, new Sequence(counter.Head.Value - 1)), Cancel));
+        Assert.DoesNotContain((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.SelfFenced);
+
+        await a.Store.Transactions.Run(new Retiring(counter.Stream!.Value, counter.Head), Cancel);
+        Assert.Contains((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.SelfFenced);
+    }
+
+    // I-8 and I-10: an instance that fenced itself and then finds that it has gone back raises both
+    // alerts, since each stands for good (finding 159).
+    [Fact]
+    public async Task An_instance_fenced_and_then_gone_back_raises_both_alerts()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await using var backup = await a.Backup();
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        await backup.Site.Start(Cancel);
+        var counter = (await backup.Read(r => r.Counter(default)))!;
+        await backup.Store.Transactions.Run(new Retiring(counter.Stream!.Value, counter.Head), Cancel);
+
+        Assert.Equal(ExchangeOutcome.GoneBack, (await backup.PullFrom(b)).Outcome);
+
+        var alerts = (await backup.Site.ObserveReport(Cancel)).Alerts.Select(x => x.Kind).ToList();
+        Assert.Single(alerts, SiteAlertKind.GoneBack);
+        Assert.Single(alerts, SiteAlertKind.SelfFenced);
+    }
+
     // I-10: a change buffered, or rejected, at the position the peer's cursor reached is the change the
     // origin holds there, and the cursor keeps its identifier: neither side stops in either direction.
     // Once the origin is put back and writes another change there, the same report stops it.
