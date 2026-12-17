@@ -44,7 +44,8 @@
 //   backup's. The host is not told. Nothing is found until an exchange shows it.
 // - **An instance that has gone back** (I-10) is stopped for good, `SiteMode.GoneBack`: it serves
 //   readers, refuses every write (`ReadOnly`, `GoneBack`; not adopted first where it adopted
-//   nothing), takes part in no exchange in either role, is never in a pair of `Settle`, receives no
+//   nothing), takes part in no exchange in either role and applies nothing of one under way when it
+//   stopped, is never in a pair of `Settle`, receives no
 //   forged delivery (`Unreachable`), purges and prunes nothing, and raises `AlertKind.GoneBack`
 //   naming the peer. Its incarnation stays as it was, current where it was current: the restore or
 //   seed that replaces it retires it.
@@ -105,7 +106,12 @@
 //   that finds a stream of the puller's site has gone back serves nothing of it and says so, and the
 //   puller, told so, has gone back. Nothing is concluded where either side has no identifier to give
 //   or the instance no longer holds a row at the sequence reported. A forged change
-//   (`DeliverForged`) moves no cursor and is no part of what is reported.
+//   (`DeliverForged`) moves no cursor and is no part of what is reported. Of a stream of its own
+//   site that it does not write under, only the peer's current incarnation shows it; an older
+//   instance that shows a change other than the one held at a sequence is reported
+//   (`AlertKind.StreamParted`), and the instance goes on. It asks an older instance for nothing of
+//   such a stream until the peer's current incarnation has reported to it since its load, nor while
+//   it has received less of the stream than that incarnation last reported (decision 98).
 // - **`Settle`** runs rounds. In each round, for every ordered pair (X, Y) of open instances of
 //   different sites (running, neither in maintenance nor opened isolated nor gone back) whose link is up and
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs

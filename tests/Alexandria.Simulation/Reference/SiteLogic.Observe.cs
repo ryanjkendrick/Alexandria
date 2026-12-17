@@ -35,6 +35,12 @@ internal sealed partial class SiteLogic
     {
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>();
+        if (HasGoneBack)
+        {
+            // I-10 (decision 98): an instance that has gone back applies nothing of an exchange that was under way when it stopped.
+            progress.Done = true;
+            return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
+        }
 
         // T-4: the deferred changes of a stream are judged again before each batch of it, each as it is released. D-5 (round fourteen, M11: n61): one that then waits, and
         // what waited for what they bring, is judged at the end of the transaction with the batch's own, not before the batch.
@@ -413,6 +419,12 @@ internal sealed partial class SiteLogic
         if (HasGoneBack)
         {
             alerts.Add(new Alert(AlertKind.GoneBack, true) { Origin = Store.GoneBackFrom }); // I-10: it stands for good and names the peer.
+        }
+
+        // I-10 (decision 98): one alert for each stream an older instance of the peer told of a change other than the one held; it stands for good.
+        foreach (var (stream, (peer, sequence)) in Store.Parted.OrderBy(p => p.Key.Site, IdentifierOrder.Sites).ThenBy(p => p.Key.Incarnation, IdentifierOrder.Incarnations))
+        {
+            alerts.Add(new Alert(AlertKind.StreamParted, true) { Origin = peer, Position = new Coordinates(stream.Site, stream.Incarnation, sequence) });
         }
 
         if (Store.LastAnswerDeregistered && Store.Incarnation is not null && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.

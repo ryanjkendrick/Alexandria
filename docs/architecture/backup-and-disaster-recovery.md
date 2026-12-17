@@ -284,7 +284,9 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    target. Changes with unmet dependencies are buffered as during ordinary replication.
 5. **Open.** Once the high-water mark is reached and the buffer holds nothing below it, the site
    opens for users and jobs resume; derived indexes rebuild in the background and the dashboard
-   shows the warming state. If the peer is **unreachable**, or refuses the restore as not registered
+   shows the warming state. It opens only once the peer's current incarnation has told it what it
+   has received (rule I-10): an older instance of the peer, left running beside a newer one, is not
+   enough, and is best stopped or cut off before the restore begins. If the peer is **unreachable**, or refuses the restore as not registered
    (rule K-4), the operator may open the site in **degraded** mode with replay pending: with a fresh
    incarnation and last-writer-wins this is equivalent to an ordinary partition and converges when
    the link returns, with the retired incarnation's fence rising at that point to cover what the
@@ -323,7 +325,8 @@ stand would retire the isolated incarnation with a fence of zero and lose everyt
 while isolated. The command instead adopts a fresh incarnation as step 2 does, with the peer's
 HLCs merged, which retires the isolated incarnation **at its own counter**, so that its changes
 travel as a retired stream and are kept. While a site is isolated its retention job issues no
-purge, because its registered peer is not current (rule X-3).
+purge, because its registered peer is not current (rule X-3), or, where the backup is from before
+the peer was registered, because the peer it was pointed at is not registered yet (rule K-4).
 
 A **seed** uses the same machine with a seed export in place of a backup: the export contains
 replicated tables only, so the new or rebuilt site starts with empty site-local tables, but for the

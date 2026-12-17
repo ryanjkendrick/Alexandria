@@ -214,7 +214,11 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// back stops for good and the exchange ends <see cref="ExchangeResult.GoneBack"/>; a responder that
 /// finds it has gone back stops for good before it serves anything, and the puller finds it out of
 /// reach; a responder that finds a stream of the puller's site has gone back serves nothing of it and
-/// says so, and the puller, told so, has gone back.
+/// says so, and the puller, told so, has gone back. Of a stream of its own site that it does not write
+/// under, an instance is told so only by the peer's current incarnation; told so by an older one, it
+/// goes on and raises <see cref="AlertKind.StreamParted"/>. It asks an older instance of the peer for
+/// nothing of such a stream until the peer's current incarnation has reported to it since its load,
+/// nor while it has received less of the stream than that incarnation last reported (I-10).
 /// </summary>
 public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selection) : SimulationAction<DeliveryReport>
 {
@@ -390,6 +394,15 @@ public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
 /// reports <see cref="RestoreStep.GoneBack"/>, and so does every later completion of it. With
 /// <see cref="Rejoin"/> and no row for the peer in the loaded rows, the restore registers the peer it
 /// was pointed at: in its adoption, or at the peer's first answer at which the site may write (K-4).
+/// Without it the restore waits for that peer all the same from its load on, while it is open
+/// isolated too: until <see cref="EnableReplication"/> registers the peer it is not a site with no
+/// peer, for its clock (T-5) as for its retention (K-4, decision 98). With <see cref="Rejoin"/> it
+/// opens only after the peer's current incarnation, as the instance knows it (and so only where it
+/// holds the peer's row, I-5), has reported to it since the load, in the answer to the incarnation
+/// call or in an exchange: a restore whose loaded rows hold no row of the peer needs one exchange more
+/// after that row has arrived. While only an instance it knows to be an older one of the peer answers,
+/// the peer is out of reach: the restore opens degraded on the acknowledgement, or waits at
+/// <see cref="RestoreStep.Replaying"/> (I-6, I-10).
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -434,7 +447,8 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// (K-4, decision 95). An instance that has gone back, isolated or not, answers an enabling for that,
 /// before any other reason: <see cref="RestoreStep.GoneBack"/> with the refusal its writes meet. An
 /// enabling that finds it of the loaded rows stops the instance, and reports and shows the same
-/// step, as a restore that rejoins does (I-10, decision 97).
+/// step, as a restore that rejoins does (I-10, decision 97). It opens as a restore that rejoins does,
+/// only after the peer's current incarnation has reported to it (I-10, decision 98).
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {
@@ -459,7 +473,9 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// a start. Completing an instance that is already open answers <see cref="RestoreStep.Open"/> and
 /// changes nothing: it records nothing and stores nothing (K-2, decision 79). Completing one that
 /// stopped because it has gone back answers <see cref="RestoreStep.GoneBack"/> and asks nothing of
-/// the peer (I-10).
+/// the peer (I-10). A restore that rejoins, or an enabling, whose mark is reached but to which the
+/// peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>,
+/// or opens degraded where the operator acknowledged that at the load (I-6, I-10, decision 98).
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 

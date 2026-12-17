@@ -335,7 +335,9 @@ public sealed class FuzzRoundElevenModelTests
         var first = await w.TakeBackup(w.A);
         var a2 = (await w.Restore(new RestoreBackup(first) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
         var second = await w.TakeBackup(a2);
-        await w.Restore(new RestoreBackup(second) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        var a3 = (await w.Restore(new RestoreBackup(second) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        (await w.Pull(a3, w.B)).AssertExchange(ExchangeResult.Completed); // I-10 (decision 98): the backup holds no row of B, so one exchange more before it opens.
+        AssertSetup((await w.Act(new CompleteRestore(a3))).Step == RestoreStep.Open, "the second restore to open");
         await w.Settle();
         await w.Elapse(NinetyOneDays);
         AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "B to prune");

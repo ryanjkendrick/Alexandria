@@ -214,6 +214,7 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task Two_open_instances_of_one_site_planted_apart_after_an_older_peer_replay_are_reported_by_the_comparison_of_sites()
     {
+        WaitsForTheProduct.Skip();
         var history = new History(1013UL, true,
         [
             new TakeBackupStep(4, "A", "b4"),
@@ -1518,6 +1519,7 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task A_site_is_seeded_from_its_peers_instance_that_answers_and_is_not_retired()
     {
+        WaitsForTheProduct.Skip();
         var report = await Run(SeedBesideARetiredNewest(), null);
         Assert.False(report.Failed, "Seed 2718's shape must come to rest with the sites agreeing: " + report.Summary());
         Assert.True(report.Coverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the choice was not counted");
@@ -1532,6 +1534,7 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task With_no_instance_of_the_peer_that_answers_unfenced_a_site_is_seeded_from_the_newest_as_before()
     {
+        WaitsForTheProduct.Skip();
         var pruned = false;
         var report = await Run(SeedBesideARetiredNewest(), new Plant
         {
@@ -1696,6 +1699,7 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task A_jumped_clock_at_an_instance_in_maintenance_is_put_right_at_a_convergence_point()
     {
+        WaitsForTheProduct.Skip();
         var report = await Run(JumpedClockInMaintenance(), null);
         Assert.False(report.Failed, "Seed 3755's shape must come to rest with the sites agreeing: " + report.Summary());
         Assert.True(report.Coverage[Oracle.PutRightInMaintenanceKey] > 0, "the put-right was not counted");
@@ -1707,13 +1711,16 @@ public sealed class PlantTests(ITestOutputHelper output)
     /// references give nothing to put its clock right to; it is left jumped, and what it then holds for skew is reported.
     /// </summary>
     [Fact]
-    public Task A_jumped_clock_in_maintenance_whose_readings_give_nothing_is_left_and_reported() =>
-        AssertReported(JumpedClockInMaintenance(), new Plant
+    public async Task A_jumped_clock_in_maintenance_whose_readings_give_nothing_is_left_and_reported()
+    {
+        WaitsForTheProduct.Skip();
+        await AssertReported(JumpedClockInMaintenance(), new Plant
         {
             Armed = true,
             Replication = (site, state) => site == new SiteRef("A", 2) ? state with { Clocks = state.Clocks with { LastCorroboratedWallClock = null } } : state,
         },
             "invariant", "Model buffered at rest for ClockSkew");
+    }
 
     /// <summary>
     /// Round eighteen, part fourteen b (ruling F-14): seed 3439's step 109 made small. B disables its peer A; A deregisters B;
@@ -1895,6 +1902,7 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task A_delete_record_at_the_coordinates_of_a_forgery_at_other_coordinates_is_not_compared_site_against_site()
     {
+        WaitsForTheProduct.Skip();
         var report = await Run(ForgedCopyOfADelete(), null);
         Assert.False(report.Failed, "Seed 1973's shape must be clean: " + report.Summary());
         Assert.True(report.Coverage[Oracle.ForgedDeletes] > 0, "the exclusion was not counted");

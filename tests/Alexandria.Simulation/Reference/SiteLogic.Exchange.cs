@@ -352,6 +352,7 @@ internal sealed partial class SiteLogic
             }
 
             peer.BelowMinimum = false;
+            NoteReport(caller, ReadBy(request), reported); // I-10 (decision 98): a report counts whichever side of an exchange it came from.
             fenced = Learn(reported);
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
 
@@ -507,6 +508,8 @@ internal sealed partial class SiteLogic
         }
 
         var entries = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
+        var fromOlder = KnownAsOlder(peerSite, ReadBy(answer), entries); // I-10 (decision 98): judged as this site will know the peer once the answer is merged.
+        NoteReport(peerSite, ReadBy(answer), entries);
         var pullerFenced = Learn(entries);
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
 
@@ -599,6 +602,11 @@ internal sealed partial class SiteLogic
             if (entry.Stream == CurrentStream)
             {
                 continue;
+            }
+
+            if (entry.Stream.Site == Site && fromOlder && !MayAskAnOlderInstance(entry.Stream))
+            {
+                continue; // I-10 (decision 98): of a stream of its own site that it does not write under, an instance asks an older instance of the peer for nothing yet.
             }
 
             var through = Store.Retired.TryGetValue(entry.Incarnation, out var fence) ? new Sequence(Math.Min(entry.Head.Value, fence.Fence.Value)) : entry.Head;
