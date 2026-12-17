@@ -340,6 +340,9 @@ pending is applied, and the next completion still asks. A completion whose call 
 leaves the mark pending, whatever an exchange has brought since. A restore that a pull has told,
 before a completion of its own is answered, that its incarnation is retired does not adopt afresh:
 it stays retired (I-8), and the remedy is another restore. A
+restore that rejoins does not open before the peer's current incarnation has reported to it as I-10
+asks, whatever its mark says. While only an instance answers that the site knows to be an older one
+of its peer, the peer is out of reach, and the restore opens degraded or waits. A
 peer that refuses the request as not registered (K-4), or that a transport failure keeps out
 of reach, is one it cannot reach. A restore that cannot reach its peer opens degraded, and only on
 the operator's acknowledgement, because it may lack its own site's later writes, which the peer
@@ -380,15 +383,17 @@ does not replay for good. The check is made at every handshake and the restore s
 handshake that shows it, not when it is next completed. It stops only for what its replay still
 needs: a stream still below its mark, or any stream while the mark is pending; what the peer has
 pruned above the mark stops nothing. The peer's part of a mark is what the peer's current
-incarnation reports, and it falls with that report: where the peer, seeded since, reports less of a
-retired stream than the mark asks for, or no longer reports a stream of its own at all, that part is
-what it now reports, since the changes above it existed only at the peer's lost instance and no
-exchange can bring them. The fall is of that part alone: a mark never falls below what the site
-itself has received of the stream, the loaded rows and what it has received since, which it holds
-already and has nothing to wait for. Where
-the same handshake shows the instance retired, pruned history is the end that is shown, since a seed
-answers both; the retirement is reported beside it. It is not forwarding between three live sites,
-which is out of scope.
+incarnation reports, and it falls with that report: where the peer reports less of any stream than
+the mark asks for, its own current one included, or no longer reports a stream at all, that part is
+what it now reports. The peer was seeded since, or was put back to an earlier state (I-10), and the
+changes above what it reports existed only in what it lost: no exchange with it can bring them. A
+peer whose own stream falls so has gone back, and nothing more is made of it here: where nobody
+received what it lost, what it writes there next parts from nothing. The fall is of that part alone:
+a mark never falls below what the site itself has received of the stream, the loaded rows and what
+it has received since, which it holds already and has nothing to wait for. Where the same handshake
+shows the instance retired, pruned history is the end that is shown, since a seed answers both; the
+retirement is reported beside it. It is not forwarding between three live sites, which is out of
+scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -447,30 +452,51 @@ any old backup are, and only another change at one sequence shows that they have
 instance of the peer that still runs may be the only one to hold what a lost instance of this site
 wrote after it went back, and would otherwise stop every instance that replaces it, one after the
 other. Told of such a stream by an older one, the instance goes on; neither then serves the other
-anything of that stream, and the rest of the exchange is as any other. Of two
-changes at one sequence nothing is concluded where either side has no identifier to give or the
-instance no longer holds a row there: neither is evidence. The comparison is made under the
-exclusion that allocates sequences (T-1), against the head at that moment, and before anything
-else the exchange brings is merged.
+anything of that stream, and the rest of the exchange is as any other. The instance so told in an
+exchange raises an alert, which names the peer, the stream and the lowest sequence it was told of:
+from somewhere at or below it on, the older instance holds other changes than this site does, and
+they are lost with that instance unless they are carried over by hand. They may be what this site
+wrote after it went back, or what it wrote before, where only the older instance had received that.
+The alert stands for good, since nothing the site can see ends it; dismissing it is an operator's.
+Of two changes at one sequence nothing is concluded where either side has no identifier to give or
+the instance no longer holds a row there: neither is evidence. The comparison is made under the
+exclusion that allocates sequences (T-1), against the head at that moment, and before anything else
+the exchange brings is merged.
+
+Of a stream of its own site that it does not write under, an instance asks an older instance of the
+peer for nothing, and admits nothing from one, until the peer's current incarnation has reported to
+it since its load, and while it has received less of the stream than that incarnation last reported.
+Such a report counts where the site, as it makes the comparison, knows the instance that gave it as
+the peer's current incarnation, and so holds the peer's row (I-5); it may come in an exchange,
+whichever side asked, or in the answer to the incarnation call. Otherwise what a lost instance wrote
+after it went back, received by an older instance alone, could come in first, and the peer's current
+incarnation would then stop a site that was restored from a sound backup. For the same reason a
+restore that rejoins opens only after such a report, unless it opens degraded (I-6) or asks nothing
+of its peer (K-4): a restore whose loaded rows hold no row of the peer needs one exchange more after
+that row has arrived, and a backup of a site that had gone back is found by it before anyone writes.
+None of this helps a site that does not know that a newer instance of its peer exists. An older
+instance of the peer that still runs is therefore to be stopped, or cut off, before a restore.
 
 An instance that has gone back stops for good. It refuses every write as read-only for that,
 before any other reason, and answers a completion and an enabling for that too, before any other
 reason. It takes part in no exchange, so that whatever calls it finds it out of
-reach, gives no seed, purges, prunes and removes nothing by retention, and raises an alert that
-stands and names the peer. It goes on serving readers. It tells the peer nothing, and its
-incarnation is not retired by this: the restore or seed that replaces it does that. What it wrote
-since it went back may exist nowhere else, and is carried over by hand. A restore that finds so of
-its loaded rows, an enabling after an isolated restore included, stops where it stands and does not
-open: before its adoption where the answer to
+reach, and applies nothing of one that was under way when it stopped, gives no seed, purges, prunes
+and removes nothing by retention, and raises an alert that stands and names the peer. It goes on
+serving readers. It tells the peer nothing, and its incarnation is not retired by this: the restore
+or seed that replaces it does that. What it wrote since it went back may exist nowhere else, and is
+carried over by hand. A restore that finds so of its loaded rows, an enabling after an isolated
+restore included, stops where it stands and does not open: before its adoption where the answer to
 the incarnation call shows it, so that it adopts nothing and refuses writes as not adopted (I-9),
 and in its replay otherwise; the remedy is a backup from before the instance went back, or a seed.
-The comparison comes before the pruned-history check (I-7), which judges whether to go on from
-rows that this one may show are wrong. The read-only incarnation call tells the side that answers
-nothing of what the caller has received, and judges nothing there.
+The comparison comes before the pruned-history check (I-7), which judges whether to go on from rows
+that this one may show are wrong. The read-only incarnation call tells the side that answers nothing
+of what the caller has received, and judges nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
-site that has gone back from it.
+site that has gone back from it. What the stopped site had received of the restored one, and the
+backup lacks, is then held by the stopped site alone. It is carried over by hand before the seed
+replaces that site, as what it wrote itself is; until then it can be read there.
 
 The check is as good as the exchange that makes it. What was written between going back and the next
 exchange is not prevented, only found.
@@ -1513,10 +1539,12 @@ the peer's first answer at which the site may write, the row and its audit event
 transaction; what that answer reports is then recorded as a registered peer's. An answer here is
 that of an exchange or of a completion's call, from any instance of the peer; a refusal is none.
 Enabling replication after an isolated restore is such a restore, and registers the peer at the
-answer to the enable's call. A row that says the peer is deregistered is a row, and is left as it
-is. Until the peer is registered, the site is not a site with no peer, for its clock (T-5) as for
-its retention: it purges, prunes and removes nothing by retention. A peer that never answers is
-registered by an operator, which ends the wait, and who may then deregister it.
+answer to the enable's call; pointed at a peer its loaded rows hold no row for, it waits as below
+from its load on, while it is open isolated too. A row that says the peer is deregistered is a row,
+and is left as it is. Until the peer is registered, the site is not a site with no peer, for its
+clock (T-5) as for its retention: it purges, prunes and removes nothing by retention. A peer that
+never answers is registered by an operator, which ends the wait, and who may then deregister it. A
+restore pointed at no peer waits for none.
 
 Every replication request from a site that was never registered is refused as not registered, the
 read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
@@ -1708,7 +1736,12 @@ named after the rules it exercises.
 | C-130 | A seed whose exporter is out of reach at its load, or refuses it as not registered; it opens, not degraded, and catches up once the exporter is reached and has registered it | I-6 | 0 |
 | C-131 | A database put back to an earlier state without the restore tool, the peer having received more than it now holds; at the next exchange, whichever side asks, the site stops, refuses writes, is found out of reach and raises the alert | I-10 | 1A |
 | C-132 | The same, and the site has since written past what the peer had received; the next exchange finds another change at the peer's position, the site stops, and nothing it wrote since is taken for the stream the peer holds | I-10 | 1A |
-| C-133 | A backup taken of an instance that had gone back and written, restored with rejoin; the restore stops and does not open, whether the peer holds more or less of the stream than the backup | I-10 | 1A |
+| C-133 | A backup taken of an instance that had gone back and written, restored with rejoin; the restore stops and does not open, whether the peer holds more or less of the stream than the backup, where the peer's current incarnation shows it | I-10 | 1A |
 | C-134 | A peer deregistered, an entity purged here by retention meanwhile that the peer had restored; registering the peer again is refused with the number until it is acknowledged, and is not refused where nothing was purged | K-4, X-3 | 1A |
 | C-135 | A backup from before the peer was registered, restored with rejoin; the peer is registered in the adoption, or when it first answers, and until then nothing is purged or pruned | K-4, X-3, K-1 | 1A |
 | C-136 | A site that went back, wrote, and was replaced by a seed, meeting an older instance of its peer that received what it wrote after going back; the new instance goes on, whichever side asks, takes nothing of that stream from the older one, and stops where the peer's current incarnation shows the same | I-10, I-8 | 1A |
+| C-137 | An isolated restore from a backup from before the peer was registered, pointed at that peer; it purges and prunes nothing while it is open isolated, and what the peer wrote meanwhile to an entity deleted here is not lost when replication is enabled | K-4, X-3, K-1 | 1A |
+| C-138 | A site that went back and wrote, restored from a backup from before it went back; the restore takes nothing it wrote since from an older instance of its peer that received it, does not open before the peer's current incarnation has reported to it, and then opens and goes on | I-10, I-6 | 1A |
+| C-139 | A backup of a site that had gone back and written, from before it held a row of its peer, restored with rejoin; the restore does not open before a comparison made with that row, and stops | I-10, I-5 | 1A |
+| C-140 | A lost instance's stream parted between the peer's current incarnation and an older one, the older holding what was written before the site went back or after it; the instance that replaced the lost one goes on and raises the alert that names the stream and the sequence | I-10 | 1A |
+| C-141 | A peer put back to an earlier state during a restore here, what it lost having been received by nobody; the mark falls to what it now reports, and the restore opens | I-7, I-10 | 1A |
