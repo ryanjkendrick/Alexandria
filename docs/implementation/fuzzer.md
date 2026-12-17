@@ -805,6 +805,17 @@ counted (`Excluded I-10: a seed left replaying beside a peer gone back`, ceiling
 build stays; the product is right and the model is to follow. Shapes 2 and 6 are not excused in the code. The reduced
 histories of 1, 3, 4 and 5 run clean after these changes.
 
+**After the rulings** (`ed466e1`): the 150 again, as a survey in chunks of fifteen, two at a time: 141 of 150 clean,
+143 compared to the end. By first finding: restore step differs 3 (100043, 100104, 100141; the product shows
+`OpenIsolated`, the model `GoneBack`, at an instance restored isolated, a peer seeded from it, then put back), the
+build after a put back 2 (shape 6), the enable's refusal 2 (shape 2), a change buffered at rest at a stale instance 1
+(100142, no put back in it; not reduced within 18 minutes), and the ledger's "not received while an instance that
+answers holds it" 1 (100143: B#2, open beside the newest after a restore beside, alone holds B's first changes once A
+is put back and replaced by a seed). Reached: `Convergence I-6` 9, `Convergence I-10` 93, `Excluded I-10: a site gone
+back ...` 5 (from 29; not traced), `Excluded I-10: a seed left ...` 1, `Ledger lost with its instance, at or below a
+fence held` 288. Seeds 1 to 30: 30 of 30 clean and compared to the end. The fixed set alone, the machine quiet:
+`FixedSeedTests`, 250 tests, 259 s.
+
 One more was the harness's own and is mended: at a convergence point, a site that met pruned history was seeded from
 its peer's instance even where that instance had gone back before its adoption, and the product, rightly, refused the
 export (seed 100082). The convergence now leaves both, and the instance gone back is counted as left.
