@@ -392,7 +392,9 @@ above what it reports existed only in what it lost: no exchange with it can brin
 own stream falls so has gone back, and nothing more is made of it here: where nobody received what
 it lost, what it writes there next parts from nothing. The fall is of that part alone: a mark never
 falls below what the site itself has received of the stream, the loaded rows and what it has
-received since, which it holds already and has nothing to wait for. Where the same handshake shows
+received since, which it holds already and has nothing to wait for. Nor does it ever raise one: a
+site that has received more of a stream than its mark asks for, some of it still waiting in its
+buffer, keeps the mark it has. Where the same handshake shows
 the instance retired, pruned history is the end that is shown, since a seed answers both; the
 retirement is reported beside it. It is not forwarding between three live sites, which is out of
 scope.
@@ -1563,7 +1565,11 @@ fault. The alert ends at an answer credited to the peer's current incarnation (K
 exchange refused in another way, as deregistered or for a rule version, whichever instance of the
 peer answers it: that refusal takes its place, since the site has then been told something else of
 where it stands. A completed exchange answered by an old instance of the peer does not end it: it
-says nothing of whether the current one has registered this site.
+says nothing of whether the current one has registered this site. An instance that learns that it
+is retired before it has registered its peer cannot register it any more, since a registration
+writes an audit event and a retired instance writes nothing (I-8). It goes on refusing that peer,
+so what it wrote reaches nobody and is carried over by hand; the alert of its retirement, which
+stands for good, is the notice, and the peer it refuses raises its own.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
