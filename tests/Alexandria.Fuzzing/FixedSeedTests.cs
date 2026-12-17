@@ -2397,6 +2397,31 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ExportSeedStep(74, "A", "e74"),
             new SeedSiteStep(75, "e74", "B", true, null),
         ])),
+                // I-7, decision 80, and the planted fault I11-I7 (restore step 3): A is restored (A#2) beside itself with the link down, so its
+        // adoption is unanswered and it holds no row for B; restored again (A#3, a minute later), it adopts and B hears of it
+        // (10, 12) and receives all A#3 holds; after 91 days B prunes what it holds of its own stream (14); A#2's first pull (16)
+        // is answered by a B that holds A#3 as A's current incarnation and has pruned past what A#2 holds: A#2 is retired and
+        // stopped at pruned history at once, and with no peer row at A#2 the stop is the only record of it.
+        ("i11-first-restore-retired-at-its-first-pull", new History(7017UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreateLabelStep(2, "B", "l2", "b writes"),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreateLabelStep(4, "B", "l4", "more"),
+            new LinkStep(5, "A", "B", false),
+            new RestoreBackupStep(6, "bA", true, true, false, false, null),
+            new LinkStep(7, "A#1", "B", true),
+            new ClockChangeStep(8, null, "Elapse", 60L, false, 0L),
+            new RestoreBackupStep(9, "bA", true, true, false, false, null),
+            new PullStep(10, "A#3", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(11, "A#3"),
+            new PullStep(12, "B", "A#3", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(13, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(14, "B", SiteJob.ChangeLogPruning),
+            new LinkStep(15, "A#2", "B", true),
+            new PullStep(16, "A#2", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(17),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>
@@ -2839,6 +2864,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["k1-holder-pruned-past-the-cursor"] = new(6, 0) { Counters = [Ledger.HeldWhereNoneCanServe] },
         ["x2-stub-whose-purge-is-above-a-fence"] = new(12, 0) { Counters = [Ledger.StubWhosePurgeIsLost] },
         ["f4-seed-inherits-the-tie"] = new(8, 0) { Counters = ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] },
+        ["i11-first-restore-retired-at-its-first-pull"] = new(17, 0)
+        {
+            Counters = ["Alert PrunedHistory", "I-8 puller fenced in the exchange"],
+            Facts = [(16, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A#2"), Fuzzing.Facts.Restore("A#2"), Fuzzing.Facts.Peers("A#2")),
+                "pull Unreachable: ; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams; no peer")],
+        },
         ["floors18"] = new(24, 0)
         {
             Counters = ["Exchange RefusedDeregistered", "Exchange Unreachable", "Mode OpenIsolated", "Refusal Purged", "Restore mode isolated, through, beside",
