@@ -499,6 +499,9 @@ internal sealed class ReferenceStore
     /// </summary>
     public Dictionary<OriginStream, Sequence>? CurrentPeerReport { get; set; }
 
+    /// <summary>I-10 (decision 99): the peer and the incarnation of it that gave <see cref="CurrentPeerReport"/>, which counts while that incarnation is the peer's current one.</summary>
+    public (SiteId Peer, IncarnationId By)? CurrentPeerReportBy { get; set; }
+
     /// <summary>I-10 (decision 98): the instance is a restore that rejoins, or an enabling after an isolated restore, which opens only after such a report.</summary>
     public bool Rejoins { get; set; }
 
@@ -706,6 +709,7 @@ internal sealed class ReferenceStore
         GoneBackFrom = GoneBackFrom,
         PeerToRegister = PeerToRegister,
         CurrentPeerReport = CurrentPeerReport is null ? null : new(CurrentPeerReport),
+        CurrentPeerReportBy = CurrentPeerReportBy,
         Rejoins = Rejoins,
         LastReportByOlder = LastReportByOlder,
         Parted = new(Parted),
@@ -802,6 +806,7 @@ internal sealed class ReferenceStore
         GoneBackFrom = other.GoneBackFrom;
         PeerToRegister = other.PeerToRegister;
         CurrentPeerReport = other.CurrentPeerReport;
+        CurrentPeerReportBy = other.CurrentPeerReportBy;
         Rejoins = other.Rejoins;
         LastReportByOlder = other.LastReportByOlder;
         Parted = other.Parted;

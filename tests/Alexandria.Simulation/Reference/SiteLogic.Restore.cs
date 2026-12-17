@@ -891,7 +891,7 @@ internal sealed partial class SiteLogic
     /// I-6, I-10 (decision 98): a restore that rejoins, or an enabling, opens only after the peer's current incarnation has reported to it since its load, unless it
     /// asks nothing of its peer (K-4).
     /// </summary>
-    private bool AwaitsThePeersCurrentIncarnation => Store.Rejoins && Store.CurrentPeerReport is null && !LeftWithNoPeer();
+    private bool AwaitsThePeersCurrentIncarnation => Store.Rejoins && ReportOfThePeersCurrent is null && !LeftWithNoPeer();
 
     /// <summary>
     /// R-7, I-9 (ruling of P0-17, finding 94): when a restored or seeded site opens, after a replay, degraded, or isolated and then enabled, it writes

@@ -81,6 +81,30 @@ public sealed class CurrentIncarnationFirstTests
         Assert.Equal(expected, (await w.Act(new CompleteRestore(report.Instance))).Step);
     }
 
+    // A report counts while the incarnation that gave it is the peer's current one (decision 99). A has
+    // heard B while B was current. Both sites are then restored beside their running instances, and A
+    // hears of both at once from the older B: B#2 is the peer's current instance now, and has not
+    // reported to A, so A takes nothing of A#2's stream from B. Once B#2 has answered it, it does.
+    [CaseFact("C-138", "I-10", "I-5", Phase = "1A")]
+    public async Task C138_a_report_of_an_incarnation_that_is_no_longer_the_peers_current_one_counts_no_more()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, ReplaceInstance = false })).Instance;
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+        var b2 = await RestoreBBeside(w);
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+        var streamOfA2 = await w.CurrentStream(a2);
+        AssertSetup((await w.Replication(w.B)).CursorOf(streamOfA2)?.Received > Sequence.Zero, "the older B to hold what A#2 wrote");
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(Sequence.Zero, (await w.Replication(w.A)).CursorOf(streamOfA2)?.Received ?? Sequence.Zero);
+
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.True((await w.Replication(w.A)).CursorOf(streamOfA2)?.Received > Sequence.Zero, "A takes A#2's stream once B#2 has reported.");
+    }
+
     // ---- C-139 -----------------------------------------------------------------------------------
 
     // A is backed up before it has received anything of B, so the backup holds no row of B. A writes,
