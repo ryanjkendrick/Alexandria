@@ -204,7 +204,7 @@ public sealed class PeerRegistrationTests
     // with no peer. A#2 reboots with its wall clock two hours on and the operating system's flag off: a
     // site with no peer would accept that time with an audit event; A#2 refuses writes as
     // uncorroborated, and writes no such event.
-    [CaseFact("C-137", "K-4", "T-5", Phase = "1A")]
+    [CaseFact("C-137", "K-4", Phase = "1A")]
     public async Task C137_an_isolated_restore_waiting_for_its_peer_is_not_a_site_with_no_peer_for_its_clock()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
