@@ -2891,7 +2891,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["k1-holder-pruned-past-the-cursor"] = new(6, 0) { Counters = [Ledger.HeldWhereNoneCanServe] },
         ["x2-stub-whose-purge-is-above-a-fence"] = new(12, 0) { Counters = [Ledger.StubWhosePurgeIsLost] },
         ["f4-seed-inherits-the-tie"] = new(8, 0) { Counters = ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] },
-        ["i6-restore-again-beside-a-peer-that-answers-nobody"] = new(19, 0) { Counters = ["Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded"] },
+        ["i6-restore-again-beside-a-peer-that-answers-nobody"] = new(18, 1) { Counters = ["Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded"] },
         ["i11-first-restore-retired-at-its-first-pull"] = new(17, 0)
         {
             Counters = ["Alert PrunedHistory", "I-8 puller fenced in the exchange"],

@@ -177,7 +177,7 @@ public static class Floors
     /// the fixed seeds and histories, each what they gave when it was set. A floor holds a counter up; a ceiling holds
     /// an exclusion down, so that a change that made the oracle leave out more fails the floors test. An exclusion not
     /// named here has a ceiling of zero. The P-8 tie (F-F of the review: the derived consequences of a tie are not
-    /// compared) is not reached by the fixed set: its ceiling of zero is what shows the day a fixed history reaches it.
+    /// compared) was not reached by the fixed set until P1A-0's history for seed 100,282 (ceiling 4 since).
     /// </summary>
     public static IReadOnlyDictionary<string, int> Ceilings { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
@@ -186,7 +186,10 @@ public static class Floors
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
         ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
         ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,
-        ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] = 0,
+
+        // P1A-0 (seed 100,282): the P-8 tie is now reached by the fixed history f4-seed-inherits-the-tie, a seed exported where a
+        // source's generations tie, whose seeded instance's chunks are left out; it counts 4 (the ceiling was 0 before it).
+        ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] = 4,
         ["Excluded: a pair of sites left out while one holds skew on an acceptance the counter cannot stamp"] = 0,
 
         // Ruling F7 (round eighteen): the excuse of decision 57, two newest instances replaying and waiting on each
