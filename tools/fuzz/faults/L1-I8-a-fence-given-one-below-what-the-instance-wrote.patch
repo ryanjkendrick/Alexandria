@@ -1,0 +1,33 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+index dd70d1e..0a9af19 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+@@ -533,9 +533,10 @@ public sealed partial class SiteService
+                 });
+             }
+ 
+-            foreach (var (incarnation, fence) in row.RetiredIncarnations)
++            foreach (var (incarnation, kept) in row.RetiredIncarnations)
+             {
+                 var stream = new OriginStream(row.Id, incarnation);
++                var fence = counter?.Stream == stream && kept.Value > 0 ? new Sequence(kept.Value - 1) : kept; // Seeded fault L1: an instance retired gives its own fence one below what it wrote.
+                 known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(stream)) { Fence = fence, Lowest = LowestOf(stream), HeadChangeId = HeadChangeOf(stream) });
+             }
+         }
+diff --git a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
+index ace2bae..5956b6d 100644
+--- a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
++++ b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
+@@ -168,10 +168,11 @@ internal sealed partial class SiteLogic
+     /// <summary>
+     /// What this site knows of incarnations, with the heads it holds. I-10: every head is given with the identifier of the change received there, kept with the cursor.
+     /// </summary>
++    // Seeded fault L1: an instance retired gives its own fence one below what it wrote.
+     public List<IncarnationEntry> Entries() =>
+     [
+         .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)), Id = ReceivedId(new OriginStream(e.Key, e.Value.Incarnation)) }),
+-        .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)), Id = ReceivedId(new OriginStream(e.Value.Site, e.Key)) }),
++        .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, Store.Incarnation == e.Key && e.Value.Fence.Value > 0 ? new Sequence(e.Value.Fence.Value - 1) : e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)), Id = ReceivedId(new OriginStream(e.Value.Site, e.Key)) }),
+     ];
+ 
+     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>

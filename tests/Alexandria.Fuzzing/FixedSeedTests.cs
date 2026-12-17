@@ -2149,6 +2149,24 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(22, "b4", true, true, false, true, null),
             new ConvergeStep(67),
         ]) { Unregistered = true }),
+
+        // P1A-0, part D: the ledger's shape. A is restored beside its running instance, and the restore retires the old
+        // instance at the peer at what the peer has received of it. The old instance, not yet told, creates a page and updates
+        // it; the peer, on a build that does not know a page update, pulls from it. In that pull the old instance learns it is
+        // retired, fences itself at what it wrote and reports that fence (I-8), and the peer receives the page and holds the
+        // update it cannot read. Each of the ledger's seeded faults loses one of these changes at both sites alike.
+        ("ledger-stale-tail", new History(7001UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new CreatePageStep(5, "A#1", "g5", "r5", "p1", null, "text 5"),
+            new UpdatePageStep(6, "A#1", "g5", "stale title", null, null),
+            new SetBuildStep(7, "B", "Unknown:Page.Update"),
+            new PullStep(8, "B", "A#1", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(9),
+        ])),
     ];
 
     /// <summary>
@@ -2523,6 +2541,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
         },
+        ["ledger-stale-tail"] = new(9, 0)
+        {
+            Counters = ["Buffer entered UnknownOperation", "I-8 responder fenced in the exchange", Ledger.Received],
+            Facts = [(4, Fuzzing.Facts.Instances(), "A Open, A#2 Open, B Open"), (8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                "pull Completed: Page.Create Applied, PageRevision.AddRevision Applied, Page.Update buffered UnknownOperation; buffer Page.Update UnknownOperation")],
+        },
         ["floors18"] = new(24, 0)
         {
             Counters = ["Exchange RefusedDeregistered", "Exchange Unreachable", "Mode OpenIsolated", "Refusal Purged", "Restore mode isolated, through, beside",
@@ -2654,7 +2678,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_finds_nothing(string name)
     {
-        WaitsForTheProduct.Skip(WaitsForTheProduct.Histories.Contains(name));
         var report = runs.HistoryReports[name];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary());
@@ -2669,7 +2692,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_reaches_what_it_was_built_for(string name)
     {
-        WaitsForTheProduct.Skip(WaitsForTheProduct.Facts.Contains(name));
         var report = runs.HistoryReports[name];
         Assert.True(FixedSeedRuns.Expected.TryGetValue(name, out var expected), $"the fixed history {name} states nothing it reaches");
         var facts = expected.Facts.Select(f => (f.Step, Wanted: f.Wanted, Got: report.Facts.GetValueOrDefault(f.Step) ?? [])).ToList();

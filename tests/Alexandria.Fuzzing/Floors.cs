@@ -103,6 +103,12 @@ public static class Floors
         ["Job Retention"] = 34,
         ["Job Retention after a restore or a seed"] = 24,
         ["K-1 pruned"] = 31,
+        // P1A-0, part D: the ledger's names over the core seeds and the fixed histories (4,026; 142; 14; 8 when they were set).
+        [Ledger.Received] = 2700,
+        [Ledger.StubOrPurged] = 95,
+        [Ledger.AboveAFence] = 9,
+        [Ledger.LostWithItsInstance] = 5,
+        [Ledger.AfterGoingBack] = 0,  // no fixed history goes back and writes yet: the histories for I-10 come with the second half of part D
         ["Mode Maintenance"] = 196,
         ["Mode OpenDegraded"] = 14,
         ["Mode OpenIsolated"] = 54,
@@ -158,6 +164,7 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> Ceilings { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["Excluded F63: two restores would wait on each other"] = 2,
+        [Ledger.HeldWhereNothingAnswers] = 0,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
         ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
         ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,

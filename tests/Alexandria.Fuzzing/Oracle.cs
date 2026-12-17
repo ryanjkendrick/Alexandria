@@ -23,7 +23,13 @@ public enum Comparisons
     /// <summary>The invariants the reviews checked: gap-free streams, retention, restores that end, buffers that end.</summary>
     Invariants = 8,
 
-    All = IncrementalAgainstRecomputed | ProductAgainstModel | SiteAgainstSite | Invariants,
+    /// <summary>
+    /// The ledger (P1A-0, part D): at each convergence point every change an instance committed is, at every newest open instance,
+    /// received by its cursor with the content committed, or named by the harness's own record (<see cref="Fuzzing.Ledger"/>).
+    /// </summary>
+    Ledger = 16,
+
+    All = IncrementalAgainstRecomputed | ProductAgainstModel | SiteAgainstSite | Invariants | Ledger,
 }
 
 /// <summary>One thing the oracle found: which comparison, a signature the reducer keeps, the step, and what differed.</summary>
@@ -325,8 +331,9 @@ public static partial class Oracle
         var report = new RunReport { History = history };
         var clock = Stopwatch.StartNew();
         var cross = options.Comparisons.HasFlag(Comparisons.ProductAgainstModel);
-        await using var product = await WorldRun.Create(Implementation.Product, history, options.Plant);
-        var run = new Lockstep(product, cross ? await WorldRun.Create(Implementation.Model, history, options.Plant) : null, options, report);
+        var ledger = options.Comparisons.HasFlag(Comparisons.Ledger);
+        await using var product = await WorldRun.Create(Implementation.Product, history, options.Plant, ledger);
+        var run = new Lockstep(product, cross ? await WorldRun.Create(Implementation.Model, history, options.Plant, ledger) : null, options, report);
         try
         {
             await run.Start();
@@ -741,6 +748,23 @@ public static partial class Oracle
                     if (model is not null)
                     {
                         await CheckAtRest(model, step.Id, modelCoverage);
+                    }
+                }
+
+                // P1A-0, part D: last, so that what another comparison finds at this step is reported first.
+                if (Compare(Comparisons.Ledger))
+                {
+                    foreach (var finding in await product.Ledger!.Judge(step.Id, coverage))
+                    {
+                        Add(finding);
+                    }
+
+                    if (model is not null)
+                    {
+                        foreach (var finding in await model.Ledger!.Judge(step.Id, modelCoverage))
+                        {
+                            Add(finding);
+                        }
                     }
                 }
             }
@@ -1320,7 +1344,7 @@ public static partial class Oracle
         /// </summary>
         private async Task<WorldRun> ReplayModel()
         {
-            var world = await WorldRun.Create(Implementation.Model, report.History, options.Plant);
+            var world = await WorldRun.Create(Implementation.Model, report.History, options.Plant, Compare(Comparisons.Ledger));
             try
             {
                 foreach (var step in _done)
@@ -1419,6 +1443,11 @@ public static partial class Oracle
                 Seed = seed,
             };
             var report = await world.Sim.Race(spec);
+            if (world.Ledger is { } ledger)
+            {
+                await ledger.AfterRace();
+            }
+
             return new RaceOutcome(new ValueList<RaceOutcomeRun>(report.Runs.Select(r => new RaceOutcomeRun(r.First, r.Second, r.Schedule))));
         }
 

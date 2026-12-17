@@ -317,7 +317,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 97 patches, and `faults.txt` lists the 95 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 100 patches, and `faults.txt` lists the 98 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, under "P1A-0"): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -330,7 +330,7 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-The latest run is round twenty-one's third part's (under "Round twenty-one, third part"): the new fault I16-I5, found by what
+The latest runs are P1A-0's (under "P1A-0"): L1 to L3, and the five faults made again with I8-I7, each by `-Only`. Before them, round twenty-one's third part's (under "Round twenty-one, third part"): the new fault I16-I5, found by what
 its line names, by `-Only`. Before it, round twenty-one's second part's (under "Round twenty-one, second part"): the new fault
 T9-T5, the mended T5-T5 and two that patch the same file, each found by what its line names, by `-Only` (not the whole script). Before them,
 round twenty-one's first part's (under "Round twenty-one"): the six new faults, each found by what its line names, by
@@ -468,6 +468,54 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   the first finding. Measured times are under "Seeded faults found".
 - **The reducer:** at most 20 minutes per history; the reductions above took 1 to 20 minutes.
 
+## The ledger (P1A-0)
+
+The comparisons above set two things side by side: product against model, site against site. A change that both
+worlds, or both sites, lose alike is invisible to every one of them. The ledger (`Ledger.cs`, the comparison
+`Ledger`) is the harness's own record, kept in each world from what that world's engine reports as it happens; it
+asks neither the product nor the model what should have happened.
+
+**What it notes.** After every action, and after a race, it reads every instance's replication state and log.
+A row of an instance's own current stream that it has not seen before is a change that instance committed: its
+coordinates, identifier and envelope (entity, operation, HLC, payload) are noted with the instance that wrote it,
+and whether that instance had gone back (I-10) when it wrote it. A change forged by `DeliverForged` is never noted.
+For every instance it keeps what the instance has held, and for every artefact what it holds: a backup holds what
+its instance held when it was taken, a seed what its exporter held up to the seed's starting cursors, a restored or
+seeded instance starts with its artefact's holding, and `PutBack` replaces the instance's holding with the
+backup's.
+
+**What it judges.** At each convergence point, at every newest instance that is open (or open and degraded):
+
+- every row it holds, not forged and not rejected, is a noted change, with the identifier, coordinates and, where
+  both are whole, the content that was committed;
+- every noted change is received by the cursor of its stream and held, or held in another form where its purge is
+  held there too (`Ledger a stub or purged`), or is named, from the ledger's own record, as exactly one of:
+  - **written after going back** (`Ledger written after going back`): its writer had gone back when it wrote it;
+  - **above a fence** (`Ledger above a fence`): the instance judged holds the writer's incarnation retired with a
+    fence below the change, and no instance of any other site ever held it: the writer never reported it (I-8);
+  - **lost with its instance** (`Ledger lost with its instance`): every instance that held it is stopped, gone
+    back, replaced or put back, or no longer holds it.
+
+  Before any name is given, the ledger asks who could still give the change, and to whom: if an instance that
+  answers exchanges (open or degraded) holds its row, the change is not lost, and not receiving it is a finding.
+  A change held only at a newest instance that is in maintenance or isolated is left out and counted
+  (`Excluded ledger: ...`, with a ceiling). A cursor at or past a change whose row the instance never held, with
+  no other noted change at those coordinates held there, is a finding, as is a change held above its cursor.
+  Two more are findings, not names: a change whose row was removed at a newest instance that is open and once held it
+  (X-3 removes a row only once the peer has received it), and a change at or below the fence the instance judged holds,
+  with nothing left to give it, since that instance waits for it for good (D-5).
+
+A newest instance that is not open is not judged, and is counted by its mode. Each name has a counter, and each
+counter a floor over the fixed seeds; the ledger's findings come after every other comparison's at a convergence
+point, so a fault another comparison finds keeps its first finding.
+
+**What it cannot see.** The contract gives a cursor no identifier (`StreamCursor` has none), so where no row is
+kept the ledger cannot tell which change a cursor counted, only whether a noted change sits at that sequence; a
+backup's or a seed's contents are not observable, so they are taken from the instance when the artefact is made
+(a seed only up to its starting cursors); and whether an instance reported a change before it was lost is not
+observable either: the ledger takes "held at an instance of another site" for "reported". A change committed and
+lost within one action would never be noted; no action does that today.
+
 ## Rounds
 
 - **Round one** found the thirty-two differences of the table below. The lead ruled on each
@@ -563,6 +611,73 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## P1A-0
+
+Part D, first half: the ledger (above), its planted tests, three seeded faults of its own, the twelve tests that waited for
+C-135 run again, and five faults made again on the product's moved code. The generator did not change, and no seed draws
+anything other than it did. Timings were taken while other test runs shared the machine; none judges a budget.
+
+**Planted tests** (`LedgerTests.cs`, model worlds driven directly). Each name is reached where it is due, and planted where
+it is not, through a plant at the observation that hides rows, lowers or keeps a cursor, shows rows as stubs, or adds a
+fence or a row:
+
+| Name or check | Reached by | Planted wrongly, and what objects |
+|---|---|---|
+| lost with its instance | backup, write, put back, settle | the change hidden from the peer while an instance that holds it answers: "a committed change not received while an instance that answers holds it" |
+| above a fence | backup, write, restore replacing the instance, settle | the restored instance shown without a change the peer received, with a fence below it: the same finding |
+| written after going back | backup, write, settle, put back, write, settle | put back to the state it had, so nothing went back, and the peer shown without the change: the same finding |
+| a stub or purged | page, settle, expunge, settle | a stub shown where no purge is held: "a change held in another form where its purge is not held" |
+| received by its cursor | every settled change | rows hidden from before a settle, the cursor kept: "the received cursor passed a committed change the instance never stored" |
+| committed with the content held | every held row | a row no instance committed: "a change stored that no instance committed" |
+
+**Seeded faults.** Each is put into the product and the model alike, so it loses a change at both sites and in both worlds.
+The fixed history `ledger-stale-tail` (9 steps) holds them: A is restored beside its running instance; the old instance,
+not yet told, creates a page and updates it; the peer, on a build that does not know a page update, pulls from it, and the
+old instance fences itself in that pull and reports what it wrote (I-8). With each patch applied, that history with every
+comparison but the ledger runs clean to its end, and the ledger finds the change lost:
+
+| Fault | What it breaks | The ledger's finding in `ledger-stale-tail` | `-Only` (comparison `Ledger`, fixed seeds) | Without the ledger, at the seed that found it |
+|---|---|---|---|---|
+| L1-I8 | an instance whose incarnation is retired gives its own fence one below what it wrote | a committed change not received while an instance that answers holds it | found at seed 135 | 135 clean; 148 clean |
+| L2-D5 | the received cursor of another site's retired incarnation is moved to its fence as the fence is merged | the received cursor passed a committed change the instance never stored | found at seed 148 | 148 clean; 135 found by the invariant "a restore left replaying" |
+| L3-D1 | a change that would wait for an entity not held, or for a kind not known, is dropped from its batch and the cursor passes it | the same two findings | found at seed 148 | 148 found first by the invariant "a stream stored with a gap"; 135 clean |
+
+L3 is planted at both reasons for waiting because, with two sites, a change of an instance's stale tail cannot wait for an
+entity the peer does not hold: both sites hold every entity the old instance knew. The history reaches it through the kind
+the peer's build does not know (D-9).
+
+While L1 was made, a first form of it set the instance's own fence one below its head where it merges. The model's commit
+check of I-3 (`AssertNoFenceBelowItsCursor`) threw at once, since it reads the instance's own stream as received to its
+head; the product's (`SiteDbContext.CheckFencesBeforeCommit`) reads cursor rows only, so it holds no row for the
+instance's own stream and passed. Left for the lead. A first form of L2 that kept the cursor's identifier made the old
+instance find it had gone back at the convergence point; there the product showed no `SelfFenced` alert and the model kept
+it active beside `GoneBack`. That was reached only under the fault, and is left for the lead, not reduced.
+
+**The five faults made again**, and I8-I7, each run alone by `-Only`:
+
+| Fault | Found by | Seed | Histories run | Seconds | First finding |
+|---|---|---|---|---|---|
+| I5-I7 | `f147`, as its line names | 1198 | 83 | 246 | outcome differs at outcome.Step |
+| I7-I6 | `f150`, as its line names | 1890 | 87 | 253 | Report differs at Report.Alerts |
+| T4-T5 | `m85`, as its line names | 4546 | 108 | 282 | Replication differs at Replication |
+| T5-T5 | `n61`, as its line names | 61 | 24 | 174 | State differs at State.Registers.AuditEvents |
+| T7-T5 | `m90`, as its line names | 6062 | 116 | 303 | outcome differs at action |
+| I8-I7 | `m73`, as its line names | 1900 | 96 | 263 | Report differs at Report.Alerts |
+
+Each run's baseline, the fixed seeds and histories with every comparison and the ledger, found nothing (122 histories,
+392 to 570 s). The first runs of T5-T5, T7-T5 and I8-I7 failed before their baseline, on a path too long for the native
+SQLite library under an output directory named after the fault; with a short `-Out` each ran as above.
+
+**Measures.** The fixed set whole (its seeds and histories, 122 in all, run one after another as the faults script runs
+way): with every comparison but the ledger, 122 histories in 366 s, all clean and compared to the end; with the ledger,
+390 s, the same. The ledger costs about 7% there, most of it in reading every instance's log after each action. In the
+suite, where the fixed set runs in lanes, it took 496 s and reached 4,026 received, 142 a stub or purged, 14 above a fence,
+8 lost with its instance, none written after going back, nothing left out, and two newest instances not judged while
+in maintenance. The long run's seeds 1 to 60 (`run-long.ps1`, default weights) under the ledger: 1 to 51 in 1,435 s
+within its budget of 1,400, then 52 to 60 in 255 s; all 60 clean and compared to the end, with 21,111 received, 1,151 a
+stub or purged, 304 above a fence, 120 lost with its instance, and six newest instances not judged in maintenance. The
+ledger found nothing in the product, the model or a rule in either set.
 
 ## Round twenty-one
 
