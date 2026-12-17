@@ -910,23 +910,23 @@ report is made for each origin of the waiting changes: it names that origin and 
 and every identifier they wait for. The bound is measured in the site's running time (K-2) since the
 change was buffered, so a clock that jumps does not turn every buffered change into lost history.
 With purged entities settled by X-2 and D-2, the only cause left is lost history, and the outcome is
-to reseed the lagging site. A change buffered as unknown (D-9) or for clock skew (T-4) is reported
-as that, with its own remedy, and never as lost history; and the time it spent so buffered does not
-count towards the bound if it then waits on for a missing dependency: the bound runs from when it
-began to wait for that. That is the only time taken again: a change that passes from waiting for
-skew to waiting as unknown, or back, has no bound to restart and keeps the time of its receipt. An
-embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
-never reported as lost history either: it ends under D-4's own re-judging. A change waiting for an
-entity named by a purge that waits in the buffer, as unknown or deferred for skew, is reported with
-that purge, after the same bound, and not as lost history: the purge settles it once it applies
-(D-2). Beside a purge buffered as unknown that report is one of its own, with the shape of lost
-history's, one for each origin, with the purge beside the waiting changes. Beside a purge deferred
-for skew it is that purge's own report of skew (T-4), which the waiting change joins at the bound,
-and no other report is made. Where purges of both kinds name what it waits for, the report beside
-the unknown ones is the one made; where more than one purge deferred for skew names it, it joins
-the report of one, the first in the order in which the buffer is taken (D-5). Its buffer reason
-stays the missing dependency; that it waits on such a purge is worked out when it is reported, not
-stored.
+to reseed the lagging site. A restore that such a change keeps short of its mark does not open: it
+is reported as any other site is, and is seeded. A change buffered as unknown (D-9) or for clock
+skew (T-4) is reported as that, with its own remedy, and never as lost history; and the time it
+spent so buffered does not count towards the bound if it then waits on for a missing dependency: the
+bound runs from when it began to wait for that. That is the only time taken again: a change that
+passes from waiting for skew to waiting as unknown, or back, has no bound to restart and keeps the
+time of its receipt. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is never
+reported as lost history either: it ends under D-4's own re-judging. A change waiting for an entity
+named by a purge that waits in the buffer, as unknown or deferred for skew, is reported with that
+purge, after the same bound, and not as lost history: the purge settles it once it applies (D-2).
+Beside a purge buffered as unknown that report is one of its own, with the shape of lost history's,
+one for each origin, with the purge beside the waiting changes. Beside a purge deferred for skew it
+is that purge's own report of skew (T-4), which the waiting change joins at the bound, and no other
+report is made. Where purges of both kinds name what it waits for, the report beside the unknown
+ones is the one made; where more than one purge deferred for skew names it, it joins the report of
+one, the first in the order in which the buffer is taken (D-5). Its buffer reason stays the missing
+dependency; that it waits on such a purge is worked out when it is reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The site
@@ -1413,14 +1413,22 @@ incarnations and still writes under its own, so it acknowledges nothing for the 
 keeps for each peer the last report made by the incarnation it knows as that peer's current one,
 once it has merged what the request says of incarnations: a report from any other instance is not
 kept and replaces nothing, so an old instance that goes on pulling neither counts nor holds anything
-up. A site that holds no row yet for the peer's site knows no incarnation of it to be retired: it
-keeps the report, and counts no acknowledgement from it until the row arrives. A request that names
-no reporting incarnation, as an older build's does, is credited to none. A peer on such a build
-acknowledges nothing and is never current (X-3): pruning and retention wait for its upgrade. Until
-this site learns of the restore it reads the old report: what it prunes then is met by the
-pruned-history check, and what it purges then is the restore inside the freshness window that X-3
-accepts. A backup older than the minimum age may therefore need history its peer has pruned; it is
-then refused by the pruned-history check and the site is seeded.
+up. One thing that an older instance of the peer says is kept beside that report, on either side of
+an exchange: from where it serves the stream it writes under itself, where that is above what this
+site then needs of the stream (I-7). Its writer has pruned those changes, and the report of the
+peer's current incarnation may never show it. The peer serves nothing of a stream across a gap, so
+what that instance wrote afterwards does not come either. The site raises the alert of pruned
+history, which names the peer and stands for as long as the site needs any of those changes: what
+that instance wrote from there on is carried over by hand. This acknowledges nothing, holds no
+retention, and stops nothing that I-7 does not stop. A site that holds no row yet for the peer's
+site knows no incarnation of it to be retired: it keeps the report, and counts no acknowledgement
+from it until the row arrives. A request that names no reporting incarnation, as an older build's
+does, is credited to none. A peer on such a build acknowledges nothing and is never current (X-3):
+pruning and retention wait for its upgrade. Until this site learns of the restore it reads the old
+report: what it prunes then is met by the pruned-history check, and what it purges then is the
+restore inside the freshness window that X-3 accepts. A backup older than the minimum age may
+therefore need history its peer has pruned; it is then refused by the pruned-history check and the
+site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is a message's
@@ -1516,7 +1524,8 @@ deregistering site pulls nothing more from it. That fence is not the retirement 
 incarnation is not retired and nothing it wrote is above a fence. An instance that is retired as
 well reports both conditions: the alert of the refusal stands for as long as the peer's last
 answer was that refusal, whatever else refuses its writes. The fence is kept apart from the alert:
-a later answer of another kind ends the alert and lifts nothing, and only a completed exchange
+a later answer of another kind ends the alert and lifts nothing, the answer that shows the site that
+it has gone back (I-10) included, and only a completed exchange
 answered by the peer's current incarnation lifts the fence; an old instance's answer does not. It
 lifts when the peer has registered the site again and an exchange with that peer completes; the
 site then writes again under the same incarnation, and what it wrote before is pulled if the
@@ -1759,3 +1768,4 @@ named after the rules it exercises.
 | C-139 | A backup of a site that had gone back and written, from before it held a row of its peer, restored with rejoin; the restore does not open before a comparison made with that row, and stops | I-10, I-5 | 1A |
 | C-140 | A lost instance's stream parted between the peer's current incarnation and an older one, the older holding what was written before the site went back or after it; the instance that replaced the lost one goes on and raises the alert that names the stream and the sequence | I-10 | 1A |
 | C-141 | A peer put back to an earlier state during a restore here, what it lost having been received by nobody; the mark falls to what it now reports, and the restore opens | I-7, I-10 | 1A |
+| C-142 | A site restored from a backup that holds its peer deregistered, which writes, prunes what it wrote by age, registers the peer again, and learns from it that it is retired; the peer, which received none of it, raises the alert of pruned history, and the alert stands while the peer needs any of it | K-1, I-7, I-8, K-4 | 1A |
