@@ -433,6 +433,45 @@ public sealed class LedgerTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// Decision 98 (C-140, seeds 100,190 and 100,403): in the fixed history c136-older-peer-instance the older B holds what A wrote after
+    /// going back, the stream has parted between it and the newest instances, and the new A raises StreamParted for it. The product's
+    /// world alone, under the ledger's comparison: unplanted, the change is named parted and reported; with the alert hidden it is owed,
+    /// and with the alert moved above everything the older instance holds its divergence no longer explains the change: both are findings.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_only_by_an_older_instance_from_which_its_stream_parted_is_named_so_only_where_the_alert_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "c136-older-peer-instance").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.PartedAndReported] > 0, "the change was not named parted and reported");
+
+        foreach (var (lie, what) in new (Func<Alert, Alert?>, string)[]
+        {
+            (_ => null, "the alert hidden"),
+            (a => a with { Position = a.Position!.Value with { Sequence = new Sequence(a.Position.Value.Sequence.Value + 1000) } }, "the alert above what the older instance holds"),
+        })
+        {
+            var planted = await Oracle.Run(history, new OracleOptions
+            {
+                Comparisons = Comparisons.Ledger,
+                MaxFindings = 50,
+                Plant = (_, inner) => new PlantedWorld(inner)
+                {
+                    Report = (_, report) => report with
+                    {
+                        Alerts = new ValueList<Alert>([.. report.Alerts.Select(a => a.Kind == AlertKind.StreamParted ? lie(a) : a).OfType<Alert>()]),
+                    },
+                },
+            });
+            output.WriteLine($"{what}: {planted.Summary()}");
+            Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal));
+            Assert.Equal(0, planted.Coverage[Ledger.PartedAndReported]);
+        }
+    }
+
     // ---- What is received is what was committed ---------------------------------------------------
 
     /// <summary>The peer's cursor passes the change, and its rows are planted away from the start, its cursor left as it is: never stored.</summary>

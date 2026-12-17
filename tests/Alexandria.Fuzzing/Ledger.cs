@@ -41,6 +41,14 @@ public sealed class Ledger
     /// <summary>A change held as a stub whose purge is a noted change the ledger names lost (above a fence, or lost with its instance).</summary>
     public const string StubWhosePurgeIsLost = "Ledger a stub whose purge is lost";
 
+    /// <summary>
+    /// Decision 98 (I-10, C-140): a change of a stream that parted between the newest instances and an older instance of the other site,
+    /// held only by that older instance, where the instance judged or the newest instance of the stream's site raises the alert
+    /// StreamParted for that stream at or below the change's sequence, or above it where everything the older instance holds from the
+    /// change up to the alert's sequence is what the alerting instance does not hold. It is reported, not owed.
+    /// </summary>
+    public const string PartedAndReported = "Ledger parted from an older instance, reported by StreamParted";
+
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
     private readonly WorldRun _world;
@@ -241,13 +249,41 @@ public sealed class Ledger
                 continue;
             }
 
-            findings.AddRange(await JudgeAt(site, seen, newest, step, coverage));
+            findings.AddRange(await JudgeAt(site, seen, newest, await PartedAlerts(site, newest), step, coverage));
         }
 
         return findings;
     }
 
-    private async Task<List<Finding>> JudgeAt(SiteRef site, Seen seen, HashSet<SiteRef> newest, int step, Coverage coverage)
+    /// <summary>
+    /// The alerts StreamParted raised at the instance judged and at the newest instance of each site, by the stream they name: the
+    /// lowest sequence named for it, and the instance that raised it (decision 98).
+    /// </summary>
+    private async Task<Dictionary<OriginStream, (long Sequence, SiteRef At)>> PartedAlerts(SiteRef site, HashSet<SiteRef> newest)
+    {
+        var parted = new Dictionary<OriginStream, (long Sequence, SiteRef At)>();
+        foreach (var at in newest.Append(site).Distinct())
+        {
+            if (!_seen.TryGetValue(at, out var seen) || seen.Replication.Mode == SiteMode.Stopped)
+            {
+                continue;
+            }
+
+            foreach (var alert in (await _world.Observe.Report(at)).Alerts.Where(a => a.Kind == AlertKind.StreamParted && a.Position is not null))
+            {
+                var position = alert.Position!.Value;
+                if (!parted.TryGetValue(position.Stream, out var was) || was.Sequence > position.Sequence.Value)
+                {
+                    parted[position.Stream] = (position.Sequence.Value, at);
+                }
+            }
+        }
+
+        return parted;
+    }
+
+    private async Task<List<Finding>> JudgeAt(
+        SiteRef site, Seen seen, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted, int step, Coverage coverage)
     {
         var findings = new List<Finding>();
         void Find(string what, string detail) => findings.Add(new Finding("ledger", $"{_world.Implementation}: {what}", step, $"at {site}: {detail}"));
@@ -346,7 +382,7 @@ public sealed class Ledger
             }
 
             // Not received: who could still give it, and to whom (Classify).
-            var gone = Classify(noted, site, seen, holding, newest);
+            var gone = Classify(noted, site, seen, holding, newest, parted);
             switch (gone.Kind)
             {
                 case Gone.Answering:
@@ -364,6 +400,9 @@ public sealed class Ledger
                     break;
                 case Gone.AfterGoingBack:
                     coverage.Count(AfterGoingBack);
+                    break;
+                case Gone.Parted:
+                    coverage.Count(PartedAndReported);
                     break;
                 case Gone.AboveAFence:
                     coverage.Count(AboveAFence);
@@ -400,6 +439,9 @@ public sealed class Ledger
         CannotServe,
 
         AfterGoingBack,
+
+        /// <summary>Held only by an older instance of the other site from which the stream has parted, as an alert reports.</summary>
+        Parted,
         AboveAFence,
         LostAtOrBelowAFence,
         Lost,
@@ -415,7 +457,8 @@ public sealed class Ledger
     /// not answer, is gone. A newest instance that does not answer at rest is neither. Where nobody can, the name is worked out
     /// from the ledger's own record.
     /// </summary>
-    private Missed Classify(Noted noted, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest)
+    private Missed Classify(
+        Noted noted, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted)
     {
         var c = noted.Envelope;
         var at = c.Coordinates;
@@ -424,6 +467,7 @@ public sealed class Ledger
         var waiting = new List<SiteRef>();
         var pruned = new List<SiteRef>();
         var cannotServe = new List<SiteRef>();
+        var partedFrom = new List<SiteRef>();
         foreach (var (other, held) in _instances)
         {
             if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
@@ -431,13 +475,14 @@ public sealed class Ledger
                 continue;
             }
 
-            // Decision 97 (I-10, seed 100,143): a change written after going back, held by an older instance of the peer that
-            // holds, somewhere in that stream, a change written after going back where the instance judged holds another
-            // change at the same coordinates (this one's own, or one below it): the two have parted in that stream, and
-            // neither serves the other anything of it, so the older instance owes it to nobody. It is named below as written
-            // after going back.
-            if (noted.AfterGoingBack && other.Name != noted.Writer.Name && !newest.Contains(other) && Parted(held, holding, at.Stream))
+            // Decisions 97 and 98 (I-10, C-140; seeds 100,143, 100,190, 100,403): an older instance of the other site from which the
+            // stream has parted serves nothing of it to the newest instances, nor they to it, so it owes the change to nobody,
+            // whichever of the two the writer wrote before or after going back. Only where an alert says so: the instance told
+            // raises StreamParted, which names the stream and the lowest sequence it was told of, and what only the older instance
+            // holds is carried over by hand. Without the alert the change stays owed, and not receiving it is a finding.
+            if (other.Name != noted.Writer.Name && !newest.Contains(other) && PartedAsReported(parted, held, at))
             {
+                partedFrom.Add(other);
                 continue;
             }
 
@@ -475,6 +520,11 @@ public sealed class Ledger
         if (cannotServe.Count > 0)
         {
             return new Missed(Gone.CannotServe, cannotServe);
+        }
+
+        if (partedFrom.Count > 0)
+        {
+            return new Missed(Gone.Parted, partedFrom);
         }
 
         if (noted.AfterGoingBack)
@@ -519,15 +569,37 @@ public sealed class Ledger
             && (p.Envelope.Coordinates.Stream == new OriginStream(seen.Replication.Site, seen.Replication.CurrentIncarnation)
                 || !seen.Replication.Cursors.TryGetValue(p.Envelope.Coordinates.Stream, out var cursor)
                 || cursor.Received < p.Envelope.Coordinates.Sequence)
-            && Classify(p, site, seen, holding, newest).Kind is Gone.AboveAFence or Gone.Lost or Gone.LostAtOrBelowAFence);
+            && Classify(p, site, seen, holding, newest, []).Kind is Gone.AboveAFence or Gone.Lost or Gone.LostAtOrBelowAFence);
 
     /// <summary>
-    /// Whether <paramref name="older"/> holds a change of <paramref name="stream"/> written after going back at coordinates where
-    /// <paramref name="judged"/> holds another noted change (decision 97: the two have parted in that stream).
+    /// Whether an alert StreamParted names the change's stream at or below its sequence, or above it where, at every sequence from the
+    /// change's up to the alert's, <paramref name="older"/> holds a noted change the alerting instance does not hold: the older
+    /// instance's divergence begins at or below the change, and the alert names the first sequence it was told of (decision 98).
     /// </summary>
-    private bool Parted(Holding older, Holding judged, OriginStream stream) =>
-        older.Has.Any(id => _noted.TryGetValue(id, out var n) && n.AfterGoingBack && n.Envelope.Coordinates.Stream == stream
-            && _at[n.Envelope.Coordinates].Any(other => other != id && judged.Has.Contains(other)));
+    private bool PartedAsReported(Dictionary<OriginStream, (long Sequence, SiteRef At)> parted, Holding older, Coordinates at)
+    {
+        if (!parted.TryGetValue(at.Stream, out var alert))
+        {
+            return false;
+        }
+
+        if (alert.Sequence <= at.Sequence.Value)
+        {
+            return true;
+        }
+
+        var alerting = HoldingOf(alert.At);
+        for (var sequence = at.Sequence.Value; sequence <= alert.Sequence; sequence++)
+        {
+            var coordinates = new Coordinates(at.Stream.Site, at.Stream.Incarnation, new Sequence(sequence));
+            if (!_at.TryGetValue(coordinates, out var ids) || !ids.Any(id => older.Has.Contains(id) && !alerting.Has.Contains(id)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>What differs between a change as committed and as stored, or null. A form other than whole is judged apart.</summary>
     private static string? Differs(ChangeEnvelope committed, ChangeEnvelope stored, StoredForm form)
