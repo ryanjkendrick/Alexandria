@@ -1839,7 +1839,8 @@ public sealed class Generator
     /// <summary>
     /// K-4: a peer deregistered; an entity deleted, the minimum age passed, and retention run, so that it purges with no
     /// peer to wait for; now and then an expunge besides, which counts for nothing; then the peer registered again with no
-    /// number, with one drawn (the exact one, one above or one below), and with the exact one.
+    /// number, with one drawn (the exact one, one above or one below), and with the exact one, or now and then left to the
+    /// convergence point.
     /// </summary>
     private void RegisteredAgainAfterPurges()
     {
@@ -1866,6 +1867,12 @@ public sealed class Generator
 
         Add(new RegisterPeerStep(_next, site, peer, "None"));
         Add(new RegisterPeerStep(_next, site, peer, Pick(new[] { "Exact", "High", "Low" })));
+        if (Chance(3))
+        {
+            // Now and then left deregistered, for the convergence point to register as an operator would, with the number.
+            return;
+        }
+
         Add(new RegisterPeerStep(_next, site, peer, "Exact"));
         if (Chance(2))
         {

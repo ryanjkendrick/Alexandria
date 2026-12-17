@@ -96,6 +96,11 @@ public sealed class PlantTests(ITestOutputHelper output)
         new(e.Id, e.Coordinates, e.Hlc, e.CreatedAt, e.EntityType, entity, e.PurgeScope, e.Operation, e.Payload, e.Dependencies, e.ActorId, e.BlobHashes, e.IsStub,
             e.RevisionGraph, e.RemovalVersion, e.PurgeRoot is { } root && root.Id == e.EntityId ? new EntityRef(root.Kind, entity) : e.PurgeRoot, e.PurgedRevision);
 
+    /// <summary>An envelope under another identifier, everything else kept.</summary>
+    private static ChangeEnvelope Identified(ChangeEnvelope e, ChangeId id) =>
+        new(id, e.Coordinates, e.Hlc, e.CreatedAt, e.EntityType, e.EntityId, e.PurgeScope, e.Operation, e.Payload, e.Dependencies, e.ActorId, e.BlobHashes, e.IsStub,
+            e.RevisionGraph, e.RemovalVersion, e.PurgeRoot, e.PurgedRevision);
+
     private static bool IsWrite(object? outcome) => outcome?.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>);
 
     private static readonly SiteId Elsewhere = new(Guid.Parse("00000000-0000-0000-0000-0000000000aa"));
@@ -266,6 +271,25 @@ public sealed class PlantTests(ITestOutputHelper output)
             },
         },
             "invariant", "Model buffered at rest for UnknownOperation");
+
+    /// <summary>P1A-0 (I-10): an instance shown gone back where nothing was put back.</summary>
+    [Fact]
+    public Task An_instance_planted_as_gone_back_with_no_put_back_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant { Replication = (site, state) => site.Name == "A" ? state with { Mode = SiteMode.GoneBack } : state },
+            "invariant", "Model I-10 an instance gone back with no put back in its past");
+
+    /// <summary>P1A-0 (I-10): A shown holding, at the coordinates of the label it wrote, which B holds too, a change of another identifier.</summary>
+    [Fact]
+    public Task Another_change_planted_in_a_peer_at_the_coordinates_of_an_own_change_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant
+        {
+            Log = (site, log) => site.Name != "A" ? log : log with
+            {
+                Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => c.Envelope.EntityType != EntityKind.Label ? c
+                    : c with { Envelope = Identified(c.Envelope, new ChangeId(Guid.Parse("019b76da-0000-7000-8000-0000000000dd"))) })]),
+            },
+        },
+            "invariant", "Model I-10 an open instance holds in its own stream another change than its peer");
 
     [Fact]
     public Task A_restore_planted_as_left_replaying_is_reported_by_the_invariant() =>
