@@ -648,7 +648,8 @@ internal sealed partial class SiteLogic
     /// reports less of a stream than a mark not yet reached asks for, the changes above it existed only at the peer's lost instance and no exchange can bring them: the mark is
     /// what the peer now reports, and the restore can complete. A stream of the peer's own that its current incarnation does not report at all, it reports none of.
     /// Decision 61 (M1): the fall is of the peer's part of the mark alone. A mark never falls below what the site itself has received of the stream, the loaded rows and what
-    /// it has received since, which it holds already and has nothing to wait for.
+    /// it has received since, which it holds already and has nothing to wait for. Nor is a mark ever raised here (decision 101): where the site has received more than it asks
+    /// for, part of it waiting in the buffer, the mark stays.
     /// </summary>
     private void LowerMarkTo(SiteId peerSite, IReadOnlyList<IncarnationEntry> entries)
     {
@@ -664,7 +665,8 @@ internal sealed partial class SiteLogic
             var reported = entries.FirstOrDefault(e => e.Stream == stream)?.Head ?? (stream.Site == peerSite ? Sequence.Zero : (Sequence?)null);
             if (reported is { } head && head < mark && Applied(stream, buffered) < mark)
             {
-                Store.HighWaterMark[stream] = Received(stream) > head ? Received(stream) : head;
+                var lower = Received(stream) > head ? Received(stream) : head;
+                Store.HighWaterMark[stream] = lower < mark ? lower : mark;
             }
         }
     }
