@@ -25,6 +25,9 @@ public sealed class FuzzerRound5Tests
         AssertSetup((await w.Registers(w.B)).SiteRows.ContainsKey(siteA), "B's backup to hold A's row");
         var original = await w.CurrentStream(w.A);
         var a2 = await RestoreAssertStoppedBeforeReplay(w, await w.TakeBackup(w.A));
+        // Decision 98: A's backup holds no row of B; the pull that brings it comes before the one in
+        // which B's current incarnation reports, after which A#2 opens.
+        await w.Pull(a2, w.B);
         await w.CompleteAssertOpen(a2, w.B);
         var atA2 = await w.Replication(a2);
         var fence = atA2.IncarnationOf(original.Incarnation)!.Fence;
@@ -188,7 +191,7 @@ public sealed class FuzzerRound5Tests
         var backup = await w.TakeBackup(w.A);
         await CreateAssertCommitted(w, w.A);
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
-        AssertSetup(restored.Step == RestoreStep.Open, $"A#2 to open ({restored.Step})");
+        AssertSetup(await AfterOneMoreExchange(w, restored.Instance) == RestoreStep.Open, $"A#2 to open ({restored.Step})");
         var stream = await w.CurrentStream(restored.Instance);
         var adoption = (await w.Log(restored.Instance)).Changes.First(c => c.Ref.Coordinates.Stream == stream && c.Envelope.EntityType == EntityKind.Site).Ref;
 
@@ -217,14 +220,14 @@ public sealed class FuzzerRound5Tests
         if (how == "rejoining")
         {
             var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
-            AssertSetup(restored.Step == RestoreStep.Open, $"A#2 to open ({restored.Step})");
+            AssertSetup(await AfterOneMoreExchange(w, restored.Instance) == RestoreStep.Open, $"A#2 to open ({restored.Step})");
             a2 = restored.Instance;
         }
         else
         {
             a2 = (await w.Restore(new RestoreBackup(backup))).Instance;
             var enabled = await w.Act(new EnableReplication(a2));
-            AssertSetup(enabled.Step == RestoreStep.Open, $"A#2 to open once enabled ({enabled.Step})");
+            AssertSetup(await AfterOneMoreExchange(w, a2) == RestoreStep.Open, $"A#2 to open once enabled ({enabled.Step})");
         }
 
         await w.Settle();
@@ -317,6 +320,17 @@ public sealed class FuzzerRound5Tests
         var forged = Assert.Single((await w.DeliverForged(w.A, renamed, new Forgery.OtherCoordinates())).Delivered);
 
         Assert.Equal(ChangeDisposition.Replayed, forged.Disposition);
+    }
+
+    /// <summary>
+    /// Decision 98: a backup that holds no row of the peer, as one taken before the sites first
+    /// exchanged, opens only after an exchange that follows the one that brought that row, in which the
+    /// peer's current incarnation reports to it. One more pull, and the open check.
+    /// </summary>
+    private static async Task<RestoreStep> AfterOneMoreExchange(SpecWorld w, SiteRef restored)
+    {
+        (await w.Pull(restored, w.B)).AssertExchange(ExchangeResult.Completed);
+        return (await w.Act(new CompleteRestore(restored))).Step;
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");

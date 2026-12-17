@@ -13,7 +13,10 @@ namespace Alexandria.Replication.Sites;
 /// not write under, a load's included, only the peer's current incarnation is heard, as this site
 /// knows that incarnation once what the message says of incarnations is merged: an older instance
 /// of the peer may hold what a lost instance of this site wrote after it went back, and would
-/// otherwise stop every instance that replaces it (decision 97). The caller holds the exclusion
+/// otherwise stop every instance that replaces it (decision 97). Such an instance is asked for
+/// nothing of that stream, and nothing of it is admitted from one, until the peer's current
+/// incarnation has reported since the load, nor while less is held than that report gave; what an
+/// older one shows has parted is reported by an alert (decision 98). The caller holds the exclusion
 /// that allocates sequences, and has read the counter under it after the report arrived, so the
 /// head it judges against counts every change the peer can have received.
 /// </summary>
@@ -32,29 +35,55 @@ internal static class GoneBackCheck
         SiteId? peer,
         IncarnationId? sender,
         IReadOnlyList<ReportedIncarnation> reported,
+        CancellationToken cancellationToken) =>
+        (await Judge(reader, counter, self, peer, sender, reported, cancellationToken)).GoneBack;
+
+    /// <summary>
+    /// The comparison of <see cref="Shown"/>, with what else it finds of the sender (decision 98):
+    /// whether the sender is the peer's current incarnation as this site knows it once the report is
+    /// merged, or an instance it knows to be an older one; and, where it is an older one, the streams
+    /// of this site that instance holds other changes of, each at the sequence it told of.
+    /// </summary>
+    public static async Task<Verdict> Judge(
+        ISiteReader reader,
+        SiteCounter? counter,
+        SiteId self,
+        SiteId? peer,
+        IncarnationId? sender,
+        IReadOnlyList<ReportedIncarnation> reported,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reported);
-        bool? fromCurrent = null;
+        var fromCurrent = await FromPeersCurrent(reader, peer, sender, reported, cancellationToken);
+        var fromOlder = !fromCurrent && await KnownAsOlder(reader, peer, sender, cancellationToken);
+        var parted = new List<(OriginStream, Sequence)>();
         foreach (var report in reported.Where(r => r.Site == self))
         {
-            if (counter?.Stream != report.Stream)
+            if (!await Differs(reader, counter, report.Stream, report.Head, report.HeadChangeId, cancellationToken))
             {
-                fromCurrent ??= await FromPeersCurrent(reader, peer, sender, reported, cancellationToken);
-                if (fromCurrent == false)
-                {
-                    continue;
-                }
+                continue;
             }
 
-            if (await Differs(reader, counter, report.Stream, report.Head, report.HeadChangeId, cancellationToken))
+            if (counter?.Stream == report.Stream || fromCurrent)
             {
-                return true;
+                return new Verdict(true, fromCurrent, fromOlder, []);
+            }
+
+            if (fromOlder)
+            {
+                parted.Add((report.Stream, report.Head));
             }
         }
 
-        return false;
+        return new Verdict(false, fromCurrent, fromOlder, parted);
     }
+
+    /// <summary>
+    /// What the comparison found: whether this instance has gone back; whether the sender is the
+    /// peer's current incarnation, or one this site knows to be older; and the streams such an older
+    /// one told of that have parted, each with the sequence told (I-10, decisions 97 and 98).
+    /// </summary>
+    public sealed record Verdict(bool GoneBack, bool FromCurrent, bool FromOlder, IReadOnlyList<(OriginStream Stream, Sequence At)> Parted);
 
     /// <summary>
     /// Whether the peer, telling of <paramref name="stream"/> at <paramref name="at"/>, and naming
@@ -126,6 +155,162 @@ internal static class GoneBackCheck
             retired,
             _ => Sequence.Zero);
         return outcome.Shown.Incarnation == incarnation && !outcome.Retired.ContainsKey(incarnation);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="sender"/> is an instance this site knows to be an older one of
+    /// <paramref name="peer"/> (decision 98): it holds the peer's row, and the sender is not the
+    /// peer's current incarnation once its report is merged. A message that names no sender is from
+    /// none, and a site that does not hold the peer's row knows none of its incarnations.
+    /// </summary>
+    public static async Task<bool> FromPeersOlder(
+        ISiteReader reader, SiteId? peer, IncarnationId? sender, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken) =>
+        !await FromPeersCurrent(reader, peer, sender, reported, cancellationToken) && await KnownAsOlder(reader, peer, sender, cancellationToken);
+
+    private static async Task<bool> KnownAsOlder(ISiteReader reader, SiteId? peer, IncarnationId? sender, CancellationToken cancellationToken) =>
+        peer is { } site && sender is not null && await reader.Find<SiteRow>(new EntityId(site.Value), cancellationToken) is not null;
+
+    /// <summary>
+    /// I-10 (decision 98): whether this instance asks nothing of <paramref name="sender"/>, and admits
+    /// nothing from it, of <paramref name="stream"/>: a stream of its own site that it does not write
+    /// under, the sender an instance it knows to be an older one of its peer, and either no report of
+    /// the peer's current incarnation heard since the load, by the incarnation it knows as current now,
+    /// or less of the stream received here than that report gave.
+    /// </summary>
+    public static async Task<bool> Withheld(
+        ISiteReader reader,
+        SiteCounter? counter,
+        SiteId self,
+        SiteId? peer,
+        IncarnationId? sender,
+        IReadOnlyList<ReportedIncarnation> reported,
+        OriginStream stream,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (stream.Site != self || counter?.Stream == stream || !await FromPeersOlder(reader, peer, sender, reported, cancellationToken))
+        {
+            return false;
+        }
+
+        var state = await reader.State(cancellationToken);
+        if (!await ReportCounts(reader, state, self, cancellationToken))
+        {
+            return true;
+        }
+
+        var received = (await reader.Cursor(stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+        return received < state!.PeerReportedHeads.GetValueOrDefault(stream, Sequence.Zero);
+    }
+
+    /// <summary>
+    /// Of <paramref name="streams"/>, those this instance would ask of <paramref name="sender"/>, by
+    /// <see cref="Withheld"/>: what an older instance of the peer has pruned of a stream it is not
+    /// asked for is no pruned history, since the peer's current incarnation may serve it (decision 100).
+    /// </summary>
+    public static async Task<IReadOnlyList<OriginStream>> Asked(
+        ISiteReader reader,
+        SiteCounter? counter,
+        SiteId self,
+        SiteId? peer,
+        IncarnationId? sender,
+        IReadOnlyList<ReportedIncarnation> reported,
+        IReadOnlyList<OriginStream> streams,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(streams);
+        var asked = new List<OriginStream>(streams.Count);
+        foreach (var stream in streams)
+        {
+            if (!await Withheld(reader, counter, self, peer, sender, reported, stream, cancellationToken))
+            {
+                asked.Add(stream);
+            }
+        }
+
+        return asked;
+    }
+
+    /// <summary>
+    /// Whether the report kept on the state counts (decision 98): one was heard since the load, and
+    /// the incarnation that gave it is still the current one of the site it belongs to, as this site
+    /// knows it, so that a newer incarnation of the peer has to report for itself.
+    /// </summary>
+    public static async Task<bool> ReportCounts(ISiteReader reader, SiteStateRow? state, SiteId self, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        return state?.PeerReportedBy is { } by
+            && (await reader.Sites(cancellationToken)).Any(s => s.Id != self && s.CurrentIncarnation == by && !s.RetiredIncarnations.ContainsKey(by));
+    }
+
+    /// <summary>
+    /// The state with what a message of the peer was found to be (decision 98): a report of the peer's
+    /// current incarnation is kept, with whose it is, and the peer is in reach again; an answer of an
+    /// instance known to be older leaves the peer out of reach until the current one reports.
+    /// </summary>
+    public static SiteStateRow Heard(SiteStateRow state, SiteId self, IncarnationId? sender, Verdict verdict, IReadOnlyList<ReportedIncarnation> reported)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(verdict);
+        ArgumentNullException.ThrowIfNull(reported);
+        if (verdict.FromCurrent)
+        {
+            var heads = new Dictionary<OriginStream, Sequence>();
+            foreach (var report in reported.Where(r => r.Site == self))
+            {
+                heads[report.Stream] = heads.TryGetValue(report.Stream, out var known) && known > report.Head ? known : report.Head;
+            }
+
+            return state with { PeerReportedBy = sender, PeerReportedHeads = new ValueMap<OriginStream, Sequence>(heads), OlderPeerAnswered = false };
+        }
+
+        return verdict.FromOlder ? state with { OlderPeerAnswered = true } : state;
+    }
+
+    /// <summary>
+    /// The state with a stream an older instance of <paramref name="peer"/> told of, in an exchange,
+    /// as parted (I-10, decision 98): one for each stream, at the lowest sequence told.
+    /// </summary>
+    public static SiteStateRow Parted(SiteStateRow state, SiteId peer, OriginStream stream, Sequence at)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var held = state.PartedStreams.FirstOrDefault(p => p.Stream == stream);
+        if (held is not null && held.Sequence <= at)
+        {
+            return state;
+        }
+
+        return state with
+        {
+            PartedStreams = new ValueList<PartedStream>(state.PartedStreams.Where(p => p.Stream != stream).Append(new PartedStream(peer, stream, at)).OrderBy(p => p.Stream)),
+        };
+    }
+
+    /// <summary>
+    /// Writes what an exchange heard from the peer (decision 98): the report or the answer of
+    /// <see cref="Heard"/>, and every stream an older instance told of as parted. Flushed, so that
+    /// what the exchange reads of the state later sees it.
+    /// </summary>
+    public static async Task Record(ISiteWriter writer, SiteId self, SiteId peer, IncarnationId? sender, Verdict verdict, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(verdict);
+        if (await writer.State(cancellationToken) is not { } state)
+        {
+            return;
+        }
+
+        var next = Heard(state, self, sender, verdict, reported);
+        foreach (var (stream, at) in verdict.Parted)
+        {
+            next = Parted(next, peer, stream, at);
+        }
+
+        if (next != state)
+        {
+            await writer.Put(next, cancellationToken);
+            await writer.Flush(cancellationToken);
+        }
     }
 
     /// <summary>

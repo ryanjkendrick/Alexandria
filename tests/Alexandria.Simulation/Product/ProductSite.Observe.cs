@@ -130,6 +130,7 @@ public sealed partial class ProductSiteHost
             Subjects = new ValueSet<EntityRef>(a.Subjects),
             Changes = new ValueSet<ChangeRef>(a.Changes.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc))),
             Figure = a.Figure,
+            Position = a.Position,
         })))
         {
             Lag = seen.Lag,
@@ -406,6 +407,7 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.NoChunksWithRecordedHash => AlertKind.NoChunksWithRecordedHash,
         SiteAlertKind.DeregisteredByPeer => AlertKind.DeregisteredByPeer,
         SiteAlertKind.GoneBack => AlertKind.GoneBack,
+        SiteAlertKind.StreamParted => AlertKind.StreamParted,
         SiteAlertKind.LostHistory => AlertKind.LostHistory,
         SiteAlertKind.WaitingForUnknownPurge => AlertKind.WaitingForUnknownPurge,
         SiteAlertKind.StubWithoutPurge => AlertKind.StubWithoutPurge,

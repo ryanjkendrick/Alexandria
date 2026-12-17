@@ -322,12 +322,44 @@ public sealed record SiteStateRow
     public SiteId? GoneBackPeer { get; init; }
 
     /// <summary>
-    /// K-4: the peer a restore that rejoins was pointed at, where its loaded rows hold no row for it,
-    /// until the restore registers it: in its adoption, or at the peer's first answer at which the
-    /// site may write. Until then the site is not a site with no peer (T-5) and removes nothing by
-    /// retention.
+    /// K-4: the peer a restore was pointed at, where its loaded rows hold no row for it, until it is
+    /// registered: by a restore that rejoins in its adoption, or at the peer's first answer at which
+    /// the site may write; by an isolated restore only when replication is enabled (decision 98); or
+    /// by an operator. Until then the site is not a site with no peer (T-5) and removes nothing by
+    /// retention, an isolated restore from its load on.
     /// </summary>
     public SiteId? PeerToRegister { get; init; }
+
+    /// <summary>
+    /// I-10 (decision 98): the incarnation of the peer whose report of how far it has received the
+    /// streams of this site was last heard since the load, from an instance this site knew, as it
+    /// compared, as the peer's current incarnation; null until one is heard. The report counts only
+    /// while that incarnation is still the peer's current one, so that a newer one reports for itself.
+    /// </summary>
+    public IncarnationId? PeerReportedBy { get; init; }
+
+    /// <summary>
+    /// I-10 (decision 98): what that report gave of each stream of this site, how far the peer's
+    /// current incarnation had received it. Of a stream this instance does not write under, it asks
+    /// an older instance of the peer for nothing, and admits nothing from one, while it has received
+    /// less than this.
+    /// </summary>
+    public ValueMap<OriginStream, Sequence> PeerReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
+
+    /// <summary>
+    /// I-6, I-10 (decision 98): since the load, an instance answered that this site knew to be an older
+    /// one of its peer, and the peer's current incarnation has not reported: the peer is out of reach,
+    /// and a restore that rejoins opens degraded on the operator's acknowledgement, or waits.
+    /// </summary>
+    public bool OlderPeerAnswered { get; init; }
+
+    /// <summary>
+    /// I-10 (decision 98): the streams of this site that an older instance of the peer told this
+    /// instance, in an exchange, it holds other changes of than this site does: one for each stream,
+    /// with the peer and the lowest sequence told. Each raises an alert that stands for good. Kept
+    /// through a restart and a restore of a backup; a seed carries none.
+    /// </summary>
+    public ValueList<PartedStream> PartedStreams { get; init; } = ValueList<PartedStream>.Empty;
 
     /// <summary>
     /// K-4 for a site that holds no row for the site that refused it as deregistered (decision 61,
@@ -480,6 +512,12 @@ public sealed record ReplicationPeerRow
 
     public bool IsPeer => DeregisteredAt is null;
 }
+
+/// <summary>
+/// I-10 (decision 98): a stream of this site that an older instance of <paramref name="Peer"/> holds
+/// other changes of, from somewhere at or below <paramref name="Sequence"/> on, the lowest it told of.
+/// </summary>
+public sealed record PartedStream(SiteId Peer, OriginStream Stream, Sequence Sequence);
 
 /// <summary>
 /// One incarnation as a peer reported it: current with its adoption HLC, or retired with its fence

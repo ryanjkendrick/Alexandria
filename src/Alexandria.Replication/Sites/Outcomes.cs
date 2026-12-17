@@ -262,6 +262,14 @@ public enum SiteAlertKind
     /// answer showed it, and stands for good.
     /// </summary>
     GoneBack,
+
+    /// <summary>
+    /// I-10 (decision 98): an older instance of the peer told this instance, in an exchange, of other
+    /// changes of a stream of this site than it holds: from somewhere at or below the sequence told
+    /// on, they are lost with that instance unless carried over by hand. One per stream, naming the
+    /// peer and, as its position, the stream and the lowest sequence told. It stands for good.
+    /// </summary>
+    StreamParted,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -278,6 +286,9 @@ public sealed record SiteAlert(SiteAlertKind Kind)
 
     /// <summary>The figure of the alert's own condition, for each condition of T-8.</summary>
     public TimeSpan? Figure { get; init; }
+
+    /// <summary>For <see cref="SiteAlertKind.StreamParted"/>: the stream, and the lowest sequence told of it.</summary>
+    public Coordinates? Position { get; init; }
 }
 
 /// <summary>The form a change row is stored in at a site (X-2, X-5, X-7).</summary>

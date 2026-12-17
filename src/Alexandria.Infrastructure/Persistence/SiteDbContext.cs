@@ -134,6 +134,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         configurationBuilder.Properties<ValueList<PromptSourceRecord>>().HaveConversion<JsonConverter<ValueList<PromptSourceRecord>>>();
         configurationBuilder.Properties<ValueList<CitationRecord>>().HaveConversion<JsonConverter<ValueList<CitationRecord>>>();
         configurationBuilder.Properties<ValueList<PeerIncarnation>>().HaveConversion<JsonConverter<ValueList<PeerIncarnation>>>();
+        configurationBuilder.Properties<ValueList<PartedStream>>().HaveConversion<JsonConverter<ValueList<PartedStream>>>();
         configurationBuilder.Properties<ValueSet<ContentDeleteRecord>>().HaveConversion<JsonConverter<ValueSet<ContentDeleteRecord>>>();
         configurationBuilder.Properties<ValueSet<ProjectDeleteRecord>>().HaveConversion<JsonConverter<ValueSet<ProjectDeleteRecord>>>();
         configurationBuilder.Properties<Enum>().HaveConversion<string>();

@@ -127,6 +127,24 @@ sees the peer as out of reach, where a product that dials its configured peer wo
 instance. A refused adoption is reported `Replaying` with its refusal (lead's ruling), and an
 instance loaded and not adopted is observed with the empty identifier as its current incarnation.
 
+Since decision 98 a restore that rejoins, and an enabling, opens only once the peer's current
+incarnation has reported to it since its load (I-10, I-6): `SiteState` keeps the last such report,
+with the incarnation that gave it (`PeerReportedBy`, `PeerReportedHeads`), heard wherever this site
+knew the sender as the peer's current incarnation as it compared (`GoneBackCheck.Judge`): in a
+handshake on either side, or in the answer to the incarnation call. The report counts only while
+that incarnation is still current here. An answer of an instance known to be older sets
+`OlderPeerAnswered`, and the open check then opens degraded on the operator's acknowledgement, or
+waits; a seed, and a restore whose rows hold the peer deregistered, are not held back. A backup that
+holds no row of the peer therefore opens one exchange after the one that brought that row. The same
+report bounds what an older instance is asked for and admitted, of a stream of this site the
+instance does not write under (`GoneBackCheck.Withheld`, in the handshake's selection and in each
+batch's transaction). An older instance that shows such a stream has parted, in a handshake's
+report, a request from another change or the answer "holds another", adds it to
+`SiteState.PartedStreams`, one per stream at the lowest sequence told, which `Report` raises as
+`StreamParted` with the stream and sequence as its `Position`; a restore of a backup keeps them, a
+seed starts without. An isolated restore pointed at a peer its rows hold no row for keeps it as
+`PeerToRegister` from its load, as a rejoining restore does, and registers it only when enabled.
+
 The high-water mark of a stream is the highest sequence some holder in reach has received: what the
 loaded rows hold and the head the peer reports; a fence bounds admission and never the mark (lead's
 ruling). Step 3, the pruned-history check, is built for what phase 0 has: every report of an
@@ -723,6 +741,8 @@ and a write that is not refused but keeps nothing stores the counter in a transa
 nothing. The test host gives each instance's forgeries a sequence span of their own, by instance
 number, so that an instance restored from a backup holding a forgery is never given that forgery's
 coordinates again.
+What an older instance of the peer has pruned of a stream it is not asked for is left out of that
+check, at the adoption, at an enabling and in the replay (`GoneBackCheck.Asked`, decision 100).
 
 **As built in P0-17 (the fuzzer's twelfth round, decision 59).** The fence of a refusal as
 deregistered is kept on the peer row apart from the last refusal (`FencedAsDeregistered`). It is set
@@ -731,8 +751,9 @@ answers. A later refusal of another kind, such as by rule version, ends the aler
 peer's last answer, and leaves the site read-only (K-4). A restore's high-water mark falls with the
 report of the peer's current incarnation: at each handshake that incarnation answers, a mark entry
 of a retired stream falls to what the peer now reports, and an entry of the peer's own stream that
-it no longer reports falls to zero. So a restore whose peer was rebuilt from a seed since the mark
-was taken can complete (I-6, I-7, K-1). The audit event of a time accepted where the site has no
+it no longer reports falls to zero; since decision 98 (finding 163) an entry of any stream the peer
+reports falls so, its own current one included, never below what the site holds. So a restore
+whose peer was rebuilt from a seed, or put back, since the mark was taken can complete (I-6, I-7, K-1). The audit event of a time accepted where the site has no
 peer targets the site (T-5). Two things the round asked about were already so: every pull, a
 restore's or an enable's replay included, takes streams in ascending order of site and then of
 incarnation; and every pass over the buffer (at a handshake, before a batch for changes held for

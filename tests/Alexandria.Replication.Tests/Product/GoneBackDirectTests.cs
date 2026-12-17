@@ -10,8 +10,12 @@ namespace Alexandria.Replication.Tests.Product;
 // the two sentences decision 92 added to I-3; a change buffered or rejected at the position a report
 // names; a row pruned there; a local write that commits between the peer's report and the comparison;
 // a pull of a stream asked with no handshake before it; a received cursor that keeps no identifier,
-// as one written before identifiers were kept; and which instance of the peer is heard of a stream the
-// instance does not write under, asked for a batch either way and at a load (decision 97).
+// as one written before identifiers were kept; which instance of the peer is heard of a stream the
+// instance does not write under, asked for a batch either way and at a load (decision 97); and, from
+// the review of P1A-0 and finding 162 (decision 98), a batch answered after the instance stopped, the
+// merge of the sender's own report before it is judged, the refusal an instance gone back gives, the
+// comparisons made as a mark is taken and at an enabling, the registration at an enabling, and the
+// seed an instance gone back does not give.
 public sealed class GoneBackDirectTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -370,6 +374,10 @@ public sealed class GoneBackDirectTests
         Assert.Equal(stops, await GoneBack(a));
         var request = Assert.IsType<ChangesRequest>(ReplicationMessage.FromBytes(link.Asked!));
         Assert.Equal((await a.Read(r => r.Counter(default)))!.Incarnation, request.Reporter);
+
+        // Decision 98: an instance known to be older of the peer, telling of another change of a
+        // stream not written under, raises the alert that the stream has parted, at the sequence asked.
+        await AssertParted(a, sender == Sender.Older ? new Coordinates(stream.Site, stream.Incarnation, request.After) : null);
     }
 
     // I-10 (decision 97), the responder's side: a restored instance asked for its own retired stream,
@@ -412,6 +420,7 @@ public sealed class GoneBackDirectTests
         }
 
         Assert.Equal(stops, await GoneBack(b2));
+        await AssertParted(b2, sender == Sender.Older ? new Coordinates(retired.Stream!.Value.Site, retired.Stream!.Value.Incarnation, retired.Head) : null);
     }
 
     // I-10 (decision 97), a load before its adoption: it writes under no incarnation, so the answer to
@@ -445,6 +454,298 @@ public sealed class GoneBackDirectTests
         Assert.Equal(stops, await GoneBack(restored));
         Assert.Equal(stops, (await restored.Read(r => r.Counter(default)))!.Incarnation is null);
     }
+
+    // I-10 (finding 162): an instance that has gone back applies nothing of an exchange that was under
+    // way when it stopped. A, put back, asks B for B's stream; before B answers, B pulls from A, whose
+    // report shows A has gone back, and A stops. B's answer then arrives, and nothing of it is applied.
+    [Fact]
+    public async Task A_batch_answered_after_the_instance_stopped_is_not_applied()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        await using var putBack = await a.Backup();
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        (await b.Site.CreateProject(admin, "q1", "Q", Cancel)).AssertCommitted();
+        await putBack.Site.Start(Cancel);
+        var streamB = (await b.Read(r => r.Counter(default)))!.Stream!.Value;
+        var before = (await putBack.Read(r => r.Cursor(streamB, default)))?.ReceivedSequence;
+        var link = new BeforeAnswerLink(new DirectLink(b.Site, DirectSite.SiteA), async () => await b.PullFrom(putBack));
+
+        var pulled = await putBack.Site.PullChanges(DirectSite.SiteB, link, streamB, new Sequence(long.MaxValue), null, null, Cancel);
+
+        AssertSetup(await GoneBack(putBack), "the instance put back to have stopped while its request was with B");
+        Assert.Equal(ExchangeOutcome.Unreachable, pulled.Outcome);
+        Assert.Empty(pulled.Delivered);
+        Assert.Equal(before, (await putBack.Read(r => r.Cursor(streamB, default)))?.ReceivedSequence);
+    }
+
+    // I-10 (decision 97; the review of P1A-0): the sender is judged the peer's current incarnation once
+    // what its own message says of incarnations is merged. B is restored as B#2; A's backup, taken
+    // before A heard of B#2, is restored, and the answer to its incarnation call, from B#2, is the
+    // first it hears of B#2. That answer names another change at the loaded stream, and the load stops.
+    [Fact]
+    public async Task The_answer_that_first_tells_of_the_peers_new_incarnation_is_heard_as_that_incarnations()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var loaded = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        await using var restored = await a.Backup();
+        await using var b2 = await b.Backup();
+        await b2.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteA }, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        await b2.PullFrom(a);
+        AssertSetup((await b2.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "B#2 to open");
+        var known = (await restored.Read(r => r.Find<SiteRow>(new EntityId(DirectSite.SiteB.Value), default)))!;
+        AssertSetup(known.CurrentIncarnation != (await b2.Read(r => r.Counter(default)))!.Incarnation, "A's backup to know nothing of B#2");
+        var forged = new ChangeId(Guid.Parse("01900000-0000-7000-8000-0000000f00b4"));
+        var link = new RewritingIncarnationsLink(new DirectLink(b2.Site, DirectSite.SiteA), answer => answer with
+        {
+            Incarnations = [.. answer.Incarnations.Select(i => i.Stream == loaded ? i with { HeadChangeId = forged } : i)],
+        });
+
+        var progress = await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true) { Peer = DirectSite.SiteB }, link, Cancel);
+
+        Assert.True(progress.GoneBack);
+        Assert.True(await GoneBack(restored));
+    }
+
+    // I-10 (decision 97; the review of P1A-0): a sender whose own message reports its incarnation
+    // retired, as a fenced instance's does, is not the peer's current incarnation, though this site
+    // knew it as current until then. Its word of another change at the loaded stream is no evidence,
+    // and the load adopts.
+    [Fact]
+    public async Task A_sender_that_reports_itself_retired_is_not_heard_as_the_peers_current_incarnation()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var loaded = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        var streamB = (await b.Read(r => r.Counter(default)))!.Stream!.Value;
+        await using var restored = await a.Backup();
+        var forged = new ChangeId(Guid.Parse("01900000-0000-7000-8000-0000000f00b5"));
+        var link = new RewritingIncarnationsLink(new DirectLink(b.Site, DirectSite.SiteA), answer => answer with
+        {
+            Incarnations =
+            [
+                .. answer.Incarnations.Select(i =>
+                    i.Stream == loaded ? i with { HeadChangeId = forged }
+                    : i.Stream == streamB ? i with { IsCurrent = false, AdoptionHlc = null, Fence = i.Head }
+                    : i),
+            ],
+        });
+
+        var progress = await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true) { Peer = DirectSite.SiteB }, link, Cancel);
+
+        Assert.False(progress.GoneBack);
+        Assert.False(await GoneBack(restored));
+        Assert.NotNull((await restored.Read(r => r.Counter(default)))!.Incarnation);
+    }
+
+    // I-10: an instance that has gone back takes part in no exchange, and answers every request, the
+    // incarnation call and a batch alike, that it serves no one, which tells the caller nothing.
+    [Fact]
+    public async Task An_instance_gone_back_answers_every_request_that_it_serves_no_one()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        await using var putBack = await a.Backup();
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        await putBack.Site.Start(Cancel);
+        await b.PullFrom(putBack);
+        AssertSetup(await GoneBack(putBack), "the instance put back to have stopped");
+        var streamB = (await b.Read(r => r.Counter(default)))!.Stream!.Value;
+        var now = b.Clock.GetUtcNow();
+
+        var call = ReplicationMessage.FromBytes(await putBack.Site.Respond(DirectSite.SiteB, new IncarnationsRequest(now).ToBytes(), Cancel));
+        var batch = ReplicationMessage.FromBytes(await putBack.Site.Respond(
+            DirectSite.SiteB, new ChangesRequest(now, streamB, Sequence.Zero, new Sequence(long.MaxValue), 10).ToBytes(), Cancel));
+
+        Assert.Equal(RefusalReason.NotServing, Assert.IsType<RefusedAnswer>(call).Reason);
+        Assert.Equal(RefusalReason.NotServing, Assert.IsType<RefusedAnswer>(batch).Reason);
+        Assert.Equal(ExchangeOutcome.Unreachable, (await b.PullFrom(putBack)).Outcome);
+    }
+
+    // I-10 (decisions 94 and 97; the review of P1A-0): the answer to the call an enabling makes is
+    // compared with the site's log before anything else it brings is used. A is restored isolated with
+    // B out of reach, and enabled: B's answer names another change at the loaded stream, and the
+    // enabling stops where it stands, before any exchange.
+    [Fact]
+    public async Task An_enabling_whose_answer_shows_the_loaded_rows_have_gone_back_stops()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var loaded = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        await using var restored = await a.Backup();
+        var isolated = await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: false, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteB }, new Unanswered(), Cancel);
+        AssertSetup(isolated.Mode == ServiceMode.OpenIsolated, $"the restore to open isolated ({isolated.Phase}, {isolated.Mode})");
+
+        var enabled = await restored.Site.EnableReplication(ForgingAt(b, loaded), Cancel);
+
+        Assert.True(enabled.GoneBack);
+        Assert.True(await GoneBack(restored));
+        Assert.Equal(RestorePhase.Replaying, (await restored.Read(r => r.State(default)))!.RestorePhase);
+    }
+
+    // I-10 (decision 94; the review of P1A-0): the answer from which a restore whose peer was out of
+    // reach at its adoption takes its mark is compared with the site's log first. A is restored,
+    // rejoining, with B out of reach; completed once B answers, the answer names another change at the
+    // loaded stream, and the restore stops before it takes the mark.
+    [Fact]
+    public async Task A_mark_taken_from_an_answer_that_shows_the_loaded_rows_have_gone_back_is_not_taken()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var loaded = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        await using var restored = await a.Backup();
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true) { Peer = DirectSite.SiteB }, new Unanswered(), Cancel);
+        AssertSetup((await restored.Read(r => r.State(default)))!.MarkPending, "the restore's mark to be pending");
+
+        var completed = await restored.Site.CompleteRestore(ForgingAt(b, loaded), Cancel);
+
+        Assert.True(completed.GoneBack);
+        Assert.True(await GoneBack(restored));
+        Assert.True((await restored.Read(r => r.State(default)))!.MarkPending);
+    }
+
+    // K-4 (decision 95): enabling after an isolated restore registers the peer that answers the call
+    // it makes, where the site's rows hold no row for it, a restore pointed at no peer included. The
+    // two sites were initialised apart, so that B holds A's stream from its start; A's backup is taken
+    // before they registered each other.
+    [Fact]
+    public async Task Enabling_registers_the_peer_that_answers_where_the_rows_hold_no_row_for_it()
+    {
+        await using var a = await DirectSite.Create(DirectSite.SiteA, "A", 1);
+        await using var b = await DirectSite.Create(DirectSite.SiteB, "B", 2);
+        var adminA = (await a.Site.Initialise(Cancel)).Administrator;
+        var adminB = (await b.Site.Initialise(Cancel)).Administrator;
+        await using var before = await a.Backup();
+        (await a.Site.RegisterPeer(adminA, DirectSite.SiteB, Cancel)).AssertCommitted();
+        (await b.Site.RegisterPeer(adminB, DirectSite.SiteA, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var link = new DirectLink(b.Site, DirectSite.SiteA);
+        var isolated = await before.Site.RestoreBackup(new RestoreOptions(Rejoin: false, OpenDegradedIfUnreachable: false, StopBeforeReplay: false), link, Cancel);
+        AssertSetup(isolated.Mode == ServiceMode.OpenIsolated, $"the restore to open isolated ({isolated.Phase}, {isolated.Mode})");
+        AssertSetup((await before.Read(r => r.Peers(default))).Count == 0 && (await before.Read(r => r.State(default)))!.PeerToRegister is null, "the restore to hold no row for B and wait for no peer");
+
+        var enabled = await before.Site.EnableReplication(link, Cancel);
+
+        Assert.Null(enabled.Refusal);
+        Assert.False(enabled.PrunedHistory);
+        var row = Assert.Single(await before.Read(r => r.Peers(default)));
+        Assert.Equal(DirectSite.SiteB, row.Site);
+        Assert.True(row.IsPeer);
+    }
+
+    // I-10 (decision 95): an instance that has gone back gives no seed, which would carry the state its
+    // peer has passed to that peer: the export is refused as read-only because it has gone back.
+    [Fact]
+    public async Task An_instance_gone_back_gives_no_seed()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        await using var putBack = await a.Backup();
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        await putBack.Site.Start(Cancel);
+        await b.PullFrom(putBack);
+        AssertSetup(await GoneBack(putBack), "the instance put back to have stopped");
+
+        var export = await putBack.Site.ExportSeed(Cancel);
+
+        Assert.Null(export.Seed);
+        Assert.Equal(WriteRefusal.ReadOnlyBecause(ReadOnlyCause.GoneBack), export.Refusal);
+    }
+
+    // I-10 (decision 98): of a stream of its own site that it does not write under, an instance asks an
+    // older instance of its peer for nothing, in a handshake's selection, and admits nothing from one,
+    // in a batch asked with no handshake, until the peer's current incarnation has reported to it. B is
+    // restored beside its running instance; A's backup, which knows B#2, is restored after A wrote a
+    // project that only the older B received. Once B#2 has reported, holding no more of A's old stream
+    // than the restore does, the older B is asked as before and what it holds beyond is taken.
+    [Fact]
+    public async Task Nothing_of_a_stream_not_written_under_is_asked_of_or_taken_from_an_older_instance_before_the_current_one_reports()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        await using var b2 = await b.Backup();
+        await b2.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteA }, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        await b2.PullFrom(a);
+        AssertSetup((await b2.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "B#2 to open");
+        var oldA = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        await using var restored = await a.Backup();
+        (await a.Site.CreateProject(admin, "p2", "Q", Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        var older = new DirectLink(b.Site, DirectSite.SiteA);
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true) { Peer = DirectSite.SiteB }, older, Cancel);
+        var loaded = (await restored.Read(r => r.Cursor(oldA, default)))!.ReceivedSequence;
+        AssertSetup((await b.Read(r => r.Cursor(oldA, default)))!.ReceivedSequence > loaded, "the older B to hold more of A's old stream than the restore");
+
+        var handshake = await restored.Site.OpenPull(DirectSite.SiteB, older, Cancel);
+        var batch = await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, Cancel);
+
+        Assert.Equal(ExchangeOutcome.Completed, handshake.Outcome);
+        Assert.DoesNotContain(handshake.Streams, s => s.Stream == oldA);
+        Assert.Equal(ExchangeOutcome.Completed, batch.Outcome);
+        Assert.Empty(batch.Delivered);
+        Assert.Equal(loaded, (await restored.Read(r => r.Cursor(oldA, default)))!.ReceivedSequence);
+
+        Assert.Equal(ExchangeOutcome.Completed, (await restored.PullFrom(b2)).Outcome);
+        Assert.Contains((await restored.Site.OpenPull(DirectSite.SiteB, older, Cancel)).Streams, s => s.Stream == oldA);
+        Assert.NotEmpty((await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, Cancel)).Delivered);
+    }
+
+    // I-10 (decision 98): the alert of a parted stream is site-local, stands for good, and is kept
+    // through a restore of a backup; a seed carries none. A is told by an older instance of B of another
+    // change of a stream of A's that it does not write under, is backed up, and the backup restored;
+    // a seed of A rebuilds B.
+    [Fact]
+    public async Task The_alert_of_a_parted_stream_is_kept_by_a_restore_and_not_carried_by_a_seed()
+    {
+        var (a, b, _) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        var stream = new OriginStream(DirectSite.SiteA, new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b7")));
+        await a.Site.PullChanges(DirectSite.SiteB, new HoldsAnotherLink(await SenderOf(b, Sender.Older)), stream, new Sequence(long.MaxValue), null, null, Cancel);
+        var told = new Coordinates(stream.Site, stream.Incarnation, Sequence.Zero);
+        await AssertParted(a, told);
+        await using var restored = await a.Backup();
+        await using var seeded = await b.NewInstance();
+
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: false, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteB }, new Unanswered(), Cancel);
+        await seeded.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+
+        await AssertParted(restored, told);
+        await AssertParted(seeded, null);
+    }
+
+    /// <summary>A link to <paramref name="peer"/> whose answers to the incarnation call name another change at the head of <paramref name="stream"/>.</summary>
+    private static RewritingIncarnationsLink ForgingAt(DirectSite peer, OriginStream stream) =>
+        new(new DirectLink(peer.Site, DirectSite.SiteA), answer => answer with
+        {
+            Incarnations = [.. answer.Incarnations.Select(i => i.Stream == stream ? i with { HeadChangeId = new ChangeId(Guid.Parse("01900000-0000-7000-8000-0000000f00b6")) } : i)],
+        });
 
     /// <summary>
     /// Two sites as a world starts, A backed up before it registered B; and that backup restored
@@ -497,6 +798,21 @@ public sealed class GoneBackDirectTests
         Sender.Older => new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b0")),
         _ => null,
     };
+
+    /// <summary>The alert of a parted stream at <paramref name="site"/>: one, naming the peer and the position given, or none.</summary>
+    private static async Task AssertParted(DirectSite site, Coordinates? position)
+    {
+        var alerts = (await site.Site.ObserveReport(Cancel)).Alerts.Where(x => x.Kind == SiteAlertKind.StreamParted).ToList();
+        if (position is null)
+        {
+            Assert.Empty(alerts);
+            return;
+        }
+
+        var alert = Assert.Single(alerts);
+        Assert.Equal(position, alert.Position);
+        Assert.NotEqual(site.Site.Environment.Site, alert.Origin);
+    }
 
     private static async Task<bool> GoneBack(DirectSite site) => (await site.Read(r => r.State(default)))?.GoneBack ?? false;
 
