@@ -193,6 +193,7 @@ internal sealed partial class SiteLogic
     /// </summary>
     private RestoreReport StopGoneBackBeforeAdoption(SiteId peer)
     {
+        Store.LastAnswerDeregistered = false; // K-4 (decision 102): the answer that shows it is one of another kind, and ends the alert of the refusal.
         StopGoneBack(peer, beforeAdoption: true);
         return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Refusal = new Refusal(RefusalKind.NotAdopted) };
     }
@@ -200,6 +201,7 @@ internal sealed partial class SiteLogic
     /// <summary>I-10, decision 94: a restore that finds it after its adoption, in its replay, has adopted, and refuses writes as gone back.</summary>
     private RestoreReport StopGoneBackAfterAdoption(SiteId peer)
     {
+        Store.LastAnswerDeregistered = false; // K-4 (decision 102): as before the adoption.
         StopGoneBack(peer);
         Store.RestoreStep = RestoreStep.GoneBack;
         return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };

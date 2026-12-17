@@ -352,6 +352,7 @@ internal sealed partial class SiteLogic
             }
 
             peer.BelowMinimum = false;
+            var fromOlder = KnownAsOlder(caller, ReadBy(request), reported); // judged as this site will know the peer once the request is merged.
             NoteReport(caller, ReadBy(request), reported); // I-10 (decision 98): a report counts whichever side of an exchange it came from.
             fenced = Learn(reported);
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
@@ -373,6 +374,12 @@ internal sealed partial class SiteLogic
                 {
                     NotePruned(peer, entry);
                 }
+            }
+            else if (fromOlder && by is { } olderInstance)
+            {
+                // K-1 (decision 102): what an older instance of the peer says of where it serves the stream it writes under itself is kept beside the report of the
+                // peer's current incarnation, on either side of an exchange.
+                NotePrunedByOlder(peer, caller, olderInstance, reported);
             }
         }
 
@@ -456,6 +463,9 @@ internal sealed partial class SiteLogic
         // an older instance, it goes on, and that instance serves it nothing of the stream, which it asks for from where it holds it.
         if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), [.. ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))]))
         {
+            // K-4 (decision 102, seed 101373): an answer of another kind ends the alert of the refusal as deregistered and lifts nothing, the answer that shows the site
+            // that it has gone back included.
+            Store.LastAnswerDeregistered = false;
             StopGoneBack(peerSite);
             return new PullHandshake(ExchangeResult.GoneBack);
         }
@@ -545,6 +555,13 @@ internal sealed partial class SiteLogic
                 // one, since it says nothing of whether the current one has registered this site again.
                 Store.DeregisteredByPeer = false;
                 LowerMarkTo(peerSite, entries);
+            }
+
+            else if (fromOlder && answeredBy is { } olderInstance)
+            {
+                // K-1 (decision 102): an older instance's answer records nothing of the peer but this: from where it serves the stream it writes under itself, kept beside
+                // the report of the peer's current incarnation, which neither clears nor replaces it.
+                NotePrunedByOlder(peer, peerSite, olderInstance, entries);
             }
 
             peer.LastRules = ReadRules(answer["Rules"]!);
