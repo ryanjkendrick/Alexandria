@@ -2625,6 +2625,25 @@ public static partial class Oracle
                 case SeedSiteStep seed when Accepted(outcome) && world.Site(seed.Rebuild) is { } seeded:
                     await InheritTies(world, seeded, "seed " + seed.Seed);
                     break;
+                case ConvergeStep when outcome is ConvergeOutcome converged:
+                    // What the convergence point made itself (a seed exported to replace a site, a backup restored again) carries
+                    // the same as the steps do; read at the end of the point, which only adds to what the exporter knew.
+                    for (var i = 0; i < converged.Actions.Count; i++)
+                    {
+                        switch (converged.Actions[i], converged.Outcomes[i])
+                        {
+                            case (SeedSite made, RestoreReport report) when Accepted(report):
+                                // The export itself is made outside the actions listed; the seed names its exporter.
+                                await TakeTies(world, made.Seed.Exporter, "converge seed " + made.Seed, seed: true);
+                                await InheritTies(world, report.Instance, "converge seed " + made.Seed);
+                                break;
+                            case (RestoreBackup again, RestoreReport report) when Accepted(report) && world.BackupSym(again.Backup) is { } sym:
+                                await InheritTies(world, report.Instance, "backup " + sym);
+                                break;
+                        }
+                    }
+
+                    break;
             }
         }
 

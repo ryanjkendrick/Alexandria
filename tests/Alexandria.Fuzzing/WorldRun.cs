@@ -933,6 +933,9 @@ public sealed class WorldRun : IAsyncDisposable
     }
 
     /// <summary>The name of the site a backup was taken of, if the history took it.</summary>
+    /// <summary>The symbol the history gave a backup, or null for one the world made itself.</summary>
+    public string? BackupSym(BackupRef backup) => _backups.Where(b => b.Value == backup).Select(b => b.Key).FirstOrDefault();
+
     public string? BackupSite(string sym) => _backups.TryGetValue(sym, out var backup) ? backup.Site.Name : null;
 
     /// <summary>An instance refused by the pruned-history check, or loaded and not adopted (decision 51, finding 86).</summary>

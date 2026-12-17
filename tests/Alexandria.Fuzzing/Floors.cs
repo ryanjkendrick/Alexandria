@@ -109,6 +109,10 @@ public static class Floors
         [Ledger.AboveAFence] = 9,
         [Ledger.LostWithItsInstance] = 5,
         [Ledger.AfterGoingBack] = 16,
+
+        // P1A-0, after seeds 100,372 and 100,477: the two names added to the ledger, each held by a fixed history of its own.
+        [Ledger.HeldWhereNoneCanServe] = 1,
+        [Ledger.StubWhosePurgeIsLost] = 1,
         // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
         // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
         ["Alert GoneBack"] = 6,

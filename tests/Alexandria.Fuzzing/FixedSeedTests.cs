@@ -2352,6 +2352,51 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreateLabelStep(14, "A", "l14", "refused"),
             new ConvergeStep(15),
         ])),
+        // Seed 100477 reduced (I-7, K-1): B backed up (54); A deregistered at B, 91 days (126), B prunes its log (128); B#2 restored from
+        // the backup (131) while B#1 still runs holding the stream of B's incarnation from 5 up. A's cursor for it is at 3: B#1 holds
+        // no row of it at 4, so cannot serve what A lacks, and the ledger counts that change under its own name, not as a finding.
+        ("k1-holder-pruned-past-the-cursor", new History(7013UL, true,
+        [
+            new TakeBackupStep(54, "B", "b54"),
+            new ConfigurePeerStep(123, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(126, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(128, "B", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(131, "b54", false, true, false, true, 120L),
+            new ConvergeStep(197),
+        ]) { Unregistered = true }),
+        // Seed 100372 reduced (X-2): B writes a page and a revision stubbed at once (186, 187), A pulls both, B expunges the revision
+        // (189) and A pulls the first of its purges (190, a stub); a backup taken before all that is restored over B (198), rejoining,
+        // so B's incarnation is retired with a fence below the purge (I-8) and A holds the revision as a stub whose purge it never
+        // had: the purge is above the fence, which the ledger names, so the stub is counted under its own name.
+        ("x2-stub-whose-purge-is-above-a-fence", new History(7014UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(61, "B", "b61"),
+            new CreatePageStep(186, "B", "g186", "r186", "p2", null, "shape 186"),
+            new AddRevisionStep(187, "B", "r187", "g186", "r186", [], true, "stubbed 187"),
+            new PullStep(188, "A", "B", "Through", ["c186.0"], 0, 0L, null, false, null),
+            new ExpungeStep(189, "B", ["r187"]),
+            new PullStep(190, "A", "B", "InOrder", ["c187.0"], 0, 0L, null, false, null),
+            new ClockChangeStep(191, null, "Elapse", 2678400L, false, 0L),
+            new RestoreBackupStep(198, "b61", true, false, true, true, null),
+            new CreatePrincipalStep(199, "A", "u199", "DirectoryUser", "Pat", "ext0"),
+            new ConvergeStep(200),
+        ])),
+        // Seed 100282 reduced (G-6, F-4): two generations of one source at configurations that tie on everything but their identifiers
+        // (23, 26); a seed exported from A (74) carries only the generation each world's P-8 names active, so the seeded B (75) holds
+        // the chunks of another generation in each world, which the exclusion passes on from the exporter.
+        ("f4-seed-inherits-the-tie", new History(7015UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+            new CreatePageStep(21, "A", "g21", "r21", "p2", null, "shape 21"),
+            new PublishGenerationStep(23, "A", "n23", "r21", "g21", 1, 1, "k7", ["chunk one", "chunk two"]),
+            new CreateChunkingConfigurationStep(24, "A", "k24", 2),
+            new PublishGenerationStep(26, "A", "n26", "r21", "g21", 1, 1, "k24", ["chunk one", "chunk four"]),
+            new ExportSeedStep(74, "A", "e74"),
+            new SeedSiteStep(75, "e74", "B", true, null),
+        ])),
     ];
 
     /// <summary>
@@ -2791,6 +2836,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "restore OpenIsolated; A Stopped, A#2 OpenIsolated, B Open"),
                 (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B"), (14, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/GoneBack, nothing logged")],
         },
+        ["k1-holder-pruned-past-the-cursor"] = new(6, 0) { Counters = [Ledger.HeldWhereNoneCanServe] },
+        ["x2-stub-whose-purge-is-above-a-fence"] = new(12, 0) { Counters = [Ledger.StubWhosePurgeIsLost] },
+        ["f4-seed-inherits-the-tie"] = new(8, 0) { Counters = ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] },
         ["floors18"] = new(24, 0)
         {
             Counters = ["Exchange RefusedDeregistered", "Exchange Unreachable", "Mode OpenIsolated", "Refusal Purged", "Restore mode isolated, through, beside",

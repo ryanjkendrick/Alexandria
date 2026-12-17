@@ -1199,6 +1199,48 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Seed 100282 reduced (G-6, F-4): two generations of one source, at configurations that tie on everything but their identifiers
+    /// (<paramref name="tied"/>), or the second at a higher extractor version, which settles it; a seed exported from A, and B seeded.
+    /// A seed carries the chunks of the active generation only, which each world's P-8 names its own way where they tie.
+    /// </summary>
+    private static History SeedExportedWhereGenerationsMayTie(bool tied) => new(100282UL, true,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+        new CreatePageStep(21, "A", "g21", "r21", "p2", null, "shape 21"),
+        new PublishGenerationStep(23, "A", "n23", "r21", "g21", 1, 1, "k7", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(24, "A", "k24", 2),
+        new PublishGenerationStep(26, "A", "n26", "r21", "g21", tied ? 1 : 2, 1, "k24", ["chunk one", "chunk four"]),
+        new ExportSeedStep(74, "A", "e74"),
+        new SeedSiteStep(75, "e74", "B", true, null),
+    ]);
+
+    /// <summary>
+    /// Seed 100282 (rule F-4): an instance seeded from an export taken where a source's generations tie holds the chunks of the
+    /// generation each world's own P-8 named active, though no collection ran: the exclusion passes from the exporter to the
+    /// seeded instance, and is counted.
+    /// </summary>
+    [Fact]
+    public async Task An_instance_seeded_from_an_export_taken_where_generations_tie_inherits_the_exclusion_though_nothing_was_collected()
+    {
+        var report = await Run(SeedExportedWhereGenerationsMayTie(tied: true), null);
+        Assert.False(report.Failed, "The seeded instance must compare without the tied generations' chunks: " + report.Summary());
+        Assert.True(report.Coverage["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>Seed 100282, no wider: where the generations do not tie, the chunks of a seeded instance are compared and a difference is reported.</summary>
+    [Fact]
+    public Task Chunks_that_differ_at_an_instance_seeded_where_generations_do_not_tie_are_still_reported() =>
+        AssertReported(SeedExportedWhereGenerationsMayTie(tied: false), new Plant
+        {
+            Armed = true,
+            Derived = (site, derived) => site is { Name: "B", Instance: > 1 }
+                ? derived with { Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Select(g => KeyValuePair.Create(g.Key, new HeldGeneration(g.Value.Generation, false, false)))) }
+                : derived,
+        },
+            "product-model", "Derived differs at");
+
+    /// <summary>
     /// Ruling F-6: the record of removals an instance restored from such a backup inherits is compared without the removals F-6
     /// left out at the instance the backup was taken of.
     /// </summary>
