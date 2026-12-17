@@ -541,6 +541,60 @@ public sealed class LedgerTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// Decision 101 (seed 101,100): what an instance wrote before it learned it is retired, never having registered its peer, is
+    /// named reported by its SelfFenced. With that alert hidden it is owed, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_by_its_writer_retired_before_it_registered_its_peer_is_named_so_only_where_SelfFenced_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s101100-retired-before-registering-its-peer").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.RetiredBeforeRegistering] > 0, "the change was not named held by a writer retired before registering");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.SelfFenced)]) },
+            },
+        });
+        output.WriteLine($"SelfFenced hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.RetiredBeforeRegistering]);
+    }
+
+    /// <summary>
+    /// Seed 101,259 (X-2, T-4): a stub whose purge waits in the same instance's buffer is held, not lost. With the buffered entries
+    /// hidden the stub has no purge there, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_stub_whose_purge_waits_in_its_own_buffer_is_held_and_without_the_entry_is_a_finding()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s101259-stub-whose-purge-waits-in-the-buffer").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.StubWhosePurgeIsBuffered] > 0, "the stub was not named held with its purge buffered");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Replication = (_, state) => state with { Buffer = new ValueList<BufferEntry>([.. state.Buffer.Where(b => b.Reason != BufferReason.ClockSkew)]) },
+            },
+        });
+        output.WriteLine($"buffered entries hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a change held in another form where its purge is not held", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.StubWhosePurgeIsBuffered]);
+    }
+
     // ---- What is received is what was committed ---------------------------------------------------
 
     /// <summary>The peer's cursor passes the change, and its rows are planted away from the start, its cursor left as it is: never stored.</summary>

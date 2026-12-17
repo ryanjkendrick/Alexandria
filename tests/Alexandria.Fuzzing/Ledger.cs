@@ -41,6 +41,9 @@ public sealed class Ledger
     /// <summary>A change held as a stub whose purge is a noted change the ledger names lost (above a fence, or lost with its instance).</summary>
     public const string StubWhosePurgeIsLost = "Ledger a stub whose purge is lost";
 
+    /// <summary>Seed 101,259: a change held as a stub whose purge waits in the same instance's buffer.</summary>
+    public const string StubWhosePurgeIsBuffered = "Ledger a stub whose purge waits in its own buffer";
+
 
     /// <summary>
     /// Decision 98 (I-10, C-140): a change of a stream that parted between the newest instances and an older instance of the other site,
@@ -64,6 +67,9 @@ public sealed class Ledger
     /// the peer's newest instance has. Only where the writer raised GoneBack, whose alert is the notice that what it wrote, since it
     /// went back or before, held by an older instance of the peer alone, is carried over by hand.
     /// </summary>
+    /// <summary>Decision 101 (seed 101,100): held only by its writer, retired before it registered its peer, as SelfFenced reports.</summary>
+    public const string RetiredBeforeRegistering = "Ledger held by its writer, retired before it registered its peer, reported by SelfFenced (decision 101)";
+
     public const string NotAskedReportedByGoneBack = "Ledger held by an older instance the newest may not ask (I-10), reported by GoneBack";
 
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
@@ -85,6 +91,13 @@ public sealed class Ledger
 
     /// <summary>Every writer of a noted change whose report shows the alert GoneBack, as read at the last judgement.</summary>
     private readonly HashSet<SiteRef> _writersGoneBack = [];
+
+    /// <summary>
+    /// Decision 101 (seed 101,100): every writer of a noted change whose incarnation is retired, whose report shows SelfFenced and
+    /// which holds no row of its peer, as read at the last judgement: it can no longer register its peer, so what it wrote reaches
+    /// nobody and is carried over by hand.
+    /// </summary>
+    private readonly HashSet<SiteRef> _writersRetiredUnregistered = [];
 
     internal Ledger(WorldRun world) => _world = world;
 
@@ -282,11 +295,20 @@ public sealed class Ledger
         }
 
         _writersGoneBack.Clear();
+        _writersRetiredUnregistered.Clear();
         foreach (var writer in _noted.Values.Select(n => n.Writer).Distinct())
         {
-            if ((await _world.Observe.Report(writer)).Alerts.Any(a => a.Kind == AlertKind.GoneBack))
+            var alerts = (await _world.Observe.Report(writer)).Alerts;
+            if (alerts.Any(a => a.Kind == AlertKind.GoneBack))
             {
                 _writersGoneBack.Add(writer);
+            }
+
+            var state = await _world.Observe.Replication(writer);
+            if (alerts.Any(a => a.Kind == AlertKind.SelfFenced) && state.ReadOnly is ReadOnlyReason.IncarnationRetired
+                && state.Peers.All(p => p.Peer == state.Site))
+            {
+                _writersRetiredUnregistered.Add(writer);
             }
         }
 
@@ -415,6 +437,14 @@ public sealed class Ledger
                         continue;
                     }
 
+                    if (!held && row.Form == StoredForm.Stub && PurgeWaitsInTheBuffer(c, seen))
+                    {
+                        // Seed 101,259 (X-2, T-4): the purge that made it a stub is held here, waiting in this instance's own
+                        // buffer; it applies when its wait ends, so the stub is not a loss.
+                        coverage.Count(StubWhosePurgeIsBuffered);
+                        continue;
+                    }
+
                     if (!held)
                     {
                         Find("a change held in another form where its purge is not held", $"{Describe(c)}, {row.Form}");
@@ -460,6 +490,9 @@ public sealed class Ledger
                 case Gone.NotAsked:
                     coverage.Count(NotAskedReportedByGoneBack);
                     break;
+                case Gone.RetiredUnregistered:
+                    coverage.Count(RetiredBeforeRegistering);
+                    break;
                 case Gone.AboveAFence:
                     coverage.Count(AboveAFence);
                     break;
@@ -502,6 +535,9 @@ public sealed class Ledger
         /// <summary>Written before going back, above the state put back to, held only by an older instance, as GoneBack reports.</summary>
         BeforeGoingBack,
 
+        /// <summary>Held only by its writer, retired before it registered its peer, as SelfFenced reports (decision 101).</summary>
+        RetiredUnregistered,
+
         /// <summary>Held only by older instances of the other site that the newest may not ask (I-10), as the writer's GoneBack reports.</summary>
         NotAsked,
         AboveAFence,
@@ -532,10 +568,20 @@ public sealed class Ledger
         var partedFrom = new List<SiteRef>();
         var heldBeforeGoingBack = new List<SiteRef>();
         var notAsked = new List<SiteRef>();
+        var retiredUnregistered = new List<SiteRef>();
         foreach (var (other, held) in _instances)
         {
             if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
             {
+                continue;
+            }
+
+            // Decision 101 (seed 101,100): the writer itself, retired before it registered its peer, holds it; it can no longer
+            // register the peer (the registration writes an audit event), so the peer's pulls stay refused and what it wrote reaches
+            // nobody. Its standing SelfFenced is the notice.
+            if (other == noted.Writer && _writersRetiredUnregistered.Contains(other))
+            {
+                retiredUnregistered.Add(other);
                 continue;
             }
 
@@ -620,6 +666,11 @@ public sealed class Ledger
             return new Missed(Gone.NotAsked, notAsked);
         }
 
+        if (retiredUnregistered.Count > 0)
+        {
+            return new Missed(Gone.RetiredUnregistered, retiredUnregistered);
+        }
+
         if (noted.AfterGoingBack)
         {
             return new Missed(Gone.AfterGoingBack, []);
@@ -682,6 +733,11 @@ public sealed class Ledger
     /// Whether a change held as a stub has a purge of one of the entities of its scope that is itself a noted change this
     /// instance does not hold, which the ledger names lost with its instance or above a fence: the purge nobody can give.
     /// </summary>
+    /// <summary>Whether a purge of an entity of the stub's scope waits in the instance's own buffer (seed 101,259).</summary>
+    private bool PurgeWaitsInTheBuffer(ChangeEnvelope stub, Seen seen) =>
+        seen.Replication.Buffer.Any(b => _noted.TryGetValue(b.Change.Id, out var purge) && purge.Envelope.Operation == OperationKind.Purge
+            && stub.PurgeScope.Entities.Any(e => e.Id == purge.Envelope.EntityId));
+
     private bool PurgeIsLost(ChangeEnvelope stub, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest) =>
         _noted.Values.Any(p => p.Envelope.Operation == OperationKind.Purge
             && stub.PurgeScope.Entities.Any(e => e.Id == p.Envelope.EntityId)

@@ -2648,6 +2648,45 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreateLabelStep(155, "B", "l155", "after 155"),
             new ConvergeStep(159),
         ])),
+        // Decision 101, seed 101,100 reduced (an unregistered world): A writes an embedding space; B deregisters A; A is replaced by
+        // a seed from B; A registers B and the stopped A#1 is backed up and put back, so A#1 runs again, never having registered
+        // B. At the convergence point A#1 learns it is retired (SelfFenced) and can no longer register B, whose pulls it refuses:
+        // what it wrote reaches nobody, and is named so (ledger).
+        ("s101100-retired-before-registering-its-peer", new History(101100UL, true,
+        [
+            new CreateEmbeddingSpaceStep(11, "A", "s11", ModelBackend.Builtin, "model-0", 8),
+            new ExportSeedStep(18, "B", "e18"),
+            new ConfigurePeerStep(20, "B", "A", PeerAction.Deregister),
+            new PullStep(21, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new SeedSiteStep(39, "e18", "A", true, 120L),
+            new TakeBackupStep(44, "A", "b44"),
+            new ConvergeStep(45),
+            new RegisterPeerStep(55, "A", "B", "Exact"),
+            new TakeBackupStep(56, "A#1", "b56"),
+            new UpdateModelProfileStep(57, "B", "f12", false, null),
+            new PutBackStep(58, "b56"),
+            new PublishEmbeddingsStep(59, "A", "r26", "g26", "n30", "s11", true, 1),
+            new ConvergeStep(88),
+            new PullStep(89, "B#2", "A#1", "Everything", [], 0, 0L, null, false, null),
+        ]) { Unregistered = true }),
+        // X-2 and T-4, seed 101,259 reduced: A deregisters B, writes a page, deletes it and, 91 days on, retention purges it; B is
+        // restored isolated and then rejoining with its clock behind (-120 s). The restored B holds the page's changes as stubs,
+        // and the purge waits in its own buffer for skew: held, not lost (ledger).
+        ("s101259-stub-whose-purge-waits-in-the-buffer", new History(101259UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new ConfigurePeerStep(11, "A", "B", PeerAction.Deregister),
+            new CreatePageStep(12, "A", "g12", "r12", "p2", null, "purged by retention 12"),
+            new DeleteStep(13, "A", "g12"),
+            new ClockChangeStep(14, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(15, "A", SiteJob.Retention),
+            new TakeBackupStep(26, "B", "b26"),
+            new RestoreBackupStep(28, "b26", false, true, false, true, null),
+            new RestoreBackupStep(43, "b26", true, false, false, true, -120L),
+            new PullStep(44, "A", "B", "InOrder", ["c40.0", "c12.0"], 0, 0L, null, false, null),
+            new ConvergeStep(51),
+            new AddRevisionStep(52, "B", "r52", "g27", "r27", [], true, "edit 52"),
+        ])),
         // Decisions 57 and 98, seed 100,091 reduced: B restored beside its running instance (B#2, opened degraded; B#1 runs on),
         // then again from B#2's backup, stopped before its replay (B#3); A restored, stopped before its replay (A#2). At the
         // convergence point A#2 and B#3 wait on each other (decision 57's limit); B#1 answers and holds what A#2's mark needs, but
@@ -3175,6 +3214,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["s100382-written-after-going-back-held-by-an-older-instance"] = new(11, 0)
         {
             Counters = [Ledger.NotAskedReportedByGoneBack],
+        },
+        ["s101100-retired-before-registering-its-peer"] = new(10, 4)
+        {
+            Counters = [Ledger.RetiredBeforeRegistering],
+        },
+        ["s101259-stub-whose-purge-waits-in-the-buffer"] = new(11, 1)
+        {
+            Counters = [Ledger.StubWhosePurgeIsBuffered],
         },
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {

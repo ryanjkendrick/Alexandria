@@ -128,6 +128,11 @@ public static class Floors
         // Seeds 100,382, 101,200 and 101,468 (I-10, decision 98): a change held only by an older instance the newest may not ask,
         // reported by its writer's GoneBack (held by s100382-written-after-going-back-held-by-an-older-instance).
         [Ledger.NotAskedReportedByGoneBack] = 1,
+        // Seed 101,100 (decision 101): held by its writer, retired before it registered its peer, reported by SelfFenced (held by
+        // s101100-retired-before-registering-its-peer).
+        [Ledger.RetiredBeforeRegistering] = 1,
+        // Seed 101,259: a stub whose purge waits in its own buffer (held by s101259-stub-whose-purge-waits-in-the-buffer).
+        [Ledger.StubWhosePurgeIsBuffered] = 1,
         // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
         // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
         ["Alert GoneBack"] = 6,
