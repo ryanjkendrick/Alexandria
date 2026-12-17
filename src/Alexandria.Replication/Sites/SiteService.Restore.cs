@@ -770,10 +770,13 @@ public sealed partial class SiteService
             }
 
             // I-10: the answer to the enable's call is compared with this site's log before anything
-            // else it brings is used; having gone back, the instance stops where it stands.
+            // else it brings is used; having gone back, the instance stops where it stands. The
+            // enabling takes the restore up again as one that rejoins, which has adopted, so it stops
+            // in its replay, as such a restore does, and its step shows it, not only its answer
+            // (decision 97, finding 161). Its mode is left as it was: it serves readers as before.
             if (call is not null && await GoneBackCheck.Shown(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken))
             {
-                var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder };
+                var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder, RestorePhase = RestorePhase.Replaying };
                 await writer.Put(stoppedGoneBack, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
             }
