@@ -1308,6 +1308,70 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(0, report.Coverage[Oracle.RestoredAgainKey]);
     }
 
+    /// <summary>Both worlds planted alike, every comparison but the ledger's.</summary>
+    private async Task<RunReport> RunPlantedAlike(History history, Func<ISimulation, PlantedWorld>? plant)
+    {
+        var report = await Oracle.Run(history, new OracleOptions
+        {
+            MaxFindings = 50,
+            Plant = plant is null ? null : (_, inner) => plant(inner),
+            Comparisons = Comparisons.All & ~Comparisons.Ledger,
+        });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    private static History Fixed(string name) => FixedSeedRuns.Histories.Single(h => h.Name == name).History;
+
+    /// <summary>
+    /// Decision 98 (seed 101,234): the convergence point replays A's restore from the instance of B it does not know as older, and
+    /// it opens (counted). With A#2 shown knowing no current incarnation of B, the point takes B's newest instance by number again,
+    /// an older one, and the restore left replaying is reported in both worlds.
+    /// </summary>
+    [Fact]
+    public async Task A_replay_from_the_peers_current_instance_opens_the_restore_and_without_it_the_restore_left_replaying_is_reported()
+    {
+        var history = Fixed("s101234-replay-from-the-current-instance-not-the-newest-numbered");
+        var clean = await RunPlantedAlike(history, null);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.True(clean.Coverage[Oracle.CurrentChosenOverAnOlderKey] > 0, "the replay did not pass over the older instance");
+
+        var planted = await RunPlantedAlike(history, inner => new PlantedWorld(inner)
+        {
+            Replication = (site, state) => site != new SiteRef("A", 2) ? state : state with
+            {
+                Incarnations = new ValueList<KnownIncarnation>([.. state.Incarnations.Where(i => i.Site == state.Site || !i.IsCurrent)]),
+            },
+        });
+        Assert.Contains(planted.Findings, f => f.Comparison == "invariant" && f.Signature.Contains("a restore left replaying", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Oracle.CurrentChosenOverAnOlderKey]);
+    }
+
+    /// <summary>
+    /// I-6 and I-10 (seed 101,429): A's newest, open isolated beside B gone back, is restored again degraded (counted), and nothing
+    /// is held at rest. With it shown open, the point leaves it as it is, and what it holds as unknown is reported in both worlds.
+    /// </summary>
+    [Fact]
+    public async Task An_isolated_restore_beside_a_peer_gone_back_is_restored_again_and_without_it_what_it_holds_is_reported()
+    {
+        var history = Fixed("s101429-isolated-restore-beside-a-peer-gone-back");
+        var clean = await RunPlantedAlike(history, null);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.True(clean.Coverage[Oracle.RestoredAgainIsolatedKey] > 0, "the isolated restore was not made again");
+
+        var planted = await RunPlantedAlike(history, inner => new PlantedWorld(inner)
+        {
+            Replication = (_, state) => state.Mode != SiteMode.OpenIsolated ? state : state with { Mode = SiteMode.Open },
+        });
+        Assert.Contains(planted.Findings, f => f.Comparison == "invariant" && f.Signature.Contains("buffered at rest", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Oracle.RestoredAgainIsolatedKey]);
+    }
+
     /// <summary>Decisions 57 and 98: seed 100,091 reduced (the fixed history), two restores waiting on each other beside an older B#1.</summary>
     private static History TwoRestoresBesideAnOlderPeer() =>
         FixedSeedRuns.Histories.Single(h => h.Name == "s100091-two-restores-beside-an-older-peer-instance").History;

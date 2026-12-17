@@ -1175,6 +1175,45 @@ question. Seed 101,502: the model raises A#3's mark of B's stream to 13 at a fal
 of that part alone: a mark never falls below what the site itself has received", which lowers and never raises: the model's
 error, not reduced. Seeds 101,373, 101,559, 101,259, 101,109 and 101,467 are traced but not reduced; see the report.
 
+### P1A-0, the open findings of the two hosted surveys
+
+**Seed 101,559, for the lead (no change here).** B deregisters A (step 4), purges a page by retention and is refused registering
+A again (9, 10); B is backed up there (12). At step 128 that backup is restored rejoining (B#6, incarnation #98), its loaded rows
+holding A deregistered, and writes #98/1..2 (its adoption's Site Update and audit event); A#2's pulls from it are refused as
+deregistered. 91 days on, B#6's pruning removes #98/1..2, since no registered peer holds them (K-4); A is registered again with
+the purge acknowledged (147, reporting 0 unreceived). At the convergence point A#2, which knows B's #61 as current, fences B#6 in
+its first exchange (#98 retired, fence 3) and opens. A#2 never pulls #98 and is shown no PrunedHistory, in product and model
+alike: the served-from report that would show the gap is B#6's, and a site keeps only the report of the incarnation it knows as
+the peer's current one (K-1, "a report from any other instance is not kept"), so the pruned-history check never sees it. The
+only alert is B#6's SelfFenced. I-7 and I-8 say the peer still pulls a retired stream up to its fence, and K-4 says a peer that
+needs what was pruned returns only by being seeded: nobody is told.
+
+**Seed 101,259 (ledger).** The restored B holds a purged page's changes as stubs while the purge waits in its own buffer for skew.
+`Ledger a stub whose purge waits in its own buffer` (floor 1) names it held; kept reduced as
+`s101259-stub-whose-purge-waits-in-the-buffer` (12 steps), planted with the buffered entries hidden.
+
+**Seed 101,100, decision 101 (ledger).** `Ledger held by its writer, retired before it registered its peer, reported by
+SelfFenced (decision 101)` (floor 1): held only by its writer, whose incarnation is retired, whose report shows SelfFenced and
+which holds no row of its peer. Kept reduced as `s101100-retired-before-registering-its-peer` (14 steps), planted with
+SelfFenced hidden.
+
+**Seeds 101,109 and 101,467 (no change here).** Project #19 is A's p2 (#1/7). The world is unregistered: A never registered B,
+so B's pulls are refused (PeerNotRegistered at B) and B holds A's first stream only to 6; A, which never registered B, prunes #1/7..17
+after 91 days (K-4). A's restored instance writes a page in p2, which B and A's next restore admit and buffer for the missing
+project for good. B is told: PrunedHistory in 101,109, LostHistory naming Project #19 in 101,467.
+
+**Seed 101,373, for the lead.** A#2's pull at step 117 is refused as deregistered while A#2 is in maintenance (no alert shown
+there, in either). At the convergence point B#2 registers A#2 and answers its pull, which stops A#2 as gone back. The model
+keeps DeregisteredByPeer and shows it once A#2 is out of maintenance; the product ends it. K-4: "a later answer of another kind
+ends the alert and lifts nothing". Reduced to 16 steps.
+
+**Histories for the replay and the restore made again.** `s101234-replay-from-the-current-instance-not-the-newest-numbered`
+(101234, 55 steps) holds `Convergence I-10: a replay from the peer's current instance, passing over a newer-numbered older one`
+and `s101429-isolated-restore-beside-a-peer-gone-back` (101429, 52 steps) holds `Convergence I-6: an isolated restore beside a
+peer gone back, restored again degraded`, each with a floor of 1; both are the reducer's, run with the change switched off.
+Planted in `PlantTests`, in both worlds alike: with A#2 shown knowing no current incarnation of B, the restore left replaying is
+reported; with the isolated instance shown open, what it holds as unknown at rest is reported.
+
 ## Round twenty-one
 
 Against decision 84, at the fuzzer branch with the product's fixes for findings 155 and 156 and the model's M88 to M91
