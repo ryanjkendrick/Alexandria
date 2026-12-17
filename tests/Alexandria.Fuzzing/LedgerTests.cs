@@ -52,6 +52,10 @@ public sealed class LedgerTests(ITestOutputHelper output)
     private static async Task<WorldRun> World(Lie? lie = null) =>
         await WorldRun.Create(Implementation.Model, new History(3UL, false, []), lie is null ? null : lie.Wrap, ledger: true);
 
+    /// <summary>A world with several plants, each at its own instance.</summary>
+    private static async Task<WorldRun> World(params Lie[] lies) =>
+        await WorldRun.Create(Implementation.Model, new History(3UL, false, []), (implementation, inner) => lies.Aggregate(inner, (world, lie) => lie.Wrap(implementation, world)), ledger: true);
+
     private static async Task<ValueList<ChangeRef>> Write<T>(WorldRun world, SiteWrite<T> write)
     {
         var outcome = (WriteOutcome<T>)(await world.Perform(write))!;
@@ -333,6 +337,99 @@ public sealed class LedgerTests(ITestOutputHelper output)
             Assert.Empty(findings);
             Assert.True(coverage[Ledger.LostWithItsInstance] > 0, "the change was not named lost with its instance");
             Assert.True(coverage[Ledger.LostAtOrBelowAFence] > 0, "the change was not counted at or below a fence");
+        }
+    }
+
+    /// <summary>
+    /// Seeds 100,477 and 100,561 (I-7, K-1): B writes three pages; the peer A is shown holding what B wrote only up to a cursor, and
+    /// B restored beside (stopped before its replay) leaves the older B running with the rows A lacks. The older B serves a stream
+    /// only from where it holds it without a gap. Where it holds the stream from the sequence A needs next it can serve, and not
+    /// receiving is a finding; where its lowest row of the stream is above that (the row A needs was pruned), it cannot, nobody
+    /// owes the change, and it is counted under a name of its own.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_only_by_an_instance_that_has_pruned_the_rows_before_it_is_counted_apart_and_one_that_can_serve_is_found()
+    {
+        // Rows of the older B's stream it shows: all (it can serve); from the sequence A needs next (it can serve); from the one above (it cannot).
+        foreach (var shows in new[] { "all", "from the next", "above the next" })
+        {
+            var peer = new Lie { At = A };
+            var holder = new Lie { At = new SiteRef("B", 1) };
+            await using var world = await World(peer, holder);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var backup = (BackupRef)(await world.Perform(new TakeBackup(B)))!;
+            await Page(world, B, project, "one");
+            await Page(world, B, project, "two");
+            await Page(world, B, project, "three");
+            var replication = await world.Observe.Replication(B);
+            var own = new OriginStream(replication.Site, replication.CurrentIncarnation);
+            var rows = (await world.Observe.Log(B)).Changes.Where(c => c.Envelope.Coordinates.Stream == own).Select(c => c.Envelope.Coordinates).OrderBy(c => c.Sequence).ToList();
+            Assert.True(rows.Count >= 3, "B wrote too few rows");
+            var next = rows[^2].Sequence;
+
+            // A shows B's stream received up to just below the last two rows.
+            peer.Hidden.UnionWith(rows.Where(c => c.Sequence >= next));
+            holder.Hidden.UnionWith(shows switch
+            {
+                "from the next" => rows.Where(c => c.Sequence < next),
+                "above the next" => rows.Where(c => c.Sequence <= next),
+                _ => Array.Empty<Coordinates>(),
+            });
+            await Settle(world);
+            await world.Perform(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, StopBeforeReplay = true });
+            await Settle(world);
+            var (findings, coverage) = await Judge(world);
+            output.WriteLine($"older B shows {shows}");
+            if (shows == "above the next")
+            {
+                Assert.Empty(findings);
+                Assert.True(coverage[Ledger.HeldWhereNoneCanServe] > 0, "the change was not counted as held where none can serve it");
+                continue;
+            }
+
+            Objects(findings, "a committed change not received while an instance that answers holds it");
+            Assert.Equal(0, coverage[Ledger.HeldWhereNoneCanServe]);
+        }
+    }
+
+    /// <summary>
+    /// Seed 100,372: a change held as a stub whose purge was committed and never reached the peer, which the ledger names lost with
+    /// its instance (A, the purge's writer, is stopped and nobody else holds it): not a fault of the stub. Where the purge is held by
+    /// an instance that answers, the peer is owed it, and the stub where its purge is not held is a finding as before.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_as_a_stub_whose_purge_is_lost_is_counted_apart_and_one_whose_purge_is_owed_is_found()
+    {
+        foreach (var stopped in new[] { true, false })
+        {
+            var lie = new Lie();
+            await using var world = await World(lie);
+            await Settle(world);
+            var project = await Project(world);
+            var written = await Page(world, A, project, "expunged");
+            await Settle(world);
+            var entity = (await world.Observe.Log(A)).Changes.Single(c => c.Envelope.Id == written[0].Id).Envelope.Entity;
+            lie.At = B;
+            lie.ShownAsStubs.UnionWith(written.Select(c => c.Coordinates));
+            await Write(world, new Expunge(A, world.Sim.Administrator, new ExpungeTarget.Entities(new ValueList<EntityRef>([entity])), "a test"));
+            if (stopped)
+            {
+                await world.Perform(new StopInstance(A));
+            }
+
+            var (findings, coverage) = await Judge(world);
+            if (stopped)
+            {
+                Assert.Empty(findings);
+                Assert.True(coverage[Ledger.StubWhosePurgeIsLost] > 0, "the stub was not counted as one whose purge is lost");
+                Assert.Equal(0, coverage[Ledger.StubOrPurged]);
+                continue;
+            }
+
+            Objects(findings, "a change held in another form where its purge is not held");
+            Assert.Equal(0, coverage[Ledger.StubWhosePurgeIsLost]);
         }
     }
 

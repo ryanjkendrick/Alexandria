@@ -1726,8 +1726,10 @@ public static partial class Oracle
                         {
                             goneBack++;
                         }
-                        else if (await world.IsRunning(peer))
+                        else if (await Answers(world, peer))
                         {
+                            // Only an instance that answers is one the restore can be replayed from (seed 100366: one in
+                            // maintenance runs and answers nobody).
                             others++;
                         }
                     }
@@ -2615,7 +2617,7 @@ public static partial class Oracle
                     await TakeTies(world, site, "backup " + take.Sym);
                     break;
                 case ExportSeedStep export when world.Site(export.Site) is { } site:
-                    await TakeTies(world, site, "seed " + export.Sym);
+                    await TakeTies(world, site, "seed " + export.Sym, seed: true);
                     break;
                 case RestoreBackupStep restore when Accepted(outcome) && world.BackupSite(restore.Backup) is { } name && world.Site(name) is { } restored:
                     await InheritTies(world, restored, "backup " + restore.Backup);
@@ -2626,9 +2628,25 @@ public static partial class Oracle
             }
         }
 
-        private async Task TakeTies(WorldRun world, SiteRef site, string key)
+        private async Task TakeTies(WorldRun world, SiteRef site, string key, bool seed = false)
         {
             var sources = _tiedCollected.GetValueOrDefault(site);
+            if (seed)
+            {
+                // Seed 100282: a seed carries the chunks of the active generation of a source only (G-6), and at a source whose
+                // generations tie on configuration identifiers each world's own P-8 names another active generation, so each
+                // world's seeded instance holds the chunks of another. Every source tied at the exporter passes to the instance
+                // seeded, collected there or not.
+                var state = await world.Observe.State(site);
+                var ties = ConfigurationTies(state);
+                var pairing = world.Implementation == Implementation.Product ? _pairing.Product : _pairing.Model;
+                var tied = state.Registers.Generations.Values.Where(g => ties.ContainsKey(g.Source.Id)).Select(g => Canon.Render(g.Source, pairing)).ToList();
+                if (tied.Count > 0)
+                {
+                    sources = [.. sources ?? [], .. tied];
+                }
+            }
+
             var stretches = _tiedRemovals.GetValueOrDefault((world.Implementation, site));
             if (sources is null && stretches is null)
             {
