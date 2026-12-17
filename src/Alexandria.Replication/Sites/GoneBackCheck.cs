@@ -13,7 +13,10 @@ namespace Alexandria.Replication.Sites;
 /// not write under, a load's included, only the peer's current incarnation is heard, as this site
 /// knows that incarnation once what the message says of incarnations is merged: an older instance
 /// of the peer may hold what a lost instance of this site wrote after it went back, and would
-/// otherwise stop every instance that replaces it (decision 97). The caller holds the exclusion
+/// otherwise stop every instance that replaces it (decision 97). Such an instance is asked for
+/// nothing of that stream, and nothing of it is admitted from one, until the peer's current
+/// incarnation has reported since the load, nor while less is held than that report gave; what an
+/// older one shows has parted is reported by an alert (decision 98). The caller holds the exclusion
 /// that allocates sequences, and has read the counter under it after the report arrived, so the
 /// head it judges against counts every change the peer can have received.
 /// </summary>
