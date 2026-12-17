@@ -91,6 +91,13 @@ public sealed partial class SiteService
                 if (state?.GoneBack == true)
                 {
                     alerts.Add(new SiteAlert(SiteAlertKind.GoneBack) { Origin = state.GoneBackPeer });
+
+                    // I-8: so does the alert of an instance that fenced itself, though its writes are now
+                    // refused first for having gone back (finding 159).
+                    if (fenced && readOnly != SiteAlertKind.SelfFenced)
+                    {
+                        alerts.Add(new SiteAlert(SiteAlertKind.SelfFenced));
+                    }
                 }
 
                 // The guard's own alert stands at an instance whose writes are refused first for
