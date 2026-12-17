@@ -471,7 +471,13 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>I-7: a peer that serves a stream only from above what this site holds, while it holds more than this site, no longer has the history the replay needs.</summary>
-    private bool PrunedBeyond(PeerAnswer peer) => peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
+    private bool PrunedBeyond(PeerAnswer peer)
+    {
+        // I-7, I-10 (decision 100): what an older instance of the peer has pruned of a stream it is not asked for is none of it: the peer's current one may serve it.
+        var older = KnownAsOlder(peer.Peer, peer.By, peer.Entries);
+        return peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1
+            && !(older && e.Stream.Site == Site && !MayAskAnOlderInstance(e.Stream)));
+    }
 
     /// <summary>I-7, I-9: a rejoining restore refused by the pruned-history check before its adoption stops there, having adopted no incarnation.</summary>
     private RestoreReport StopAtThePrunedHistoryCheck(PeerAnswer peer)

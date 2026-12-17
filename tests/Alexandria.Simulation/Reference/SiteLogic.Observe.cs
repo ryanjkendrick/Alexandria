@@ -354,7 +354,7 @@ internal sealed partial class SiteLogic
     /// X-3: a peer is current when replication with it is enabled, a pull has completed within the freshness window on both clocks (not
     /// stamped later than this site's wall clock), by the incarnation now current at this site and answered by the peer's current one,
     /// the applied watermarks cover the heads it reported, and nothing from it is buffered (an embedding set waiting under step 9 apart).
-    /// A site opened isolated or in maintenance treats no peer as current.
+    /// A site opened isolated or in maintenance treats no peer as current, nor does one that has gone back (decision 100).
     /// </summary>
     private PeerView PeerViewOf(SiteId peer, PeerRecord record, List<ChangeRecord> buffered) => new(peer, record.Status)
     {
@@ -363,7 +363,7 @@ internal sealed partial class SiteLogic
         ReportedHeads = new ValueMap<OriginStream, Sequence>(record.ReportedHeads),
         ReportedRules = record.ReportedRules,
         IsCurrent = record.Status == PeerStatus.Enabled
-            && Store.Mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated)
+            && Store.Mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.GoneBack)
             && record.LastSuccessAt is { } last && last <= Now && Now - last <= Context.Settings.FreshnessWindow
             && record.LastSuccessRun is { } run && RunTime - run <= Context.Settings.FreshnessWindow
             && record.LastSuccessUnder == Store.Incarnation

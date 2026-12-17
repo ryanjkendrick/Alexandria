@@ -105,6 +105,58 @@ public sealed class CurrentIncarnationFirstTests
         Assert.True((await w.Replication(w.A)).CursorOf(streamOfA2)?.Received > Sequence.Zero, "A takes A#2's stream once B#2 has reported.");
     }
 
+    // What an older instance of the peer has pruned of a stream it is not asked for stops nothing
+    // (decision 100). Both instances of B hold three projects of A's that A's backup lacks, and the
+    // older B prunes them after 91 days. A is restored from that backup, only the older B answering,
+    // which has pruned at the restore's adoption, at its replay, or at the enabling of an isolated
+    // restore: the restore waits, and is not stopped for pruned history. B#2 still serves the three:
+    // once it is reached, the restore takes them from it and opens.
+    [CaseTheory("C-138", "I-10", "I-7", Phase = "1A")]
+    [InlineData("adoption")]
+    [InlineData("replay")]
+    [InlineData("enabling")]
+    public async Task C138_a_restore_is_not_stopped_by_what_an_older_instance_has_pruned_of_a_stream_it_is_not_asked_for(string prunedAt)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var b2 = await RestoreBBeside(w);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        var before = await w.TakeBackup(w.A);
+        var kept = await WriteProjects(w, "kept", 3);
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, b2);
+        if (prunedAt != "replay")
+        {
+            await PruneWhatAWrote();
+        }
+
+        var restored = await w.Restore(new RestoreBackup(before) { Rejoin = prunedAt != "enabling", StopBeforeReplay = prunedAt == "replay" });
+        var a2 = restored.Instance;
+        if (prunedAt == "replay")
+        {
+            await PruneWhatAWrote();
+            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        var step = prunedAt == "enabling" ? (await w.Act(new EnableReplication(a2))).Step : (await w.Act(new CompleteRestore(a2))).Step;
+        Assert.Equal(RestoreStep.Replaying, step);
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+
+        await w.Heal(a2, b2);
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
+        var projects = (await w.Registers(a2)).Projects;
+        Assert.All(kept, p => Assert.True(projects.ContainsKey(p.Id), "the peer's current incarnation serves what the older instance has pruned."));
+
+        async Task PruneWhatAWrote()
+        {
+            await w.Elapse(TimeSpan.FromDays(91));
+            var pruned = (await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned;
+            AssertSetup(pruned.Count >= kept.Count, "the older B to prune what A wrote");
+        }
+    }
+
     // ---- C-139 -----------------------------------------------------------------------------------
 
     // A is backed up before it has received anything of B, so the backup holds no row of B. A writes,
