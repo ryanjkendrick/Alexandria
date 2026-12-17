@@ -108,7 +108,21 @@ public static class Floors
         [Ledger.StubOrPurged] = 95,
         [Ledger.AboveAFence] = 9,
         [Ledger.LostWithItsInstance] = 5,
-        [Ledger.AfterGoingBack] = 0,  // no fixed history goes back and writes yet: the histories for I-10 come with the second half of part D
+        [Ledger.AfterGoingBack] = 16,
+        // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
+        // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
+        ["Alert GoneBack"] = 6,
+        ["Exchange GoneBack"] = 2,
+        ["Mode GoneBack"] = 32,
+        ["Read-only GoneBack"] = 29,
+        ["Refusal ReadOnly/GoneBack"] = 7,
+        ["Refusal Unacknowledged"] = 3,
+        ["Restore GoneBack refused NotAdopted"] = 2,
+        ["Restore GoneBack refused ReadOnly/GoneBack"] = 1,
+        ["Step PutBack"] = 7,
+        ["Step RegisterPeer"] = 4,
+        [Oracle.GoneBackReplacedKey] = 5,
+        [Oracle.GoneBackAtRestKey] = 1,
         ["Mode Maintenance"] = 196,
         ["Mode OpenDegraded"] = 14,
         ["Mode OpenIsolated"] = 54,

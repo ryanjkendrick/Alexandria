@@ -1611,6 +1611,13 @@ public static partial class Oracle
                         // from the other site's instance that answers and is not fenced as retired (SeedExporter).
                         other = await SeedExporter(world, other);
 
+                        // P1A-0 (I-10): an instance gone back exports no seed; where it is all the other site has, the site that
+                        // met pruned history is left, and the instance gone back is left too (ReplaceGoneBack counts it).
+                        if ((await world.Observe.Replication(other)).Mode == SiteMode.GoneBack)
+                        {
+                            continue;
+                        }
+
                         // K-4, I-7: a site that can no longer catch up returns only by a seed, once its peer holds its writes.
                         await Do(Pull.Everything(other, newest));
                         var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
