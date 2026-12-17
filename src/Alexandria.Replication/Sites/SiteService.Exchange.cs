@@ -190,8 +190,11 @@ public sealed partial class SiteService
     /// again, and admission skips what it holds. It may be called with no handshake before it, so it
     /// judges for itself whether this site takes part: an instance that has adopted nothing, has gone
     /// back, or otherwise takes part in no exchange asks nothing. The request names the change received at
-    /// the sequence it asks from (I-10); a responder that says it holds another change there, of a
-    /// stream of this site, has shown that this site has gone back.
+    /// the sequence it asks from (I-10), and the incarnation this instance writes under; a responder
+    /// that says it holds another change there, of a stream of this site, has shown that this site has
+    /// gone back, where the stream is the one it writes under or the responder is the peer's current
+    /// incarnation as this site knows it. An older instance of the peer that says so shows nothing:
+    /// this site goes on, takes nothing of the stream from it, and the exchange completes (decision 97).
     /// </summary>
     public async Task<PullResult> PullChanges(
         SiteId peer,
@@ -204,22 +207,26 @@ public sealed partial class SiteService
     {
         ArgumentNullException.ThrowIfNull(link);
         var most = limit ?? ReplicationProtocol.DefaultBatchLimit;
-        var (takesPart, cursor) = await _store.Read(
-            async r => await r.Counter(cancellationToken) is { Incarnation: not null } && !TakesNoPart(await r.State(cancellationToken))
-                ? (true, await r.Cursor(stream, cancellationToken))
-                : (false, null),
+        var (writesUnder, cursor) = await _store.Read<(IncarnationId?, ReplicationCursorRow?)>(
+            async r => await r.Counter(cancellationToken) is { Incarnation: { } incarnation } && !TakesNoPart(await r.State(cancellationToken))
+                ? (incarnation, await r.Cursor(stream, cancellationToken))
+                : (null, null),
             cancellationToken);
-        if (!takesPart)
+        if (writesUnder is null)
         {
             return PullResult.Of(ExchangeOutcome.Unreachable);
         }
 
         var after = cursor?.ReceivedSequence ?? Sequence.Zero;
-        var request = new ChangesRequest(_environment.WallClock.GetUtcNow(), stream, after, through, most) { AfterChangeId = cursor?.ReceivedChangeId };
+        var request = new ChangesRequest(_environment.WallClock.GetUtcNow(), stream, after, through, most)
+        {
+            AfterChangeId = cursor?.ReceivedChangeId,
+            Reporter = writesUnder,
+        };
         switch (await Ask(link, request, cancellationToken))
         {
-            case ChangesAnswer { HoldsAnother: true } when stream.Site == _environment.Site:
-                return PullResult.Of(await _transactions.Run(new PullerGoneBack(peer), cancellationToken));
+            case ChangesAnswer { HoldsAnother: true } held when stream.Site == _environment.Site:
+                return PullResult.Of(await _transactions.Run(new PullerGoneBack(peer, stream, held.Reporter), cancellationToken));
             case ChangesAnswer answer:
                 List<ChangeEnvelope> changes;
                 try
@@ -356,10 +363,13 @@ public sealed partial class SiteService
 
     /// <summary>
     /// I-10: the responder said that it holds another change than the one this site named, at the
-    /// sequence it asked a stream of this site from: this site has gone back, and stops for good,
-    /// under the exclusion, unless it takes part in no exchange already.
+    /// sequence it asked a stream of this site from. Where that stream is the one this instance writes
+    /// under, or the responder is the peer's current incarnation as this site knows it, judged here
+    /// under the exclusion, this site has gone back, and stops for good, unless it takes part in no
+    /// exchange already. An older instance of the peer shows nothing: nothing of the stream is taken
+    /// from it, and the batch completes empty (decision 97).
     /// </summary>
-    private sealed class PullerGoneBack(SiteId peer) : ISiteTransaction<ExchangeOutcome>
+    private sealed class PullerGoneBack(SiteId peer, OriginStream stream, IncarnationId? responder) : ISiteTransaction<ExchangeOutcome>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -368,6 +378,11 @@ public sealed partial class SiteService
             if (counter?.Incarnation is null || TakesNoPart(await writer.State(cancellationToken)))
             {
                 return TransactionEnd<ExchangeOutcome>.RolledBack(ExchangeOutcome.Unreachable);
+            }
+
+            if (counter.Stream != stream && !await GoneBackCheck.FromPeersCurrent(writer, peer, responder, [], cancellationToken))
+            {
+                return TransactionEnd<ExchangeOutcome>.RolledBack(ExchangeOutcome.Completed);
             }
 
             await GoneBackCheck.Stop(writer, peer, cancellationToken);
@@ -484,8 +499,9 @@ public sealed partial class SiteService
 
             // I-10: what the responder reports of the streams of this site is compared with this
             // site's own log, against the head read here under the exclusion, before anything else
-            // the answer brings is merged.
-            if (await GoneBackCheck.Shown(writer, counter, environment.Site, answer.Incarnations, cancellationToken))
+            // the answer brings is merged; of a stream this instance does not write under, only if the
+            // responder is the peer's current incarnation once the answer were merged (decision 97).
+            if (await GoneBackCheck.Shown(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken))
             {
                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.GoneBack), null);
@@ -891,6 +907,7 @@ public sealed partial class SiteService
             [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)])
         {
             Responder = _environment.Site,
+            Reporter = (await reader.Counter(cancellationToken))?.Incarnation,
         };
     }
 
@@ -905,9 +922,11 @@ public sealed partial class SiteService
     /// a pruning committed since its handshake gets nothing, and its next handshake reports the
     /// pruned history (restore step 3). The request names the change the puller holds where it asks
     /// from (I-10): where this site holds another there, of a stream of the puller's site, it serves
-    /// nothing of it and says so; of a stream of its own site, or asked from beyond what it has written
-    /// of the stream it writes under, it has gone back itself, which is judged again under the
-    /// exclusion, and stops before it serves anything.
+    /// nothing of it and says so; of the stream it writes under, or asked from beyond what it has
+    /// written of that stream, it has gone back itself, which is judged again under the exclusion, and
+    /// stops before it serves anything. Of another stream of its own site the same holds where the
+    /// puller is the peer's current incarnation as this site knows it; an older instance of the peer
+    /// shows nothing, and is served nothing of that stream (decision 97).
     /// </summary>
     private async Task<ReplicationMessage> Serve(SiteId caller, ChangesRequest request, CancellationToken cancellationToken)
     {
@@ -928,12 +947,14 @@ public sealed partial class SiteService
         {
             if (request.Stream.Site == _environment.Site)
             {
-                return null;
+                return await GoneBackCheck.ShownOf(reader, counter, caller, request.Reporter, request.Stream, request.After, request.AfterChangeId, cancellationToken)
+                    ? null
+                    : new ChangesAnswer(_environment.WallClock.GetUtcNow(), request.Stream, []) { Reporter = counter?.Incarnation };
             }
 
             if (request.Stream.Site == caller)
             {
-                return new ChangesAnswer(_environment.WallClock.GetUtcNow(), request.Stream, []) { HoldsAnother = true };
+                return new ChangesAnswer(_environment.WallClock.GetUtcNow(), request.Stream, []) { HoldsAnother = true, Reporter = counter?.Incarnation };
             }
         }
 
@@ -950,7 +971,10 @@ public sealed partial class SiteService
             rows = [];
         }
 
-        return new ChangesAnswer(_environment.WallClock.GetUtcNow(), request.Stream, [.. rows.Select(r => WireChange.Of(r.ToEnvelope()))]);
+        return new ChangesAnswer(_environment.WallClock.GetUtcNow(), request.Stream, [.. rows.Select(r => WireChange.Of(r.ToEnvelope()))])
+        {
+            Reporter = counter?.Incarnation,
+        };
     }
 
     /// <summary>
@@ -974,13 +998,13 @@ public sealed partial class SiteService
             }
 
             if (counter?.Incarnation is not null
-                && await GoneBackCheck.Differs(writer, counter, request.Stream, request.After, request.AfterChangeId, cancellationToken))
+                && await GoneBackCheck.ShownOf(writer, counter, caller, request.Reporter, request.Stream, request.After, request.AfterChangeId, cancellationToken))
             {
                 await GoneBackCheck.Stop(writer, caller, cancellationToken);
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now, RefusalReason.NotServing), null);
             }
 
-            return TransactionEnd<ReplicationMessage>.RolledBack(new ChangesAnswer(now, request.Stream, []));
+            return TransactionEnd<ReplicationMessage>.RolledBack(new ChangesAnswer(now, request.Stream, []) { Reporter = counter?.Incarnation });
         }
     }
 
@@ -1013,9 +1037,12 @@ public sealed partial class SiteService
 
             // I-10: what the caller reports of the streams of this site is compared with this site's
             // own log, against the head read here under the exclusion, before anything else the request
-            // brings is merged. Having gone back, this site stops before it serves anything, and answers
-            // only that it serves no one: it tells the caller nothing.
-            if (counter?.Incarnation is not null && await GoneBackCheck.Shown(writer, counter, environment.Site, request.Incarnations, cancellationToken))
+            // brings is merged; of a stream this instance does not write under, only if the caller is the
+            // peer's current incarnation once the request were merged (decision 97). Having gone back,
+            // this site stops before it serves anything, and answers only that it serves no one: it
+            // tells the caller nothing.
+            if (counter?.Incarnation is not null
+                && await GoneBackCheck.Shown(writer, counter, environment.Site, caller, request.Reporter, request.Incarnations, cancellationToken))
             {
                 await GoneBackCheck.Stop(writer, caller, cancellationToken);
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.NotServing), null);

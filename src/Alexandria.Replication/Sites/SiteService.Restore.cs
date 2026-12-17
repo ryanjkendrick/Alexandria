@@ -187,7 +187,13 @@ public sealed partial class SiteService
             var answer = await peer.Send(new IncarnationsRequest(_environment.WallClock.GetUtcNow()).ToBytes(), cancellationToken);
             return (answer is null ? null : ReplicationMessage.TryFromBytes(answer)) switch
             {
-                IncarnationsAnswer incarnations => (new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow()) { Responder = incarnations.Responder }, false),
+                IncarnationsAnswer incarnations => (
+                    new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow())
+                    {
+                        Responder = incarnations.Responder,
+                        Reporter = incarnations.Reporter,
+                    },
+                    false),
                 RefusedAnswer { Reason: RefusalReason.Deregistered } => (null, true),
                 _ => (null, false),
             };
@@ -276,6 +282,9 @@ public sealed partial class SiteService
     {
         /// <summary>The site that answered the call, as its answer names it (decision 51).</summary>
         public SiteId? Responder { get; init; }
+
+        /// <summary>The incarnation the answering instance writes under, as its answer names it (I-10, decision 97).</summary>
+        public IncarnationId? Reporter { get; init; }
     }
 
     /// <summary>
@@ -292,8 +301,10 @@ public sealed partial class SiteService
 
         // I-10: where the answer to the incarnation call shows that the loaded rows have gone back,
         // the restore stops before it adopts, so it adopts nothing and refuses writes as not adopted
-        // (I-9; decision 94). The comparison comes before the pruned-history check (decision 95).
-        if (!fresh && call is not null && await GoneBackCheck.Shown(writer, counter, self, reported, cancellationToken))
+        // (I-9; decision 94). The comparison comes before the pruned-history check (decision 95). A
+        // load writes under no incarnation, so only the peer's current incarnation is heard of the
+        // loaded rows' streams: the link may lead to an older instance (decision 97).
+        if (!fresh && call is not null && await GoneBackCheck.Shown(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken))
         {
             var stopped = state with { GoneBack = true, GoneBackPeer = call.Responder, AdoptionRefusal = null };
             await writer.Put(stopped, cancellationToken);
@@ -759,10 +770,13 @@ public sealed partial class SiteService
             }
 
             // I-10: the answer to the enable's call is compared with this site's log before anything
-            // else it brings is used; having gone back, the instance stops where it stands.
-            if (call is not null && await GoneBackCheck.Shown(writer, counter, self, reported, cancellationToken))
+            // else it brings is used; having gone back, the instance stops where it stands. The
+            // enabling takes the restore up again as one that rejoins, which has adopted, so it stops
+            // in its replay, as such a restore does, and its step shows it, not only its answer
+            // (decision 97, finding 161). Its mode is left as it was: it serves readers as before.
+            if (call is not null && await GoneBackCheck.Shown(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken))
             {
-                var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder };
+                var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder, RestorePhase = RestorePhase.Replaying };
                 await writer.Put(stoppedGoneBack, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
             }
@@ -847,7 +861,7 @@ public sealed partial class SiteService
 
             // I-10: the answer is compared with this site's log before anything else it brings is
             // used; having gone back in its replay, the restore stops where it stands.
-            if (await GoneBackCheck.Shown(writer, counter, site._environment.Site, call.Incarnations, cancellationToken))
+            if (await GoneBackCheck.Shown(writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, cancellationToken))
             {
                 await writer.Put(state with { GoneBack = true, GoneBackPeer = call.Responder }, cancellationToken);
                 return TransactionEnd<bool>.Committed(false, null);

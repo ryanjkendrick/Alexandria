@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+
 namespace Alexandria.Simulation.Reference;
 
 // I-10, a site that has gone back: the comparison of what a peer reports of the streams of this
@@ -7,32 +10,72 @@ namespace Alexandria.Simulation.Reference;
 internal sealed partial class SiteLogic
 {
     /// <summary>
-    /// I-10: what a peer reports of how far it has received the streams of this instance's own site shows that the instance has gone back: the peer has received more of
-    /// the stream the instance writes under than the instance has written, or the instance holds another change at the sequence reported. Nothing is concluded of a stream
-    /// of another site, from a report with no identifier, or where the instance holds no row at the sequence reported. It is read against the log as it stands now, which is
-    /// after the report arrived and before anything else of the exchange is merged: the callers make it first. <paramref name="loaded"/>: the instance is a load that has
-    /// not adopted, whose rows are compared by identifier alone, since a peer that holds more of a stream than a backup is no evidence (C-133).
+    /// I-10: what an instance <paramref name="by"/> of <paramref name="peer"/> reports of how far it has received the streams of this instance's own site shows that the
+    /// instance has gone back: the peer has received more of the stream the instance writes under than the instance has written, or the instance holds another change at
+    /// the sequence reported. Nothing is concluded of a stream of another site, from a report with no identifier, or where the instance holds no row at the sequence
+    /// reported. Of a stream of this site that the instance does not write under, only the peer's current incarnation shows it (decision 97). It is read against the log
+    /// as it stands now, which is after the report arrived and before anything else of the exchange is merged: the callers make it first. <paramref name="loaded"/>: the
+    /// instance is a load that has not adopted, which writes under none, so that only another change at one sequence shows it (C-133).
     /// </summary>
-    public bool ShowsGoneBack(IEnumerable<IncarnationEntry> reported, bool loaded = false) =>
-        reported.Any(entry => PassedBy(entry.Stream, entry.Head, entry.Id, loaded));
+    public bool ShowsGoneBack(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> reported, bool loaded = false)
+    {
+        var heard = IsCurrentOnceMerged(peer, by, reported);
+        return reported.Any(entry => PassedBy(entry.Stream, entry.Head, entry.Id, heard, loaded));
+    }
 
     /// <summary>
     /// I-10: one report of how far a peer has received <paramref name="stream"/>: <paramref name="position"/> with the identifier of the change there. The same reading
-    /// judges a request for changes, which names the change the puller holds where it asks from.
+    /// judges a request for changes, which names the change the puller holds where it asks from. <paramref name="heard"/>: the reporter is the peer's current incarnation
+    /// as this site knows it once the report is merged; without that nothing is concluded of a stream the instance does not write under.
     /// </summary>
-    public bool PassedBy(OriginStream stream, Sequence position, ChangeId? id, bool loaded = false)
+    public bool PassedBy(OriginStream stream, Sequence position, ChangeId? id, bool heard, bool loaded = false) =>
+        Differs(stream, position, id, loaded) && (heard || WritesUnder(stream, loaded));
+
+    /// <summary>
+    /// I-10: what is said of <paramref name="stream"/>, a stream of this site, at <paramref name="position"/> differs from this instance's log, whoever says it: more than
+    /// it has written of the stream it writes under, or another change than the one it holds there. Told so by an older instance of the peer, of a stream it does not
+    /// write under, the instance goes on, and neither serves the other anything of that stream (decision 97).
+    /// </summary>
+    public bool Differs(OriginStream stream, Sequence position, ChangeId? id, bool loaded = false)
     {
         if (stream.Site != Site || position <= Sequence.Zero)
         {
             return false;
         }
 
-        if (!loaded && !AdoptedNone && stream == CurrentStream && position.Value > Store.OwnSequence)
+        if (WritesUnder(stream, loaded) && position.Value > Store.OwnSequence)
         {
             return true; // the peer has received more of the stream this instance writes under than it has written.
         }
 
         return id is { } named && HeldAt(stream, position) is { } held && held != named;
+    }
+
+    /// <summary>I-10: the stream this instance writes under; a load that has adopted nothing writes under none.</summary>
+    public bool WritesUnder(OriginStream stream, bool loaded = false) => !loaded && !AdoptedNone && stream == CurrentStream;
+
+    /// <summary>
+    /// I-10 (decision 97): whether <paramref name="by"/> is the current incarnation of <paramref name="peer"/> as this site knows it once <paramref name="reported"/> is
+    /// merged (I-5). It is judged before anything is merged, as if it were: the retired map with what the report retires, then the stored candidate and the report's
+    /// own. A site that holds no row for the peer merges nothing of it, knows no incarnation of it (I-5), and so hears none; nor is a word that names no incarnation heard.
+    /// </summary>
+    public bool IsCurrentOnceMerged(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> reported)
+    {
+        if (by is not { } reporter || peer == Site || !Rows().SiteRows.ContainsKey(peer))
+        {
+            return false;
+        }
+
+        var retired = Store.Retired.Keys.Concat(reported.Where(e => e.Fence is not null).Select(e => e.Incarnation)).ToHashSet();
+        var candidates = new List<(IncarnationId Incarnation, Hlc Hlc)>();
+        if (Store.CurrentIncarnations.TryGetValue(peer, out var stored))
+        {
+            candidates.Add(stored);
+        }
+
+        candidates.AddRange(reported.Where(e => e.IsCurrent && e.Site == peer && e.Hlc is not null).Select(e => (e.Incarnation, e.Hlc!.Value)));
+        var remaining = candidates.Where(c => !retired.Contains(c.Incarnation)).Distinct().OrderBy(c => c.Hlc).ThenBy(c => c.Incarnation).ToList();
+        return remaining.Count != 0 && remaining[^1].Incarnation == reporter;
     }
 
     /// <summary>
@@ -41,6 +84,20 @@ internal sealed partial class SiteLogic
     /// </summary>
     public bool HoldsAnotherAt(OriginStream stream, Sequence position, ChangeId? id) =>
         position > Sequence.Zero && id is { } named && HeldAt(stream, position) is { } held && held != named;
+
+    /// <summary>
+    /// I-10: the answer that serves nothing of a stream and says so. It names the incarnation that gives it, since a puller hears it of a stream it does not write under
+    /// only from the peer's current incarnation (decision 97).
+    /// </summary>
+    private JsonObject HoldsAnotherAnswer() => new()
+    {
+        ["Result"] = HoldsAnother,
+        ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>The incarnation a message names as its sender's, if it names one.</summary>
+    public static IncarnationId? ReadBy(JsonObject message) =>
+        message["By"] is { } named ? new IncarnationId(Guid.Parse((string)named!, CultureInfo.InvariantCulture)) : null;
 
     /// <summary>
     /// I-10: the instance has gone back and stops for good: it refuses every write as read-only (not adopted first, where it adopted nothing), takes part in no exchange,

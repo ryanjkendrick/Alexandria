@@ -9,8 +9,9 @@ namespace Alexandria.Replication.Tests.Product;
 // I-10 and I-3 driven directly on two site services, for what the specification tests cannot reach:
 // the two sentences decision 92 added to I-3; a change buffered or rejected at the position a report
 // names; a row pruned there; a local write that commits between the peer's report and the comparison;
-// a pull of a stream asked with no handshake before it; and a received cursor that keeps no identifier,
-// as one written before identifiers were kept.
+// a pull of a stream asked with no handshake before it; a received cursor that keeps no identifier,
+// as one written before identifiers were kept; and which instance of the peer is heard of a stream the
+// instance does not write under, asked for a batch either way and at a load (decision 97).
 public sealed class GoneBackDirectTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -341,6 +342,110 @@ public sealed class GoneBackDirectTests
         Assert.Contains(page, (await restored.Site.RunRetention(Cancel)).Purged);
     }
 
+    // I-10 (decision 97): a responder's word that it holds another change, asked with no handshake
+    // before it, is heard of the stream the instance writes under from any instance of the peer, and
+    // of another stream of its own site only from the peer's current incarnation. Told of it by any
+    // other, or by an answer that names no sender, the instance goes on and the batch completes empty.
+    [Theory]
+    [InlineData(false, Sender.Older, false)]
+    [InlineData(false, Sender.None, false)]
+    [InlineData(false, Sender.Current, true)]
+    [InlineData(true, Sender.None, true)]
+    public async Task A_word_of_another_change_is_heard_of_a_stream_not_written_under_only_from_the_peers_current_incarnation(
+        bool writtenUnder, Sender sender, bool stops)
+    {
+        var (a, b, _) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        var stream = writtenUnder
+            ? (await a.Read(r => r.Counter(default)))!.Stream!.Value
+            : new OriginStream(DirectSite.SiteA, new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b1")));
+        var link = new HoldsAnotherLink(await SenderOf(b, sender));
+
+        var pulled = await a.Site.PullChanges(DirectSite.SiteB, link, stream, new Sequence(long.MaxValue), null, null, Cancel);
+
+        Assert.Equal(stops ? ExchangeOutcome.GoneBack : ExchangeOutcome.Completed, pulled.Outcome);
+        Assert.Empty(pulled.Delivered);
+        Assert.Equal(stops, await GoneBack(a));
+        var request = Assert.IsType<ChangesRequest>(ReplicationMessage.FromBytes(link.Asked!));
+        Assert.Equal((await a.Read(r => r.Counter(default)))!.Incarnation, request.Reporter);
+    }
+
+    // I-10 (decision 97), the responder's side: a restored instance asked for its own retired stream,
+    // with no handshake, from a position where it holds another change than the request names, has
+    // gone back where the puller is the peer's current incarnation; asked so by any other, or by a
+    // request that names no sender, it goes on and serves nothing of that stream.
+    [Theory]
+    [InlineData(Sender.Older, false)]
+    [InlineData(Sender.None, false)]
+    [InlineData(Sender.Current, true)]
+    public async Task A_request_naming_another_change_of_a_stream_not_written_under_is_heard_only_from_the_peers_current_incarnation(Sender sender, bool stops)
+    {
+        var (a, b, _) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        var retired = (await b.Read(r => r.Counter(default)))!;
+        await using var b2 = await b.Backup();
+        await b2.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteA }, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        await b2.PullFrom(a);
+        AssertSetup((await b2.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "B's restore to open");
+        AssertSetup((await b2.Read(r => r.Counter(default)))!.Stream != retired.Stream, "B's restore to write under a new incarnation");
+
+        var request = new ChangesRequest(b2.Clock.GetUtcNow(), retired.Stream!.Value, retired.Head, new Sequence(long.MaxValue), 10)
+        {
+            AfterChangeId = new ChangeId(Guid.Parse("01900000-0000-7000-8000-0000000f00b2")),
+            Reporter = await SenderOf(a, sender),
+        };
+        var answer = ReplicationMessage.FromBytes(await b2.Site.Respond(DirectSite.SiteA, request.ToBytes(), Cancel));
+
+        if (stops)
+        {
+            Assert.Equal(RefusalReason.NotServing, Assert.IsType<RefusedAnswer>(answer).Reason);
+        }
+        else
+        {
+            var changes = Assert.IsType<ChangesAnswer>(answer);
+            Assert.Empty(changes.Changes);
+            Assert.False(changes.HoldsAnother);
+        }
+
+        Assert.Equal(stops, await GoneBack(b2));
+    }
+
+    // I-10 (decision 97), a load before its adoption: it writes under no incarnation, so the answer to
+    // its incarnation call shows its loaded rows have gone back only where the instance that answers is
+    // the peer's current incarnation. An older instance's answer, or one that names no sender, is no
+    // evidence, and the restore adopts.
+    [Theory]
+    [InlineData(Sender.Older, false)]
+    [InlineData(Sender.None, false)]
+    [InlineData(Sender.Current, true)]
+    public async Task A_load_hears_another_change_of_its_loaded_stream_only_from_the_peers_current_incarnation(Sender sender, bool stops)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var loaded = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        await using var restored = await a.Backup();
+        var forged = new ChangeId(Guid.Parse("01900000-0000-7000-8000-0000000f00b3"));
+        var reporter = await SenderOf(b, sender);
+        var link = new RewritingIncarnationsLink(new DirectLink(b.Site, DirectSite.SiteA), answer => answer with
+        {
+            Incarnations = [.. answer.Incarnations.Select(i => i.Stream == loaded ? i with { HeadChangeId = forged } : i)],
+            Reporter = reporter,
+        });
+
+        var progress = await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true) { Peer = DirectSite.SiteB }, link, Cancel);
+
+        Assert.Equal(stops, progress.GoneBack);
+        Assert.Equal(stops, await GoneBack(restored));
+        Assert.Equal(stops, (await restored.Read(r => r.Counter(default)))!.Incarnation is null);
+    }
+
     /// <summary>
     /// Two sites as a world starts, A backed up before it registered B; and that backup restored
     /// rejoining, pointed at B, with B out of reach, opened degraded on the operator's acknowledgement.
@@ -372,6 +477,26 @@ public sealed class GoneBackDirectTests
                 Coordinates = like.Coordinates with { Sequence = new Sequence(sequence) },
             }).ToEnvelope()
             : like;
+
+    /// <summary>Which instance of the peer a message says it comes from.</summary>
+    public enum Sender
+    {
+        /// <summary>The peer's current incarnation.</summary>
+        Current,
+
+        /// <summary>An incarnation of the peer this site does not know as current, as an older instance's.</summary>
+        Older,
+
+        /// <summary>None, as from a build before messages named it.</summary>
+        None,
+    }
+
+    private static async Task<IncarnationId?> SenderOf(DirectSite peer, Sender sender) => sender switch
+    {
+        Sender.Current => (await peer.Read(r => r.Counter(default)))!.Incarnation,
+        Sender.Older => new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b0")),
+        _ => null,
+    };
 
     private static async Task<bool> GoneBack(DirectSite site) => (await site.Read(r => r.State(default)))?.GoneBack ?? false;
 
@@ -447,6 +572,29 @@ public sealed class GoneBackDirectTests
             return answer is not null && ReplicationMessage.FromBytes(answer) is ChangesAnswer changes
                 ? (changes with { Changes = [.. changes.Changes.Select(rewrite)] }).ToBytes()
                 : answer;
+        }
+    }
+
+    /// <summary>A link that answers every request for changes with the word that the responder holds another change there, from the sender given; it keeps the last request.</summary>
+    private sealed class HoldsAnotherLink(IncarnationId? sender) : IPeerLink
+    {
+        public byte[]? Asked { get; private set; }
+
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
+        {
+            Asked = request;
+            var asked = (ChangesRequest)ReplicationMessage.FromBytes(request);
+            return Task.FromResult<byte[]?>(new ChangesAnswer(asked.WallClock, asked.Stream, []) { HoldsAnother = true, Reporter = sender }.ToBytes());
+        }
+    }
+
+    /// <summary>A link whose answers to the incarnation call are rewritten as the test says.</summary>
+    private sealed class RewritingIncarnationsLink(IPeerLink inner, Func<IncarnationsAnswer, IncarnationsAnswer> rewrite) : IPeerLink
+    {
+        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
+        {
+            var answer = await inner.Send(request, cancellationToken);
+            return answer is not null && ReplicationMessage.FromBytes(answer) is IncarnationsAnswer incarnations ? rewrite(incarnations).ToBytes() : answer;
         }
     }
 

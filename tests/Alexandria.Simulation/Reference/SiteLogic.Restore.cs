@@ -7,7 +7,11 @@ namespace Alexandria.Simulation.Reference;
 // enabling of replication, with the high-water mark of the replay, and the open check.
 
 /// <summary>What the read-only incarnation call answered: the peer's incarnations and its wall clock (T-5, I-6).</summary>
-internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall, SiteId Peer);
+internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall, SiteId Peer)
+{
+    /// <summary>I-10 (decision 97): the incarnation of the instance that answered, which a load hears of a stream it does not write under only where it is current.</summary>
+    public IncarnationId? By { get; init; }
+}
 
 internal sealed partial class SiteLogic
 {
@@ -374,7 +378,7 @@ internal sealed partial class SiteLogic
         // I-10, decision 94: a restore whose loaded rows the answer to the incarnation call shows have gone back stops before its adoption, adopting nothing. The loaded
         // rows are compared by identifier alone: a peer that holds more of a stream than a backup is no evidence. The check comes first: the answer is merged by nothing
         // before it.
-        if (peer is not null && ShowsGoneBack(peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer);
         }
@@ -493,7 +497,7 @@ internal sealed partial class SiteLogic
             EndNotRegisteredFor(called); // K-4 (decision 82, M84): the read-only call refused as deregistered.
         }
 
-        if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Entries, loaded: true))
+        if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, on what the peer answers now, before the adoption.
         }
@@ -534,6 +538,13 @@ internal sealed partial class SiteLogic
     /// </summary>
     public RestoreReport EnableReplication(PeerAnswer? peer)
     {
+        if (HasGoneBack)
+        {
+            // I-10 (decision 97), the contract on EnableReplication: an instance that has gone back, isolated or not, answers an enabling for that before any other
+            // reason, with the refusal its writes meet, and asks nothing of the peer; one that adopted nothing refuses them as not adopted.
+            return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };
+        }
+
         if (Store.Mode != SiteMode.OpenIsolated)
         {
             // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid. The contract on RestoreReport.Incarnation
@@ -562,7 +573,7 @@ internal sealed partial class SiteLogic
         }
 
         // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
-        if (ShowsGoneBack(peer.Entries))
+        if (ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
         {
             return StopGoneBackAfterAdoption(peer.Peer);
         }
@@ -681,7 +692,7 @@ internal sealed partial class SiteLogic
                 EndNotRegisteredFor(called); // K-4 (decision 82, M84).
             }
 
-            if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Entries, loaded: true))
+            if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
             {
                 return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, before the adoption attempted again.
             }
@@ -723,7 +734,7 @@ internal sealed partial class SiteLogic
         {
             // I-10, decision 94: the answer to a completion's incarnation call, after the adoption, is compared first; a restore that finds it has gone back stops in its
             // replay, having adopted. K-4 (decision 91): otherwise the peer has answered, and a restore that has yet to register it does so now.
-            if (ShowsGoneBack(markAnswer.Entries))
+            if (ShowsGoneBack(markAnswer.Peer, markAnswer.By, markAnswer.Entries))
             {
                 return StopGoneBackAfterAdoption(markAnswer.Peer);
             }

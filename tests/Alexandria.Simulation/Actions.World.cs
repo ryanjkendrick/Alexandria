@@ -431,7 +431,10 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// why (dispute 3; ruling of P0-17, finding 69). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
 /// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
-/// (K-4, decision 95).
+/// (K-4, decision 95). An instance that has gone back, isolated or not, answers an enabling for that,
+/// before any other reason: <see cref="RestoreStep.GoneBack"/> with the refusal its writes meet. An
+/// enabling that finds it of the loaded rows stops the instance, and reports and shows the same
+/// step, as a restore that rejoins does (I-10, decision 97).
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {
