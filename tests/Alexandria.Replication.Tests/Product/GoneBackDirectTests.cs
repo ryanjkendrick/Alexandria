@@ -374,6 +374,10 @@ public sealed class GoneBackDirectTests
         Assert.Equal(stops, await GoneBack(a));
         var request = Assert.IsType<ChangesRequest>(ReplicationMessage.FromBytes(link.Asked!));
         Assert.Equal((await a.Read(r => r.Counter(default)))!.Incarnation, request.Reporter);
+
+        // Decision 98: an instance known to be older of the peer, telling of another change of a
+        // stream not written under, raises the alert that the stream has parted, at the sequence asked.
+        await AssertParted(a, sender == Sender.Older ? new Coordinates(stream.Site, stream.Incarnation, request.After) : null);
     }
 
     // I-10 (decision 97), the responder's side: a restored instance asked for its own retired stream,
@@ -416,6 +420,7 @@ public sealed class GoneBackDirectTests
         }
 
         Assert.Equal(stops, await GoneBack(b2));
+        await AssertParted(b2, sender == Sender.Older ? new Coordinates(retired.Stream!.Value.Site, retired.Stream!.Value.Incarnation, retired.Head) : null);
     }
 
     // I-10 (decision 97), a load before its adoption: it writes under no incarnation, so the answer to
@@ -669,6 +674,47 @@ public sealed class GoneBackDirectTests
         Assert.Equal(WriteRefusal.ReadOnlyBecause(ReadOnlyCause.GoneBack), export.Refusal);
     }
 
+    // I-10 (decision 98): of a stream of its own site that it does not write under, an instance asks an
+    // older instance of its peer for nothing, in a handshake's selection, and admits nothing from one,
+    // in a batch asked with no handshake, until the peer's current incarnation has reported to it. B is
+    // restored beside its running instance; A's backup, which knows B#2, is restored after A wrote a
+    // project that only the older B received. Once B#2 has reported, holding no more of A's old stream
+    // than the restore does, the older B is asked as before and what it holds beyond is taken.
+    [Fact]
+    public async Task Nothing_of_a_stream_not_written_under_is_asked_of_or_taken_from_an_older_instance_before_the_current_one_reports()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        await using var b2 = await b.Backup();
+        await b2.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteA }, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        await b2.PullFrom(a);
+        AssertSetup((await b2.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "B#2 to open");
+        var oldA = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        await using var restored = await a.Backup();
+        (await a.Site.CreateProject(admin, "p2", "Q", Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        var older = new DirectLink(b.Site, DirectSite.SiteA);
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true) { Peer = DirectSite.SiteB }, older, Cancel);
+        var loaded = (await restored.Read(r => r.Cursor(oldA, default)))!.ReceivedSequence;
+        AssertSetup((await b.Read(r => r.Cursor(oldA, default)))!.ReceivedSequence > loaded, "the older B to hold more of A's old stream than the restore");
+
+        var handshake = await restored.Site.OpenPull(DirectSite.SiteB, older, Cancel);
+        var batch = await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, Cancel);
+
+        Assert.Equal(ExchangeOutcome.Completed, handshake.Outcome);
+        Assert.DoesNotContain(handshake.Streams, s => s.Stream == oldA);
+        Assert.Equal(ExchangeOutcome.Completed, batch.Outcome);
+        Assert.Empty(batch.Delivered);
+        Assert.Equal(loaded, (await restored.Read(r => r.Cursor(oldA, default)))!.ReceivedSequence);
+
+        Assert.Equal(ExchangeOutcome.Completed, (await restored.PullFrom(b2)).Outcome);
+        Assert.Contains((await restored.Site.OpenPull(DirectSite.SiteB, older, Cancel)).Streams, s => s.Stream == oldA);
+        Assert.NotEmpty((await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, Cancel)).Delivered);
+    }
+
     /// <summary>A link to <paramref name="peer"/> whose answers to the incarnation call name another change at the head of <paramref name="stream"/>.</summary>
     private static RewritingIncarnationsLink ForgingAt(DirectSite peer, OriginStream stream) =>
         new(new DirectLink(peer.Site, DirectSite.SiteA), answer => answer with
@@ -727,6 +773,21 @@ public sealed class GoneBackDirectTests
         Sender.Older => new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b0")),
         _ => null,
     };
+
+    /// <summary>The alert of a parted stream at <paramref name="site"/>: one, naming the peer and the position given, or none.</summary>
+    private static async Task AssertParted(DirectSite site, Coordinates? position)
+    {
+        var alerts = (await site.Site.ObserveReport(Cancel)).Alerts.Where(x => x.Kind == SiteAlertKind.StreamParted).ToList();
+        if (position is null)
+        {
+            Assert.Empty(alerts);
+            return;
+        }
+
+        var alert = Assert.Single(alerts);
+        Assert.Equal(position, alert.Position);
+        Assert.NotEqual(site.Site.Environment.Site, alert.Origin);
+    }
 
     private static async Task<bool> GoneBack(DirectSite site) => (await site.Read(r => r.State(default)))?.GoneBack ?? false;
 
