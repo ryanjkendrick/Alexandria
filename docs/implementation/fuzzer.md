@@ -970,7 +970,12 @@ nothing else can seed it. That counter is still counted at each pass.
 `Page:#58, Page:#72` in the product and also `Project:#19` in the model (`Report.Alerts`). Its reduction (40 steps, 20 minutes) is
 kept outside the repository, for the ruling; whether the model or the product is right is not decided here.
 
-**Measures.** @@MEASURES@@
+**Measures.** The whole `tests/Alexandria.Fuzzing` project: 391 tests passed, none failed (12 min 46 s under load), the fixed set (15 seeds and
+123 histories, the new ones 7013 to 7017) all clean and compared to the end, the floors and ceilings holding. Seeds 100,282,
+100,366, 100,372, 100,477 and 100,142: clean and compared to the end; 100,561: compared until step 82, where the finding above
+stands (6 seeds in 957 s, 5 clean). Seeds 100,001 to 100,030: 30 clean, 30 compared to the end (1781 s); the "left beside" counter there
+shows both sites gone back only (2 entries). The build has 0 warnings and `dotnet format` finds nothing to change. No patch or product code was
+touched, so the faults script was not run.
 
 ## Round twenty-one
 
