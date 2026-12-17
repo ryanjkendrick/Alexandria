@@ -501,6 +501,9 @@ backup's.
   A change held only at a newest instance that is in maintenance or isolated is left out and counted
   (`Excluded ledger: ...`, with a ceiling). A cursor at or past a change whose row the instance never held, with
   no other noted change at those coordinates held there, is a finding, as is a change held above its cursor.
+  Two more are findings, not names: a change whose row was removed at a newest instance that is open and once held it
+  (X-3 removes a row only once the peer has received it), and a change at or below the fence the instance judged holds,
+  with nothing left to give it, since that instance waits for it for good (D-5).
 
 A newest instance that is not open is not judged, and is counted by its mode. Each name has a counter, and each
 counter a floor over the fixed seeds; the ledger's findings come after every other comparison's at a convergence

@@ -330,6 +330,7 @@ public sealed class Ledger
             // is not the newest of its site and does not answer, is gone. A newest instance that does not answer at rest is neither.
             var answering = new List<SiteRef>();
             var waiting = new List<SiteRef>();
+            var pruned = new List<SiteRef>();
             foreach (var (other, held) in _instances)
             {
                 if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
@@ -343,7 +344,11 @@ public sealed class Ledger
                 {
                     answering.Add(other);
                 }
-                else if (mode is SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.Open or SiteMode.OpenDegraded && newest.Contains(other))
+                else if (newest.Contains(other) && mode is SiteMode.Open or SiteMode.OpenDegraded)
+                {
+                    pruned.Add(other);
+                }
+                else if (newest.Contains(other) && mode is SiteMode.Maintenance or SiteMode.OpenIsolated)
                 {
                     waiting.Add(other);
                 }
@@ -353,6 +358,11 @@ public sealed class Ledger
             {
                 Find("a committed change not received while an instance that answers holds it", $"{Describe(c)}, committed by {noted.Writer}; held by {string.Join(", ", answering)}");
             }
+            else if (pruned.Count > 0)
+            {
+                // X-3 removes a row only once the peer has received it, and I-7 turns away a peer that needs one removed.
+                Find("a committed change not received, its row removed where it was held", $"{Describe(c)}, committed by {noted.Writer}; removed at {string.Join(", ", pruned)}");
+            }
             else if (waiting.Count > 0)
             {
                 coverage.Count(HeldWhereNothingAnswers);
@@ -361,10 +371,17 @@ public sealed class Ledger
             {
                 coverage.Count(AfterGoingBack);
             }
-            else if (replication.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is { Fence: { } fence }
-                && fence < at.Sequence && noted.HeldAt.All(name => name == noted.Writer.Name))
+            else if (replication.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is { Fence: { } fence })
             {
-                coverage.Count(AboveAFence);
+                if (fence >= at.Sequence)
+                {
+                    // The instance waits for a change it is owed by a fence, and nothing is left to give it (D-5, I-3).
+                    Find("a committed change not received at or below a fence, and nothing left to give it", $"{Describe(c)}, committed by {noted.Writer}; the fence is {fence.Value.ToString(CultureInfo.InvariantCulture)}");
+                }
+                else
+                {
+                    coverage.Count(noted.HeldAt.All(name => name == noted.Writer.Name) ? AboveAFence : LostWithItsInstance);
+                }
             }
             else
             {
