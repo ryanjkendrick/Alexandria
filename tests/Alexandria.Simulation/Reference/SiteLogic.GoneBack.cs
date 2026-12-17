@@ -79,6 +79,64 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// I-10 (decision 98): what <paramref name="by"/> reports of the streams of this site, made after the comparison found nothing. From the peer's current incarnation, as
+    /// this site knows it once the report is merged, it is the report that lets the instance ask an older instance of the peer, and lets a restore that rejoins open.
+    /// From an instance this site knows to be an older one, a stream of this site that the instance does not write under, reported in an exchange with another change
+    /// than the one it holds there, has parted, and the instance goes on: that is noted for the alert. From an instance of a site whose row it does not hold, nothing.
+    /// </summary>
+    public void NoteReport(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> reported, bool inExchange = true)
+    {
+        Store.LastReportByOlder = KnownAsOlder(peer, by, reported);
+        if (IsCurrentOnceMerged(peer, by, reported))
+        {
+            Store.CurrentPeerReport = reported.Where(e => e.Site == Site).ToDictionary(e => e.Stream, e => e.Head);
+            return;
+        }
+
+        foreach (var entry in reported.Where(e => inExchange && KnownAsOlder(peer, by, reported) && !WritesUnder(e.Stream) && Differs(e.Stream, e.Head, e.Id)))
+        {
+            NoteParted(peer, entry.Stream, entry.Head);
+        }
+    }
+
+    /// <summary>
+    /// I-6, I-10 (decision 98): <paramref name="by"/> is an instance this site knows to be an older one of <paramref name="peer"/>: it holds the peer's row (I-5), and
+    /// the instance is not the peer's current incarnation once <paramref name="reported"/> is merged. An instance of a site whose row it does not hold is not known as
+    /// either.
+    /// </summary>
+    public bool KnownAsOlder(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> reported) =>
+        by is not null && peer != Site && Rows().SiteRows.ContainsKey(peer) && !IsCurrentOnceMerged(peer, by, reported);
+
+    /// <summary>I-10 (decision 98): the answer to an incarnation call, which counts as a report of the peer's current incarnation as one in an exchange does.</summary>
+    public void NoteReport(PeerAnswer? answer)
+    {
+        if (answer is not null)
+        {
+            NoteReport(answer.Peer, answer.By, answer.Entries, inExchange: false);
+        }
+    }
+
+    /// <summary>
+    /// I-10 (decision 98): of a stream of its own site that it does not write under, an instance asks an instance it knows to be an older one of the peer for nothing
+    /// until the peer's current incarnation has reported to it since its load, and while it has received less of the stream than that incarnation last reported.
+    /// </summary>
+    public bool MayAskAnOlderInstance(OriginStream stream) =>
+        Store.CurrentPeerReport is { } report && Received(stream) >= (report.TryGetValue(stream, out var head) ? head : Sequence.Zero);
+
+    /// <summary>
+    /// I-10 (decision 98): an older instance of <paramref name="peer"/> told this instance in an exchange of a change other than the one it holds at
+    /// <paramref name="sequence"/> of <paramref name="stream"/>, a stream of its own site that it does not write under. The alert names the peer, the stream and the
+    /// lowest sequence told; it stands for good.
+    /// </summary>
+    public void NoteParted(SiteId peer, OriginStream stream, Sequence sequence)
+    {
+        if (!Store.Parted.TryGetValue(stream, out var told) || told.Sequence > sequence)
+        {
+            Store.Parted[stream] = (peer, sequence);
+        }
+    }
+
+    /// <summary>
     /// I-10: a responder says that it holds another change at the sequence this instance asked from: true where the responder holds a row there, not forged, whose
     /// identifier is not the one the request named. Only for a stream of the requesting site; nothing is concluded without an identifier or without a row.
     /// </summary>
