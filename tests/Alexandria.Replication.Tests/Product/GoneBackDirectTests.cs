@@ -715,6 +715,31 @@ public sealed class GoneBackDirectTests
         Assert.NotEmpty((await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, Cancel)).Delivered);
     }
 
+    // I-10 (decision 98): the alert of a parted stream is site-local, stands for good, and is kept
+    // through a restore of a backup; a seed carries none. A is told by an older instance of B of another
+    // change of a stream of A's that it does not write under, is backed up, and the backup restored;
+    // a seed of A rebuilds B.
+    [Fact]
+    public async Task The_alert_of_a_parted_stream_is_kept_by_a_restore_and_not_carried_by_a_seed()
+    {
+        var (a, b, _) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        var stream = new OriginStream(DirectSite.SiteA, new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b7")));
+        await a.Site.PullChanges(DirectSite.SiteB, new HoldsAnotherLink(await SenderOf(b, Sender.Older)), stream, new Sequence(long.MaxValue), null, null, Cancel);
+        var told = new Coordinates(stream.Site, stream.Incarnation, Sequence.Zero);
+        await AssertParted(a, told);
+        await using var restored = await a.Backup();
+        await using var seeded = await b.NewInstance();
+
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: false, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteB }, new Unanswered(), Cancel);
+        await seeded.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+
+        await AssertParted(restored, told);
+        await AssertParted(seeded, null);
+    }
+
     /// <summary>A link to <paramref name="peer"/> whose answers to the incarnation call name another change at the head of <paramref name="stream"/>.</summary>
     private static RewritingIncarnationsLink ForgingAt(DirectSite peer, OriginStream stream) =>
         new(new DirectLink(peer.Site, DirectSite.SiteA), answer => answer with
