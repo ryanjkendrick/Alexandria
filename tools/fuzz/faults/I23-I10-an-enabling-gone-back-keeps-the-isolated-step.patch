@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 25175dc..db56f52 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -795,7 +795,7 @@ public sealed partial class SiteService
+                 var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken);
+                 if (verdict.GoneBack)
+                 {
+-                    var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder, RestorePhase = RestorePhase.Replaying };
++                    var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder }; // Seeded fault I23: the step an enabling stops at is not stored.
+                     await writer.Put(stoppedGoneBack, cancellationToken);
+                     return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
+                 }

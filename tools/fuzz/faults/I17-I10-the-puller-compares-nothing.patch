@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index cf1ffca..d068c45 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -528,7 +528,7 @@ public sealed partial class SiteService
+             // the answer brings is merged; of a stream this instance does not write under, only if the
+             // responder is the peer's current incarnation once the answer were merged (decision 97).
+             var verdict = await GoneBackCheck.Judge(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
+-            if (verdict.GoneBack)
++            if (false && verdict.GoneBack) // Seeded fault I17: the puller compares nothing of its answer.
+             {
+                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
+                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.GoneBack), null);

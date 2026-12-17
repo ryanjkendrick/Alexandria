@@ -416,16 +416,17 @@ internal sealed class PeerRecord
 }
 
 /// <summary>
-/// I-7: a stream the peer reported it serves only from <paramref name="Low"/>, which this site needed through <paramref name="Through"/> (the peer's head, or the fence of a
-/// retired incarnation).
+/// I-7: a stream the peer reported it serves only from <paramref name="Low"/>, which the peer holds to <paramref name="Through"/>, the head it reported.
 /// </summary>
 internal readonly record struct PrunedStream(Sequence Low, Sequence Through)
 {
     /// <summary>
     /// I-7, decision 83 (M87): "What a site needs is judged against what it holds when it is asked, not against what it held when the report arrived: once it has received
-    /// those changes, from whichever instance served them and whether or not that instance's answer is credited to the peer, it needs them no longer."
+    /// those changes, from whichever instance served them and whether or not that instance's answer is credited to the peer, it needs them no longer." And "of a retired
+    /// incarnation's stream it needs nothing above the fence it knows when it is asked (I-2), whatever head the report gives, and the need begins when that fence rises".
     /// </summary>
-    public bool StillNeeded(Sequence received) => received < Through && received.Value + 1 < Low.Value;
+    public bool StillNeeded(Sequence received, Sequence? fence) =>
+        received < Through && (fence is not { } bound || received < bound) && received.Value + 1 < Low.Value;
 }
 
 /// <summary>
@@ -498,6 +499,9 @@ internal sealed class ReferenceStore
     /// an older instance of the peer for nothing of a stream of its own site that it does not write under, and a restore that rejoins does not open.
     /// </summary>
     public Dictionary<OriginStream, Sequence>? CurrentPeerReport { get; set; }
+
+    /// <summary>I-10 (decision 99): the peer and the incarnation of it that gave <see cref="CurrentPeerReport"/>, which counts while that incarnation is the peer's current one.</summary>
+    public (SiteId Peer, IncarnationId By)? CurrentPeerReportBy { get; set; }
 
     /// <summary>I-10 (decision 98): the instance is a restore that rejoins, or an enabling after an isolated restore, which opens only after such a report.</summary>
     public bool Rejoins { get; set; }
@@ -706,6 +710,7 @@ internal sealed class ReferenceStore
         GoneBackFrom = GoneBackFrom,
         PeerToRegister = PeerToRegister,
         CurrentPeerReport = CurrentPeerReport is null ? null : new(CurrentPeerReport),
+        CurrentPeerReportBy = CurrentPeerReportBy,
         Rejoins = Rejoins,
         LastReportByOlder = LastReportByOlder,
         Parted = new(Parted),
@@ -802,6 +807,7 @@ internal sealed class ReferenceStore
         GoneBackFrom = other.GoneBackFrom;
         PeerToRegister = other.PeerToRegister;
         CurrentPeerReport = other.CurrentPeerReport;
+        CurrentPeerReportBy = other.CurrentPeerReportBy;
         Rejoins = other.Rejoins;
         LastReportByOlder = other.LastReportByOlder;
         Parted = other.Parted;

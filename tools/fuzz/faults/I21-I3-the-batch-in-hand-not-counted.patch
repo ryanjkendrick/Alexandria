@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/ApplyContext.cs b/src/Alexandria.Replication/Apply/ApplyContext.cs
+index 579c7e5..15662b1 100644
+--- a/src/Alexandria.Replication/Apply/ApplyContext.cs
++++ b/src/Alexandria.Replication/Apply/ApplyContext.cs
+@@ -333,7 +333,7 @@ public sealed class ApplyContext : IRuleContext
+         }
+ 
+         var cursor = (await Data.Cursor(stream, _cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+-        return stream == Fetched && _admitted is { } admitted && admitted > cursor ? admitted : cursor;
++        return cursor; // Seeded fault I21: what the transaction in hand has admitted of the stream is not counted.
+     }
+ 
+     public Task Received(ReceiptKind kind, string key)

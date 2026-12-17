@@ -1,0 +1,15 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 25175dc..d5e7d31 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -984,9 +984,7 @@ public sealed partial class SiteService
+                 // mark says; while only an instance it knows to be older has answered, the peer is out
+                 // of reach, and it opens degraded on the operator's acknowledgement, or waits. A seed,
+                 // and a restore that asks nothing of its peer (K-4), are not held back.
+-                var heard = state.Loaded == LoadKind.Seed
+-                    || NoPeerLeft(await writer.Peers(cancellationToken))
+-                    || await GoneBackCheck.ReportCounts(writer, state, site._environment.Site, cancellationToken);
++                var heard = true; // Seeded fault I25: a restore that rejoins opens without a report of the peer's current incarnation.
+                 var applied = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
+                 var reached = state.HighWaterMark.All(m => applied.GetValueOrDefault(m.Key, Sequence.Zero) >= m.Value);
+                 next = reached && heard

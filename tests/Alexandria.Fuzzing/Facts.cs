@@ -356,7 +356,25 @@ public static class Facts
     private static string Delivered(IEnumerable<DeliveredChange> changes) =>
         string.Join(", ", changes.Select(c => c.Buffered is { } reason ? $"{c.Type} buffered {reason}" : $"{c.Type} {c.Disposition?.ToString() ?? "-"}"));
 
-    private static string Text(Refusal refusal) => refusal.ReadOnlyReason is { } reason ? $"{refusal.Kind}/{reason}" : refusal.Kind.ToString();
+    private static string Text(Refusal refusal) =>
+        (refusal.ReadOnlyReason is { } reason ? $"{refusal.Kind}/{reason}" : refusal.Kind.ToString())
+        + (refusal.PurgedEntities is { } purged ? string.Create(CultureInfo.InvariantCulture, $" ({purged} purged)") : string.Empty);
+
+    /// <summary>The peers the site holds rows for, each named A or B, with its status (K-4). P1A-0.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Peers(string site) => async (world, _) =>
+    {
+        var names = new Dictionary<SiteId, string>();
+        foreach (var name in new[] { "A", "B" })
+        {
+            if (world.Site(name) is { } instance)
+            {
+                names[(await world.Observe.Replication(instance)).Site] = name;
+            }
+        }
+
+        var peers = (await world.Observe.Replication(world.Site(site)!)).Peers;
+        return peers.Count == 0 ? "no peer" : "peers " + string.Join(", ", peers.Select(p => $"{names.GetValueOrDefault(p.Peer, "another")} {p.Status}").Order(StringComparer.Ordinal));
+    };
 
     private static string Describe(ChangeEnvelope envelope)
     {

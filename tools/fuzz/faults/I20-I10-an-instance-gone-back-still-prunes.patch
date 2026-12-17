@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+index 10a6188..f7b2912 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -67,7 +67,7 @@ public sealed partial class SiteService
+     /// back, for good (I-10); or with a peer its restore has yet to register, until it does (K-4).
+     /// </summary>
+     internal static bool RemovesNothing(SiteStateRow? state) =>
+-        state is { Mode: ServiceMode.Maintenance } or { GoneBack: true } or { PeerToRegister: not null };
++        state is { Mode: ServiceMode.Maintenance } or { PeerToRegister: not null }; // Seeded fault I20: an instance gone back still purges and prunes.
+ 
+     /// <summary>
+     /// One pass of retention. First the purges X-3 allows, each a transaction of its own that decides

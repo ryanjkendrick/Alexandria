@@ -90,6 +90,7 @@ internal sealed partial class SiteLogic
         if (IsCurrentOnceMerged(peer, by, reported))
         {
             Store.CurrentPeerReport = reported.Where(e => e.Site == Site).ToDictionary(e => e.Stream, e => e.Head);
+            Store.CurrentPeerReportBy = (peer, by!.Value);
             return;
         }
 
@@ -121,7 +122,13 @@ internal sealed partial class SiteLogic
     /// until the peer's current incarnation has reported to it since its load, and while it has received less of the stream than that incarnation last reported.
     /// </summary>
     public bool MayAskAnOlderInstance(OriginStream stream) =>
-        Store.CurrentPeerReport is { } report && Received(stream) >= (report.TryGetValue(stream, out var head) ? head : Sequence.Zero);
+        ReportOfThePeersCurrent is { } report && Received(stream) >= (report.TryGetValue(stream, out var head) ? head : Sequence.Zero);
+
+    /// <summary>I-10 (decision 99): the report kept, while the incarnation that gave it is still the peer's current one: a newer one has to report for itself.</summary>
+    private Dictionary<OriginStream, Sequence>? ReportOfThePeersCurrent =>
+        Store.CurrentPeerReportBy is { } from && Store.CurrentIncarnations.TryGetValue(from.Peer, out var current) && current.Incarnation == from.By
+            ? Store.CurrentPeerReport
+            : null;
 
     /// <summary>
     /// I-10 (decision 98): an older instance of <paramref name="peer"/> told this instance in an exchange of a change other than the one it holds at

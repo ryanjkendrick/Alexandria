@@ -682,6 +682,7 @@ public sealed class GoneBackTests
         var r = await w.Replication(instance);
         Assert.Equal(SiteMode.GoneBack, r.Mode);
         Assert.Equal(ReadOnlyReason.GoneBack, r.ReadOnly);
+        Assert.DoesNotContain(r.Peers, p => p.IsCurrent); // X-3, decision 100: it takes part in no exchange and treats no peer as current.
         var alerts = (await w.Report(instance)).AssertAlertActive(AlertKind.GoneBack);
         Assert.Contains(alerts, a => a.Origin == peer);
         (await w.Act(new CreateProject(instance, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.GoneBack);

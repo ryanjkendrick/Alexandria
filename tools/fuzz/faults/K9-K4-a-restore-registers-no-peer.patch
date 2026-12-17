@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 25175dc..ea2d3d8 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -681,7 +681,7 @@ public sealed partial class SiteService
+                     ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
+                     FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
+                     LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,
+-                    PeerToRegister = toRegister,
++                    PeerToRegister = null, // Seeded fault K9: a restore that rejoins registers no peer its rows lack.
+ 
+                     // I-10 (decision 98): the alert of a stream that has parted stands for good, through
+                     // a restore of a backup as through a restart.

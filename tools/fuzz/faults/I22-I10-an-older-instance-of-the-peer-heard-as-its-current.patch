@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index f44aa30..2a8eb4b 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -125,7 +125,7 @@ internal static class GoneBackCheck
+             incoming,
+             retired,
+             _ => Sequence.Zero);
+-        return outcome.Shown.Incarnation == incarnation && !outcome.Retired.ContainsKey(incarnation);
++        return outcome.Retired is not null; // Seeded fault I22: any instance of the peer is heard as its current incarnation.
+     }
+ 
+     /// <summary>

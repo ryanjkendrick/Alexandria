@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index 7b296c2..6e75329 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -222,7 +222,7 @@ internal static class GoneBackCheck
+         var asked = new List<OriginStream>(streams.Count);
+         foreach (var stream in streams)
+         {
+-            if (!await Withheld(reader, counter, self, peer, sender, reported, stream, cancellationToken))
++            if (streams.Count >= 0 || !await Withheld(reader, counter, self, peer, sender, reported, stream, cancellationToken)) // Seeded fault I29: what an older instance has pruned of a stream it is not asked for stops the restore.
+             {
+                 asked.Add(stream);
+             }

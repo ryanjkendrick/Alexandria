@@ -83,6 +83,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
     }
 
+    /// <summary>
+    /// D-10, D-5 (decision 75): what a change that goes on waiting for a dependency waits for: what it was last judged to wait for. A purged entity is settled (D-2) and is
+    /// none of it. The buffer and every report of the change show the same.
+    /// </summary>
+    private IReadOnlyCollection<EntityRef> WaitsFor(ChangeRecord record) =>
+        record.WaitedFor is { } waited ? waited : Recomputation.MissingDependencies(record.Envelope, Recomputation.Existing(Counted(), Store.BaseRows));
+
     public OriginStream CurrentStream => new(Site, Store.Incarnation ?? throw new InvalidOperationException("The site has no incarnation yet."));
 
     /// <summary>K-2: the running-time counter: persisted, advances with the awake reading only while the service runs.</summary>

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index 71242c9..571b456 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -247,7 +247,7 @@ internal static class GoneBackCheck
+     {
+         ArgumentNullException.ThrowIfNull(state);
+         var held = state.PartedStreams.FirstOrDefault(p => p.Stream == stream);
+-        if (held is not null && held.Sequence <= at)
++        if (held is null || held.Sequence <= at) // Seeded fault I26: a stream an older instance told of as parted is not recorded, so no alert.
+         {
+             return state;
+         }

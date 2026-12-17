@@ -1,8 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index bdfa8e7..b3fc824 100644
+index 7721bc1..a499c7c 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -445,10 +445,6 @@ public sealed partial class SiteService
+@@ -553,10 +553,6 @@ public sealed partial class SiteService
                          await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
                      }
                  }
@@ -13,7 +13,7 @@ index bdfa8e7..b3fc824 100644
  
                  return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
              }
-@@ -491,13 +487,6 @@ public sealed partial class SiteService
+@@ -624,13 +620,6 @@ public sealed partial class SiteService
  
                  await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
              }
@@ -25,9 +25,9 @@ index bdfa8e7..b3fc824 100644
 -                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
 -            }
  
-             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
-             await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
-@@ -517,28 +506,6 @@ public sealed partial class SiteService
+             var streams = await Select(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
+             await StopReplayAtPrunedHistory(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
+@@ -650,28 +639,6 @@ public sealed partial class SiteService
                  context.Counter);
          }
  
@@ -57,10 +57,10 @@ index bdfa8e7..b3fc824 100644
          /// K-4 for a site that holds no row for the peer (decision 61, the fuzzer's l59): an answer of
          /// the peer's current incarnation other than the deregistered refusal ends the alert of that
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index d987b52..05b67aa 100644
+index ae9bb41..5e82cd3 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -234,8 +234,9 @@ public sealed partial class SiteService
+@@ -254,8 +254,9 @@ public sealed partial class SiteService
      /// K-4 at a restore's or a seed's incarnation call, an isolated restore's included (contract step
      /// 1): an answer is an answer of another kind than the deregistered refusal, so it ends that
      /// refusal's alert, on the answering peer's row or, where none is held, on the state, and lifts
@@ -72,7 +72,7 @@ index d987b52..05b67aa 100644
      /// </summary>
      private static async Task<SiteStateRow> EndDeregisteredAlert(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
      {
-@@ -244,6 +245,12 @@ public sealed partial class SiteService
+@@ -264,6 +265,12 @@ public sealed partial class SiteService
              return state;
          }
  

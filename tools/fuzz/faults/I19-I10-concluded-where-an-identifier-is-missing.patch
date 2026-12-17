@@ -1,0 +1,17 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index 158ec88..0271e5f 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -50,9 +50,9 @@ internal static class GoneBackCheck
+             return true;
+         }
+ 
+-        return named is { } id
+-            && await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
+-            && held.Id != id;
++        // Seeded fault I19: where the peer names no change, a row held there is taken for another change.
++        return await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
++            && held.Id != named;
+     }
+ 
+     /// <summary>
