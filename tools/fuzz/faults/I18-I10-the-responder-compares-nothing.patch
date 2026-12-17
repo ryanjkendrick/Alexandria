@@ -1,13 +1,13 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index f7e81a1..ac61de5 100644
+index cf1ffca..a24f566 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -1041,7 +1041,7 @@ public sealed partial class SiteService
-             // peer's current incarnation once the request were merged (decision 97). Having gone back,
-             // this site stops before it serves anything, and answers only that it serves no one: it
-             // tells the caller nothing.
--            if (counter?.Incarnation is not null
-+            if (false && counter?.Incarnation is not null // Seeded fault I18: the responder compares nothing of the request.
-                 && await GoneBackCheck.Shown(writer, counter, environment.Site, caller, request.Reporter, request.Incarnations, cancellationToken))
+@@ -1097,7 +1097,7 @@ public sealed partial class SiteService
+             var verdict = counter?.Incarnation is null
+                 ? null
+                 : await GoneBackCheck.Judge(writer, counter, environment.Site, caller, request.Reporter, request.Incarnations, cancellationToken);
+-            if (verdict?.GoneBack == true)
++            if (false && verdict?.GoneBack == true) // Seeded fault I18: the responder compares nothing of the request.
              {
                  await GoneBackCheck.Stop(writer, caller, cancellationToken);
+                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.NotServing), null);

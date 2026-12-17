@@ -1,11 +1,11 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index bdfa8e7..1bb47ce 100644
+index cf1ffca..1c86cf1 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -500,7 +500,10 @@ public sealed partial class SiteService
+@@ -633,7 +633,10 @@ public sealed partial class SiteService
              }
  
-             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
+             var streams = await Select(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
 -            await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
 +            if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
 +            {
