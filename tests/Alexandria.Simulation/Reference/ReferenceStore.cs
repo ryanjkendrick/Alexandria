@@ -416,16 +416,17 @@ internal sealed class PeerRecord
 }
 
 /// <summary>
-/// I-7: a stream the peer reported it serves only from <paramref name="Low"/>, which this site needed through <paramref name="Through"/> (the peer's head, or the fence of a
-/// retired incarnation).
+/// I-7: a stream the peer reported it serves only from <paramref name="Low"/>, which the peer holds to <paramref name="Through"/>, the head it reported.
 /// </summary>
 internal readonly record struct PrunedStream(Sequence Low, Sequence Through)
 {
     /// <summary>
     /// I-7, decision 83 (M87): "What a site needs is judged against what it holds when it is asked, not against what it held when the report arrived: once it has received
-    /// those changes, from whichever instance served them and whether or not that instance's answer is credited to the peer, it needs them no longer."
+    /// those changes, from whichever instance served them and whether or not that instance's answer is credited to the peer, it needs them no longer." And "of a retired
+    /// incarnation's stream it needs nothing above the fence it knows when it is asked (I-2), whatever head the report gives, and the need begins when that fence rises".
     /// </summary>
-    public bool StillNeeded(Sequence received) => received < Through && received.Value + 1 < Low.Value;
+    public bool StillNeeded(Sequence received, Sequence? fence) =>
+        received < Through && (fence is not { } bound || received < bound) && received.Value + 1 < Low.Value;
 }
 
 /// <summary>

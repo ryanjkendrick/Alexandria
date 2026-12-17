@@ -479,6 +479,21 @@ internal sealed partial class SiteLogic
             && !(older && e.Stream.Site == Site && !MayAskAnOlderInstance(e.Stream)));
     }
 
+    /// <summary>
+    /// I-7: what a credited report shows the peer serves only from above what this site holds, kept with the head it gave: whether this site needs it is judged when it is
+    /// asked, against what it then holds and the fence it then knows (<see cref="PrunedStream.StillNeeded"/>).
+    /// </summary>
+    private void NotePruned(PeerRecord peer, IncarnationEntry entry)
+    {
+        if (Received(entry.Stream) < entry.Head && Received(entry.Stream).Value + 1 < entry.Low.Value)
+        {
+            peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
+        }
+    }
+
+    private bool StillNeeded(OriginStream stream, PrunedStream pruned) =>
+        pruned.StillNeeded(Received(stream), Store.Retired.TryGetValue(stream.Incarnation, out var retired) ? retired.Fence : null);
+
     /// <summary>I-7, I-9: a rejoining restore refused by the pruned-history check before its adoption stops there, having adopted no incarnation.</summary>
     private RestoreReport StopAtThePrunedHistoryCheck(PeerAnswer peer)
     {
@@ -870,10 +885,10 @@ internal sealed partial class SiteLogic
         {
             // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check.
             if (Store.HighWaterMark.Any(mark => Applied(mark.Key, buffered) < mark.Value
-                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && Received(mark.Key).Value + 1 < pruned.Low.Value)))
+                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= Store.Peers.Where(p => p.Value.Pruned.Count != 0).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
+                Store.PrunedFrom ??= Store.Peers.Where(p => p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
                 return Report(RestoreStep.PrunedHistory);
             }
 
