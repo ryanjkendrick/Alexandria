@@ -9,7 +9,7 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 106 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 116 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
 | `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 106 fixed histories first without any fault (they must find nothing), then each of the 95 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
@@ -317,7 +317,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 100 patches, and `faults.txt` lists the 98 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, under "P1A-0"): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 108 patches, and `faults.txt` lists the 105 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, and seven for going back and registering again, I17 to I20 and K7 to K9, with I21 kept and not run, under "P1A-0"): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -330,7 +330,7 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-The latest runs are P1A-0's (under "P1A-0"): L1 to L3, and the five faults made again with I8-I7, each by `-Only`. Before them, round twenty-one's third part's (under "Round twenty-one, third part"): the new fault I16-I5, found by what
+The latest runs are P1A-0's (under "P1A-0"): I17 to I21 and K7 to K9, each against its own history, and I21 by `-Only`; before them L1 to L3, and the five faults made again with I8-I7, each by `-Only`. Before them, round twenty-one's third part's (under "Round twenty-one, third part"): the new fault I16-I5, found by what
 its line names, by `-Only`. Before it, round twenty-one's second part's (under "Round twenty-one, second part"): the new fault
 T9-T5, the mended T5-T5 and two that patch the same file, each found by what its line names, by `-Only` (not the whole script). Before them,
 round twenty-one's first part's (under "Round twenty-one"): the six new faults, each found by what its line names, by
@@ -678,6 +678,156 @@ in maintenance. The long run's seeds 1 to 60 (`run-long.ps1`, default weights) u
 within its budget of 1,400, then 52 to 60 in 255 s; all 60 clean and compared to the end, with 21,111 received, 1,151 a
 stub or purged, 304 above a fence, 120 lost with its instance, and six newest instances not judged in maintenance. The
 ledger found nothing in the product, the model or a rule in either set.
+
+### Part D, second half: going back and registering again
+
+**Steps.** `PutBack` puts the instance a backup was taken of back to that backup in place (no restore, the same
+incarnation; I-10). `RegisterPeer` registers a peer with a number of purges acknowledged: none, the exact number, one
+too high or one too low. The number is worked out when the step runs, from the last `Unacknowledged` refusal the
+instance gave for that peer (no observation shows the count), and is the same in both worlds; with no refusal shown
+the step is skipped ("no number of purges shown"). `ExportSeed` at an instance gone back is outside the contract and is
+skipped. A forged change that reuses coordinates (`DeliverForged`, `ReusedCoordinates`) is now also skipped where the
+receiver has not received the stream through the original (decision 95): a put back can leave an original held where
+the cursor no longer passes it.
+
+**Seeds' boundary.** The new steps are a family of their own, `GoneBack`, drawn only from
+`Generator.FirstSeedThatGoesBack` (100,001) up; below it the family's weight is 0 whatever the weights say, and no other
+draw reads anything new, so every seed known before draws what it drew (`GeneratorBoundaryTests` compares the drawn
+histories of the fixed and extended seeds, seeds 1 to 400 and 100,000 with the family weighted 0 and 50). From 100,001
+up the family has weight 10 and draws, out of ten: a put back that loses a change its peer received, then writes before
+the next exchange, then an exchange (three); a put back that loses nothing (one); a seed taken from a site and that site
+put back (one); a peer deregistered, a page deleted (and now and then another expunged), 91 days, retention (and now and
+then pruning), then the peer registered with no number, with one drawn, and, two times in three, with the exact one
+(two); a backup of any instance (one); a put back of any backup taken (two). A site put back is replaced, now and then,
+by a restore of a backup of it or a seed from its peer before the next convergence.
+
+**Oracle.** An instance gone back (`Mode GoneBack`) is left out of the checks at rest like a stopped one
+(`Gone back at rest: ...`). At a convergence point the newest gone-back instance is replaced as an operator would, by a
+seed exported from its peer's newest instance, then pulled and completed (`Convergence I-10: ...`); where the peer has
+no instance that answers and has adopted, it is left (`Excluded I-10: ...`, ceiling 0). A peer deregistered is
+registered again, and where its refusal showed a number, registered with that number (`Convergence K-4: ...`). Two
+invariants: no instance is gone back (mode or restore step) without a put back in its own past or in the past of an
+instance its artefact came from; and at rest no open instance holds, in its own current stream, another change than an
+open instance of the other site holds at the same coordinates (forged sequences and rejected rows aside). A restore
+that stops before its adoption because its loaded rows have gone back is compared as one not adopted (E11), with its
+mode and its `GoneBack` alert. Each has a planted test (`PlantTests`).
+
+**Fixed histories.** Nine, each held to its steps and facts:
+
+| History (seed, steps) | What it holds |
+|---|---|
+| `i10-responder-identifier` (7002, 13) | A put back after B received a page, and another page written at the same sequence; B pulls: A, the responder, finds by identifier that it has gone back (step 8); then A's pruning and retention remove nothing and a label is refused `ReadOnly/GoneBack` |
+| `i10-responder-sequence` (7003, 8) | A put back before a page B received; B pulls a handshake only: A, the responder, finds by sequence alone that B holds more of its stream (step 7) |
+| `i10-restore-before-adoption` (7004, 11) | a restore rejoining from a backup of an instance that went back: the answer to its call shows it, and it stops at `GoneBack` before adoption, its writes refused `NotAdopted` (steps 9, 10) |
+| `i10-restore-in-replay` (7005, 12) | the same found in the replay, after adoption: the writes refused `ReadOnly/GoneBack` (steps 10, 11) |
+| `i10-seeded-puller-identifier` (7006, 12) | B seeded from A's export, A put back and written at; B's newest instance, the puller, finds by identifier that A has gone back (step 11) |
+| `f159-fenced-then-gone-back` (7007, 12) | finding 159 with no planted fault: B, fenced by its own restore beside, is put back; both `SelfFenced` and `GoneBack` stand (steps 9, 11) |
+| `k4-acknowledge` (7008, 14) | retention purges one entity after B is deregistered; registering B with no number, one too high and one too low is refused `Unacknowledged (1 purged)`; the exact one registers it (steps 9 to 13) |
+| `k4-restore-registers` (7009, 13) | a restore that rejoins degraded with no row for its peer registers it at the peer's first answer (step 8); a second such restore, whose wait an operator ends by registering the peer by hand (step 11) |
+| `i10-no-identifier` (7010, 13) | B seeded from A after A pruned its head, so B holds no identifier for A's last change; A put back to a backup of that state: nothing is concluded, and both pulls complete (steps 11, 12) |
+
+The ledger's name `written after going back` is reached by the I-10 histories (14 there), and its floor raised from 0.
+
+**Seeded faults.** Each in the product alone, found by `ProductAgainstModel` in the history its line names, run alone
+against that history (`run-seeded-faults.ps1` does the same over the whole fixed set):
+
+| Fault | What it breaks | Found by | First finding |
+|---|---|---|---|
+| I17-I10 | the puller compares nothing of the answer | `i10-seeded-puller-identifier`, step 11 | outcome differs at delivered |
+| I18-I10 | the responder compares nothing of the request | `i10-responder-identifier`, step 8 | outcome differs at exchange |
+| I19-I10 | where the peer names no change, a row held at that sequence is taken for another | `i10-no-identifier`, step 11 | outcome differs at exchange |
+| I20-I10 | an instance gone back still purges and prunes | `i10-responder-identifier`, step 10 | outcome differs at outcome.ChangesPruned |
+| K7-K4 | the number is ignored: a peer is registered whatever retention purged | `k4-acknowledge`, step 10 | outcome differs at outcome.Changes |
+| K8-K4 | any number at least the count acknowledges | `k4-acknowledge`, step 11 (one too high) | outcome differs at outcome.Changes |
+| K9-K4 | a restore that rejoins registers no peer its rows lack | `k4-restore-registers`, step 8 | State differs at State.Registers.AuditEvents |
+| I21-I3 | a fence counts the received cursor, not what the transaction in hand admitted | `run-seeded-faults.ps1 -Only` over the whole fixed set: not found (baseline 131 histories in 524 s, clean; with the fault, 131 histories in 399 s, clean) | |
+
+I21 is kept as a patch and not run. Every exchange the contract has begins with a handshake, in which the responder's
+fence is merged before any batch, so no batch the harness can bring holds more of a stream than its fence counts; the
+case decision 92 covers is `PullChanges` called with no handshake before it, which no action reaches. All 108 patches
+apply (`git apply --check`).
+
+**Ledger.** Two findings that had no planted test now have one (`LedgerTests`): a committed change not received whose
+row was removed where it was held, and a committed change not received at or below a fence with nothing left to give
+it.
+
+**What was found.** Six shapes, each reduced by the reducer (the seed, then the history as it left it; the numbers are
+the steps' identifiers). None is excused; each is left for the lead. The search stopped at six, as the brief asks.
+
+1. *A restore's replay source put back before the replay* (seed 100014, 6 steps, registered by hand): A creates a
+   project (2), a backup b9 (9), a page (11); b9 is restored isolated, replacing, stopped before the replay (13); b9 is
+   put back on the old instance (40), which is started again; the convergence (42). Both worlds agree. The new instance
+   holds A's old incarnation retired with a fence of 8, the page's sequence, which no instance holds any more; the
+   ledger: "a committed change not received at or below a fence, and nothing left to give it", at A#2 and at B's newest
+   instance.
+   Rules: I-10 names a restore whose loaded rows have gone back, not one whose replay source went back after the fence
+   was read; silent here.
+2. *Enable at an instance gone back* (seed 100015, 7 steps): A creates a project (2), a backup b56 (56), a page (57);
+   B pulls it (60); b56 is put back (62); a settle (74), in which A finds it has gone back; `EnableReplication` at A
+   (75). The product refuses `ReadOnly/GoneBack` and reports the step `GoneBack`; the model refuses `Invalid` (A was
+   not restored isolated) and reports `Open`. Contract: which refusal comes first is not written.
+3. *A rejoining restore whose only peer has gone back* (seed 100023, 8 steps): B takes b14 (14), writes a label
+   (16); a settle (17); b14 put back (18); A takes b22 (22); a settle (26), in which B finds it has gone back; b22
+   restored rejoining, replacing, stopped before the replay (27); the convergence (80). Both worlds agree: A#2 stays
+   in maintenance at `Replaying`, since its peer answers nobody, and B can be seeded only from A, which has no instance
+   that answers. The invariant "a restore left replaying". Rules: what an operator does here is not written
+   (decision 80 waits for no origin deregistered or never reached; one gone back is neither).
+4. *A change lost by a put back nobody noticed, its coordinates written again* (seed 100018, 7 steps; 100027 and
+   100032 reduce to the same): A takes b19 (19), creates a conversation (25) that B never receives; b19 put back
+   (26), which goes back past nothing B received; A creates a chunking configuration (28) at the conversation's
+   sequence; A takes b77 (77) and restores it rejoining, replacing (81); the convergence (90). Both worlds hold the
+   configuration at those coordinates, and every cursor passes it. The ledger names the lost conversation "not received
+   at or below a fence, and nothing left to give it". Here the ledger is wrong: no instance waits for it, since
+   another change is held at its coordinates; it is lost with its instance. A fix in `Ledger.cs` (ask first whether
+   the instance holds another noted change at those coordinates, and if so name it lost with its instance) is not
+   made: the brief leaves an objection of the ledger to the lead.
+5. *A seed replaces an instance that alone held its site's earlier incarnation* (seed 8, the long run's own range,
+   6 steps, registered by hand): A creates an embedding space (6); B takes b31 (31) and restores it rejoining,
+   replacing (35); 91 days pass (38); A prunes (42); the convergence (144) seeds B from A, since A pruned what B's
+   restore needed. B's first incarnation's first four changes were held only by B#2, which A never pulled; the fence
+   of 4 at A and at B#3 names them, and nothing is left to give them. Both worlds agree; the ledger objects as in 1.
+   This seed was clean under the first half's ledger: the finding was added after it (`2e02ad6`), not by this half.
+6. *The build after a put back* (seed 100081, 5 steps): B's build removes pages at version 2 (94); the convergence
+   (137), after which A runs that build too; A takes b157 (157); A's build is set to one that does not know a page
+   update (168); b157 put back (177). The product keeps the build set at 168; the model goes back to the backup's.
+   Contract: `PutBack` says what the database stored goes back with it and that the service starts again in the same
+   boot; whether the build is the database's or the machine's is not written.
+
+One more was the harness's own and is mended: at a convergence point, a site that met pruned history was seeded from
+its peer's instance even where that instance had gone back before its adoption, and the product, rightly, refused the
+export (seed 100082). The convergence now leaves both, and the instance gone back is counted as left.
+
+**Measures.** Timings were taken with up to five test runs sharing the machine; none judges a budget alone.
+
+- The fixed set as the faults script runs it (13 seeds, 2 extended, 116 histories; one lane): 131 histories in 524 s,
+  clean. With seeds 100013 and 100028, as a survey in one lane: 133 histories in 575 s, all clean and compared to the
+  end; the two seeds took 12.5 s and 12.4 s there, the nine histories 57 s alone.
+- Seeds 1 to 30, the long run's weights, unchanged: `run-long.ps1` stopped at seed 8, its first failure; as a survey,
+  28 of 30 clean, all 30 compared to the end. Seeds 8 and 28 fail on the ledger's finding at or below a fence (shape 5
+  above for 8; 28 not reduced). Both fail the same way at `7a236c8`, before anything of this half: that finding is newer
+  than the first half's run of seeds 1 to 60.
+- Seeds 100,001 to 100,150, the long run's weights, as a survey in chunks of ten, two at a time, 59 minutes: 117 of 150
+  clean, 143 compared to the end. By first finding: the ledger at or below a fence 16 (shapes 1, 4 and 5 among them),
+  a restore left replaying 6 (shape 3), enable at an instance gone back 2 (shape 2; one refused `NotAdopted` by the
+  product), the build after a put back 2 (shape 6), the harness's refused export 2 (mended), and, not reduced since the
+  search had stopped, restore steps that differ 3, a change buffered at rest 1 and the ledger's "not received while an
+  instance that answers holds it" 1.
+- Reached over those 150 (totals): `Step PutBack` 432, `Step RegisterPeer` 240, `Mode GoneBack` 5,636,
+  `Alert GoneBack` 208, `Exchange GoneBack` 96, `Restore GoneBack refused NotAdopted` 24, `... ReadOnly/GoneBack` 9,
+  `Refusal ReadOnly/GoneBack` 356, `Refusal Unacknowledged` 151, `Convergence I-10` 88, `Convergence K-4` 21,
+  `Ledger written after going back` 1,149, `Gone back at rest` 90, `Excluded I-10` 29.
+
+**Floors.** Set from the fixed set with the two seeds (about two thirds, at least 1): `Ledger written after going back`
+16 (24), `Alert GoneBack` 6, `Exchange GoneBack` 2, `Mode GoneBack` 32, `Read-only GoneBack` 29,
+`Refusal ReadOnly/GoneBack` 7, `Refusal Unacknowledged` 3, `Restore GoneBack refused NotAdopted` 2,
+`Restore GoneBack refused ReadOnly/GoneBack` 1, `Step PutBack` 7, `Step RegisterPeer` 4, `Convergence I-10` 5,
+`Gone back at rest` 1. `Convergence K-4` is not reached by the fixed set and has no floor; `Excluded I-10` has the
+ceiling 0 every excluded key has.
+
+**Budget.** The whole fuzzing project, 371 tests with the fixed set in its two lanes, took 6 min 28 s, with other runs on
+the machine; the first half's measure of the fixed set in the suite was 496 s, also under load. The additions are the
+two seeds (about 12 s each in one lane) and the nine histories (57 s in one lane), roughly 40 s in two lanes. Not measured
+alone: whether the set stays within 300 s alone is open, as it was after the first half.
 
 ## Round twenty-one
 
