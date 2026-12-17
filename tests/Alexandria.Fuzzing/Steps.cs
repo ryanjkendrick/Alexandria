@@ -49,6 +49,7 @@ namespace Alexandria.Fuzzing;
 [JsonDerivedType(typeof(ExpungeConversationsOfStep), "ExpungeConversationsOf")]
 [JsonDerivedType(typeof(DismissFlagStep), "DismissFlag")]
 [JsonDerivedType(typeof(ConfigurePeerStep), "ConfigurePeer")]
+[JsonDerivedType(typeof(RegisterPeerStep), "RegisterPeer")]
 [JsonDerivedType(typeof(AcceptSkewStep), "AcceptSkew")]
 [JsonDerivedType(typeof(RunJobStep), "RunJob")]
 [JsonDerivedType(typeof(SetBuildStep), "SetBuild")]
@@ -59,6 +60,7 @@ namespace Alexandria.Fuzzing;
 [JsonDerivedType(typeof(ForgeStep), "Forge")]
 [JsonDerivedType(typeof(TakeBackupStep), "TakeBackup")]
 [JsonDerivedType(typeof(RestoreBackupStep), "RestoreBackup")]
+[JsonDerivedType(typeof(PutBackStep), "PutBack")]
 [JsonDerivedType(typeof(EnableReplicationStep), "EnableReplication")]
 [JsonDerivedType(typeof(CompleteRestoreStep), "CompleteRestore")]
 [JsonDerivedType(typeof(ExportSeedStep), "ExportSeed")]
@@ -95,6 +97,12 @@ public enum Family
 
     /// <summary>The macros of round nine (D-4 step 9, an expunge stopped part-way, an unknown purge), drawn apart so that the fixed seeds' histories stay as chosen.</summary>
     MoreShapes,
+
+    /// <summary>
+    /// P1A-0: an instance put back in place (I-10) and a peer registered again with the purges acknowledged (K-4), drawn only for
+    /// seeds from <see cref="Generator.FirstSeedThatGoesBack"/> up, so that every seed below draws what it drew before.
+    /// </summary>
+    GoneBack,
 }
 
 // ---- Content ------------------------------------------------------------------------------------
@@ -291,6 +299,16 @@ public sealed record ConfigurePeerStep(int Id, string Site, string Peer, PeerAct
     public override Family Family => Family.Retention;
 }
 
+/// <summary>
+/// Registers a peer (K-4) with a number of purges acknowledged, worked out when the step runs from the last number this instance
+/// gave in refusing to register that peer: None acknowledges nothing; Exact gives that number; High and Low one above and one
+/// below it. Where no number was given, Exact, High and Low are skipped, the same in both worlds.
+/// </summary>
+public sealed record RegisterPeerStep(int Id, string Site, string Peer, string Acknowledge) : Step(Id)
+{
+    public override Family Family => Family.GoneBack;
+}
+
 public sealed record AcceptSkewStep(int Id, string Site, string Origin) : Step(Id)
 {
     public override Family Family => Family.Clocks;
@@ -355,6 +373,12 @@ public sealed record TakeBackupStep(int Id, string Site, string Sym) : Step(Id)
 public sealed record RestoreBackupStep(int Id, string Backup, bool Rejoin, bool Stop, bool Replace, bool Degraded, long? OffsetSeconds) : Step(Id)
 {
     public override Family Family => Family.Restore;
+}
+
+/// <summary>Puts the instance a backup was taken of back to the backup, in place: no restore, the same incarnation (I-10).</summary>
+public sealed record PutBackStep(int Id, string Backup) : Step(Id)
+{
+    public override Family Family => Family.GoneBack;
 }
 
 public sealed record EnableReplicationStep(int Id, string Site, bool Stop) : Step(Id)

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/Retention.cs b/src/Alexandria.Replication/Sites/Retention.cs
+index 7e63cac..a6f98fe 100644
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -147,7 +147,7 @@ internal sealed class RetentionFacts
+     public bool IsCurrent(ReplicationPeerRow peer, TimeSpan freshnessWindow)
+     {
+         ArgumentNullException.ThrowIfNull(peer);
+-        if (!peer.IsPeer || !peer.IsEnabled || GoneBack || Mode is ServiceMode.OpenIsolated or ServiceMode.Maintenance or null || HoldingBuffered)
++        if (!peer.IsPeer || !peer.IsEnabled || Mode is ServiceMode.OpenIsolated or ServiceMode.Maintenance or null || HoldingBuffered)
+         {
+             return false;
+         }

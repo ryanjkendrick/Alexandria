@@ -471,7 +471,28 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>I-7: a peer that serves a stream only from above what this site holds, while it holds more than this site, no longer has the history the replay needs.</summary>
-    private bool PrunedBeyond(PeerAnswer peer) => peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
+    private bool PrunedBeyond(PeerAnswer peer)
+    {
+        // I-7, I-10 (decision 100): what an older instance of the peer has pruned of a stream it is not asked for is none of it: the peer's current one may serve it.
+        var older = KnownAsOlder(peer.Peer, peer.By, peer.Entries);
+        return peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1
+            && !(older && e.Stream.Site == Site && !MayAskAnOlderInstance(e.Stream)));
+    }
+
+    /// <summary>
+    /// I-7: what a credited report shows the peer serves only from above what this site holds, kept with the head it gave: whether this site needs it is judged when it is
+    /// asked, against what it then holds and the fence it then knows (<see cref="PrunedStream.StillNeeded"/>).
+    /// </summary>
+    private void NotePruned(PeerRecord peer, IncarnationEntry entry)
+    {
+        if (Received(entry.Stream) < entry.Head && Received(entry.Stream).Value + 1 < entry.Low.Value)
+        {
+            peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
+        }
+    }
+
+    private bool StillNeeded(OriginStream stream, PrunedStream pruned) =>
+        pruned.StillNeeded(Received(stream), Store.Retired.TryGetValue(stream.Incarnation, out var retired) ? retired.Fence : null);
 
     /// <summary>I-7, I-9: a rejoining restore refused by the pruned-history check before its adoption stops there, having adopted no incarnation.</summary>
     private RestoreReport StopAtThePrunedHistoryCheck(PeerAnswer peer)
@@ -864,10 +885,10 @@ internal sealed partial class SiteLogic
         {
             // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check.
             if (Store.HighWaterMark.Any(mark => Applied(mark.Key, buffered) < mark.Value
-                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && Received(mark.Key).Value + 1 < pruned.Low.Value)))
+                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= Store.Peers.Where(p => p.Value.Pruned.Count != 0).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
+                Store.PrunedFrom ??= Store.Peers.Where(p => p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
                 return Report(RestoreStep.PrunedHistory);
             }
 
@@ -891,7 +912,7 @@ internal sealed partial class SiteLogic
     /// I-6, I-10 (decision 98): a restore that rejoins, or an enabling, opens only after the peer's current incarnation has reported to it since its load, unless it
     /// asks nothing of its peer (K-4).
     /// </summary>
-    private bool AwaitsThePeersCurrentIncarnation => Store.Rejoins && Store.CurrentPeerReport is null && !LeftWithNoPeer();
+    private bool AwaitsThePeersCurrentIncarnation => Store.Rejoins && ReportOfThePeersCurrent is null && !LeftWithNoPeer();
 
     /// <summary>
     /// R-7, I-9 (ruling of P0-17, finding 94): when a restored or seeded site opens, after a replay, degraded, or isolated and then enabled, it writes

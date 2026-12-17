@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index 71242c9..362c542 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -212,7 +212,7 @@ internal static class GoneBackCheck
+     {
+         ArgumentNullException.ThrowIfNull(reader);
+         return state?.PeerReportedBy is { } by
+-            && (await reader.Sites(cancellationToken)).Any(s => s.Id != self && s.CurrentIncarnation == by && !s.RetiredIncarnations.ContainsKey(by));
++            && (await reader.Sites(cancellationToken)).Any(s => s.Id != self && (s.CurrentIncarnation == by || s.RetiredIncarnations.ContainsKey(by))); // Seeded fault I28: a report by a former current incarnation still counts.
+     }
+ 
+     /// <summary>

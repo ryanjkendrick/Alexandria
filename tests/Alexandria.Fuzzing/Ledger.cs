@@ -29,6 +29,33 @@ public sealed class Ledger
     public const string LostWithItsInstance = "Ledger lost with its instance";
     public const string AboveAFence = "Ledger above a fence";
     public const string AfterGoingBack = "Ledger written after going back";
+
+    /// <summary>Of the changes lost with their instance, those at or below a fence the judged instance holds (I-7).</summary>
+    public const string LostAtOrBelowAFence = "Ledger lost with its instance, at or below a fence held";
+    /// <summary>
+    /// A change not received, held only by instances that answer exchanges but hold its stream from a sequence above what the
+    /// instance judged needs next: they serve a stream only from where they hold it without a gap (I-7, K-1), so nobody owes it.
+    /// </summary>
+    public const string HeldWhereNoneCanServe = "Ledger held only where it cannot be served from";
+
+    /// <summary>A change held as a stub whose purge is a noted change the ledger names lost (above a fence, or lost with its instance).</summary>
+    public const string StubWhosePurgeIsLost = "Ledger a stub whose purge is lost";
+
+    /// <summary>
+    /// Decision 98 (I-10, C-140): a change of a stream that parted between the newest instances and an older instance of the other site,
+    /// held only by that older instance, where the instance judged or the newest instance of the stream's site raises the alert
+    /// StreamParted for that stream at or below the change's sequence, or above it where everything the older instance holds from the
+    /// change up to the alert's sequence is what the alerting instance does not hold. It is reported, not owed.
+    /// </summary>
+    public const string PartedAndReported = "Ledger parted from an older instance, reported by StreamParted";
+
+    /// <summary>
+    /// Decision 100 (I-10, seed 100,403): a change its writer committed before it was put back, above the state it was put back to,
+    /// held only by an older instance of the other site, where the writer raised GoneBack: that alert is also the notice that what
+    /// it wrote before may be held by an older instance of the peer alone. Not where the peer's current incarnation holds it.
+    /// </summary>
+    public const string BeforeGoingBackReported = "Ledger written before going back, held by an older instance, reported by GoneBack";
+
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
     private readonly WorldRun _world;
@@ -39,6 +66,12 @@ public sealed class Ledger
     private readonly Dictionary<BackupRef, Holding> _backups = [];
     private readonly Dictionary<SeedRef, Holding> _seeds = [];
     private readonly Dictionary<SiteRef, Seen> _seen = [];
+
+    /// <summary>Changes a put back lost from their writer's holding, above the state put back to, by the writer (decision 100).</summary>
+    private readonly Dictionary<ChangeId, SiteRef> _lostAtPutBack = [];
+
+    /// <summary>The writers of <see cref="_lostAtPutBack"/> whose report shows the alert GoneBack, as read at the last judgement.</summary>
+    private readonly HashSet<SiteRef> _goneBackAlerted = [];
 
     internal Ledger(WorldRun world) => _world = world;
 
@@ -118,6 +151,12 @@ public sealed class Ledger
                     if (from.Own is { } stream && Highest(holding.Has, stream) > Highest(from.Has, stream))
                     {
                         holding.WentBack = stream; // it gives again sequences it gave before (I-10)
+                        var putBackTo = Highest(from.Has, stream);
+                        foreach (var id in holding.Has.Where(id => _noted.TryGetValue(id, out var n) && n.Writer == put.Backup.Site
+                            && n.Envelope.Coordinates.Stream == stream && n.Envelope.Coordinates.Sequence.Value > putBackTo))
+                        {
+                            _lostAtPutBack[id] = put.Backup.Site;
+                        }
                     }
 
                     holding.Has.Clear();
@@ -220,6 +259,15 @@ public sealed class Ledger
         await LookAll();
         var findings = new List<Finding>();
         var newest = new HashSet<SiteRef>(_world.Sim.Sites.GroupBy(s => s.Name).Select(g => g.OrderBy(s => s.Instance).Last()));
+        _goneBackAlerted.Clear();
+        foreach (var writer in _lostAtPutBack.Values.Distinct())
+        {
+            if ((await _world.Observe.Report(writer)).Alerts.Any(a => a.Kind == AlertKind.GoneBack))
+            {
+                _goneBackAlerted.Add(writer);
+            }
+        }
+
         foreach (var site in newest.OrderBy(s => s.Name, StringComparer.Ordinal))
         {
             var seen = _seen[site];
@@ -229,13 +277,41 @@ public sealed class Ledger
                 continue;
             }
 
-            findings.AddRange(await JudgeAt(site, seen, newest, step, coverage));
+            findings.AddRange(await JudgeAt(site, seen, newest, await PartedAlerts(site, newest), step, coverage));
         }
 
         return findings;
     }
 
-    private async Task<List<Finding>> JudgeAt(SiteRef site, Seen seen, HashSet<SiteRef> newest, int step, Coverage coverage)
+    /// <summary>
+    /// The alerts StreamParted raised at the instance judged and at the newest instance of each site, by the stream they name: the
+    /// lowest sequence named for it, and the instance that raised it (decision 98).
+    /// </summary>
+    private async Task<Dictionary<OriginStream, (long Sequence, SiteRef At)>> PartedAlerts(SiteRef site, HashSet<SiteRef> newest)
+    {
+        var parted = new Dictionary<OriginStream, (long Sequence, SiteRef At)>();
+        foreach (var at in newest.Append(site).Distinct())
+        {
+            if (!_seen.TryGetValue(at, out var seen) || seen.Replication.Mode == SiteMode.Stopped)
+            {
+                continue;
+            }
+
+            foreach (var alert in (await _world.Observe.Report(at)).Alerts.Where(a => a.Kind == AlertKind.StreamParted && a.Position is not null))
+            {
+                var position = alert.Position!.Value;
+                if (!parted.TryGetValue(position.Stream, out var was) || was.Sequence > position.Sequence.Value)
+                {
+                    parted[position.Stream] = (position.Sequence.Value, at);
+                }
+            }
+        }
+
+        return parted;
+    }
+
+    private async Task<List<Finding>> JudgeAt(
+        SiteRef site, Seen seen, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted, int step, Coverage coverage)
     {
         var findings = new List<Finding>();
         void Find(string what, string detail) => findings.Add(new Finding("ledger", $"{_world.Implementation}: {what}", step, $"at {site}: {detail}"));
@@ -273,6 +349,7 @@ public sealed class Ledger
         {
             var c = noted.Envelope;
             var at = c.Coordinates;
+            var displaced = _at[at].Any(other => other != c.Id && holding.Has.Contains(other));
             bool received;
             if (at.Stream == own)
             {
@@ -281,7 +358,6 @@ public sealed class Ledger
             else
             {
                 var cursor = replication.Cursors.TryGetValue(at.Stream, out var s) ? s.Received : Sequence.Zero;
-                var displaced = _at[at].Any(other => other != c.Id && holding.Has.Contains(other));
                 if (cursor >= at.Sequence)
                 {
                     received = holding.Has.Contains(c.Id);
@@ -309,6 +385,14 @@ public sealed class Ledger
                     // Held in another form: a stub of X-2 or X-5 where an entity of its scope is purged here, or a message's
                     // redacted or blanked form (X-5, X-7) where a purge is held here.
                     var held = row.Form == StoredForm.Stub ? c.PurgeScope.Entities.Any(e => purged.ContainsKey(e.Id)) : purged.Count > 0;
+                    if (!held && row.Form == StoredForm.Stub && PurgeIsLost(c, site, seen, holding, newest))
+                    {
+                        // The purge that made it a stub was committed, this instance never had it and nobody can give it: the
+                        // ledger names that purge lost (above a fence, or lost with its instance), so the stub is not a fault here.
+                        coverage.Count(StubWhosePurgeIsLost);
+                        continue;
+                    }
+
                     if (!held)
                     {
                         Find("a change held in another form where its purge is not held", $"{Describe(c)}, {row.Form}");
@@ -325,71 +409,245 @@ public sealed class Ledger
                 continue;
             }
 
-            // Not received: who could still give it, and to whom. An instance that holds its row and answers exchanges (open or
-            // degraded) could give it to the other site, which gives it on; one that is stopped, has gone back, no longer holds it, or
-            // is not the newest of its site and does not answer, is gone. A newest instance that does not answer at rest is neither.
-            var answering = new List<SiteRef>();
-            var waiting = new List<SiteRef>();
-            var pruned = new List<SiteRef>();
-            foreach (var (other, held) in _instances)
+            // Not received: who could still give it, and to whom (Classify).
+            var gone = Classify(noted, site, seen, holding, newest, parted);
+            switch (gone.Kind)
             {
-                if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
-                {
-                    continue;
-                }
-
-                var mode = o.Replication.Mode;
-                var hasRow = o.Log?.Changes.Any(r => r.Envelope.Id == c.Id) == true;
-                if (mode is SiteMode.Open or SiteMode.OpenDegraded && hasRow)
-                {
-                    answering.Add(other);
-                }
-                else if (newest.Contains(other) && mode is SiteMode.Open or SiteMode.OpenDegraded)
-                {
-                    pruned.Add(other);
-                }
-                else if (newest.Contains(other) && mode is SiteMode.Maintenance or SiteMode.OpenIsolated)
-                {
-                    waiting.Add(other);
-                }
-            }
-
-            if (answering.Count > 0)
-            {
-                Find("a committed change not received while an instance that answers holds it", $"{Describe(c)}, committed by {noted.Writer}; held by {string.Join(", ", answering)}");
-            }
-            else if (pruned.Count > 0)
-            {
-                // X-3 removes a row only once the peer has received it, and I-7 turns away a peer that needs one removed.
-                Find("a committed change not received, its row removed where it was held", $"{Describe(c)}, committed by {noted.Writer}; removed at {string.Join(", ", pruned)}");
-            }
-            else if (waiting.Count > 0)
-            {
-                coverage.Count(HeldWhereNothingAnswers);
-            }
-            else if (noted.AfterGoingBack)
-            {
-                coverage.Count(AfterGoingBack);
-            }
-            else if (replication.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is { Fence: { } fence })
-            {
-                if (fence >= at.Sequence)
-                {
-                    // The instance waits for a change it is owed by a fence, and nothing is left to give it (D-5, I-3).
-                    Find("a committed change not received at or below a fence, and nothing left to give it", $"{Describe(c)}, committed by {noted.Writer}; the fence is {fence.Value.ToString(CultureInfo.InvariantCulture)}");
-                }
-                else
-                {
-                    coverage.Count(noted.HeldAt.All(name => name == noted.Writer.Name) ? AboveAFence : LostWithItsInstance);
-                }
-            }
-            else
-            {
-                coverage.Count(LostWithItsInstance);
+                case Gone.Answering:
+                    Find("a committed change not received while an instance that answers holds it", $"{Describe(c)}, committed by {noted.Writer}; held by {string.Join(", ", gone.Holders)}");
+                    break;
+                case Gone.Removed:
+                    // X-3 removes a row only once the peer has received it, and I-7 turns away a peer that needs one removed.
+                    Find("a committed change not received, its row removed where it was held", $"{Describe(c)}, committed by {noted.Writer}; removed at {string.Join(", ", gone.Holders)}");
+                    break;
+                case Gone.Waiting:
+                    coverage.Count(HeldWhereNothingAnswers);
+                    break;
+                case Gone.CannotServe:
+                    coverage.Count(HeldWhereNoneCanServe);
+                    break;
+                case Gone.AfterGoingBack:
+                    coverage.Count(AfterGoingBack);
+                    break;
+                case Gone.Parted:
+                    coverage.Count(PartedAndReported);
+                    break;
+                case Gone.BeforeGoingBack:
+                    coverage.Count(BeforeGoingBackReported);
+                    break;
+                case Gone.AboveAFence:
+                    coverage.Count(AboveAFence);
+                    break;
+                case Gone.LostAtOrBelowAFence:
+                    // I-7: what lies between the peer's head and a fence was never reported before its instance was lost, and a
+                    // mark set there falls with what the peer reports, so nothing waits for it. Lost with its instance, and
+                    // counted apart as well.
+                    coverage.Count(LostWithItsInstance);
+                    coverage.Count(LostAtOrBelowAFence);
+                    break;
+                default:
+                    coverage.Count(LostWithItsInstance);
+                    break;
             }
         }
 
         return findings;
+    }
+
+    /// <summary>What became of a noted change an instance judged did not receive.</summary>
+    private enum Gone
+    {
+        /// <summary>An instance that answers exchanges holds its row and can serve it: not lost, a finding.</summary>
+        Answering,
+
+        /// <summary>A newest instance that is open held it and its row is gone: a finding.</summary>
+        Removed,
+
+        /// <summary>Held only at a newest instance in maintenance or isolated, which no exchange reaches at rest: left out.</summary>
+        Waiting,
+
+        /// <summary>Held only by instances that answer but hold its stream above what the instance judged needs next.</summary>
+        CannotServe,
+
+        AfterGoingBack,
+
+        /// <summary>Held only by an older instance of the other site from which the stream has parted, as an alert reports.</summary>
+        Parted,
+
+        /// <summary>Written before going back, above the state put back to, held only by an older instance, as GoneBack reports.</summary>
+        BeforeGoingBack,
+        AboveAFence,
+        LostAtOrBelowAFence,
+        Lost,
+    }
+
+    /// <summary>The outcome of <see cref="Classify"/>: what became of the change, and the instances the finding or exclusion names.</summary>
+    private sealed record Missed(Gone Kind, List<SiteRef> Holders);
+
+    /// <summary>
+    /// Who could still give a change the instance judged does not hold, and to whom. An instance that holds its row and answers
+    /// exchanges (open or degraded) could give it to the other site, which gives it on, if it can serve it
+    /// (<see cref="CanServe"/>); one that is stopped, has gone back, no longer holds it, or is not the newest of its site and does
+    /// not answer, is gone. A newest instance that does not answer at rest is neither. Where nobody can, the name is worked out
+    /// from the ledger's own record.
+    /// </summary>
+    private Missed Classify(
+        Noted noted, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted)
+    {
+        var c = noted.Envelope;
+        var at = c.Coordinates;
+        var replication = seen.Replication;
+        var answering = new List<SiteRef>();
+        var waiting = new List<SiteRef>();
+        var pruned = new List<SiteRef>();
+        var cannotServe = new List<SiteRef>();
+        var partedFrom = new List<SiteRef>();
+        var heldBeforeGoingBack = new List<SiteRef>();
+        foreach (var (other, held) in _instances)
+        {
+            if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
+            {
+                continue;
+            }
+
+            // Decisions 97 and 98 (I-10, C-140; seeds 100,143, 100,190, 100,403): an older instance of the other site from which the
+            // stream has parted serves nothing of it to the newest instances, nor they to it, so it owes the change to nobody,
+            // whichever of the two the writer wrote before or after going back. Only where an alert says so: the instance told
+            // raises StreamParted, which names the stream and the lowest sequence it was told of, and what only the older instance
+            // holds is carried over by hand. Without the alert the change stays owed, and not receiving it is a finding.
+            if (other.Name != noted.Writer.Name && !newest.Contains(other) && PartedAsReported(parted, held, at))
+            {
+                partedFrom.Add(other);
+                continue;
+            }
+
+            // Decision 100 (seed 100,403): what the writer committed before it went back, above the state it was put back to, held
+            // by an older instance of the other site, is reported by the writer's GoneBack, which stands for good.
+            if (other.Name != noted.Writer.Name && !newest.Contains(other)
+                && _lostAtPutBack.TryGetValue(c.Id, out var writer) && writer == noted.Writer && _goneBackAlerted.Contains(writer))
+            {
+                heldBeforeGoingBack.Add(other);
+                continue;
+            }
+
+            var mode = o.Replication.Mode;
+            var hasRow = o.Log?.Changes.Any(r => r.Envelope.Id == c.Id) == true;
+            if (mode is SiteMode.Open or SiteMode.OpenDegraded && hasRow)
+            {
+                (CanServe(o, replication, at) ? answering : cannotServe).Add(other);
+            }
+            else if (newest.Contains(other) && mode is SiteMode.Open or SiteMode.OpenDegraded)
+            {
+                pruned.Add(other);
+            }
+            else if (newest.Contains(other) && mode is SiteMode.Maintenance or SiteMode.OpenIsolated)
+            {
+                waiting.Add(other);
+            }
+        }
+
+        if (answering.Count > 0)
+        {
+            return new Missed(Gone.Answering, answering);
+        }
+
+        if (pruned.Count > 0)
+        {
+            return new Missed(Gone.Removed, pruned);
+        }
+
+        if (waiting.Count > 0)
+        {
+            return new Missed(Gone.Waiting, waiting);
+        }
+
+        if (cannotServe.Count > 0)
+        {
+            return new Missed(Gone.CannotServe, cannotServe);
+        }
+
+        if (partedFrom.Count > 0)
+        {
+            return new Missed(Gone.Parted, partedFrom);
+        }
+
+        if (heldBeforeGoingBack.Count > 0)
+        {
+            return new Missed(Gone.BeforeGoingBack, heldBeforeGoingBack);
+        }
+
+        if (noted.AfterGoingBack)
+        {
+            return new Missed(Gone.AfterGoingBack, []);
+        }
+
+        if (replication.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is { Fence: { } fence })
+        {
+            return new Missed(fence >= at.Sequence ? Gone.LostAtOrBelowAFence : noted.HeldAt.All(name => name == noted.Writer.Name) ? Gone.AboveAFence : Gone.Lost, []);
+        }
+
+        return new Missed(Gone.Lost, []);
+    }
+
+    /// <summary>
+    /// Whether an instance that holds a change's row could serve it to the instance judged (I-7, K-1: a stream is served only from
+    /// where it is held without a gap). The instance judged asks for its stream from one past its received cursor; an instance
+    /// whose lowest row of that stream is above that has pruned what is needed and turns the request away. A change of the judged
+    /// instance's own stream is not asked this way: nothing is requested for it.
+    /// </summary>
+    private static bool CanServe(Seen holder, ReplicationState judged, Coordinates at)
+    {
+        if (at.Stream == new OriginStream(judged.Site, judged.CurrentIncarnation))
+        {
+            return true;
+        }
+
+        var next = (judged.Cursors.TryGetValue(at.Stream, out var cursor) ? cursor.Received.Value : 0) + 1;
+        var lowest = holder.Log!.Changes.Where(r => r.Envelope.Coordinates.Stream == at.Stream).Select(r => r.Envelope.Coordinates.Sequence.Value).DefaultIfEmpty(long.MaxValue).Min();
+        return lowest <= next;
+    }
+
+    /// <summary>
+    /// Whether a change held as a stub has a purge of one of the entities of its scope that is itself a noted change this
+    /// instance does not hold, which the ledger names lost with its instance or above a fence: the purge nobody can give.
+    /// </summary>
+    private bool PurgeIsLost(ChangeEnvelope stub, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest) =>
+        _noted.Values.Any(p => p.Envelope.Operation == OperationKind.Purge
+            && stub.PurgeScope.Entities.Any(e => e.Id == p.Envelope.EntityId)
+            && !holding.Has.Contains(p.Envelope.Id)
+            && (p.Envelope.Coordinates.Stream == new OriginStream(seen.Replication.Site, seen.Replication.CurrentIncarnation)
+                || !seen.Replication.Cursors.TryGetValue(p.Envelope.Coordinates.Stream, out var cursor)
+                || cursor.Received < p.Envelope.Coordinates.Sequence)
+            && Classify(p, site, seen, holding, newest, []).Kind is Gone.AboveAFence or Gone.Lost or Gone.LostAtOrBelowAFence);
+
+    /// <summary>
+    /// Whether an alert StreamParted names the change's stream at or below its sequence, or above it where, at every sequence from the
+    /// change's up to the alert's, <paramref name="older"/> holds a noted change the alerting instance does not hold: the older
+    /// instance's divergence begins at or below the change, and the alert names the first sequence it was told of (decision 98).
+    /// </summary>
+    private bool PartedAsReported(Dictionary<OriginStream, (long Sequence, SiteRef At)> parted, Holding older, Coordinates at)
+    {
+        if (!parted.TryGetValue(at.Stream, out var alert))
+        {
+            return false;
+        }
+
+        if (alert.Sequence <= at.Sequence.Value)
+        {
+            return true;
+        }
+
+        var alerting = HoldingOf(alert.At);
+        for (var sequence = at.Sequence.Value; sequence <= alert.Sequence; sequence++)
+        {
+            var coordinates = new Coordinates(at.Stream.Site, at.Stream.Incarnation, new Sequence(sequence));
+            if (!_at.TryGetValue(coordinates, out var ids) || !ids.Any(id => older.Has.Contains(id) && !alerting.Has.Contains(id)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>What differs between a change as committed and as stored, or null. A form other than whole is judged apart.</summary>

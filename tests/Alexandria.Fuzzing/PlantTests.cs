@@ -96,6 +96,11 @@ public sealed class PlantTests(ITestOutputHelper output)
         new(e.Id, e.Coordinates, e.Hlc, e.CreatedAt, e.EntityType, entity, e.PurgeScope, e.Operation, e.Payload, e.Dependencies, e.ActorId, e.BlobHashes, e.IsStub,
             e.RevisionGraph, e.RemovalVersion, e.PurgeRoot is { } root && root.Id == e.EntityId ? new EntityRef(root.Kind, entity) : e.PurgeRoot, e.PurgedRevision);
 
+    /// <summary>An envelope under another identifier, everything else kept.</summary>
+    private static ChangeEnvelope Identified(ChangeEnvelope e, ChangeId id) =>
+        new(id, e.Coordinates, e.Hlc, e.CreatedAt, e.EntityType, e.EntityId, e.PurgeScope, e.Operation, e.Payload, e.Dependencies, e.ActorId, e.BlobHashes, e.IsStub,
+            e.RevisionGraph, e.RemovalVersion, e.PurgeRoot, e.PurgedRevision);
+
     private static bool IsWrite(object? outcome) => outcome?.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>);
 
     private static readonly SiteId Elsewhere = new(Guid.Parse("00000000-0000-0000-0000-0000000000aa"));
@@ -267,6 +272,25 @@ public sealed class PlantTests(ITestOutputHelper output)
             },
         },
             "invariant", "Model buffered at rest for UnknownOperation");
+
+    /// <summary>P1A-0 (I-10): an instance shown gone back where nothing was put back.</summary>
+    [Fact]
+    public Task An_instance_planted_as_gone_back_with_no_put_back_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant { Replication = (site, state) => site.Name == "A" ? state with { Mode = SiteMode.GoneBack } : state },
+            "invariant", "Model I-10 an instance gone back with no put back in its past");
+
+    /// <summary>P1A-0 (I-10): A shown holding, at the coordinates of the label it wrote, which B holds too, a change of another identifier.</summary>
+    [Fact]
+    public Task Another_change_planted_in_a_peer_at_the_coordinates_of_an_own_change_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant
+        {
+            Log = (site, log) => site.Name != "A" ? log : log with
+            {
+                Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => c.Envelope.EntityType != EntityKind.Label ? c
+                    : c with { Envelope = Identified(c.Envelope, new ChangeId(Guid.Parse("019b76da-0000-7000-8000-0000000000dd"))) })]),
+            },
+        },
+            "invariant", "Model I-10 an open instance holds in its own stream another change than its peer");
 
     [Fact]
     public Task A_restore_planted_as_left_replaying_is_reported_by_the_invariant() =>
@@ -1176,6 +1200,48 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Seed 100282 reduced (G-6, F-4): two generations of one source, at configurations that tie on everything but their identifiers
+    /// (<paramref name="tied"/>), or the second at a higher extractor version, which settles it; a seed exported from A, and B seeded.
+    /// A seed carries the chunks of the active generation only, which each world's P-8 names its own way where they tie.
+    /// </summary>
+    private static History SeedExportedWhereGenerationsMayTie(bool tied) => new(100282UL, true,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+        new CreatePageStep(21, "A", "g21", "r21", "p2", null, "shape 21"),
+        new PublishGenerationStep(23, "A", "n23", "r21", "g21", 1, 1, "k7", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(24, "A", "k24", 2),
+        new PublishGenerationStep(26, "A", "n26", "r21", "g21", tied ? 1 : 2, 1, "k24", ["chunk one", "chunk four"]),
+        new ExportSeedStep(74, "A", "e74"),
+        new SeedSiteStep(75, "e74", "B", true, null),
+    ]);
+
+    /// <summary>
+    /// Seed 100282 (rule F-4): an instance seeded from an export taken where a source's generations tie holds the chunks of the
+    /// generation each world's own P-8 named active, though no collection ran: the exclusion passes from the exporter to the
+    /// seeded instance, and is counted.
+    /// </summary>
+    [Fact]
+    public async Task An_instance_seeded_from_an_export_taken_where_generations_tie_inherits_the_exclusion_though_nothing_was_collected()
+    {
+        var report = await Run(SeedExportedWhereGenerationsMayTie(tied: true), null);
+        Assert.False(report.Failed, "The seeded instance must compare without the tied generations' chunks: " + report.Summary());
+        Assert.True(report.Coverage["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>Seed 100282, no wider: where the generations do not tie, the chunks of a seeded instance are compared and a difference is reported.</summary>
+    [Fact]
+    public Task Chunks_that_differ_at_an_instance_seeded_where_generations_do_not_tie_are_still_reported() =>
+        AssertReported(SeedExportedWhereGenerationsMayTie(tied: false), new Plant
+        {
+            Armed = true,
+            Derived = (site, derived) => site is { Name: "B", Instance: > 1 }
+                ? derived with { Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Select(g => KeyValuePair.Create(g.Key, new HeldGeneration(g.Value.Generation, false, false)))) }
+                : derived,
+        },
+            "product-model", "Derived differs at");
+
+    /// <summary>
     /// Ruling F-6: the record of removals an instance restored from such a backup inherits is compared without the removals F-6
     /// left out at the instance the backup was taken of.
     /// </summary>
@@ -1208,6 +1274,40 @@ public sealed class PlantTests(ITestOutputHelper output)
                     : derived,
             },
             "product-model", "Derived differs at");
+
+    /// <summary>
+    /// Seed 100366 reduced: A restored and left in maintenance, B put back and written to so that the instance put back is gone back,
+    /// and B#2, an older instance of B from a restore whose peer was out of reach. With <paramref name="answering"/> B is restored
+    /// again beside, opening degraded (B#4), after the put back, so that an instance of B runs and answers.
+    /// </summary>
+    private static History RestoreBesideAPeerGoneBack(bool answering)
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "i6-restore-again-beside-a-peer-that-answers-nobody").History;
+        return answering
+            ? history with { Steps = [.. history.Steps.Where(s => s.Id < 162), new RestoreBackupStep(1161, "b78", true, false, false, true, null), .. history.Steps.Where(s => s.Id >= 162)] }
+            : history;
+    }
+
+    /// <summary>
+    /// Seed 100366 (I-6): the restore in maintenance beside a peer gone back is restored again where no other instance of the peer
+    /// answers, though one runs in maintenance, and the point counts it.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_nobody_is_restored_again()
+    {
+        var report = await Run(RestoreBesideAPeerGoneBack(answering: false), null);
+        Assert.False(report.Failed, "Seed 100366's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.RestoredAgainKey] > 0, "the restore was not made again");
+    }
+
+    /// <summary>Seed 100366, no wider: where another instance of the peer answers, the restore is replayed from it and not made again.</summary>
+    [Fact]
+    public async Task A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_is_not_restored_again()
+    {
+        var report = await Run(RestoreBesideAPeerGoneBack(answering: true), null);
+        Assert.False(report.Failed, "The history must be clean: " + report.Summary());
+        Assert.Equal(0, report.Coverage[Oracle.RestoredAgainKey]);
+    }
 
     /// <summary>
     /// Round eighteen, part twelve (ruling F-8): seed 1970 reduced. An export of A; a convergence point; B seeded from it
@@ -1400,20 +1500,24 @@ public sealed class PlantTests(ITestOutputHelper output)
     /// same backup restored rejoining beside it as A#3; a convergence point. A#2's enable adopts an incarnation above A#3's, which fences A#3 as retired;
     /// B meets pruned history and is seeded. Before the ruling the seed was exported from A#3, the newest, which lacks
     /// what A#2 holds.
+    /// Since decision 98 an isolated restore whose rows hold no row of its peer waits for it (K-4) and prunes nothing, so the
+    /// rows hold B deregistered (11), A#2 prunes with no peer to wait for, and then registers B again (25); A#3 asks nothing of B, so
+    /// it registers B too and B hears of A#3 (37, 38) before A#2 is enabled at the convergence point and adopts afresh above it.
     /// </summary>
     private static History SeedBesideARetiredNewest() => new(2718UL, false,
     [
+        new ConfigurePeerStep(11, "A", "B", PeerAction.Deregister),
         new TakeBackupStep(12, "A", "b12"),
         new RestoreBackupStep(16, "b12", false, true, true, false, null),
         new EnableReplicationStep(17, "A", false),
         new ClockChangeStep(20, null, "Elapse", 7862400, false, 0),
         new RunJobStep(24, "A", SiteJob.ChangeLogPruning),
+        new ConfigurePeerStep(25, "A", "B", PeerAction.Register),
         new RestoreBackupStep(36, "b12", true, false, false, false, null),
+        new ConfigurePeerStep(37, "A", "B", PeerAction.Register),
+        new PullStep(38, "B", "A", "Everything", [], 0, 0L, null, false, null),
         new ConvergeStep(70),
-    ])
-    {
-        Unregistered = true,
-    };
+    ]);
 
     /// <summary>Ruling F-10: seed 2718's shape is seeded from the instance that answers and is not retired, comes to rest agreeing, and is counted.</summary>
     [Fact]

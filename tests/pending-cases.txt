@@ -58,4 +58,5 @@
 # restore (K-4). The tests are written from the rules; the product and the model implement them in
 # parts B and C of the package. The product passes C-131 to C-135 in part B, and decision 97's C-136,
 # with C-133's test of an enabling, in a pull request of its own after the model.
-# Decision 98's C-137 to C-141 pass in the product's pull request after the model's.
+# Decisions 98 to 100 (C-137 to C-141, and C-131 and C-132 as decision 100 has them) pass in the product's pull
+# request after the model's.

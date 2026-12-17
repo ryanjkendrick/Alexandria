@@ -52,6 +52,10 @@ public sealed class LedgerTests(ITestOutputHelper output)
     private static async Task<WorldRun> World(Lie? lie = null) =>
         await WorldRun.Create(Implementation.Model, new History(3UL, false, []), lie is null ? null : lie.Wrap, ledger: true);
 
+    /// <summary>A world with several plants, each at its own instance.</summary>
+    private static async Task<WorldRun> World(params Lie[] lies) =>
+        await WorldRun.Create(Implementation.Model, new History(3UL, false, []), (implementation, inner) => lies.Aggregate(inner, (world, lie) => lie.Wrap(implementation, world)), ledger: true);
+
     private static async Task<ValueList<ChangeRef>> Write<T>(WorldRun world, SiteWrite<T> write)
     {
         var outcome = (WriteOutcome<T>)(await world.Perform(write))!;
@@ -260,6 +264,243 @@ public sealed class LedgerTests(ITestOutputHelper output)
         var (findings, coverage) = await Judge(world);
         Objects(findings, "a committed change not received while an instance that answers holds it");
         Assert.Equal(0, coverage[Ledger.AfterGoingBack]);
+    }
+
+    /// <summary>
+    /// A change written at A and not yet received at B, while A answers: owed to B and not lost. Planted: A, newest and open, no
+    /// longer shows the row it once held, which X-3 removes only once the peer has received it.
+    /// </summary>
+    [Fact]
+    public async Task A_change_not_received_whose_row_was_removed_where_it_was_held_is_found()
+    {
+        foreach (var planted in new[] { false, true })
+        {
+            var lie = new Lie();
+            await using var world = await World(lie);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var written = await Page(world, A, project, "removed");
+            if (planted)
+            {
+                lie.At = A;
+                lie.Hidden.UnionWith(written.Select(c => c.Coordinates));
+            }
+            else
+            {
+                await Settle(world);
+            }
+
+            var (findings, coverage) = await Judge(world);
+            if (!planted)
+            {
+                Assert.Empty(findings);
+                continue;
+            }
+
+            Objects(findings, "a committed change not received, its row removed where it was held");
+            Assert.Equal(0, coverage[Ledger.LostWithItsInstance] + coverage[Ledger.AboveAFence]);
+        }
+    }
+
+    /// <summary>
+    /// A change written at A, which is then stopped before B receives it: lost with its instance. Planted: B shown holding A's
+    /// incarnation retired with a fence at the change: still lost with its instance (I-7: a mark set there falls with what the
+    /// peer reports), and counted apart as at or below a fence.
+    /// </summary>
+    [Fact]
+    public async Task A_change_at_or_below_a_fence_with_nothing_left_to_give_it_is_lost_with_its_instance()
+    {
+        foreach (var planted in new[] { false, true })
+        {
+            var lie = new Lie();
+            await using var world = await World(lie);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var written = await Page(world, A, project, "owed");
+            await world.Perform(new StopInstance(A));
+            if (planted)
+            {
+                lie.At = B;
+                lie.Fence = (written[^1].Coordinates.Stream, written[^1].Coordinates.Sequence);
+            }
+
+            var (findings, coverage) = await Judge(world);
+            if (!planted)
+            {
+                Assert.Empty(findings);
+                Assert.True(coverage[Ledger.LostWithItsInstance] > 0, "the change was not named lost with its instance");
+                continue;
+            }
+
+            Assert.Empty(findings);
+            Assert.True(coverage[Ledger.LostWithItsInstance] > 0, "the change was not named lost with its instance");
+            Assert.True(coverage[Ledger.LostAtOrBelowAFence] > 0, "the change was not counted at or below a fence");
+        }
+    }
+
+    /// <summary>
+    /// Seeds 100,477 and 100,561 (I-7, K-1): B writes three pages; the peer A is shown holding what B wrote only up to a cursor, and
+    /// B restored beside (stopped before its replay) leaves the older B running with the rows A lacks. The older B serves a stream
+    /// only from where it holds it without a gap. Where it holds the stream from the sequence A needs next it can serve, and not
+    /// receiving is a finding; where its lowest row of the stream is above that (the row A needs was pruned), it cannot, nobody
+    /// owes the change, and it is counted under a name of its own.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_only_by_an_instance_that_has_pruned_the_rows_before_it_is_counted_apart_and_one_that_can_serve_is_found()
+    {
+        // Rows of the older B's stream it shows: all (it can serve); from the sequence A needs next (it can serve); from the one above (it cannot).
+        foreach (var shows in new[] { "all", "from the next", "above the next" })
+        {
+            var peer = new Lie { At = A };
+            var holder = new Lie { At = new SiteRef("B", 1) };
+            await using var world = await World(peer, holder);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var backup = (BackupRef)(await world.Perform(new TakeBackup(B)))!;
+            await Page(world, B, project, "one");
+            await Page(world, B, project, "two");
+            await Page(world, B, project, "three");
+            var replication = await world.Observe.Replication(B);
+            var own = new OriginStream(replication.Site, replication.CurrentIncarnation);
+            var rows = (await world.Observe.Log(B)).Changes.Where(c => c.Envelope.Coordinates.Stream == own).Select(c => c.Envelope.Coordinates).OrderBy(c => c.Sequence).ToList();
+            Assert.True(rows.Count >= 3, "B wrote too few rows");
+            var next = rows[^2].Sequence;
+
+            // A shows B's stream received up to just below the last two rows.
+            peer.Hidden.UnionWith(rows.Where(c => c.Sequence >= next));
+            holder.Hidden.UnionWith(shows switch
+            {
+                "from the next" => rows.Where(c => c.Sequence < next),
+                "above the next" => rows.Where(c => c.Sequence <= next),
+                _ => Array.Empty<Coordinates>(),
+            });
+            await Settle(world);
+            await world.Perform(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, StopBeforeReplay = true });
+            await Settle(world);
+            var (findings, coverage) = await Judge(world);
+            output.WriteLine($"older B shows {shows}");
+            if (shows == "above the next")
+            {
+                Assert.Empty(findings);
+                Assert.True(coverage[Ledger.HeldWhereNoneCanServe] > 0, "the change was not counted as held where none can serve it");
+                continue;
+            }
+
+            Objects(findings, "a committed change not received while an instance that answers holds it");
+            Assert.Equal(0, coverage[Ledger.HeldWhereNoneCanServe]);
+        }
+    }
+
+    /// <summary>
+    /// Seed 100,372: a change held as a stub whose purge was committed and never reached the peer, which the ledger names lost with
+    /// its instance (A, the purge's writer, is stopped and nobody else holds it): not a fault of the stub. Where the purge is held by
+    /// an instance that answers, the peer is owed it, and the stub where its purge is not held is a finding as before.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_as_a_stub_whose_purge_is_lost_is_counted_apart_and_one_whose_purge_is_owed_is_found()
+    {
+        foreach (var stopped in new[] { true, false })
+        {
+            var lie = new Lie();
+            await using var world = await World(lie);
+            await Settle(world);
+            var project = await Project(world);
+            var written = await Page(world, A, project, "expunged");
+            await Settle(world);
+            var entity = (await world.Observe.Log(A)).Changes.Single(c => c.Envelope.Id == written[0].Id).Envelope.Entity;
+            lie.At = B;
+            lie.ShownAsStubs.UnionWith(written.Select(c => c.Coordinates));
+            await Write(world, new Expunge(A, world.Sim.Administrator, new ExpungeTarget.Entities(new ValueList<EntityRef>([entity])), "a test"));
+            if (stopped)
+            {
+                await world.Perform(new StopInstance(A));
+            }
+
+            var (findings, coverage) = await Judge(world);
+            if (stopped)
+            {
+                Assert.Empty(findings);
+                Assert.True(coverage[Ledger.StubWhosePurgeIsLost] > 0, "the stub was not counted as one whose purge is lost");
+                Assert.Equal(0, coverage[Ledger.StubOrPurged]);
+                continue;
+            }
+
+            Objects(findings, "a change held in another form where its purge is not held");
+            Assert.Equal(0, coverage[Ledger.StubWhosePurgeIsLost]);
+        }
+    }
+
+    /// <summary>
+    /// Decision 98 (C-140, seeds 100,190 and 100,403): in the fixed history c136-older-peer-instance the older B holds what A wrote after
+    /// going back, the stream has parted between it and the newest instances, and the new A raises StreamParted for it. The product's
+    /// world alone, under the ledger's comparison: unplanted, the change is named parted and reported; with the alert hidden it is owed,
+    /// and with the alert moved above everything the older instance holds its divergence no longer explains the change: both are findings.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_only_by_an_older_instance_from_which_its_stream_parted_is_named_so_only_where_the_alert_reports_it()
+    {
+        WaitsForTheProduct.Skip();
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "c136-older-peer-instance").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.PartedAndReported] > 0, "the change was not named parted and reported");
+
+        foreach (var (lie, what) in new (Func<Alert, Alert?>, string)[]
+        {
+            (_ => null, "the alert hidden"),
+            (a => a with { Position = a.Position!.Value with { Sequence = new Sequence(a.Position.Value.Sequence.Value + 1000) } }, "the alert above what the older instance holds"),
+        })
+        {
+            var planted = await Oracle.Run(history, new OracleOptions
+            {
+                Comparisons = Comparisons.Ledger,
+                MaxFindings = 50,
+                Plant = (_, inner) => new PlantedWorld(inner)
+                {
+                    Report = (_, report) => report with
+                    {
+                        Alerts = new ValueList<Alert>([.. report.Alerts.Select(a => a.Kind == AlertKind.StreamParted ? lie(a) : a).OfType<Alert>()]),
+                    },
+                },
+            });
+            output.WriteLine($"{what}: {planted.Summary()}");
+            Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal));
+            Assert.Equal(0, planted.Coverage[Ledger.PartedAndReported]);
+        }
+    }
+
+    /// <summary>
+    /// Decision 100 (seed 100,403): a change written before its writer went back, above the state it was put back to, held only by
+    /// an older instance of the other site, is named reported by the writer's GoneBack; with that alert hidden it is owed, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_change_written_before_going_back_held_only_by_an_older_instance_is_named_so_only_where_GoneBack_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s100403-written-before-going-back-seeded").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.BeforeGoingBackReported] > 0, "the change was not named reported by GoneBack");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with
+                {
+                    Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.GoneBack)]),
+                },
+            },
+        });
+        output.WriteLine($"GoneBack hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.BeforeGoingBackReported]);
     }
 
     // ---- What is received is what was committed ---------------------------------------------------

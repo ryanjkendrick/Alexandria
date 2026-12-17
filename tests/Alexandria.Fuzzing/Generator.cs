@@ -48,6 +48,12 @@ public sealed record Weights
     /// </summary>
     public int Unregistered { get; init; } = 10;
 
+    /// <summary>
+    /// P1A-0: put backs in place (I-10) and registrations again (K-4), one of a few shapes per draw. Drawn only for seeds from
+    /// <see cref="Generator.FirstSeedThatGoesBack"/> up, whatever this weight.
+    /// </summary>
+    public int GoneBack { get; init; } = 10;
+
     /// <summary>How many steps a history has before its final convergence.</summary>
     public int Steps { get; init; } = 60;
 
@@ -69,6 +75,7 @@ public sealed record Weights
         Family.Races => Races,
         Family.Shapes => Shapes,
         Family.MoreShapes => MoreShapes,
+        Family.GoneBack => GoneBack,
         _ => 0,
     };
 
@@ -105,6 +112,7 @@ public sealed record Weights
                 "Shapes" => weights with { Shapes = n },
                 "MoreShapes" => weights with { MoreShapes = n },
                 "Unregistered" => weights with { Unregistered = n },
+                "GoneBack" => weights with { GoneBack = n },
                 "Steps" => weights with { Steps = n },
                 "ConvergeEvery" => weights with { ConvergeEvery = n },
                 _ => throw new ArgumentException($"ALEXANDRIA_FUZZ_WEIGHTS names no family {kv[0]}."),
@@ -155,6 +163,14 @@ public sealed class Generator
     private readonly List<string> _seeds = [];
     private readonly List<string> _writes = [];
     private readonly int[] _instances = [1, 1];
+    private readonly Dictionary<string, List<string>> _backupsOf = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The first seed that draws the steps of P1A-0 (<see cref="Family.GoneBack"/>). Every seed below draws exactly what it drew
+    /// before they existed, so the fixed seeds, their floors and every range judged so far stay known (the lead's ruling for
+    /// P1A-0, part D). The family's weight counts as zero below it, and nothing else the generator draws reads it.
+    /// </summary>
+    public const ulong FirstSeedThatGoesBack = 100_001;
 
     public Generator(ulong seed, Weights weights)
     {
@@ -214,8 +230,8 @@ public sealed class Generator
 
     private Family? PickFamily()
     {
-        var families = Enum.GetValues<Family>().Where(f => _weights.Of(f) > 0).ToList();
-        var total = families.Sum(_weights.Of);
+        var families = Enum.GetValues<Family>().Where(f => WeightOf(f) > 0).ToList();
+        var total = families.Sum(WeightOf);
         if (total == 0)
         {
             return null;
@@ -224,7 +240,7 @@ public sealed class Generator
         var draw = _random.Next(total);
         foreach (var family in families)
         {
-            draw -= _weights.Of(family);
+            draw -= WeightOf(family);
             if (draw < 0)
             {
                 return family;
@@ -233,6 +249,8 @@ public sealed class Generator
 
         return families[^1];
     }
+
+    private int WeightOf(Family family) => family == Family.GoneBack && Seed < FirstSeedThatGoesBack ? 0 : _weights.Of(family);
 
     private string Sym(string prefix) => prefix + _next.ToString(CultureInfo.InvariantCulture);
 
@@ -269,6 +287,7 @@ public sealed class Generator
         Family.Races => DrawRace(),
         Family.Shapes => DrawShape(),
         Family.MoreShapes => DrawMoreShape(),
+        Family.GoneBack => DrawGoneBack(),
         _ => null,
     };
 
@@ -1607,6 +1626,260 @@ public sealed class Generator
         Settle();
     }
 
+    // ---- Gone back and registered again (P1A-0) ---------------------------------------------------
+    //
+    // Drawn only for seeds from FirstSeedThatGoesBack up. Each shape is built from the same steps as everything else; what
+    // happens to the instance put back (whether it loses something its peer received, whether it is found, by whom) is the
+    // worlds' to decide, the generator only makes it likely.
+
+    private Step? DrawGoneBack()
+    {
+        if (_projects.Count == 0)
+        {
+            return null;
+        }
+
+        switch (N(10))
+        {
+            case 0 or 1 or 2:
+                PutBackAfterThePeerReceived();
+                break;
+            case 3:
+                PutBackLosingNothing();
+                break;
+            case 4:
+                SeededThenPutBack();
+                break;
+            case 5 or 6:
+                RegisteredAgainAfterPurges();
+                break;
+            case 7:
+                // A backup now, for a put back later: the state between is what it loses, whatever it is.
+                BackupOf(AnyInstance());
+                break;
+            default:
+                // A put back of any backup drawn so far: an older one, one of an instance since restored, replaced or
+                // isolated, one taken before a jump, a reboot or a pruning.
+                if (_backups.Count == 0)
+                {
+                    return null;
+                }
+
+                return new PutBackStep(_next, Pick(_backups));
+        }
+
+        return null;
+    }
+
+    private string BackupOf(string site)
+    {
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, site, backup));
+        _backups.Add(backup);
+        var name = site.Split('#')[0];
+        (_backupsOf.TryGetValue(name, out var list) ? list : _backupsOf[name] = []).Add(backup);
+        return backup;
+    }
+
+    private void GoneBackWrite(string site)
+    {
+        if (Chance(3))
+        {
+            var label = new CreateLabelStep(_next, site, Sym("l"), "after " + _next.ToString(CultureInfo.InvariantCulture));
+            Add(label);
+            _labels.Add(label.Sym);
+            return;
+        }
+
+        var project = Pick(_projects);
+        var page = new CreatePageStep(_next, site, Sym("g"), Sym("r"), project, null, "put back " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project));
+        _revisions[page.Sym] = [page.RevisionSym];
+    }
+
+    /// <summary>The exchange after a put back, in a direction drawn: the instance as puller, as responder, or both in a settle.</summary>
+    private void ExchangeAfterPutBack(string site)
+    {
+        switch (N(4))
+        {
+            case 0:
+                Add(new PullStep(_next, site, Other(site), "Everything", [], 0, 0, null, false, null));
+                break;
+            case 1:
+                Add(new PullStep(_next, Other(site), site, "Everything", [], 0, 0, null, false, null));
+                break;
+            case 2:
+                Add(new PullStep(_next, Chance(2) ? site : Other(site), Chance(2) ? Other(site) : site, "Handshake", [], 0, 0, null, false, null));
+                break;
+            default:
+                Settle();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The site that has gone back replaced as an operator would: a restore of one of its backups (an older one, maybe from
+    /// before the put back), rejoining and replacing, or a seed exported at its peer.
+    /// </summary>
+    private void ReplaceAfterGoingBack(string site)
+    {
+        var name = site.Split('#')[0];
+        var index = name == "A" ? 0 : 1;
+        if (Chance(2) && _backupsOf.TryGetValue(name, out var backups))
+        {
+            Add(new RestoreBackupStep(_next, Pick(backups), Rejoin: !Chance(4), Stop: Chance(3), Replace: true, Degraded: Chance(2), OffsetSeconds: null));
+        }
+        else
+        {
+            var seed = Sym("e");
+            Add(new ExportSeedStep(_next, Other(name), seed));
+            _seeds.Add(seed);
+            Add(new SeedSiteStep(_next, seed, name, Chance(3), null));
+        }
+
+        _instances[index]++;
+        Add(new PullStep(_next, name, Other(name), "Everything", [], 0, 0, null, false, null));
+        Add(new CompleteRestoreStep(_next, name));
+    }
+
+    /// <summary>
+    /// A backup, writes its peer receives, then the instance put back to the backup, so that it gives again sequences its
+    /// peer holds other changes at; now and then it writes again before the next exchange, a clock jumps or the machine
+    /// reboots first; the exchange is drawn; and now and then the site is replaced afterwards.
+    /// </summary>
+    private void PutBackAfterThePeerReceived()
+    {
+        var site = Chance(5) && _instances[0] + _instances[1] > 2 ? AnyInstance() : Site();
+        var backup = BackupOf(site);
+        GoneBackWrite(site);
+        if (Chance(2))
+        {
+            GoneBackWrite(site);
+        }
+
+        if (Chance(3))
+        {
+            Add(new PullStep(_next, Other(site), site, "Everything", [], 0, 0, null, false, null));
+        }
+        else
+        {
+            Settle();
+        }
+
+        if (Chance(4))
+        {
+            Add(Chance(2)
+                ? new ClockChangeStep(_next, site, "Jump", Pick(new long[] { 90, 3600, -3600 }), false, 0)
+                : new ClockChangeStep(_next, site, "Reboot", 0, Chance(2), Pick(new long[] { 0, 90 })));
+        }
+
+        Add(new PutBackStep(_next, backup));
+        if (Chance(2))
+        {
+            GoneBackWrite(site);
+            if (Chance(2))
+            {
+                GoneBackWrite(site);
+            }
+        }
+
+        ExchangeAfterPutBack(site);
+        if (Chance(2))
+        {
+            ReplaceAfterGoingBack(site);
+        }
+    }
+
+    /// <summary>
+    /// A put back that loses nothing its peer holds of its own stream: to a backup with nothing written since, or with only
+    /// changes received from the peer since, which it receives again.
+    /// </summary>
+    private void PutBackLosingNothing()
+    {
+        var site = Site();
+        var backup = BackupOf(site);
+        if (Chance(2))
+        {
+            GoneBackWrite(Other(site));
+            Settle();
+        }
+
+        Add(new PutBackStep(_next, backup));
+        ExchangeAfterPutBack(site);
+    }
+
+    /// <summary>
+    /// A seed exported at an instance and loaded at its peer, so that the peer's starting cursors name the changes the
+    /// exporter holds (I-10, decision 96); then the exporter is put back to a backup from before, and writes past the seed.
+    /// </summary>
+    private void SeededThenPutBack()
+    {
+        var site = Site();
+        var backup = BackupOf(site);
+        GoneBackWrite(site);
+        var seed = Sym("e");
+        Add(new ExportSeedStep(_next, site, seed));
+        _seeds.Add(seed);
+        var stop = Chance(3);
+        Add(new SeedSiteStep(_next, seed, Other(site), stop, null));
+        _instances[Other(site) == "A" ? 0 : 1]++;
+        if (stop)
+        {
+            Add(new PullStep(_next, Other(site), site, "Everything", [], 0, 0, null, false, null));
+            Add(new CompleteRestoreStep(_next, Other(site)));
+        }
+
+        Add(new PutBackStep(_next, backup));
+        GoneBackWrite(site);
+        GoneBackWrite(site);
+        ExchangeAfterPutBack(site);
+    }
+
+    /// <summary>
+    /// K-4: a peer deregistered; an entity deleted, the minimum age passed, and retention run, so that it purges with no
+    /// peer to wait for; now and then an expunge besides, which counts for nothing; then the peer registered again with no
+    /// number, with one drawn (the exact one, one above or one below), and with the exact one, or now and then left to the
+    /// convergence point.
+    /// </summary>
+    private void RegisteredAgainAfterPurges()
+    {
+        var site = Site();
+        var peer = Other(site);
+        Add(new ConfigurePeerStep(_next, site, peer, PeerAction.Deregister));
+        var project = Pick(_projects);
+        var page = new CreatePageStep(_next, site, Sym("g"), Sym("r"), project, null, "purged by retention " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project));
+        _revisions[page.Sym] = [page.RevisionSym];
+        Add(new DeleteStep(_next, site, page.Sym));
+        if (Chance(3) && _pages.Count > 1)
+        {
+            Add(new ExpungeStep(_next, site, [Pick(_pages).Page]));
+        }
+
+        Add(new ClockChangeStep(_next, null, "Elapse", 91 * 86400, false, 0));
+        Add(new RunJobStep(_next, site, SiteJob.Retention));
+        if (Chance(3))
+        {
+            Add(new RunJobStep(_next, site, SiteJob.ChangeLogPruning));
+        }
+
+        Add(new RegisterPeerStep(_next, site, peer, "None"));
+        Add(new RegisterPeerStep(_next, site, peer, Pick(new[] { "Exact", "High", "Low" })));
+        if (Chance(3))
+        {
+            // Now and then left deregistered, for the convergence point to register as an operator would, with the number.
+            return;
+        }
+
+        Add(new RegisterPeerStep(_next, site, peer, "Exact"));
+        if (Chance(2))
+        {
+            Settle();
+        }
+    }
+
     // ---- Exchange -------------------------------------------------------------------------------
 
     /// <summary>A change of a row of user history (R-5): a revision, a version, a message, an audit event.</summary>
@@ -1620,7 +1893,7 @@ public sealed class Generator
     {
         var writers = _steps.Where(s => s is not (PullStep or SettleStep or ClockChangeStep or LinkStep or ConvergeStep or RaceStep or TakeBackupStep
             or RestoreBackupStep or ExportSeedStep or SeedSiteStep or StopInstanceStep or StartInstanceStep or RunJobStep or SetBuildStep
-            or CompleteRestoreStep or EnableReplicationStep or ForgeStep)).ToList();
+            or CompleteRestoreStep or EnableReplicationStep or ForgeStep or PutBackStep)).ToList();
         return writers.Count == 0 ? "c1.0" : string.Create(CultureInfo.InvariantCulture, $"c{Pick(writers).Id}.{(Chance(3) ? 1 : 0)}");
     }
 

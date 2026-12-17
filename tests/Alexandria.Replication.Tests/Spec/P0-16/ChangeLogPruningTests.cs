@@ -191,6 +191,39 @@ public sealed class ChangeLogPruningTests
         await w.AssertFreshOk(w.A, w.B);
     }
 
+    // I-7: "of a retired incarnation's stream it needs nothing above the fence it knows when it is asked
+    // (I-2), whatever head the report gives". A, restored without reaching B, lacks a project of B's that
+    // B has pruned, and the report of B shows it. A is restored isolated from a backup of that, and B is
+    // seeded from it, which retires B's old incarnation at what A holds of it; A, isolated, hears nothing
+    // of that. A is restored once more, rejoining: its rows keep the old report, and it learns the fence
+    // from B's answer to its incarnation call, before any exchange.
+    // It needs nothing above that fence, and raises no alert of pruned history.
+    [RuleFact("I-7", "I-2")]
+    public async Task A_report_kept_from_before_the_peer_was_seeded_shows_no_need_above_the_fence_learnt_since()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var early = await w.TakeBackup(w.A);
+        var x = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "x", "X"))).Last();
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromDays(91));
+        await w.Settle();
+        AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == x.Id), "B to prune x");
+        await w.Cut(w.A, w.B);
+        var a2 = (await w.Restore(new RestoreBackup(early) { Rejoin = true, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Heal(a2, w.B);
+        await w.Pull(w.B, a2);
+        (await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory);
+
+        var isolated = (await w.Restore(new RestoreBackup(await w.TakeBackup(a2)))).Instance;
+        await w.Act(new SeedSite(await w.ExportSeed(isolated), w.B));
+        var a3 = (await w.Restore(new RestoreBackup(await w.TakeBackup(isolated)) { Rejoin = true, StopBeforeReplay = true })).Instance;
+
+        var r = await w.Replication(a3);
+        AssertSetup(r.IncarnationOf(x.Coordinates.Incarnation)?.Fence is { } fence && fence < x.Coordinates.Sequence, $"A to know B's old incarnation retired below x {x.Coordinates} ({string.Join("; ", r.Incarnations)})");
+        (await w.Report(a3)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+    }
+
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 }

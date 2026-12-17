@@ -518,14 +518,14 @@ internal sealed partial class SiteLogic
     /// D-10: the changes buffered for a missing dependency that one of these purges, waiting in the buffer, names, once the bound of lost history has passed in running time
     /// since each began to wait: reported with the purge that waits, not as lost history.
     /// </summary>
-    private IEnumerable<ChangeRecord> WaitingNaming(IReadOnlyCollection<ChangeRecord> purges, IEnumerable<ChangeRecord> buffered, HashSet<EntityRef> existing)
+    private IEnumerable<ChangeRecord> WaitingNaming(IReadOnlyCollection<ChangeRecord> purges, IEnumerable<ChangeRecord> buffered)
     {
         var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
         return named.Count == 0
             ? []
             : buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
                 && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound
-                && Recomputation.MissingDependencies(r.Envelope, existing).Any(named.Contains));
+                && WaitsFor(r).Any(named.Contains));
     }
 
     /// <summary>
@@ -563,7 +563,6 @@ internal sealed partial class SiteLogic
 
         var deferred = Store.Records.Where(r => r.Deferred).ToList();
         var buffered = deferred.Any(r => r.Envelope.Operation == OperationKind.Purge) ? Buffered() : [];
-        var existing = buffered.Count == 0 ? [] : Recomputation.ExistingInRows(rows);
 
         // D-10 (decision 75): a change that waits for a dependency named by purges of both kinds goes to the report beside the unknown ones (PurgeAlerts); one named
         // by purges deferred for skew only joins the report of one, the first in the order in which the buffer is taken (D-5).
@@ -573,9 +572,9 @@ internal sealed partial class SiteLogic
         {
             // D-10 (decision 73): a change waiting past the bound for an entity a purge deferred for skew names joins that purge's report of skew.
             var purges = origin.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
-            var waiters = WaitingNaming(purges, buffered, existing).Where(r =>
+            var waiters = WaitingNaming(purges, buffered).Where(r =>
             {
-                var missing = Recomputation.MissingDependencies(r.Envelope, existing);
+                var missing = WaitsFor(r);
                 return !missing.Any(namedByUnknown.Contains) && FirstNaming(deferredPurges, missing) is { } first && purges.Contains(first);
             });
             var redacted = RedactedNaming(purges, buffered).ToList();

@@ -260,6 +260,37 @@ public static partial class Oracle
     /// exported from an instance of the other site other than its newest, because the newest did not answer or was fenced
     /// as retired. Not an exclusion, so no ceiling.
     /// </summary>
+    /// <summary>P1A-0 (I-10, K-4): what a convergence point does with a site gone back and a peer deregistered, and what the checks at rest leave out.</summary>
+    public const string GoneBackReplacedKey = "Convergence I-10: a site gone back replaced by a seed from its peer";
+
+    public const string RegisteredAcknowledgingKey = "Convergence K-4: a peer registered again with the purges acknowledged";
+
+    public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
+
+    /// <summary>What a site gone back was left beside, by the instance of the peer and its mode. Not an exclusion: GoneBackLeftKey counts it.</summary>
+    public const string GoneBackLeftBesideKey = "Convergence I-10: a site gone back left beside ";
+
+    /// <summary>Decision 98: a restore completed with its mark reached that stays replaying, waiting for the peer's current incarnation.</summary>
+    public const string WaitingForThePeersCurrentKey = "Restore replaying with its mark reached, waiting for the peer's current incarnation";
+
+    /// <summary>Decision 98: of those restored again, those beside an older instance of the peer that answers but cannot let it open.</summary>
+    public const string RestoredAgainBesideAnOlderPeerKey = "Convergence I-6: a restore restored again beside a peer gone back and an older instance of it that answers";
+
+    /// <summary>Decision 98: a replay at the convergence point that pulled the peer's newest instance before an older one.</summary>
+    public const string CurrentPulledBeforeAnOlderKey = "Convergence I-10: a replay pulled the peer's newest instance before an older one";
+
+    public const string RestoredAgainKey = "Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded";
+
+    public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
+
+    /// <summary>
+    /// P1A-0 (seed 100,142): a change buffered as an unknown operation, left out at rest at an instance that is not the newest of
+    /// its site, opened isolated, enabled at the convergence point and still isolated: no exchange reaches it.
+    /// </summary>
+    public const string UnknownAtOlderIsolatedKey = "Excluded: an unknown operation held at rest by an older instance opened isolated, whose enabling at the convergence point left it isolated";
+
+    public const string GoneBackAtRestKey = "Gone back at rest: an instance stopped for good, left out of the checks at rest";
+
     public const string SeedFromOtherThanNewestKey = "Convergence F-10: a site seeded from an instance of its peer other than the newest";
 
     /// <summary>
@@ -745,9 +776,11 @@ public static partial class Oracle
                 if (Compare(Comparisons.Invariants))
                 {
                     await CheckAtRest(product, step.Id, coverage);
+                    await CheckOwnStreamsAgree(product, step.Id);
                     if (model is not null)
                     {
                         await CheckAtRest(model, step.Id, modelCoverage);
+                        await CheckOwnStreamsAgree(model, step.Id);
                     }
                 }
 
@@ -780,6 +813,12 @@ public static partial class Oracle
             }
 
             world.OlderPeerReplays = 0;
+            for (var i = 0; i < world.CurrentPulledBeforeAnOlder; i++)
+            {
+                coverage.Count(CurrentPulledBeforeAnOlderKey);
+            }
+
+            world.CurrentPulledBeforeAnOlder = 0;
 
             // Ruling F-10: each seed the convergence point exported from an instance of the other site other than its newest.
             for (var i = 0; i < world.SeedsFromOtherThanNewest; i++)
@@ -803,7 +842,29 @@ public static partial class Oracle
 
             world.PutRightsInMaintenance = 0;
             world.FencedPullsWithPeerNotEnabled = 0;
+
+            // P1A-0: each site gone back that the convergence point replaced by a seed, each registration again it made with
+            // the purges a refusal gave, and each site gone back it found nothing to seed from.
+            coverage.Count(GoneBackReplacedKey, world.GoneBackReplaced);
+            coverage.Count(RegisteredAcknowledgingKey, world.RegisteredWithPurgesAcknowledged);
+            coverage.Count(GoneBackLeftKey, world.GoneBackLeft);
+            foreach (var beside in world.GoneBackLeftBeside)
+            {
+                coverage.Count(GoneBackLeftBesideKey + beside);
+            }
+
+            world.GoneBackLeftBeside.Clear();
+            coverage.Count(RestoredAgainKey, world.RestoredAgainBesideGoneBack);
+            coverage.Count(RestoredAgainBesideAnOlderPeerKey, world.RestoredAgainBesideAnOlderPeer);
+            world.RestoredAgainBesideAnOlderPeer = 0;
+            coverage.Count(SeedLeftKey, world.SeedLeftBesideGoneBack);
+            world.RestoredAgainBesideGoneBack = 0;
+            world.SeedLeftBesideGoneBack = 0;
+            world.GoneBackReplaced = 0;
+            world.RegisteredWithPurgesAcknowledged = 0;
+            world.GoneBackLeft = 0;
         }
+
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
         private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
@@ -928,6 +989,21 @@ public static partial class Oracle
                 case SeedSiteStep:
                     _restored.Add(world.Implementation);
                     break;
+                case CompleteRestoreStep complete when outcome is RestoreReport { Step: RestoreStep.Replaying } && world.Site(complete.Site) is { } completed
+                    && await world.IsRunning(completed):
+                    {
+                        // Decision 98 (I-10, I-6): a restore that rejoins opens only after the peer's current incarnation has reported to
+                        // it. Completed with its mark reached, nothing buffered and its incarnation not retired, a restore that stays
+                        // replaying waits for that report.
+                        var state = await world.Observe.Replication(completed);
+                        if (state.HighWaterMark.Count > 0 && state.Buffer.Count == 0 && state.ReadOnly is not ReadOnlyReason.IncarnationRetired
+                            && state.HighWaterMark.All(m => (state.Cursors.TryGetValue(m.Key, out var cursor) ? cursor.Applied : Sequence.Zero) >= m.Value))
+                        {
+                            coverage.Count(WaitingForThePeersCurrentKey);
+                        }
+
+                        break;
+                    }
                 case RunJobStep { Job: SiteJob.Retention or SiteJob.ChangeLogPruning } job when _restored.Contains(world.Implementation):
                     coverage.Count($"Job {job.Job} after a restore or a seed");
                     break;
@@ -1559,7 +1635,7 @@ public static partial class Oracle
                 {
                     if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
-                        await Do(Pull.Everything(site, await ReplayPeer(world, site)));
+                        await ReplayFrom(world, site, Do);
                         await Do(new CompleteRestore(site));
                     }
                     else if (await AdoptionDueAgain(world, site, state))
@@ -1590,6 +1666,13 @@ public static partial class Oracle
                         // from the other site's instance that answers and is not fenced as retired (SeedExporter).
                         other = await SeedExporter(world, other);
 
+                        // P1A-0 (I-10): an instance gone back exports no seed; where it is all the other site has, the site that
+                        // met pruned history is left, and the instance gone back is left too (ReplaceGoneBack counts it).
+                        if ((await world.Observe.Replication(other)).Mode == SiteMode.GoneBack)
+                        {
+                            continue;
+                        }
+
                         // K-4, I-7: a site that can no longer catch up returns only by a seed, once its peer holds its writes.
                         await Do(Pull.Everything(other, newest));
                         var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
@@ -1610,8 +1693,117 @@ public static partial class Oracle
                 return seededAny;
             }
 
+            // P1A-0 (I-10): an instance that has gone back is stopped for good, and nothing waits for it. Where it is the newest
+            // of its site, the site converges only once it is replaced: as an operator would, by a seed from the instance of
+            // the other site that answers (SeedExporter), replayed from it. What the instance wrote after going back exists
+            // only there, and is carried over by hand in the rule; the ledger names it.
+            var left = new Dictionary<string, string>();
+            async Task<bool> ReplaceGoneBack()
+            {
+                var replaced = false;
+                foreach (var name in new[] { "A", "B" })
+                {
+                    var newest = world.Site(name)!;
+                    if ((await world.Observe.Replication(newest)).Mode != SiteMode.GoneBack)
+                    {
+                        left.Remove(name);
+                        continue;
+                    }
+
+                    var other = await SeedExporter(world, world.Site(name == "A" ? "B" : "A")!);
+                    if (!await Answers(world, other) || !world.HasAdopted(other))
+                    {
+                        // Left for now: the rounds below may still replay or complete the peer's instance, so it is counted only if
+                        // the site is still gone back when the convergence point ends (P1A-0, seed 100108).
+                        left[name] = $"{other}: {(await world.Observe.Replication(other)).Mode}{(world.HasAdopted(other) ? string.Empty : ", not adopted")}";
+                        continue;
+                    }
+
+                    left.Remove(name);
+                    var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
+                    await Do(new SeedSite(seed, newest));
+                    var seeded = world.Site(name)!;
+                    if ((await world.Observe.Replication(seeded)).Mode == SiteMode.Maintenance)
+                    {
+                        await Do(Pull.Everything(seeded, other));
+                        await Do(new CompleteRestore(seeded));
+                    }
+
+                    await RegisterPeers(world, Do);
+                    await Do(new Settle());
+                    world.GoneBackReplaced++;
+                    replaced = true;
+                }
+
+                return replaced;
+            }
+
+            // P1A-0 (ruling on seed 100023): a peer gone back takes part in no exchange, so to a restore it is out of reach, and
+            // I-6 gives the answer: the operator restores the same backup again, rejoining, replacing, opening degraded,
+            // registers the peer by hand if K-4's wait needs it, and then seeds the peer's site from it (ReplaceGoneBack). A
+            // seed has no such answer, and is left and counted.
+            async Task<bool> RestoreAgainBesideGoneBack()
+            {
+                var restored = false;
+                foreach (var name in new[] { "A", "B" })
+                {
+                    var newest = world.Site(name)!;
+                    if ((await world.Observe.Replication(newest)).Mode != SiteMode.Maintenance)
+                    {
+                        continue;
+                    }
+
+                    var peers = world.Sim.Sites.Where(s => s.Name != name).ToList();
+                    var restoring = await world.Observe.Replication(newest);
+                    var goneBack = 0;
+                    var others = 0;
+                    var older = 0;
+                    foreach (var peer in peers)
+                    {
+                        var state = await world.Observe.Replication(peer);
+                        if (state.Mode == SiteMode.GoneBack)
+                        {
+                            goneBack++;
+                        }
+                        else if (await Answers(world, peer) && !KnownAsOlder(restoring, state))
+                        {
+                            // Only an instance that answers is one the restore can be replayed from (seed 100366: one in
+                            // maintenance runs and answers nobody), and of those only one the restore does not know as an older
+                            // instance of its peer: a restore that rejoins opens only after the peer's current incarnation has
+                            // reported to it (I-10, decision 98; seed 100,356, where the only other was retired).
+                            others++;
+                        }
+                        else if (await Answers(world, peer))
+                        {
+                            older++;
+                        }
+                    }
+
+                    if (goneBack == 0 || others > 0)
+                    {
+                        continue;
+                    }
+
+                    if (world.RestoredBy(newest) is not { } restore)
+                    {
+                        world.SeedLeftBesideGoneBack++;
+                        continue;
+                    }
+
+                    await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
+                    await RegisterPeers(world, Do);
+                    world.RestoredAgainBesideGoneBack++;
+                    world.RestoredAgainBesideAnOlderPeer += older > 0 ? 1 : 0;
+                    restored = true;
+                }
+
+                return restored;
+            }
+
             await Do(new Settle());
             await SeedWherePruned();
+            await RestoreAgainBesideGoneBack();
+            await ReplaceGoneBack();
 
             // Until nothing changes, at most three rounds: the skew deferred anywhere accepted (T-6, which may
             // run on an instance still replaying), then every restore or seed still in maintenance replayed and
@@ -1641,7 +1833,7 @@ public static partial class Oracle
                 {
                     if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
-                        await Do(Pull.Everything(site, await ReplayPeer(world, site)));
+                        await ReplayFrom(world, site, Do);
                         await Do(new CompleteRestore(site));
                         acted = true;
                     }
@@ -1654,11 +1846,19 @@ public static partial class Oracle
 
                 await Do(new Settle());
                 acted |= await SeedWherePruned();
+                acted |= await RestoreAgainBesideGoneBack();
+                acted |= await ReplaceGoneBack();
                 if (!acted)
                 {
                     break;
                 }
             }
+            foreach (var beside in left.Values)
+            {
+                world.GoneBackLeft++;
+                world.GoneBackLeftBeside.Add(beside);
+            }
+
             return new StepResult(new ConvergeOutcome(new ValueList<SimulationAction>(actions), new ValueList<object?>(outcomes)));
         }
 
@@ -1706,6 +1906,26 @@ public static partial class Oracle
         /// still needs comes first, by the test decision 57's excuse reads, so that the two cannot disagree.
         /// Any other instance in maintenance is replayed from the newest instance of the other site, as before.
         /// </summary>
+        /// <summary>
+        /// The pull of a restore's replay at the convergence point. Decision 98 (I-10): a restore takes nothing from an older
+        /// instance of its peer, of a stream of its own site it does not write under, and does not open, until the peer's
+        /// current incarnation has reported to it; and decision 100: what an older one has pruned of such a stream stops
+        /// nothing. Where the instance chosen is an older one, the newest instance of the peer, if it answers, is pulled
+        /// first, as an operator would, so that its report counts and its own pruned history is judged (m77).
+        /// </summary>
+        private static async Task ReplayFrom(WorldRun world, SiteRef site, Func<SimulationAction, Task> perform)
+        {
+            var peer = await ReplayPeer(world, site);
+            var newest = world.Site(site.Name == "A" ? "B" : "A")!;
+            if (peer != newest && await Answers(world, newest))
+            {
+                world.CurrentPulledBeforeAnOlder++;
+                await perform(Pull.Everything(site, newest));
+            }
+
+            await perform(Pull.Everything(site, peer));
+        }
+
         private static async Task<SiteRef> ReplayPeer(WorldRun world, SiteRef site)
         {
             var name = site.Name == "A" ? "B" : "A";
@@ -1763,9 +1983,16 @@ public static partial class Oracle
             return false;
         }
 
+        /// <summary>
+        /// I-10 (decision 98): whether <paramref name="restoring"/> knows <paramref name="peer"/>'s incarnation as an older one of the
+        /// peer: it holds another incarnation of that site as current. Without the peer's row it knows neither.
+        /// </summary>
+        private static bool KnownAsOlder(ReplicationState restoring, ReplicationState peer) =>
+            restoring.Incarnations.FirstOrDefault(i => i.Site == peer.Site && i.IsCurrent) is { } current && current.Incarnation != peer.CurrentIncarnation;
+
         /// <summary>Ruling F7: an instance answers when it runs and is neither in maintenance nor open isolated (every link is up at rest).</summary>
         private static async Task<bool> Answers(WorldRun world, SiteRef candidate) =>
-            (await world.Observe.Replication(candidate)).Mode is not (SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated);
+            (await world.Observe.Replication(candidate)).Mode is not (SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.GoneBack);
 
         /// <summary>
         /// Ruling F7, and F-2's one test for both of its uses: whether an instance holds what a replaying instance's mark still
@@ -1803,7 +2030,8 @@ public static partial class Oracle
                 }
 
                 var state = await world.Observe.Replication(site);
-                if (state.ReadOnly is ReadOnlyReason.IncarnationRetired)
+                // P1A-0: an instance that has gone back writes nothing, for good (I-10); asking would change nothing.
+                if (state.ReadOnly is ReadOnlyReason.IncarnationRetired || state.Mode == SiteMode.GoneBack)
                 {
                     continue;
                 }
@@ -1813,6 +2041,16 @@ public static partial class Oracle
                 if (peer is null || peer.Status == PeerStatus.Deregistered)
                 {
                     await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register));
+
+                    // K-4 (decisions 91 and 94): a peer this site deregistered, where its retention has purged since, is
+                    // registered only with that number acknowledged; an operator who means to register it gives the number
+                    // the refusal showed.
+                    if (world.PurgesShown(site, other.Name) is { } shown
+                        && (await world.Observe.Replication(site)).Peers.FirstOrDefault(p => p.Peer == otherId) is not { Status: PeerStatus.Enabled })
+                    {
+                        await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register) { AcknowledgedPurges = shown });
+                        world.RegisteredWithPurgesAcknowledged++;
+                    }
                 }
                 else if (peer.Status == PeerStatus.Disabled)
                 {
@@ -2253,9 +2491,11 @@ public static partial class Oracle
                     // loaded and not adopted, shows nothing defined but its restore step and its alert; that it
                     // refuses every write and takes part in no exchange is compared in the outcomes. Decision 73 (round
                     // eighteen): such an instance shows no current incarnation, so that is compared too, and nothing more.
+                    // P1A-0 (I-10, decision 94): a restore that stopped before its adoption because its loaded rows had gone back
+                    // shows that mode and its alert as well, which the contract defines there.
                     CompareLines(step.Id, site, "Replication",
-                        new { productReplication.RestoreStep, CurrentIncarnation = Shown(productReplication.CurrentIncarnation) },
-                        new { modelReplication.RestoreStep, CurrentIncarnation = Shown(modelReplication.CurrentIncarnation) });
+                        new { productReplication.RestoreStep, CurrentIncarnation = Shown(productReplication.CurrentIncarnation), GoneBack = productReplication.Mode == SiteMode.GoneBack },
+                        new { modelReplication.RestoreStep, CurrentIncarnation = Shown(modelReplication.CurrentIncarnation), GoneBack = modelReplication.Mode == SiteMode.GoneBack });
                     report.Coverage.Count("E11 current incarnation compared");
                     _e11Seen.Add(site);
                     CompareLines(step.Id, site, "Report", PrunedHistoryAlerts(await product.Observe.Report(site)), PrunedHistoryAlerts(await model.Observe.Report(site)));
@@ -2456,7 +2696,7 @@ public static partial class Oracle
                     await TakeTies(world, site, "backup " + take.Sym);
                     break;
                 case ExportSeedStep export when world.Site(export.Site) is { } site:
-                    await TakeTies(world, site, "seed " + export.Sym);
+                    await TakeTies(world, site, "seed " + export.Sym, seed: true);
                     break;
                 case RestoreBackupStep restore when Accepted(outcome) && world.BackupSite(restore.Backup) is { } name && world.Site(name) is { } restored:
                     await InheritTies(world, restored, "backup " + restore.Backup);
@@ -2464,12 +2704,47 @@ public static partial class Oracle
                 case SeedSiteStep seed when Accepted(outcome) && world.Site(seed.Rebuild) is { } seeded:
                     await InheritTies(world, seeded, "seed " + seed.Seed);
                     break;
+                case ConvergeStep when outcome is ConvergeOutcome converged:
+                    // What the convergence point made itself (a seed exported to replace a site, a backup restored again) carries
+                    // the same as the steps do; read at the end of the point, which only adds to what the exporter knew.
+                    for (var i = 0; i < converged.Actions.Count; i++)
+                    {
+                        switch (converged.Actions[i], converged.Outcomes[i])
+                        {
+                            case (SeedSite made, RestoreReport report) when Accepted(report):
+                                // The export itself is made outside the actions listed; the seed names its exporter.
+                                await TakeTies(world, made.Seed.Exporter, "converge seed " + made.Seed, seed: true);
+                                await InheritTies(world, report.Instance, "converge seed " + made.Seed);
+                                break;
+                            case (RestoreBackup again, RestoreReport report) when Accepted(report) && world.BackupSym(again.Backup) is { } sym:
+                                await InheritTies(world, report.Instance, "backup " + sym);
+                                break;
+                        }
+                    }
+
+                    break;
             }
         }
 
-        private async Task TakeTies(WorldRun world, SiteRef site, string key)
+        private async Task TakeTies(WorldRun world, SiteRef site, string key, bool seed = false)
         {
             var sources = _tiedCollected.GetValueOrDefault(site);
+            if (seed)
+            {
+                // Seed 100282: a seed carries the chunks of the active generation of a source only (G-6), and at a source whose
+                // generations tie on configuration identifiers each world's own P-8 names another active generation, so each
+                // world's seeded instance holds the chunks of another. Every source tied at the exporter passes to the instance
+                // seeded, collected there or not.
+                var state = await world.Observe.State(site);
+                var ties = ConfigurationTies(state);
+                var pairing = world.Implementation == Implementation.Product ? _pairing.Product : _pairing.Model;
+                var tied = state.Registers.Generations.Values.Where(g => ties.ContainsKey(g.Source.Id)).Select(g => Canon.Render(g.Source, pairing)).ToList();
+                if (tied.Count > 0)
+                {
+                    sources = [.. sources ?? [], .. tied];
+                }
+            }
+
             var stretches = _tiedRemovals.GetValueOrDefault((world.Implementation, site));
             if (sources is null && stretches is null)
             {
@@ -2631,9 +2906,9 @@ public static partial class Oracle
         /// </summary>
         private static object Shown(IncarnationId incarnation) => incarnation == default ? "none" : incarnation;
 
-        /// <summary>What E11 leaves of the report: the alert of pruned history.</summary>
+        /// <summary>What E11 leaves of the report: the alert of pruned history, and since P1A-0 that of having gone back.</summary>
         private static List<Alert> PrunedHistoryAlerts(SiteReport report) =>
-            [.. report.Alerts.Where(a => a.Kind == AlertKind.PrunedHistory)];
+            [.. report.Alerts.Where(a => a.Kind is AlertKind.PrunedHistory or AlertKind.GoneBack)];
 
         /// <summary>
         /// The log as compared: every row with its form, envelope and disposition. Since round fifteen (ruling F5) an
@@ -2949,9 +3224,67 @@ public static partial class Oracle
                 }
             }
 
+            // P1A-0 (I-10): no false stop. An instance goes back only where it, or an instance its backup or seed came from, was
+            // put back in place: an instance started again without going back, a site just seeded and a restored site never
+            // stop. Reported once per instance.
+            foreach (var site in world.Sim.Sites)
+            {
+                if (_falseStops.Contains((world.Implementation, site)))
+                {
+                    continue;
+                }
+
+                var state = await world.Observe.Replication(site);
+                if ((state.Mode == SiteMode.GoneBack || state.RestoreStep == RestoreStep.GoneBack) && !world.PutBackInItsPast(site))
+                {
+                    _falseStops.Add((world.Implementation, site));
+                    Add(new Finding("invariant", $"{world.Implementation} I-10 an instance gone back with no put back in its past", step.Id,
+                        $"{site} is {state.Mode} at {state.RestoreStep}, and neither it nor an instance its artefact came from was put back"));
+                }
+            }
+
         }
 
         private static bool IsForged(long sequence) => sequence > 1_000_000;
+
+        private readonly HashSet<(Implementation, SiteRef)> _falseStops = [];
+
+        /// <summary>
+        /// P1A-0 (I-10), at rest: no open instance holds, in the stream it writes under, another change than an open instance of
+        /// the other site holds at the same coordinates. A forged change (its coordinates beyond any its origin reaches) and a
+        /// rejected row are no part of a stream.
+        /// </summary>
+        private async Task CheckOwnStreamsAgree(WorldRun world, int step)
+        {
+            var open = new List<(SiteRef Site, ReplicationState State, ChangeLogState Log)>();
+            foreach (var site in world.Sim.Sites)
+            {
+                var state = await world.Observe.Replication(site);
+                if (state.Mode is SiteMode.Open or SiteMode.OpenDegraded)
+                {
+                    open.Add((site, state, await world.Observe.Log(site)));
+                }
+            }
+
+            static IEnumerable<StoredChange> Rows(ChangeLogState log, OriginStream stream) =>
+                log.Changes.Where(c => c.Envelope.Coordinates.Stream == stream && c.Disposition is not { Kind: DispositionKind.Rejected }
+                    && !IsForged(c.Envelope.Coordinates.Sequence.Value));
+
+            foreach (var x in open)
+            {
+                var own = new OriginStream(x.State.Site, x.State.CurrentIncarnation);
+                foreach (var y in open.Where(y => y.Site.Name != x.Site.Name))
+                {
+                    var theirs = Rows(y.Log, own).GroupBy(c => c.Envelope.Coordinates).ToDictionary(g => g.Key, g => g.Select(c => c.Envelope.Id).ToHashSet());
+                    var other = Rows(x.Log, own).FirstOrDefault(c => theirs.TryGetValue(c.Envelope.Coordinates, out var ids) && !ids.Contains(c.Envelope.Id));
+                    if (other is not null)
+                    {
+                        Add(new Finding("invariant", $"{world.Implementation} I-10 an open instance holds in its own stream another change than its peer", step,
+                            $"{x.Site} holds {Canon.Render(other.Envelope, Names.Identity)} where {y.Site} holds another at those coordinates"));
+                    }
+                }
+            }
+        }
 
         private static async Task<(ReplicatedState State, ReplicationState Replication, ChangeLogState Log)?> BeforeRetention(WorldRun world, Step step) =>
             step is RunJobStep { Job: SiteJob.Retention } run && world.Site(run.Site) is { } site && await world.IsRunning(site)
@@ -3048,6 +3381,14 @@ public static partial class Oracle
                     continue;
                 }
 
+                // P1A-0 (I-10): an instance that has gone back is stopped for good: it takes part in no exchange, so what it holds
+                // in its buffer it holds for good, and it never completes a restore. It is checked as a stopped one is: not.
+                if (state.Mode == SiteMode.GoneBack)
+                {
+                    coverage.Count(GoneBackAtRestKey);
+                    continue;
+                }
+
                 // Nothing buffered without a reason that can end: with the clocks right, the builds current
                 // and skew accepted, nothing waits for skew or as unknown once the sites have settled.
                 // An instance fenced as retired runs no override (it writes nothing, I-8), so what it holds for
@@ -3097,8 +3438,19 @@ public static partial class Oracle
                     coverage.Count(UnknownHeldCounterRefusedKey);
                 }
 
+                // P1A-0 (seed 100,142): an instance opened isolated that is not the newest of its site, which this convergence point
+                // enabled and which is still isolated (its call unanswered or refused), is reached by no exchange, and so never
+                // judges its buffer again (R9's reason). What it holds as unknown it holds at rest. The UnknownOperation branch
+                // only, no wider.
+                var unknownHeldOlderIsolated = state.Mode == SiteMode.OpenIsolated && world.Site(site.Name) != site && world.ConvergenceEnabled(site)
+                    && state.Buffer.Any(b => b.Reason is BufferReason.UnknownOperation);
+                if (unknownHeldOlderIsolated && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused)
+                {
+                    coverage.Count(UnknownAtOlderIsolatedKey);
+                }
+
                 foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld && !notAdoptedHeld)
-                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused)))
+                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused && !unknownHeldOlderIsolated)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));

@@ -108,7 +108,37 @@ public static class Floors
         [Ledger.StubOrPurged] = 95,
         [Ledger.AboveAFence] = 9,
         [Ledger.LostWithItsInstance] = 5,
-        [Ledger.AfterGoingBack] = 0,  // no fixed history goes back and writes yet: the histories for I-10 come with the second half of part D
+        [Ledger.AfterGoingBack] = 16,
+
+        // P1A-0, after seeds 100,372 and 100,477: the two names added to the ledger, each held by a fixed history of its own.
+        [Ledger.HeldWhereNoneCanServe] = 1,
+        [Ledger.StubWhosePurgeIsLost] = 1,
+        // P1A-0, after decisions 98 and 99: the StreamParted alert (C-140), the ledger's name for what an older instance alone
+        // holds where that alert reports it, and a restore waiting for the peer's current incarnation with its mark reached
+        // (I-10); held by the fixed histories c136, c140 and c138. A restore restored again beside an older instance of a peer
+        // gone back has no floor: only seed 100,356 reaches it, outside the fixed set.
+        ["Alert StreamParted"] = 1,
+        [Ledger.PartedAndReported] = 1,
+        [Oracle.WaitingForThePeersCurrentKey] = 1,
+        // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
+        // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an
+        // older one (held by m77).
+        [Ledger.BeforeGoingBackReported] = 1,
+        [Oracle.CurrentPulledBeforeAnOlderKey] = 1,
+        // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
+        // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
+        ["Alert GoneBack"] = 6,
+        ["Exchange GoneBack"] = 2,
+        ["Mode GoneBack"] = 32,
+        ["Read-only GoneBack"] = 29,
+        ["Refusal ReadOnly/GoneBack"] = 7,
+        ["Refusal Unacknowledged"] = 3,
+        ["Restore GoneBack refused NotAdopted"] = 2,
+        ["Restore GoneBack refused ReadOnly/GoneBack"] = 1,
+        ["Step PutBack"] = 7,
+        ["Step RegisterPeer"] = 4,
+        [Oracle.GoneBackReplacedKey] = 5,
+        [Oracle.GoneBackAtRestKey] = 1,
         ["Mode Maintenance"] = 196,
         ["Mode OpenDegraded"] = 14,
         ["Mode OpenIsolated"] = 54,
@@ -159,7 +189,7 @@ public static class Floors
     /// the fixed seeds and histories, each what they gave when it was set. A floor holds a counter up; a ceiling holds
     /// an exclusion down, so that a change that made the oracle leave out more fails the floors test. An exclusion not
     /// named here has a ceiling of zero. The P-8 tie (F-F of the review: the derived consequences of a tie are not
-    /// compared) is not reached by the fixed set: its ceiling of zero is what shows the day a fixed history reaches it.
+    /// compared) was not reached by the fixed set until P1A-0's history for seed 100,282 (ceiling 4 since).
     /// </summary>
     public static IReadOnlyDictionary<string, int> Ceilings { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
@@ -168,7 +198,10 @@ public static class Floors
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
         ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
         ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,
-        ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] = 0,
+
+        // P1A-0 (seed 100,282): the P-8 tie is now reached by the fixed history f4-seed-inherits-the-tie, a seed exported where a
+        // source's generations tie, whose seeded instance's chunks are left out; it counts 4 (the ceiling was 0 before it).
+        ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] = 4,
         ["Excluded: a pair of sites left out while one holds skew on an acceptance the counter cannot stamp"] = 0,
 
         // Ruling F7 (round eighteen): the excuse of decision 57, two newest instances replaying and waiting on each
@@ -184,6 +217,10 @@ public static class Floors
         // Round eighteen, part ten (ruling F-1, seed 1300): skew held at rest by an instance that adopted no incarnation,
         // its acceptance at the convergence point refused as not adopted; the fixed set does not reach it.
         [Oracle.SkewHeldNotAdopted] = 0,
+
+        // P1A-0 (seed 100,142): an unknown operation held at rest by an older instance opened isolated, its enabling at the
+        // convergence point leaving it isolated; the fixed set does not reach it.
+        [Oracle.UnknownAtOlderIsolatedKey] = 0,
 
         // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
         // instance of the other site answers; the fixed set does not reach it.

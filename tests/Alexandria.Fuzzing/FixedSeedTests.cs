@@ -31,8 +31,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// out 26, 63, 107 and 150, the first finders of no seeded fault, after the histories of decisions 70 to 74 joined:
     /// what they gave toward the floors is held by <c>floors18</c>, <c>floors18-derived</c> and the second completion of
     /// <c>fresh-adoption-pull-first</c>.
+    /// P1A-0, part D, second half: 100013 and 100028, two short seeds from the boundary up that put a site back, find it
+    /// gone back and replace it at the convergence point, clean when they joined.
     /// </summary>
-    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 16];
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 16, 100013, 100028];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
@@ -743,7 +745,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(13, "A"),
         ])),
 
-        // Residual shape 4: the older B#1 answers A's pull; B#2 is completed; A's completion asks B#1, which answered last.
+        // Residual shape 4: the older B#1 answers A's pull; B#2 is completed; A's completion asks B#1, which answered last. Since
+        // decision 98 that answer gives the mark and opens nothing: A, acknowledged, opens degraded.
         ("mark-s4", new History(7UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -1574,21 +1577,25 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // instance, whose incarnation B holds retired. That answer is not credited to A's current incarnation and leaves what
         // B noted of A's pruned history (X-3, K-1, I-7). The first restore is isolated since decision 91: one that rejoins
         // registers B and then prunes nothing that B has not received. The convergence point then no longer makes that pull of
-        // itself, so the history makes it (step 45).
+        // itself, so the history makes it (step 45). Since decision 98 an isolated restore whose rows hold no row of its peer
+        // waits for it and prunes nothing (K-4), so the rows hold B deregistered (4): the isolated restore waits for nobody, and
+        // the second restore, rejoining, asks nothing of B, opens, and registers it again (43) before it pulls.
         ("m73", new History(1900UL, false,
         [
+            new ConfigurePeerStep(4, "A", "B", PeerAction.Deregister),
             new TakeBackupStep(5, "A", "b5"),
             new RestoreBackupStep(9, "b5", false, false, false, false, null),
             new ClockChangeStep(25, null, "Elapse", 7862400L, false, 0L),
             new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
             new RunJobStep(30, "B", SiteJob.ChangeLogPruning),
             new TakeBackupStep(37, "A", "b37"),
-            new RestoreBackupStep(42, "b37", true, true, true, false, null),
-            new ConfigurePeerStep(43, "A#1", "B", PeerAction.Register),
+            new ConfigurePeerStep(38, "A#1", "B", PeerAction.Register),
+            new RestoreBackupStep(42, "b37", true, false, true, false, null),
+            new ConfigurePeerStep(43, "A", "B", PeerAction.Register),
             new PullStep(44, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new PullStep(45, "B", "A#1", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(56),
-        ]) { Unregistered = true }),
+        ])),
 
         // M74 (seed 2490 reduced): B creates and expunges a project; A expunges it again; B pulls A in batches of one, told to
         // stop after two changes, so the batch holding only A's purge stops before the purge's transaction commits (the
@@ -1626,8 +1633,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(98, "b94", true, false, true, true, null),
         ])),
 
-        // M77 (seed 1385 reduced): at the convergence point a restore of A pulls an instance of B, which shows what A's
-        // replay needs pruned; the restore stops at that handshake, whichever instance answers (I-7, decision 80).
+        // M77 (seed 1385 reduced): at the convergence point a restore of A pulls the older B#1, which has pruned what A's
+        // replay needs of A's old stream; since decision 100 that stops nothing, as B#1 is not asked for that stream (I-10).
+        // The convergence point pulls B#2, B's current incarnation, first; it has pruned that stream too, so the restore
+        // stops there (I-7) and A is seeded (A#3).
         ("m77", new History(1385UL, true,
         [
             new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
@@ -2167,6 +2176,484 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(8, "B", "A#1", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(9),
         ])),
+
+        // P1A-0, part D, second half: I-10 and K-4. Each is described at its Expectation.
+        ("i10-responder-identifier", new History(7002UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "first"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "after going back"),
+            new PullStep(8, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(9, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(10, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(11, "A", SiteJob.Retention),
+            new CreateLabelStep(12, "A", "l12", "refused"),
+            new ConvergeStep(13),
+        ])),
+        ("i10-responder-sequence", new History(7003UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new PullStep(7, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(8),
+        ])),
+        ("i10-restore-before-adoption", new History(7004UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "received"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "other"),
+            new TakeBackupStep(8, "A", "b8"),
+            new RestoreBackupStep(9, "b8", true, false, true, false, null),
+            new CreateLabelStep(10, "A", "l10", "refused"),
+            new ConvergeStep(11),
+        ])),
+        ("i10-restore-in-replay", new History(7005UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "received"),
+            new CreateLabelStep(5, "A", "l5", "beyond"),
+            new SettleStep(6, 20),
+            new PutBackStep(7, "b3"),
+            new CreatePageStep(8, "A", "g8", "r8", "p1", null, "other"),
+            new TakeBackupStep(9, "A", "b9"),
+            new RestoreBackupStep(10, "b9", true, false, true, false, null),
+            new CreateLabelStep(11, "A", "l11", "refused"),
+            new ConvergeStep(12),
+        ])),
+        ("i10-seeded-puller-identifier", new History(7006UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "seeded"),
+            new SettleStep(5, 20),
+            new ExportSeedStep(6, "A", "e6"),
+            new SeedSiteStep(7, "e6", "B", false, null),
+            new PutBackStep(8, "b3"),
+            new CreatePageStep(9, "A", "g9", "r9", "p1", null, "other"),
+            new CreateLabelStep(10, "A", "l10", "past the seed"),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(12),
+        ])),
+        ("f159-fenced-then-gone-back", new History(7007UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "B", "g2", "r2", "p1", null, "at B"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new CreateLabelStep(5, "B", "l5", "lost at B#1"),
+            new TakeBackupStep(6, "B", "b6"),
+            new PutBackStep(7, "b4"),
+            new RestoreBackupStep(8, "b6", true, false, false, false, null),
+            new PullStep(9, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(11, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(12),
+        ])),
+        ("k4-acknowledge", new History(7008UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Deregister),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "purged by retention"),
+            new DeleteStep(5, "A", "g4"),
+            new CreatePageStep(6, "A", "g6", "r6", "p1", null, "expunged"),
+            new ExpungeStep(7, "A", ["g6"]),
+            new ClockChangeStep(8, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(9, "A", SiteJob.Retention),
+            new RegisterPeerStep(10, "A", "B", "None"),
+            new RegisterPeerStep(11, "A", "B", "High"),
+            new RegisterPeerStep(12, "A", "B", "Low"),
+            new RegisterPeerStep(13, "A", "B", "Exact"),
+            new ConvergeStep(14),
+        ])),
+        ("k4-restore-registers", new History(7009UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new TakeBackupStep(2, "A", "b2"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Register),
+            new SettleStep(4, 20),
+            new LinkStep(5, "A", "B", false),
+            new RestoreBackupStep(6, "b2", true, false, true, true, null),
+            new LinkStep(7, "A", "B", true),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new LinkStep(9, "A", "B", false),
+            new RestoreBackupStep(10, "b2", true, false, true, true, null),
+            new RegisterPeerStep(11, "A", "B", "None"),
+            new LinkStep(12, "A", "B", true),
+            new ConvergeStep(13),
+        ]) { Unregistered = true }),
+        ("i10-no-identifier", new History(7010UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "pruned"),
+            new SettleStep(3, 20),
+            new ClockChangeStep(4, null, "Elapse", 91 * 86400, false, 0),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "A", "b6"),
+            new RunJobStep(7, "A", SiteJob.ChangeLogPruning),
+            new ExportSeedStep(8, "A", "e8"),
+            new SeedSiteStep(9, "e8", "B", false, null),
+            new PutBackStep(10, "b6"),
+            new PullStep(11, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(13),
+        ])),
+        // Decision 97, C-136: B restored beside its running instance; A writes a page that B#2 alone receives, is backed up (9),
+        // put back, and writes another at its sequences, which the older B receives (12); B#2 shows A that it has gone back (13),
+        // and A is replaced by the backup from before it went back, rejoining (14). The older B, holding what A wrote after going
+        // back, stops the new A neither as the puller (15) nor as the responder (16), and neither serves the other anything of that
+        // stream; since decision 98 the new A raises StreamParted, and the ledger names that page parted and reported. A seed
+        // would not reach the check here: it holds no row of the lost instance's stream, and only an older instance that holds more
+        // than it is told of its position there (C-136).
+        ("c136-older-peer-instance", new History(7011UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new TakeBackupStep(5, "A", "b5"),
+            new CreatePageStep(6, "A", "g6", "r6", "p1", null, "kept"),
+            new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(9, "A", "b9"),
+            new PutBackStep(10, "b5"),
+            new CreatePageStep(11, "A", "g11", "r11", "p1", null, "written after going back"),
+            new PullStep(12, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(14, "b9", true, false, true, false, null),
+            new PullStep(15, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(16, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(17),
+        ])),
+        // Finding 161 (decision 97): A put back below what B received and written past it; a backup of that is restored isolated
+        // with B out of reach (11); enabling replication finds the loaded rows have gone back and stops, the step shown GoneBack (13).
+        ("f161-enable-gone-back", new History(7012UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "received"),
+            new SettleStep(5, 20),
+            new PutBackStep(6, "b3"),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "other"),
+            new CreateLabelStep(8, "A", "l8", "past it"),
+            new TakeBackupStep(9, "A", "b9"),
+            new LinkStep(10, "A", "B", false),
+            new RestoreBackupStep(11, "b9", false, false, true, false, null),
+            new LinkStep(12, "A", "B", true),
+            new EnableReplicationStep(13, "A", false),
+            new CreateLabelStep(14, "A", "l14", "refused"),
+            new ConvergeStep(15),
+        ])),
+        // Seed 100477 reduced (I-7, K-1): B backed up (54); A deregistered at B, 91 days (126), B prunes its log (128); B#2 restored from
+        // the backup (131) while B#1 still runs holding the stream of B's incarnation from 5 up. A's cursor for it is at 3: B#1 holds
+        // no row of it at 4, so cannot serve what A lacks, and the ledger counts that change under its own name, not as a finding.
+        ("k1-holder-pruned-past-the-cursor", new History(7013UL, true,
+        [
+            new TakeBackupStep(54, "B", "b54"),
+            new ConfigurePeerStep(123, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(126, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(128, "B", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(131, "b54", false, true, false, true, 120L),
+            new ConvergeStep(197),
+        ]) { Unregistered = true }),
+        // Seed 100372 reduced (X-2): B writes a page and a revision stubbed at once (186, 187), A pulls both, B expunges the revision
+        // (189) and A pulls the first of its purges (190, a stub); a backup taken before all that is restored over B (198), rejoining,
+        // so B's incarnation is retired with a fence below the purge (I-8) and A holds the revision as a stub whose purge it never
+        // had: the purge is above the fence, which the ledger names, so the stub is counted under its own name.
+        ("x2-stub-whose-purge-is-above-a-fence", new History(7014UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(61, "B", "b61"),
+            new CreatePageStep(186, "B", "g186", "r186", "p2", null, "shape 186"),
+            new AddRevisionStep(187, "B", "r187", "g186", "r186", [], true, "stubbed 187"),
+            new PullStep(188, "A", "B", "Through", ["c186.0"], 0, 0L, null, false, null),
+            new ExpungeStep(189, "B", ["r187"]),
+            new PullStep(190, "A", "B", "InOrder", ["c187.0"], 0, 0L, null, false, null),
+            new ClockChangeStep(191, null, "Elapse", 2678400L, false, 0L),
+            new RestoreBackupStep(198, "b61", true, false, true, true, null),
+            new CreatePrincipalStep(199, "A", "u199", "DirectoryUser", "Pat", "ext0"),
+            new ConvergeStep(200),
+        ])),
+        // Seed 100282 reduced (G-6, F-4): two generations of one source at configurations that tie on everything but their identifiers
+        // (23, 26); a seed exported from A (74) carries only the generation each world's P-8 names active, so the seeded B (75) holds
+        // the chunks of another generation in each world, which the exclusion passes on from the exporter.
+        ("f4-seed-inherits-the-tie", new History(7015UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+            new CreatePageStep(21, "A", "g21", "r21", "p2", null, "shape 21"),
+            new PublishGenerationStep(23, "A", "n23", "r21", "g21", 1, 1, "k7", ["chunk one", "chunk two"]),
+            new CreateChunkingConfigurationStep(24, "A", "k24", 2),
+            new PublishGenerationStep(26, "A", "n26", "r21", "g21", 1, 1, "k24", ["chunk one", "chunk four"]),
+            new ExportSeedStep(74, "A", "e74"),
+            new SeedSiteStep(75, "e74", "B", true, null),
+        ])),
+        // Seed 100366 reduced (I-6, I-10): A restored from a backup and left in maintenance (75 to 77), B restored beside itself (80, one
+        // instance, B#2, of a restore whose peer is out of reach), then put back and written to (160, 161), so that B's newest instance is
+        // gone back at the convergence point, with A's restore in maintenance and B#2 running and answering nobody. The count of other
+        // instances took B#2, which runs, for one a restore could be replayed from, and left A replaying; counting those that answer
+        // (Answers), A is restored again, opening degraded (A#3), and B is replaced by a seed from it (B#4).
+        ("i6-restore-again-beside-a-peer-that-answers-nobody", new History(7016UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new LinkStep(10, "B", "A", false),
+            new TakeBackupStep(34, "B", "b34"),
+            new RestoreBackupStep(35, "b34", true, false, true, false, null),
+            new TakeBackupStep(70, "A", "b70"),
+            new RestoreBackupStep(75, "b70", true, true, true, false, null),
+            new CompleteRestoreStep(77, "A"),
+            new TakeBackupStep(78, "B", "b78"),
+            new CreatePageStep(79, "B", "g79", "r79", "p71", null, "before 79"),
+            new RestoreBackupStep(80, "b78", true, false, false, true, null),
+            new TakeBackupStep(86, "B", "b86"),
+            new CreatePageStep(87, "B", "g87", "r87", "p2", null, "put back 87"),
+            new LinkStep(114, "A", "B", true),
+            new SettleStep(115, 20),
+            new PullStep(116, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(160, "b86"),
+            new CreateConversationStep(161, "B", "c161", ConversationKind.General, null),
+            new ConvergeStep(162),
+        ])),
+        // I-7, decision 80, and the planted fault I11-I7 (restore step 3): A is restored (A#2) beside itself with the link down, so its
+        // adoption is unanswered and it holds no row for B; restored again (A#3, a minute later), it adopts and B hears of it
+        // (10, 12) and receives all A#3 holds; after 91 days B prunes what it holds of its own stream (14); A#2's first pull (16)
+        // is answered by a B that holds A#3 as A's current incarnation and has pruned past what A#2 holds: A#2 is retired and
+        // stopped at pruned history at once, and with no peer row at A#2 the stop is the only record of it. Since decision 98 the
+        // history no longer reached it: A#2, retired, was served all of B's stream at its first pull. With B's site row in the
+        // backup (A pulls B first, 2) it does again, and finds the fault I11-I7 again.
+        ("i11-first-restore-retired-at-its-first-pull", new History(7017UL, false,
+        [
+            new CreateLabelStep(1, "B", "l2", "b writes"),
+            new PullStep(2, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreateLabelStep(4, "B", "l4", "more"),
+            new LinkStep(5, "A", "B", false),
+            new RestoreBackupStep(6, "bA", true, true, false, false, null),
+            new LinkStep(7, "A#1", "B", true),
+            new ClockChangeStep(8, null, "Elapse", 60L, false, 0L),
+            new RestoreBackupStep(9, "bA", true, true, false, false, null),
+            new PullStep(10, "A#3", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(11, "A#3"),
+            new PullStep(12, "B", "A#3", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(13, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(14, "B", SiteJob.ChangeLogPruning),
+            new LinkStep(15, "A#2", "B", true),
+            new PullStep(16, "A#2", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(17),
+        ]) { Unregistered = true }),
+        // Decision 98, C-137: A's backup holds no row of B (B is registered there only after it, 4); A is restored isolated,
+        // replacing, and deletes a page whose title B changes; 91 days pass; retention and pruning at A remove nothing while it is
+        // open isolated, since it waits for B from its load on (K-4); enabling replication registers B, and B's change is not lost.
+        ("c137-isolated-restore-waits-for-its-peer", new History(7018UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "kept by B"),
+            new TakeBackupStep(3, "A", "b3"),
+            new ConfigurePeerStep(4, "A", "B", PeerAction.Register),
+            new SettleStep(5, 20),
+            new RestoreBackupStep(6, "b3", false, false, true, false, null),
+            new DeleteStep(7, "A", "g2"),
+            new UpdatePageStep(8, "B", "g2", "Title 8", null, null),
+            new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(10, "A", SiteJob.Retention),
+            new RunJobStep(11, "A", SiteJob.ChangeLogPruning),
+            new EnableReplicationStep(12, "A", false),
+            new ConvergeStep(13),
+        ]) { Unregistered = true }),
+        // Decision 98, C-138: B restored beside (B#2); A writes a page that B#2 receives, is backed up, put back, and writes another at
+        // its sequences, which the older B#1 alone receives; B#2 shows A that it has gone back. A is restored from the backup before it
+        // went back, rejoining, replacing, stopped before its replay, with B#2 out of reach: it pulls B#1, which takes nothing of A's
+        // stream (I-10), and its completion, answered by B#1 alone, does not open it: without the acknowledgement it waits, with it it
+        // opens degraded. With B#2 back in reach, its pull and completion open it.
+        ("c138-older-instance-answers-first", new History(7019UL, false, C138(false))),
+        ("c138-older-instance-answers-first-degraded", new History(7019UL, false, C138(true))),
+        // Decision 98, C-139: A's backup b1 holds no row of B (A has pulled nothing from B); A writes a project that B receives, is put
+        // back to b1, and writes a label at the project's sequence; a backup of that (b6), still without B's row, is restored rejoining,
+        // replacing. The restore does not open before a comparison made with B's row: it stops, and nothing is written.
+        ("c139-gone-back-backup-without-a-peer-row", new History(7020UL, false,
+        [
+            new TakeBackupStep(1, "A", "b1"),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new PullStep(3, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(4, "b1"),
+            new CreateLabelStep(5, "A", "l5", "after going back"),
+            new TakeBackupStep(6, "A", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new CreateLabelStep(8, "A", "l8", "refused"),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(10, "A"),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(12, "A"),
+            new ConvergeStep(13),
+        ])),
+        // Decision 98, C-140, the second way (seed 100,403's shape): B restored beside (B#2); A writes a page that only the older B#1
+        // receives, is put back, and writes another at its sequence, which B#2 receives. B#2 shows nothing, since it received nothing
+        // A lost. A is restored from a backup taken then (b11), rejoining, replacing; B#1, an older instance, tells the new A of
+        // another change in the lost instance's stream: A goes on and raises StreamParted, and what A wrote before going back is
+        // held by B#1 alone. (Had A not been replaced, B#1 would show A that it had gone back: of the stream an instance writes
+        // under, any instance of the peer is heard.) (The first way, what was written after going back: c136-older-peer-instance.)
+        ("c140-written-before-going-back", new History(7021UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new TakeBackupStep(5, "A", "b5"),
+            new CreatePageStep(6, "A", "g6", "r6", "p1", null, "only the older B"),
+            new PullStep(7, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(8, "b5"),
+            new CreatePageStep(9, "A", "g9", "r9", "p1", null, "after going back"),
+            new PullStep(10, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(11, "A", "b11"),
+            new RestoreBackupStep(12, "b11", true, false, true, false, null),
+            new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(14, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(15),
+        ])),
+        // Decision 98, C-141: A restored rejoining, replacing, stopped before its replay, takes its mark from B, which has written a
+        // label nobody received; B is put back to a backup from before the label; A's pull hears B report less of its own stream than
+        // the mark asks for, the mark falls to it (I-7), and the completion opens A.
+        ("c141-peer-put-back-during-a-restore", new History(7022UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "bA"),
+            new TakeBackupStep(4, "B", "bB"),
+            new CreateLabelStep(5, "B", "l5", "received by nobody"),
+            new RestoreBackupStep(6, "bA", true, true, true, false, null),
+            new PutBackStep(7, "bB"),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(9, "A"),
+            new ConvergeStep(10),
+        ])),
+        // Decision 98, I-10: B restored beside its running instance (B#2 current, B#1 older); A writes a label that only the older
+        // B receives (7); with B#2 out of reach, A is restored from a backup from before the label, rejoining, replacing, stopped
+        // before its replay (9); its pull from the older B (10) takes nothing of A's old stream, since B's current incarnation
+        // has not reported to it since the load; once B#2 has reported (13), the label comes from B#1 (14).
+        ("i10-older-instance-not-asked-first", new History(7023UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new TakeBackupStep(5, "A", "b5"),
+            new CreateLabelStep(6, "A", "l6", "received by the older B"),
+            new PullStep(7, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new LinkStep(8, "A", "B", false),
+            new RestoreBackupStep(9, "b5", true, true, true, false, null),
+            new PullStep(10, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(11, "A"),
+            new LinkStep(12, "A", "B", true),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(14, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(15, "A"),
+            new ConvergeStep(16),
+        ])),
+        // Decision 100 (seed 100,403 reduced): B restored beside its running instance (B#2 current, B#1 older); A writes an audit
+        // event that only B#1 receives, is put back to a backup from before it and writes again at that sequence; at the
+        // convergence point B#1 shows A that it has gone back and A is replaced by a seed from B#2, which holds no row of the lost
+        // stream, so no StreamParted is raised. A's GoneBack is the notice that the audit event is held by B#1 alone: the ledger
+        // names it so.
+        ("s100403-written-before-going-back-seeded", new History(100403UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(57, "B", "b57"),
+            new RestoreBackupStep(59, "b57", false, true, false, true, null),
+            new TakeBackupStep(79, "A", "b79"),
+            new WriteAuditEventStep(81, "A", "a81", AuditClass.Administrative, "Viewed", null),
+            new SettleStep(114, 20),
+            new PutBackStep(115, "b79"),
+            new UpdateProjectStep(116, "A", "p2", "dev", null, null, true),
+            new ConvergeStep(117),
+        ])),
+        // I-7, decisions 80 and 100: A is backed up; B writes a page and the sites settle; B is restored beside its running
+        // instance (B#2), and A in place from its backup, stopped before its replay (A#2), so its mark needs B#1's page. A#2
+        // learns from B#2's handshake that B#2 is current (10). 91 days on, B#1 prunes the page; A#2 pulls B#1, an older
+        // instance it may ask for B's own stream, whose answer shows the page pruned; the restore stops at pruned history (14).
+        ("i7-older-instance-shows-the-peers-own-stream-pruned", new History(7024UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreatePageStep(4, "B", "g4", "r4", "p1", null, "needed by the mark"),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "B", "bB"),
+            new RestoreBackupStep(7, "bB", true, false, false, true, null),
+            new RestoreBackupStep(8, "bA", true, true, true, false, null),
+            new PullStep(10, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new ClockChangeStep(11, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(12, "B#1", SiteJob.ChangeLogPruning),
+            new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(14, "A"),
+            new ConvergeStep(15),
+        ])),
+        // Decision 100 (I-7, I-10): B restored beside its running instance (B#2 current, B#1 older, both open), and the sites
+        // settle; A writes a label both receive; 91 days on, B#1 prunes it. A is restored from a backup from before the label,
+        // rejoining, stopped before its replay (11); B#2's answer to its call is its report. The older B#1 has pruned the label,
+        // of A's old stream, which A asks only of B#2 since B#2 holds it: B#1's answer (12) stops nothing, and A replays the
+        // label from B#2 (14) and opens (15).
+        ("i7-older-instance-pruned-a-stream-not-asked-for", new History(7025UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, true, null),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "A", "b6"),
+            new CreateLabelStep(7, "A", "l7", "received by both instances of B"),
+            new SettleStep(8, 20),
+            new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(10, "B#1", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(11, "b6", true, true, true, false, null),
+            new PullStep(12, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(13, "A"),
+            new PullStep(14, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(15, "A"),
+            new ConvergeStep(16),
+        ])),
+    ];
+
+    /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
+    private static Step[] C138(bool degraded) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "B", "b3"),
+        new RestoreBackupStep(4, "b3", true, false, false, false, null),
+        new TakeBackupStep(5, "A", "b5"),
+        new CreatePageStep(6, "A", "g6", "r6", "p1", null, "kept"),
+        new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new TakeBackupStep(8, "A", "b8"),
+        new PutBackStep(9, "b5"),
+        new CreatePageStep(10, "A", "g10", "r10", "p1", null, "written after going back"),
+        new PullStep(11, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+        new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new LinkStep(13, "A", "B", false),
+        new RestoreBackupStep(14, "b8", true, true, true, degraded, null),
+        new PullStep(15, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(16, "A"),
+        new LinkStep(17, "A", "B", true),
+        new PullStep(18, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(19, "A"),
+        new ConvergeStep(20),
     ];
 
     /// <summary>
@@ -2346,7 +2833,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["mark-s4"] = new(13, 0)
         {
-            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 3 streams")],
+            // Decision 98: B#1's answer still gives the mark (I-6), but the opening waits for B#2, the peer's current incarnation,
+            // which has not reported to A: acknowledged, A opens degraded.
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 3 streams")],
         },
         ["fresh-adoption"] = new(9, 0)
         {
@@ -2464,11 +2953,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m70"] = new(11, 0) { Facts = [(157, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
         ["m71"] = new(5, 0) { Facts = [(67, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
         ["m72"] = new(11, 0) { Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4")), "job Retention: 2 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; purged g4, g3")] },
-        ["m73"] = new(11, 0) { Facts = [(44, Fuzzing.Facts.Alerts("B"), "alerts PrunedHistory of 0"), (45, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: AuditEvent.Create Applied; alerts PrunedHistory of 0"), (56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
+        ["m73"] = new(13, 0) { Facts = [(44, Fuzzing.Facts.Alerts("B"), "alerts PrunedHistory of 0"), (45, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: AuditEvent.Create Applied, AuditEvent.Create Applied; alerts PrunedHistory of 0"), (56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
         ["m74"] = new(5, 0) { Facts = [(25, Fuzzing.Facts.Outcome("B"), "pull PullerStopped: ")] },
         ["m75"] = new(3, 0) { Facts = [(123, Fuzzing.Facts.All(Fuzzing.Facts.PrincipalKind("A", "u70"), Fuzzing.Facts.PrincipalKind("B", "u74")), "u70 Group at A; u74 Group at B")] },
         ["m76"] = new(8, 0) { Facts = [(92, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.RunningTime("B")), "restore Open; running time 122.00:00:00"), (98, Fuzzing.Facts.RunningTime("B"), "running time 91.00:00:00")] },
-        ["m77"] = new(36, 3) { Facts = [(175, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 3 streams; A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")] },
+        ["m77"] = new(36, 3) { Facts = [(175, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 4 streams; A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")] },
         ["m78"] = new(12, 0) { Facts = [(49, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued")] },
         ["m80"] = new(8, 0) { Facts = [(61, Fuzzing.Facts.Removals("A"), "removals Purge of Page PageRevision, Purge of Page Page")] },
         ["m81"] = new(38, 11) { Facts = [(116, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 5 streams; A Stopped, A#2 Maintenance, read-only IncarnationRetired, A#3 Stopped, A#4 Open, B Open, read-only IncarnationRetired, B#2 OpenDegraded")] },
@@ -2546,6 +3035,116 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Counters = ["Buffer entered UnknownOperation", "I-8 responder fenced in the exchange", Ledger.Received],
             Facts = [(4, Fuzzing.Facts.Instances(), "A Open, A#2 Open, B Open"), (8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
                 "pull Completed: Page.Create Applied, PageRevision.AddRevision Applied, Page.Update buffered UnknownOperation; buffer Page.Update UnknownOperation")],
+        },
+        ["i10-responder-identifier"] = new(13, 0)
+        {
+            Counters = [Ledger.AfterGoingBack, Oracle.GoneBackReplacedKey],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "pull Unreachable: ; A GoneBack, B Open; alerts GoneBack naming B"),
+                (10, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (11, Fuzzing.Facts.Outcome("A"), "job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (12, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/GoneBack, nothing logged")],
+        },
+        ["i10-responder-sequence"] = new(8, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "pull Unreachable: ; A GoneBack, B Open; alerts GoneBack naming B")],
+        },
+        ["i10-restore-before-adoption"] = new(11, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "restore GoneBack, refused NotAdopted; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B"), (10, Fuzzing.Facts.Outcome("A"), "refused NotAdopted, nothing logged")],
+        },
+        ["i10-restore-in-replay"] = new(12, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 2 streams; alerts GoneBack naming B"), (11, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/GoneBack, nothing logged")],
+        },
+        ["i10-seeded-puller-identifier"] = new(12, 0)
+        {
+            Counters = [Ledger.AfterGoingBack, Oracle.GoneBackReplacedKey],
+            Facts = [(7, Fuzzing.Facts.Outcome("B"), "restore Open"), (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "pull GoneBack: ; A GoneBack, B Stopped, B#2 Open; alerts GoneBack naming B")],
+        },
+        ["f159-fenced-then-gone-back"] = new(12, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.Instances(), "A Open, B Open, B#2 Open"), (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B#1"), Fuzzing.Facts.AlertsNaming("B#1")), "pull Completed: ; alerts SelfFenced naming none"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B#1"), Fuzzing.Facts.AlertsNaming("B#1"), Fuzzing.Facts.Instances()), "pull GoneBack: ; alerts GoneBack naming A, SelfFenced naming none; A Open, B GoneBack, B#2 Open")],
+        },
+        ["k4-acknowledge"] = new(14, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.Outcome("A"), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (10, Fuzzing.Facts.Outcome("A"), "refused Unacknowledged (1 purged), nothing logged"), (11, Fuzzing.Facts.Outcome("A"), "refused Unacknowledged (1 purged), nothing logged"),
+                (12, Fuzzing.Facts.Outcome("A"), "refused Unacknowledged (1 purged), nothing logged"), (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "committed: PeerChanged; peers B Enabled")],
+        },
+        ["k4-restore-registers"] = new(13, 0)
+        {
+            Facts = [(1, Fuzzing.Facts.All(Fuzzing.Facts.Peers("A"), Fuzzing.Facts.Peers("B")), "no peer; peers A Enabled"), (6, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "restore OpenDegraded; no peer"),
+                (8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "pull Completed: Site.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; peers B Enabled"), (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "restore OpenDegraded; no peer"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "committed: PeerChanged; peers B Enabled")],
+        },
+        ["i10-no-identifier"] = new(13, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 13 pruned, 0 collected, 0 vectors removed, 0 queued"), (9, Fuzzing.Facts.Outcome("B"), "restore Open"), (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances()), "pull Completed: ; A Open, B Stopped, B#2 Open"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; A Open, B Stopped, B#2 Open")],
+        },
+        ["c136-older-peer-instance"] = new(17, 0)
+        {
+            Counters = [Ledger.PartedAndReported, "Alert StreamParted"],
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull GoneBack: ; A GoneBack, B Open, read-only IncarnationRetired, B#2 Open"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: ; A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open"), (16, Fuzzing.Facts.Outcome("B#1"), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, Site.Update Applied, AuditEvent.Create Applied")],
+        },
+        ["f161-enable-gone-back"] = new(15, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "restore OpenIsolated; A Stopped, A#2 OpenIsolated, B Open"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B"), (14, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/GoneBack, nothing logged")],
+        },
+        ["k1-holder-pruned-past-the-cursor"] = new(6, 0) { Counters = [Ledger.HeldWhereNoneCanServe] },
+        ["x2-stub-whose-purge-is-above-a-fence"] = new(12, 0) { Counters = [Ledger.StubWhosePurgeIsLost] },
+        ["f4-seed-inherits-the-tie"] = new(8, 0) { Counters = ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] },
+        ["i6-restore-again-beside-a-peer-that-answers-nobody"] = new(18, 1) { Counters = ["Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded"] },
+        ["i11-first-restore-retired-at-its-first-pull"] = new(17, 0)
+        {
+            Counters = ["Alert PrunedHistory", "I-8 puller fenced in the exchange"],
+            Facts = [(16, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A#2"), Fuzzing.Facts.Restore("A#2"), Fuzzing.Facts.Peers("A#2")),
+                "pull Unreachable: ; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams; no peer")],
+        },
+        ["c137-isolated-restore-waits-for-its-peer"] = new(13, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.Outcome("B"), "committed: Page Update"), (10, Fuzzing.Facts.Outcome("A"), "job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (11, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"), (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")), "restore Replaying; peers B Enabled"), (13, Fuzzing.Facts.Instances(), "A Stopped, A#2 Open, B Open")],
+        },
+        ["c138-older-instance-answers-first"] = new(20, 0)
+        {
+            Facts = [(15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"), (16, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 3 streams"), (19, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["c138-older-instance-answers-first-degraded"] = new(20, 0)
+        {
+            Facts = [(15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"), (16, Fuzzing.Facts.Restore("A"), "mode OpenDegraded, restore OpenDegraded, high-water mark of 3 streams"), (19, Fuzzing.Facts.Restore("A"), "mode OpenDegraded, restore OpenDegraded, high-water mark of 3 streams")],
+        },
+        ["c139-gone-back-backup-without-a-peer-row"] = new(13, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams"), (8, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/Maintenance, nothing logged"), (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull GoneBack: ; mode GoneBack, restore GoneBack, high-water mark of 2 streams"), (10, Fuzzing.Facts.Restore("A"), "mode GoneBack, restore GoneBack, high-water mark of 2 streams"), (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Unreachable: ; mode GoneBack, restore GoneBack, high-water mark of 2 streams"), (12, Fuzzing.Facts.Restore("A"), "mode GoneBack, restore GoneBack, high-water mark of 2 streams")],
+        },
+        ["c140-written-before-going-back"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Alerts("A")), "pull Completed: ; alerts StreamParted of 0"), (15, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")), "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; alerts StreamParted of 0")],
+        },
+        ["i10-older-instance-not-asked-first"] = new(16, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"), (11, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 3 streams"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: Site.Update Applied, AuditEvent.Create Applied"), (14, Fuzzing.Facts.Outcome("A"), "pull Completed: Label.Create Applied"), (15, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["s100403-written-before-going-back-seeded"] = new(9, 0)
+        {
+            Counters = [Ledger.BeforeGoingBackReported],
+            Facts = [(117, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")), "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert")],
+        },
+        ["i7-older-instance-shows-the-peers-own-stream-pruned"] = new(14, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (12, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 6 pruned, 0 collected, 0 vectors removed, 0 queued"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore PrunedHistory, high-water mark of 3 streams"), (15, Fuzzing.Facts.Instances(), "A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")],
+        },
+        ["i7-older-instance-pruned-a-stream-not-asked-for"] = new(16, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 7 pruned, 0 collected, 0 vectors removed, 0 queued"), (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"), (13, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 3 streams"), (14, Fuzzing.Facts.Outcome("A"), "pull Completed: Label.Create Applied"), (15, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["c141-peer-put-back-during-a-restore"] = new(10, 0)
+        {
+            Facts = [(6, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 2 streams"), (8, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 2 streams"), (9, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 2 streams")],
         },
         ["floors18"] = new(24, 0)
         {
@@ -2642,7 +3241,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         Elapsed = clock.Elapsed;
     }
 
-    private static Dictionary<int, Func<WorldRun, StepResult, Task<string>>>? WatchOf(string name) =>
+    internal static Dictionary<int, Func<WorldRun, StepResult, Task<string>>>? WatchOf(string name) =>
         Expected.TryGetValue(name, out var expected) && expected.Facts.Length > 0 ? expected.Facts.ToDictionary(f => f.Step, f => f.Fact) : null;
 
     private RunReport Gathered(RunReport report)
@@ -2663,6 +3262,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Seeds))]
     public void A_fixed_seed_finds_nothing_but_the_known_disagreements(ulong seed)
     {
+        WaitsForTheProduct.Skip(WaitsForTheProduct.Seeds.Contains(seed));
         var report = runs.Reports[seed];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary() + Environment.NewLine + "The history, to replay or reduce:" + Environment.NewLine + report.History.ToJson());
@@ -2731,6 +3331,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [Fact]
     public void Every_counter_reaches_its_floor_over_the_fixed_seeds()
     {
+        WaitsForTheProduct.Skip();
         output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{FixedSeedRuns.Seeds.Length} fixed seeds in {runs.Elapsed.TotalSeconds:0} s"));
         output.WriteLine(runs.Coverage.Describe(Floors.All));
         var below = Floors.All.Where(f => runs.Coverage[f.Key] < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();
@@ -2745,6 +3346,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [Fact]
     public void The_fixed_seeds_compared_product_and_model_and_reached_every_family()
     {
+        WaitsForTheProduct.Skip();
         var text = new StringBuilder();
         foreach (var family in Enum.GetValues<Family>())
         {
@@ -2774,5 +3376,34 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
                 }
             }
         }
+    }
+}
+
+/// <summary>
+/// P1A-0, part D: the steps that put an instance back and register a peer again are drawn only from
+/// <see cref="Generator.FirstSeedThatGoesBack"/> up, so that no seed known before draws anything other than it did.
+/// </summary>
+public sealed class GeneratorBoundaryTests
+{
+    [Fact]
+    public void A_seed_below_the_boundary_draws_what_it_drew_before_the_steps_of_P1A_0()
+    {
+        var seeds = FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds).Where(s => s < Generator.FirstSeedThatGoesBack)
+            .Concat(Enumerable.Range(1, 400).Select(i => (ulong)i)).Append(Generator.FirstSeedThatGoesBack - 1);
+        foreach (var weights in new[] { FixedSeedRuns.Weights, new Weights() })
+        {
+            foreach (var seed in seeds)
+            {
+                Assert.Equal(Generator.Draw(seed, weights with { GoneBack = 0 }).ToJson(), Generator.Draw(seed, weights with { GoneBack = 50 }).ToJson());
+            }
+        }
+    }
+
+    [Fact]
+    public void Seeds_from_the_boundary_up_put_instances_back_and_register_peers_again()
+    {
+        var drawn = Enumerable.Range(0, 20).Select(i => Generator.Draw(Generator.FirstSeedThatGoesBack + (ulong)i, new Weights())).ToList();
+        Assert.Contains(drawn, h => h.Steps.OfType<PutBackStep>().Any());
+        Assert.Contains(drawn, h => h.Steps.OfType<RegisterPeerStep>().Any(r => r.Acknowledge != "None"));
     }
 }

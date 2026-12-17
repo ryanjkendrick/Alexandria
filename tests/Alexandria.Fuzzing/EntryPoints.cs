@@ -9,7 +9,8 @@ namespace Alexandria.Fuzzing;
 /// suite, with nothing set, each runs one short history, so that the entry point itself is exercised.
 /// <list type="bullet">
 /// <item><c>ALEXANDRIA_FUZZ_MODE</c>: <c>long</c> (the long run) or <c>fault</c> (one seeded fault).</item>
-/// <item><c>ALEXANDRIA_FUZZ_SEEDS</c>: the first seed and how many, as <c>first+count</c>.</item>
+/// <item><c>ALEXANDRIA_FUZZ_SEEDS</c>: the first seed and how many, as <c>first+count</c>; or <c>history:name,name</c>, the fixed
+/// histories named, alone, each with the facts it watches.</item>
 /// <item><c>ALEXANDRIA_FUZZ_SECONDS</c>: a budget of time; the run stops at the first of the two.</item>
 /// <item><c>ALEXANDRIA_FUZZ_COMPARISONS</c>: the comparisons to make (names of <see cref="Comparisons"/>, comma separated).</item>
 /// <item><c>ALEXANDRIA_FUZZ_OUT</c>: a directory for the report, the failing history and the reduced test.</item>
@@ -61,8 +62,12 @@ public sealed class EntryPoints
         var toTheEnd = 0;
         var stopped = new List<string>();
         // Round fifteen: "fixed" runs the fixed histories built by hand after the fixed seeds.
+        var named = Text("ALEXANDRIA_FUZZ_SEEDS") is { } list && list.StartsWith("history:", StringComparison.Ordinal)
+            ? list["history:".Length..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : null;
         var runs = seeds.Select(seed => (Seed: seed, Name: (string?)null, Given: (History?)null))
-            .Concat(replay is null && Text("ALEXANDRIA_FUZZ_SEEDS") == "fixed" ? FixedSeedRuns.Histories.Select(h => (h.History.Seed, Name: (string?)h.Name, Given: (History?)h.History)) : []);
+            .Concat(replay is null && Text("ALEXANDRIA_FUZZ_SEEDS") == "fixed" ? FixedSeedRuns.Histories.Select(h => (h.History.Seed, Name: (string?)h.Name, Given: (History?)h.History)) : [])
+            .Concat(named is null ? [] : FixedSeedRuns.Histories.Where(h => named.Contains(h.Name)).Select(h => (h.History.Seed, Name: (string?)h.Name, Given: (History?)h.History)));
         foreach (var (seed, name, given) in runs)
         {
             if (clock.Elapsed.TotalSeconds >= seconds)
@@ -76,7 +81,19 @@ public sealed class EntryPoints
             }
 
             var history = given ?? (replay is not null ? History.FromJson(await File.ReadAllTextAsync(replay, TestContext.Current.CancellationToken)) : Generator.Draw(seed, weights));
-            var report = await Oracle.Run(history, new OracleOptions { Comparisons = comparisons, StopAtFirst = mode == "fault", Trace = Text("ALEXANDRIA_FUZZ_TRACE") == "1", Excuses = KnownDisagreements.All });
+            var report = await Oracle.Run(history, new OracleOptions
+            {
+                Comparisons = comparisons,
+                StopAtFirst = mode == "fault",
+                Trace = Text("ALEXANDRIA_FUZZ_TRACE") == "1",
+                Excuses = KnownDisagreements.All,
+                Watch = named is not null && name is not null ? FixedSeedRuns.WatchOf(name) : null,
+            });
+            foreach (var (step, facts) in report.Facts.OrderBy(f => f.Key))
+            {
+                log.AppendLine(CultureInfo.InvariantCulture, $"  step {step}: {string.Join(" | ", facts)}");
+            }
+
             if (report.Trace.Length > 0 && output is not null)
             {
                 Directory.CreateDirectory(output);
@@ -165,6 +182,11 @@ public sealed class EntryPoints
         {
             // The core set of the suite and the extended set the faults script runs besides (round eight).
             return FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds);
+        }
+
+        if (text.StartsWith("history:", StringComparison.Ordinal))
+        {
+            return [];
         }
 
         if (text == "core")

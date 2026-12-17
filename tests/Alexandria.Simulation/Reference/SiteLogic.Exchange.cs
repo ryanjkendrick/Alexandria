@@ -371,12 +371,7 @@ internal sealed partial class SiteLogic
                 peer.Pruned.Clear();
                 foreach (var entry in reported.Where(e => Store.Incarnation is not { } mine || e.Stream != new OriginStream(Site, mine)))
                 {
-                    var through = Store.Retired.TryGetValue(entry.Incarnation, out var retired) ? new Sequence(Math.Min(entry.Head.Value, retired.Fence.Value)) : entry.Head;
-                    var after = Received(entry.Stream);
-                    if (after < through && after.Value + 1 < entry.Low.Value)
-                    {
-                        peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, through);
-                    }
+                    NotePruned(peer, entry);
                 }
             }
         }
@@ -611,15 +606,15 @@ internal sealed partial class SiteLogic
 
             var through = Store.Retired.TryGetValue(entry.Incarnation, out var fence) ? new Sequence(Math.Min(entry.Head.Value, fence.Fence.Value)) : entry.Head;
             var after = Received(entry.Stream);
+            if (notesPruned)
+            {
+                NotePruned(peer!, entry);
+            }
+
             if (after < through)
             {
                 if (after.Value + 1 < entry.Low.Value)
                 {
-                    if (notesPruned)
-                    {
-                        peer!.Pruned[entry.Stream] = new PrunedStream(entry.Low, through);
-                    }
-
                     shownPruned.Add(entry.Stream);
                     continue; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
                 }
