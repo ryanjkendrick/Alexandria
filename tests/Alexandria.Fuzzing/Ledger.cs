@@ -74,6 +74,13 @@ public sealed class Ledger
 
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
+    /// <summary>
+    /// Decision 102 (1), K-1, C-142 (seed 101,559): a change of the stream an older instance of the other site writes under itself,
+    /// which that instance pruned (or holds only past a gap it pruned) and nobody else holds, that the instance judged needs, where
+    /// it shows the alert of pruned history naming that site: what that instance wrote from the gap on is carried over by hand.
+    /// </summary>
+    public const string OlderInstancePrunedReported = "Ledger pruned by an older instance of its own stream, held by nobody else, reported by PrunedHistory (decision 102)";
+
     private readonly WorldRun _world;
     private readonly Dictionary<ChangeId, Noted> _noted = [];
     private readonly Dictionary<Coordinates, List<ChangeId>> _at = [];
@@ -389,6 +396,10 @@ public sealed class Ledger
         }
 
         var purged = (await _world.Observe.State(site)).Registers.PurgeSet;
+
+        // Decision 102 (1): the sites the instance judged names in an active alert of pruned history.
+        var prunedNamed = (await _world.Observe.Report(site)).Alerts
+            .Where(a => a.IsActive && a.Kind == AlertKind.PrunedHistory && a.Origin is not null).Select(a => a.Origin!.Value).ToHashSet();
         foreach (var noted in _noted.Values.OrderBy(n => n.Envelope.Coordinates))
         {
             var c = noted.Envelope;
@@ -462,7 +473,7 @@ public sealed class Ledger
             }
 
             // Not received: who could still give it, and to whom (Classify).
-            var gone = Classify(noted, site, seen, holding, newest, parted);
+            var gone = Classify(noted, site, seen, holding, newest, parted, prunedNamed);
             switch (gone.Kind)
             {
                 case Gone.Answering:
@@ -492,6 +503,14 @@ public sealed class Ledger
                     break;
                 case Gone.RetiredUnregistered:
                     coverage.Count(RetiredBeforeRegistering);
+                    break;
+                case Gone.OlderPrunedReported:
+                    coverage.Count(OlderInstancePrunedReported);
+                    break;
+                case Gone.OlderPrunedUnreported:
+                    // K-1 (decision 102): the site that needs what an older instance of its peer pruned of its own stream raises the
+                    // alert of pruned history naming the peer, and it stands while the site needs any of it.
+                    Find("a committed change an older instance pruned of its own stream, not received, and no alert of pruned history names its site", $"{Describe(c)}, committed by {noted.Writer}");
                     break;
                 case Gone.AboveAFence:
                     coverage.Count(AboveAFence);
@@ -538,6 +557,12 @@ public sealed class Ledger
         /// <summary>Held only by its writer, retired before it registered its peer, as SelfFenced reports (decision 101).</summary>
         RetiredUnregistered,
 
+        /// <summary>Pruned of its own stream by an older instance of the other site, held by nobody else, as PrunedHistory reports.</summary>
+        OlderPrunedReported,
+
+        /// <summary>The same with no alert of pruned history naming the writer's site at the instance judged: a finding.</summary>
+        OlderPrunedUnreported,
+
         /// <summary>Held only by older instances of the other site that the newest may not ask (I-10), as the writer's GoneBack reports.</summary>
         NotAsked,
         AboveAFence,
@@ -556,11 +581,22 @@ public sealed class Ledger
     /// from the ledger's own record.
     /// </summary>
     private Missed Classify(
-        Noted noted, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted)
+        Noted noted, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted,
+        IReadOnlySet<SiteId>? prunedNamed = null)
     {
         var c = noted.Envelope;
         var at = c.Coordinates;
         var replication = seen.Replication;
+
+        // Decision 102 (1), K-1, C-142 (seed 101,559): a change of the stream an older instance of the other site writes under
+        // itself, which that instance has pruned, or holds only past a gap it pruned, and which no other instance holds. The site
+        // judged needs it (it knows that incarnation retired with a fence at or above the change) and nobody can serve it. Named
+        // so only where the instance judged shows the alert of pruned history naming the writer's site; without it, a finding.
+        if (WriterPrunedItsOwnStream(noted, replication))
+        {
+            return new Missed(prunedNamed?.Contains(at.Origin) == true ? Gone.OlderPrunedReported : Gone.OlderPrunedUnreported, [noted.Writer]);
+        }
+
         var answering = new List<SiteRef>();
         var waiting = new List<SiteRef>();
         var pruned = new List<SiteRef>();
@@ -709,6 +745,32 @@ public sealed class Ledger
         // other, and a stream that parted is reported by StreamParted (decision 98, C-140; c136-older-peer-instance): not this.
         return ReceivedOf(mine.Replication, stream) >= ReceivedOf(theirs.Replication, stream)
             && mine.Log?.Changes.Any(r => r.Envelope.Coordinates == at) != true;
+    }
+
+    /// <summary>
+    /// Decision 102 (1): whether the change is of the stream its writer still writes under, the writer is an instance of the other
+    /// site that answers (open or degraded), the instance judged knows that incarnation as retired with a fence at or above the
+    /// change (so it needs it, I-7), the writer no longer holds the change's row or holds it only past a gap it pruned (K-1: a
+    /// stream is never served across one), and no other instance holds the change.
+    /// </summary>
+    private bool WriterPrunedItsOwnStream(Noted noted, ReplicationState judged)
+    {
+        var at = noted.Envelope.Coordinates;
+        var writer = noted.Writer;
+        if (at.Origin == judged.Site || !_seen.TryGetValue(writer, out var w) || w.Log is null
+            || w.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded) || w.Replication.CurrentIncarnation != at.Incarnation
+            || judged.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is not { Fence: { } fence }
+            || fence < at.Sequence)
+        {
+            return false;
+        }
+
+        if (_instances.Any(kv => kv.Key != writer && kv.Value.Has.Contains(noted.Envelope.Id)))
+        {
+            return false;
+        }
+
+        return !w.Log.Changes.Any(r => r.Envelope.Id == noted.Envelope.Id) || !CanServe(w, judged, at);
     }
 
     /// <summary>

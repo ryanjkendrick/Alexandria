@@ -2821,6 +2821,56 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(71, "b66", true, true, true, false, null),
             new ConvergeStep(75),
         ])),
+        // Decision 102 (1), C-142, seed 101,559's shape built by hand: B is backed up registered, deregisters A and is backed up
+        // again; B#2 is restored beside it from the second backup (A deregistered in its rows), and a minute later B#3 from the
+        // first, and B#1 is stopped; A hears B#3, B's current incarnation. B#2 writes two projects, prunes them 91 days on (no
+        // registered peer holds them), writes a third and registers A again (no purge to acknowledge). A's pull from B#2 tells B#2 it is retired (16) and
+        // shows A the gap: PrunedHistory naming B. It stands after A hears B#3 again (17). At the convergence point A is seeded
+        // from B#3, which never held what B#2 wrote: named lost past its writer's pruning, reported by PrunedHistory (ledger).
+        ("c142-retired-instance-pruned-its-own-stream", new History(7026UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "bRegistered"),
+            new ConfigurePeerStep(3, "B", "A", PeerAction.Deregister),
+            new TakeBackupStep(4, "B", "bDeregistered"),
+            new RestoreBackupStep(5, "bDeregistered", true, false, false, false, null),
+            new ClockChangeStep(6, null, "Elapse", 60L, false, 0L),
+            new RestoreBackupStep(7, "bRegistered", true, false, false, false, null),
+            new StopInstanceStep(8, "B#1"),
+            new PullStep(9, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+            new CreateProjectStep(10, "B#2", "p10", "pruned1"),
+            new CreateProjectStep(11, "B#2", "p11", "pruned2"),
+            new ClockChangeStep(12, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(13, "B#2", SiteJob.ChangeLogPruning),
+            new CreateProjectStep(14, "B#2", "p14", "past"),
+            new RegisterPeerStep(15, "B#2", "A", "None"),
+            new PullStep(16, "A", "B#2", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(17, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(18),
+        ])),
+        // Decision 102 (2), K-4, seed 101,373 reduced: B is seeded from A, A is put back and writes again, and B deregisters A. A is
+        // restored, rejoining, stopped before its replay (A#2); its pull is refused as deregistered (DeregisteredByPeer). At the
+        // convergence point B registers A again and answers A#2's pull, which shows A#2 that it has gone back: that answer ends
+        // the alert of the refusal, as any other answer does.
+        ("s101373-refusal-alert-ended-by-the-gone-back-answer", new History(101373UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(5, "A", "b5"),
+            new CreatePageStep(6, "A", "g6", "r6", "p2", null, "put back 6"),
+            new ExportSeedStep(7, "A", "e7"),
+            new SeedSiteStep(8, "e7", "B", false, null),
+            new PutBackStep(9, "b5"),
+            new CreatePageStep(10, "A", "g10", "r10", "p2", null, "put back 10"),
+            new ConfigurePeerStep(37, "B", "A", PeerAction.Deregister),
+            new CreatePageStep(38, "B", "g38", "r38", "p2", null, "purged by retention 38"),
+            new PullStep(108, "B", "A", "InOrder", ["c78.1", "c89.0"], 0, 0L, null, false, null),
+            new TakeBackupStep(109, "A", "b109"),
+            new RestoreBackupStep(114, "b109", true, true, true, false, null),
+            new PullStep(115, "A", "B", "InOrder", ["c112.0", "c110.0"], 0, 0L, null, false, null),
+            new CompleteRestoreStep(116, "A"),
+            new ConvergeStep(233),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3350,6 +3400,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.RestoredAgainIsolatedKey],
         },
+        ["c142-retired-instance-pruned-its-own-stream"] = new(18, 0)
+        {
+            Counters = [Ledger.OlderInstancePrunedReported],
+            Facts = [(16, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B"), (17, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+        },
+        ["s101373-refusal-alert-ended-by-the-gone-back-answer"] = new(14, 2),
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {
             Counters = [Oracle.Decision57BesideOlderKey],

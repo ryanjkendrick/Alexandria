@@ -133,6 +133,9 @@ public static class Floors
         [Ledger.RetiredBeforeRegistering] = 1,
         // Seed 101,259: a stub whose purge waits in its own buffer (held by s101259-stub-whose-purge-waits-in-the-buffer).
         [Ledger.StubWhosePurgeIsBuffered] = 1,
+        // Decision 102 (1), C-142 (seed 101,559): pruned by an older instance of its own stream, held by nobody else, reported by
+        // PrunedHistory (held by c142-retired-instance-pruned-its-own-stream).
+        [Ledger.OlderInstancePrunedReported] = 1,
         // Decision 98 (seeds 100,086, 101,234): a replay from the peer's current instance over a newer-numbered older one (held by
         // s101234-replay-from-the-current-instance-not-the-newest-numbered); I-6 (seed 101,429): an isolated restore beside a peer
         // gone back restored again (held by s101429-isolated-restore-beside-a-peer-gone-back).

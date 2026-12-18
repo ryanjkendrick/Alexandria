@@ -569,6 +569,35 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Decision 102 (1), C-142 (seed 101,559): what an older instance of B pruned of its own stream, and wrote past the gap, held by
+    /// nobody else, is named reported only where A shows PrunedHistory naming B. With that alert hidden it is a finding: the
+    /// convergence point no longer seeds A for it, and A lacks it with no notice.
+    /// </summary>
+    [Fact]
+    public async Task A_change_an_older_instance_pruned_of_its_own_stream_is_named_so_only_where_PrunedHistory_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "c142-retired-instance-pruned-its-own-stream").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.OlderInstancePrunedReported] > 0, "the change was not named pruned by an older instance of its own stream");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.PrunedHistory)]) },
+            },
+        });
+        output.WriteLine($"PrunedHistory hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger"
+            && f.Signature.StartsWith("Product: a committed change an older instance pruned of its own stream, not received, and no alert of pruned history names its site", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.OlderInstancePrunedReported]);
+    }
+
+    /// <summary>
     /// Seed 101,259 (X-2, T-4): a stub whose purge waits in the same instance's buffer is held, not lost. With the buffered entries
     /// hidden the stub has no purge there, a finding.
     /// </summary>
