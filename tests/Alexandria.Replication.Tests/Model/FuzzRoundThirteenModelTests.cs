@@ -69,6 +69,33 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
     }
 
+    // The other way round (decision 101, seed 101,502): a fall never raises a mark. B writes ahead of A's clock, so that what A#2 receives of B's old stream waits in its buffer
+    // and the mark stays unreached; A#2 then receives more of that stream than its mark asks for. B is rebuilt from a seed taken before, so B's current instance reports less
+    // of the stream than the mark. What A#2 has received is above the mark, which stays where it is.
+    [RuleFact("I-7", "I-6")]
+    public async Task S101502_a_mark_whose_site_has_received_more_than_it_asks_for_is_not_raised_when_the_peer_reports_less()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Skew(w.B, TimeSpan.FromHours(1));
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p4", "at B, an hour ahead"));
+        var oldB = await w.CurrentStream(w.B);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        var seed = await w.ExportSeed(a2);
+        var asked = (await w.Replication(a2)).HighWaterMark[oldB];
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p5", "at B, above the mark"));
+        (await w.PullBatch(a2, w.B, oldB, 10)).AssertExchange(ExchangeResult.Completed);
+        var held = (await w.Replication(a2)).Cursors[oldB];
+        AssertSetup(held.Received > asked, "A#2 to have received more of B's old stream than its mark asks for");
+        AssertSetup((await w.Replication(a2)).Buffer.Any(e => e.Reason == BufferReason.ClockSkew), "what A#2 received to wait in its buffer, its mark unreached");
+        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+
+        (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal(asked, (await w.Replication(a2)).HighWaterMark[oldB]);
+    }
+
     // ---- M3, c19: T-5, R-7 ---------------------------------------------------------------------------------------------
 
     // Seed c19, as C-119 builds it: A, a site with no peer, reboots with its clock two hours ahead and accepts the time with an audit event (T-5). The event names the site and
