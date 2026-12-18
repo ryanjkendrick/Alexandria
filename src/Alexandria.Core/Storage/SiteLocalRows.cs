@@ -505,6 +505,17 @@ public sealed record ReplicationPeerRow
     public ValueList<PeerIncarnation> LastReportedIncarnations { get; init; } = ValueList<PeerIncarnation>.Empty;
 
     /// <summary>
+    /// K-1 (decision 102): the one thing kept of a report from an older instance of the peer, beside
+    /// the report of its current incarnation and replaced by none of it: for each such instance, by
+    /// the incarnation it writes under, the lowest sequence from which it serves that stream, where
+    /// that was above what this site then needed of it. An instance's later report replaces its own
+    /// entry and no other. The site raises the alert of pruned history naming the peer while it needs
+    /// any change below that sequence, judged when it is asked against what it holds and the fence it
+    /// knows. It acknowledges nothing, holds no retention and makes no peer current.
+    /// </summary>
+    public ValueMap<IncarnationId, Sequence> OlderInstancesServeFrom { get; init; } = ValueMap<IncarnationId, Sequence>.Empty;
+
+    /// <summary>
     /// K-4: how many purges this site's retention issued since it deregistered the peer, which a
     /// request registering the peer again must acknowledge. Zero while the peer is registered.
     /// </summary>

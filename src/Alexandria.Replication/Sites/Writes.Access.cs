@@ -411,8 +411,18 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
     /// </summary>
     internal static async Task WriteRegistration(StampedWriter writer, EntityId? actor, SiteId peer, CancellationToken cancellationToken)
     {
+        // K-1 (decision 102): where an older instance of the peer serves its own stream from is kept
+        // through a deregistration and a registration again; the alert stands while the site needs
+        // those changes, and that instance, fenced, may never report again.
+        var deregistered = (await writer.Data.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
         await writer.Data.Put(
-            new ReplicationPeerRow { Site = peer, IsEnabled = true, RegisteredAt = writer.Stamp.WallClock },
+            new ReplicationPeerRow
+            {
+                Site = peer,
+                IsEnabled = true,
+                RegisteredAt = writer.Stamp.WallClock,
+                OlderInstancesServeFrom = deregistered?.OlderInstancesServeFrom ?? ValueMap<IncarnationId, Sequence>.Empty,
+            },
             cancellationToken);
         if (await writer.Data.State(cancellationToken) is { PeerToRegister: { } waited } state && waited == peer)
         {
