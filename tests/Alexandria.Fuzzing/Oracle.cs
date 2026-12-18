@@ -3664,14 +3664,6 @@ public static partial class Oracle
         }
 
         /// <summary>
-        /// Ruling F-9 (round eighteen, part thirteen, seed 2631): a restore waiting on an override it cannot run (T-5). An
-        /// instance is excused, no wider than the ruling, when it is the newest of its site, in maintenance, replaying (not
-        /// retired nor stopped at pruned history, which the caller checks); its mark still needs something of at least one
-        /// stream, and for every such stream it has received to the mark and holds each change above what it applied, to
-        /// the mark, in its buffer for skew; and it holds them for the logical counter (<see cref="SkewHeldForCounter"/>):
-        /// its last acceptance of the skew was refused because the counter cannot stamp, its wall clock not moved since.
-        /// </summary>
-        /// <summary>
         /// Decision 102 (3), D-10: the newest instance of its site, in maintenance and replaying; every stream its mark still needs
         /// it has received to the mark; on each, the first change it has not applied is buffered for missing dependencies, and every
         /// change up to the mark it has not applied is so buffered or held applied; and no running instance of either site holds a
@@ -3741,6 +3733,14 @@ public static partial class Oracle
             return true;
         }
 
+        /// <summary>
+        /// Ruling F-9 (round eighteen, part thirteen, seed 2631): a restore waiting on an override it cannot run (T-5). An
+        /// instance is excused, no wider than the ruling, when it is the newest of its site, in maintenance, replaying (not
+        /// retired nor stopped at pruned history, which the caller checks); its mark still needs something of at least one
+        /// stream, and for every such stream it has received to the mark and holds each change above what it applied, to
+        /// the mark, in its buffer for skew; and it holds them for the logical counter (<see cref="SkewHeldForCounter"/>):
+        /// its last acceptance of the skew was refused because the counter cannot stamp, its wall clock not moved since.
+        /// </summary>
         private static bool ReplayHeldForCounter(WorldRun world, SiteRef site, ReplicationState state)
         {
             if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site
