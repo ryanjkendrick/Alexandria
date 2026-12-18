@@ -37,7 +37,7 @@ internal sealed partial class SiteLogic
         {
             if (!Store.AuditStored.TryGetValue(audit.Origin, out var stored)
                 || !AgedOnBothClocks(stored.CreatedAt, stored.Stored, audit.Hlc, stored.Run, AuditPeriod)
-                || !peers.All(p => Acknowledged(p, audit.Origin.Stream, audit.Origin.Sequence)))
+                || !peers.All(p => HasAcknowledged(p, audit.Origin.Stream, audit.Origin.Sequence)))
             {
                 continue;
             }
@@ -94,7 +94,8 @@ internal sealed partial class SiteLogic
         var latest = inForce.OrderBy(d => d.DeletedHlc).Last();
         foreach (var peer in RegisteredPeers())
         {
-            var passed = Acknowledged(peer, latest.Origin.Stream, latest.Origin.Sequence);
+            // Decision 103: the acknowledgement alone. K-1's hold of a peer's retired stream until its cursor has reached the fence keeps rows; it is no condition of X-3.
+            var passed = HasAcknowledged(peer, latest.Origin.Stream, latest.Origin.Sequence);
             var view = PeerViewOf(peer.Key, peer.Value, buffered);
             if (!passed || !view.IsCurrent || peer.Value.ReportedRules?.Current != Build.Rules.Current)
             {
