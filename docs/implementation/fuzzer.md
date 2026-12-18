@@ -1327,6 +1327,37 @@ made again in a scratch copy and was found alone by `ProductAgainstModel` over t
 
 K4-K4 now removes only the two calls. The method stays because the gone-back answer of decision 102 (2) calls it.
 
+**After the rulings (decision 103).**
+
+- **Seed 102,462.** The model was corrected (decision 103: X-3 and K-3 (b) read the acknowledgement alone). The reduced
+  history is kept as `s102462-purge-read-from-the-acknowledgement-alone` (14 steps). Its fact is the purge B's retention
+  issues at step 71 (`job Retention: 1 purged, …`). By the first trace, the old model issued nothing there, so the fact would
+  fail on the old model.
+- **Seed 102,598: the true time.** The convergence point now puts a jumped clock right as an operator who knows the true time
+  would. It reads `WorldRun.TrueTime`, which is the harness's own record, never a reading the site keeps of itself.
+  - World time moves with a clock step on every instance. An instance is ahead of world time by the time that steps naming
+    it let pass (elapse, suspend, a restart's or a reboot's downtime). It is also ahead by whatever it took from the
+    instance it replaced: a restore that replaces, or a seed, takes the replaced machine's clock unless an offset is given.
+  - A jump, a set, a reboot's wall-clock error and a restore's or seed's offset move the wall clock alone, not the true time.
+  - The clock is set back only where it is ahead of the true time. A clock behind the true time is not jumped, and setting
+    it forward could make it so.
+  - Before the change, a corroboration by B#2's clock (which T-5 lets move the corroborated reading, not the second
+    reference) left A's clock "put right" to its jumped time. A then refused every write and never had B's expunge.
+  - The history is kept as `s102598-jumped-clock-put-right-to-the-true-time` (9 steps), with facts at step 55 (corroborated
+    00:01:30, read-only ClockJumped) and step 58 (corroborated 00:00:00, read-only no).
+  - The planted test `A_jumped_clock_left_as_it_is_is_reported` shows the model's A, when it shows no jumped clock, left as
+    it is and reported (site-site, "Model sites differ"). It replaces the planted test that hid the corroborated reading,
+    which no longer decides anything.
+  - `m86` keeps its point, but its accepted time is now 23:58:30, because A's clock, 90 s behind, is left behind.
+- **Seed 102,571: not classified.**
+  - Reduced to 13 steps: A is put back after B was seeded from it, then writes on; B is restored rejoining, stopped before
+    its replay; A is restored isolated.
+  - B#3's mark asks for siteA/#1 to 10. It holds a cursor at 9 and no row of the stream, which is A#1's first history,
+    received by the seed. A#2 holds another history of #1 to 10 and serves nothing of it, on either side.
+  - I-10's comparison of identifiers ("nothing is concluded where either side has no identifier to give") is where I
+    stopped.
+- **Seeds 102,143 (57 steps) and 102,547 (not reduced):** not looked at again.
+
 ## Round twenty-one
 
 Against decision 84, at the fuzzer branch with the product's fixes for findings 155 and 156 and the model's M88 to M91
