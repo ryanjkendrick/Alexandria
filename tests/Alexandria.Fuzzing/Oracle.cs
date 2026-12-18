@@ -320,6 +320,21 @@ public static partial class Oracle
     public const string SeedFromOtherThanNewestKey = "Convergence F-10: a site seeded from an instance of its peer other than the newest";
 
     /// <summary>
+    /// Decision 49 (seed 100,477): a site showing pruned history not seeded at a settle, because the instance of the other site the
+    /// convergence point would export from has adopted no incarnation or was refused by the pruned-history check, where an export is
+    /// not defined. Not an exclusion: the other site is seeded from this one in its turn, and the checks at rest still run.
+    /// </summary>
+    public const string PrunedLeftBesideUnadoptedKey = "Convergence I-9: a site at pruned history not seeded from a peer instance that has adopted nothing";
+
+    /// <summary>
+    /// Seed 100,290: an isolated newest instance beside a peer gone back not restored again, because an older instance of the peer
+    /// answered its enabling (seed 101,429's remedy is for an enabling left unanswered). Not an exclusion of its own: the site gone
+    /// back is then counted under GoneBackLeftKey, and what the isolated instance holds under the ledger's exclusion of an instance
+    /// no exchange reaches.
+    /// </summary>
+    public const string IsolatedLeftBesideAnOlderPeerKey = "Convergence I-6: an isolated restore beside a peer gone back left as it was, an older instance of the peer having answered it";
+
+    /// <summary>
     /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
     /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
     /// </summary>
@@ -855,6 +870,13 @@ public static partial class Oracle
             }
 
             world.SeedsFromOtherThanNewest = 0;
+
+            // Decision 49 (seed 100,477): each site that met pruned history left unseeded at a settle, the other site's chosen
+            // exporter having adopted nothing or been refused by the pruned-history check.
+            coverage.Count(PrunedLeftBesideUnadoptedKey, world.PrunedLeftBesideUnadopted);
+            world.PrunedLeftBesideUnadopted = 0;
+            coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
+            world.IsolatedLeftBesideAnOlderPeer = 0;
 
             // Rulings F-13 and F-14: each wall clock put right at an instance in maintenance, and each explicit pull at a
             // site fenced as deregistered whose row for its peer is not enabled.
@@ -1558,18 +1580,8 @@ public static partial class Oracle
         }
 
         /// <summary>
-        /// The wall clock an instance's own references give (the ruling on seed 1073): the wall clock read at its last
-        /// corroboration or acceptance, carried forward by the suspend-counting clock since; null where either reading is
-        /// not shown or the suspend-counting clock stands below the one read then (a reading of an earlier boot).
-        /// </summary>
-        private static DateTimeOffset? PutRight(ClockReadings clocks) =>
-            clocks.LastCorroboratedWallClock is { } wall && clocks.LastCorroboratedSinceBoot is { } then && clocks.SinceBootIncludingSuspend >= then
-                ? wall + (clocks.SinceBootIncludingSuspend - then)
-                : null;
-
-        /// <summary>
         /// The macro of a convergence point, decided from what this world observes by fixed rules: builds
-        /// back to the current one, a jumped wall clock put right (<see cref="PutRight"/>), wall clocks set to the earliest among running instances (a backward
+        /// back to the current one, a jumped wall clock put right to the true time (<see cref="WorldRun.TrueTime"/>), wall clocks set to the earliest among running instances (a backward
         /// jump needs no guard, T-5), every link up, the newest instance of each site started and the
         /// other site registered and enabled there, every restore or seed in maintenance replayed from
         /// its peer (<see cref="ReplayPeer"/>) and completed, every isolated one enabled, a site refused by
@@ -1621,9 +1633,11 @@ public static partial class Oracle
 
             // The ruling on seed 1073 (round eighteen, part eight; T-5, T-6): "the site writes again once its clock is
             // put right". Before the wall clocks are set to the earliest, a running instance that refuses writes for a
-            // jumped clock has its wall clock set to what its own references give: the wall clock it last corroborated
-            // or accepted, carried forward by the suspend-counting clock read beside it. Where those readings are not
-            // shown, or belong to an earlier boot, nothing is invented and the clock is left as it is. Ruling F-13 (round
+            // jumped clock has its wall clock set back to the true time. Seed 102,598 (the ruling after decision 103): the
+            // convergence point acts as an operator who knows the true time, from the harness's own record of what its steps
+            // did to each machine's clock (WorldRun.TrueTime), never from a reading the site keeps of itself; T-5 lets an
+            // exchange's corroboration move the corroborated reading to a jumped time, and the second reference not. A clock
+            // behind the true time is not jumped (a backward jump needs no guard) and is left. Ruling F-13 (round
             // eighteen, part fourteen b, seed 3755): an instance in maintenance is taken too, since its read-only reason
             // (maintenance) hides a jumped clock; left as it is, the clocks are set to its jumped time and the replay
             // corroborates it there, and once it opens it refuses every write for the jump. Not an instance under E11 (one
@@ -1632,7 +1646,7 @@ public static partial class Oracle
             foreach (var (site, state) in await Running())
             {
                 if ((state.ReadOnly == ReadOnlyReason.ClockJumped || (state.Mode == SiteMode.Maintenance && !NoIncarnation(world, site, state)))
-                    && PutRight(state.Clocks) is { } right && right != state.Clocks.WallClock)
+                    && world.TrueTime(site) is var right && right < state.Clocks.WallClock)
                 {
                     await Do(new ChangeClock(site, new ClockStep.SetWallClock(right)));
                     if (state.ReadOnly != ReadOnlyReason.ClockJumped)
@@ -1700,6 +1714,16 @@ public static partial class Oracle
                         // met pruned history is left, and the instance gone back is left too (ReplaceGoneBack counts it).
                         if ((await world.Observe.Replication(other)).Mode == SiteMode.GoneBack)
                         {
+                            continue;
+                        }
+
+                        // Decision 49 (seed 100,477): exporting a seed is defined only at an instance that has adopted an
+                        // incarnation and was not refused by the pruned-history check, as the guard of a drawn ExportSeed says.
+                        // Where that is all the other site has (every instance that answers fenced as retired, the newest itself
+                        // at pruned history), this site is left for now; the other is seeded from it in its turn.
+                        if (!world.HasAdopted(other) || (await world.Observe.Replication(other)).RestoreStep == RestoreStep.PrunedHistory)
+                        {
+                            world.PrunedLeftBesideUnadopted++;
                             continue;
                         }
 
@@ -1815,6 +1839,17 @@ public static partial class Oracle
 
                     if (goneBack == 0 || others > 0)
                     {
+                        continue;
+                    }
+
+                    // Seed 100,290: seed 101,429's remedy is for an enabling the peer left unanswered. Where an older instance of the
+                    // peer answers, it answered the enabling and now knows the isolated instance's incarnation as current, so a
+                    // restore again that opens degraded (the peer's newest gone back) adopts below it and is retired at its first
+                    // exchange with that older instance (I-5, I-6): the site is left with no current instance, and what only the
+                    // isolated one held is lost by the convergence point's own act. The isolated instance is left as it is.
+                    if (isolated && older > 0)
+                    {
+                        world.IsolatedLeftBesideAnOlderPeer++;
                         continue;
                     }
 

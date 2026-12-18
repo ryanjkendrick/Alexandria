@@ -113,6 +113,8 @@ public static class Floors
         // P1A-0, after seeds 100,372 and 100,477: the two names added to the ledger, each held by a fixed history of its own.
         [Ledger.HeldWhereNoneCanServe] = 1,
         [Ledger.StubWhosePurgeIsLost] = 1,
+        // Seed 102,521: a message redacted where its purge is lost, held by s102521-redacted-where-the-purge-is-lost.
+        [Ledger.RedactedWhosePurgeIsLost] = 1,
         // P1A-0, after decisions 98 and 99: the StreamParted alert (C-140), the ledger's name for what an older instance alone
         // holds where that alert reports it, and a restore waiting for the peer's current incarnation with its mark reached
         // (I-10); held by the fixed histories c136, c140 and c138. A restore restored again beside an older instance of a peer
@@ -144,6 +146,11 @@ public static class Floors
         // gone back restored again (held by s101429-isolated-restore-beside-a-peer-gone-back).
         [Oracle.CurrentChosenOverAnOlderKey] = 1,
         [Oracle.RestoredAgainIsolatedKey] = 1,
+        // Decision 49 (seed 100,477): a site at pruned history not seeded from an instance that has adopted nothing (held by
+        // s100477-no-seed-from-an-instance-at-pruned-history); seed 100,290: an isolated restore beside a peer gone back left as it
+        // was, an older instance of the peer having answered it (held by s100290-isolated-beside-an-older-peer-instance).
+        [Oracle.PrunedLeftBesideUnadoptedKey] = 1,
+        [Oracle.IsolatedLeftBesideAnOlderPeerKey] = 1,
         // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
         // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
         ["Alert GoneBack"] = 6,
@@ -218,6 +225,10 @@ public static class Floors
         [Ledger.HeldWhereNothingAnswers] = 3,
         [Oracle.ReplayHeldForLostDependencyKey] = 1,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
+
+        // Seed 100,290: s100290-isolated-beside-an-older-peer-instance leaves B gone back beside A's isolated newest, which an older
+        // instance of B answered and which is not restored again (ceiling 0 before it).
+        [Oracle.GoneBackLeftKey] = 1,
         ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
         ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,
 

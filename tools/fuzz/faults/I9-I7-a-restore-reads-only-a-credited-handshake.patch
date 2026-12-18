@@ -1,9 +1,9 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index 7721bc1..57fe850 100644
+index 71ed2e4..d1ad46a 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -633,7 +633,10 @@ public sealed partial class SiteService
-             }
+@@ -687,7 +687,10 @@ public sealed partial class SiteService
+             await KeepWhereOlderInstanceServesFrom(writer, peer, answer.Reporter, answer.Incarnations, cancellationToken);
  
              var streams = await Select(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
 -            await StopReplayAtPrunedHistory(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
