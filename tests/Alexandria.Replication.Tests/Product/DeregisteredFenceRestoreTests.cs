@@ -75,8 +75,9 @@ public sealed class DeregisteredFenceRestoreTests
 
     // Neighbour: an old instance's answer lifts nothing. B is restored beside its running instance,
     // and A, holding no row for B, learns of B#2. B#2 deregisters A, A's pull from it is refused, and
-    // B#2 registers A again. A is restored as in seed 102163; a completed exchange with B, the old
-    // instance, ends the alert and leaves the fence; one with B#2 lifts it.
+    // B#2 registers A again. A is restored as in seed 102163 while its link to B#2 is down, so only
+    // B, the old instance, answers it, and it opens degraded: a completed exchange with B ends the
+    // alert and leaves the fence; once the link is healed, one with B#2 lifts it.
     [Fact]
     public async Task At_a_restore_of_a_site_fenced_with_no_row_for_its_peer_an_old_instances_answer_lifts_nothing()
     {
