@@ -41,6 +41,9 @@ public sealed class Ledger
     /// <summary>A change held as a stub whose purge is a noted change the ledger names lost (above a fence, or lost with its instance).</summary>
     public const string StubWhosePurgeIsLost = "Ledger a stub whose purge is lost";
 
+    /// <summary>A message held redacted or blanked where no purge is held, and a noted purge is one the ledger names lost.</summary>
+    public const string RedactedWhosePurgeIsLost = "Ledger a message in another form whose purge is lost";
+
     /// <summary>Seed 101,259: a change held as a stub whose purge waits in the same instance's buffer.</summary>
     public const string StubWhosePurgeIsBuffered = "Ledger a stub whose purge waits in its own buffer";
 
@@ -448,6 +451,15 @@ public sealed class Ledger
                         continue;
                     }
 
+                    if (!held && row.Form != StoredForm.Stub && PurgeIsLost(c, site, seen, holding, newest, anyEntity: true))
+                    {
+                        // Seed 102,521 (X-6, K-4): a message redacted where it was written, received in that form, while the
+                        // purge that redacted it was lost with its instance (the writer, seeded over before anyone pulled it).
+                        // As the redacted form is judged by any purge held here, it is judged by any purge lost here.
+                        coverage.Count(RedactedWhosePurgeIsLost);
+                        continue;
+                    }
+
                     if (!held && row.Form == StoredForm.Stub && PurgeWaitsInTheBuffer(c, seen))
                     {
                         // Seed 101,259 (X-2, T-4): the purge that made it a stub is held here, waiting in this instance's own
@@ -810,9 +822,9 @@ public sealed class Ledger
         seen.Replication.Buffer.Any(b => _noted.TryGetValue(b.Change.Id, out var purge) && purge.Envelope.Operation == OperationKind.Purge
             && stub.PurgeScope.Entities.Any(e => e.Id == purge.Envelope.EntityId));
 
-    private bool PurgeIsLost(ChangeEnvelope stub, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest) =>
+    private bool PurgeIsLost(ChangeEnvelope stub, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, bool anyEntity = false) =>
         _noted.Values.Any(p => p.Envelope.Operation == OperationKind.Purge
-            && stub.PurgeScope.Entities.Any(e => e.Id == p.Envelope.EntityId)
+            && (anyEntity || stub.PurgeScope.Entities.Any(e => e.Id == p.Envelope.EntityId))
             && !holding.Has.Contains(p.Envelope.Id)
             && (p.Envelope.Coordinates.Stream == new OriginStream(seen.Replication.Site, seen.Replication.CurrentIncarnation)
                 || !seen.Replication.Cursors.TryGetValue(p.Envelope.Coordinates.Stream, out var cursor)

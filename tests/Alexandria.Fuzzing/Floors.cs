@@ -113,6 +113,8 @@ public static class Floors
         // P1A-0, after seeds 100,372 and 100,477: the two names added to the ledger, each held by a fixed history of its own.
         [Ledger.HeldWhereNoneCanServe] = 1,
         [Ledger.StubWhosePurgeIsLost] = 1,
+        // Seed 102,521: a message redacted where its purge is lost, held by s102521-redacted-where-the-purge-is-lost.
+        [Ledger.RedactedWhosePurgeIsLost] = 1,
         // P1A-0, after decisions 98 and 99: the StreamParted alert (C-140), the ledger's name for what an older instance alone
         // holds where that alert reports it, and a restore waiting for the peer's current incarnation with its mark reached
         // (I-10); held by the fixed histories c136, c140 and c138. A restore restored again beside an older instance of a peer

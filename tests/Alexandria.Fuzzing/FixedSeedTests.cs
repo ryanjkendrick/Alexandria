@@ -2948,6 +2948,22 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(123, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(124),
         ])),
+
+        // Seed 102,521 (X-6, K-4): B redacts a message by expunging the page it cites; A receives the message, redacted, and
+        // not the purge; B is seeded over from A, and the purge is lost with B's first instance. A holds the redacted form.
+        ("s102521-redacted-where-the-purge-is-lost", new History(102521UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(37, 20),
+            new CreatePageStep(50, "B", "g50", "r50", "p2", null, "shape 50"),
+            new CreateConversationStep(51, "B", "c51", ConversationKind.General, null),
+            new AddMessageStep(53, "B", "x53", "c51", MessageRole.User, "draws 53", ["r50|g50"], [], null, null),
+            new ExpungeStep(54, "B", ["g50"]),
+            new PullStep(55, "A", "B", "InOrder", ["c53.0"], 0, 0L, null, false, null),
+            new ExportSeedStep(83, "A", "e83"),
+            new SeedSiteStep(84, "e83", "B", true, null),
+            new ConvergeStep(231),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3498,6 +3514,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["s101596-lost-at-a-put-back-not-pruned"] = new(12, 0)
         {
             Counters = [Ledger.LostAtOrBelowAFence],
+        },
+        ["s102521-redacted-where-the-purge-is-lost"] = new(10, 0)
+        {
+            Counters = [Ledger.RedactedWhosePurgeIsLost],
         },
         ["s100290-isolated-beside-an-older-peer-instance"] = new(14, 0)
         {
