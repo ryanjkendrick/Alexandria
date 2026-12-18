@@ -744,6 +744,21 @@ coordinates again.
 What an older instance of the peer has pruned of a stream it is not asked for is left out of that
 check, at the adoption, at an enabling and in the replay (`GoneBackCheck.Asked`, decision 100).
 
+**As built in P1A-0 (decision 102, case C-142).** One thing of a report from an older instance of
+the peer is kept, on either side of an exchange, once the message's incarnations are merged: from
+where that instance serves the stream it writes under, which the message names (a fenced instance's
+own, not the current incarnation it names), where that is above what the site then holds of it. It
+is kept on the peer's row (`OlderInstancesServeFrom`, by incarnation), which the report of the
+peer's current incarnation does not touch; each older instance's next report replaces its own entry
+alone, an entry the site no longer needs is dropped at any exchange with the peer, a message that
+names no reporting incarnation keeps nothing, and a registration again carries the entries over. The
+pruned-history alert of an open site reads it as it reads the current report, judged when asked
+against the received cursor and the fence the site knows, so a fence merged in the same exchange
+counts; it stops no restore and makes no peer current. A backup and its restore keep the row; a seed
+starts with none. The answer that shows a site that it has gone back now ends the alert of a refusal
+as deregistered, in the handshake and in a batch, as any other answer does (K-4). The direct tests
+are in `OlderInstancePrunedDirectTests`.
+
 **As built in P0-17 (the fuzzer's twelfth round, decision 59).** The fence of a refusal as
 deregistered is kept on the peer row apart from the last refusal (`FencedAsDeregistered`). It is set
 where that refusal is recorded and cleared only by a pull that the peer's current incarnation

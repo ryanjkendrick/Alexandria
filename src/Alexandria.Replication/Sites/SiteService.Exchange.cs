@@ -412,6 +412,7 @@ public sealed partial class SiteService
             }
 
             await GoneBackCheck.Stop(writer, peer, cancellationToken);
+            await PullerHandshake.EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
             return TransactionEnd<ExchangeOutcome>.Committed(ExchangeOutcome.GoneBack, null);
         }
     }
@@ -509,6 +510,52 @@ public sealed partial class SiteService
         return site is null || (site.CurrentIncarnation == incarnation && !site.RetiredIncarnations.ContainsKey(incarnation));
     }
 
+    /// <summary>
+    /// K-1 (decision 102, case C-142): the one thing kept of a report from an older instance of the
+    /// peer, on either side of an exchange, once what the message says of incarnations is merged:
+    /// from where that instance serves the stream it writes under itself, which the message names,
+    /// a fenced instance's own included (I-8), where that is above what this site then needs of the
+    /// stream. Of any other stream it says nothing kept: the peer's current incarnation may serve it.
+    /// Its entry replaces that instance's earlier one alone, and is dropped where the instance now
+    /// serves all this site needs, or says nothing of where it serves from, as a build before the
+    /// report does; the report of the peer's current incarnation replaces none of it. Entries this
+    /// site no longer needs are dropped at any exchange with the peer. It acknowledges nothing,
+    /// holds no retention and makes no peer current; the alert is judged when it is asked
+    /// (<see cref="PrunedHistoryAlerts"/>). A message that names no reporting incarnation is credited
+    /// to none and keeps nothing; a site that holds no row for the peer keeps nothing.
+    /// </summary>
+    private static async Task KeepWhereOlderInstanceServesFrom(
+        ISiteWriter writer, SiteId peer, IncarnationId? reporter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+    {
+        // The report just put on the row is read back with it, so that this write keeps it.
+        await writer.Flush(cancellationToken);
+        if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is not { } row)
+        {
+            return;
+        }
+
+        var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        bool Needed(IncarnationId incarnation, Sequence from) =>
+            from.Value > held.GetValueOrDefault(new OriginStream(peer, incarnation), Sequence.Zero).Value + 1;
+        var kept = row.OlderInstancesServeFrom.Where(e => Needed(e.Key, e.Value)).ToDictionary();
+        if (reporter is { } incarnation && !await CreditedToCurrent(writer, peer, incarnation, cancellationToken))
+        {
+            kept.Remove(incarnation);
+            var own = new OriginStream(peer, incarnation);
+            if (reported.FirstOrDefault(i => i.Stream == own)?.Lowest is { } from && Needed(incarnation, from))
+            {
+                kept[incarnation] = from;
+            }
+        }
+
+        var next = new ValueMap<IncarnationId, Sequence>(kept);
+        if (!next.Equals(row.OlderInstancesServeFrom))
+        {
+            await writer.Put(row with { OlderInstancesServeFrom = next }, cancellationToken);
+            await writer.Flush(cancellationToken);
+        }
+    }
+
     /// <summary>The handshake's answer evaluated by the puller, all under the exclusion.</summary>
     private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<HandshakeResult>
     {
@@ -530,7 +577,10 @@ public sealed partial class SiteService
             var verdict = await GoneBackCheck.Judge(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
             if (verdict.GoneBack)
             {
+                // K-4 (decision 102): the answer that shows this site that it has gone back is an
+                // answer of another kind than the refusal as deregistered, and ends its alert.
                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
+                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.GoneBack), null);
             }
 
@@ -632,6 +682,10 @@ public sealed partial class SiteService
                 await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
             }
 
+            // K-1 (decision 102): where an older instance of the peer serves the stream it writes
+            // under from, judged after the merge, beside the current incarnation's report.
+            await KeepWhereOlderInstanceServesFrom(writer, peer, answer.Reporter, answer.Incarnations, cancellationToken);
+
             var streams = await Select(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
             await StopReplayAtPrunedHistory(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
 
@@ -656,7 +710,7 @@ public sealed partial class SiteService
         /// instance's included, and lifts no fence. The record of a refusal as not registered is left:
         /// its alert ends only at an answer credited to the peer's current incarnation (decision 58).
         /// </summary>
-        private static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
+        internal static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
         {
             if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
             {
@@ -1141,6 +1195,9 @@ public sealed partial class SiteService
             {
                 await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);
             }
+
+            // K-1 (decision 102): the same of the caller's request, whichever side asked.
+            await KeepWhereOlderInstanceServesFrom(writer, caller, request.Reporter, request.Incarnations, cancellationToken);
 
             var answer = new PullAnswer(
                 now.WallClock,
