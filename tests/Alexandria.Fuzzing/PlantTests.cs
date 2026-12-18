@@ -1857,7 +1857,8 @@ public sealed class PlantTests(ITestOutputHelper output)
         new PullStep(55, "A", "B", "Everything", [], 0, 0L, null, false, null),
         new ExpungeStep(57, "B", ["g49"]),
         new ConvergeStep(58),
-    ]) { Unregistered = true };
+    ])
+    { Unregistered = true };
 
     /// <summary>
     /// Seed 102,598: the put-right is what brings A to rest agreeing. The model's A shown refusing nothing for its clock, the
