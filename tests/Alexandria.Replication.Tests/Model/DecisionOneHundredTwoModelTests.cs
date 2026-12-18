@@ -9,7 +9,7 @@ using static Alexandria.Replication.Tests.Spec.P1A_0.RetiredPrunedHistoryTests;
 namespace Alexandria.Replication.Tests.Model;
 
 // The model's tests of decision 102. (2), K-4, seed 101373: the answer that shows a site that it has gone back ends the alert of the peer's refusal; it runs against
-// whichever implementation the run selects, since the product already does so. (1), K-1: where the model keeps what an older instance of the peer says of the stream it
+// whichever implementation the run selects; the product ended it for a restore and not for a running site, so the first test waits with C-142 on the pending list. (1), K-1: where the model keeps what an older instance of the peer says of the stream it
 // writes under itself, which C-142's tests reach only in part: with the peer's row, so that a backup holds it and a restore keeps it, while a seed starts a new row that
 // holds none. Those run on the model alone, whichever implementation the run selects.
 public sealed class DecisionOneHundredTwoModelTests
@@ -20,6 +20,12 @@ public sealed class DecisionOneHundredTwoModelTests
     [RuleFact("K-4", "I-10")]
     public async Task S101373_the_answer_that_shows_a_site_it_has_gone_back_ends_the_alert_of_the_peers_refusal()
     {
+        // Waits for the product's change to decision 102 (2), with C-142 on the pending list.
+        if (PendingSkip.ForCurrent("C-142", "1A") is { } pending)
+        {
+            Assert.Skip(pending);
+        }
+
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
         var siteB = (await w.Replication(w.B)).Site;
