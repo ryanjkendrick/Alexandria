@@ -213,7 +213,10 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> Ceilings { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["Excluded F63: two restores would wait on each other"] = 2,
-        [Ledger.HeldWhereNothingAnswers] = 0,
+        // Decision 102 (3): the three changes s101109-restore-held-by-lost-history's restore writes as it adopts, held only by it
+        // while D-10 leaves it replaying (ceiling 0 before it).
+        [Ledger.HeldWhereNothingAnswers] = 3,
+        [Oracle.ReplayHeldForLostDependencyKey] = 1,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
         ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
         ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,

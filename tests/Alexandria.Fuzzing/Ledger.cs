@@ -748,7 +748,8 @@ public sealed class Ledger
     }
 
     /// <summary>
-    /// Decision 102 (1): whether the change is of the stream its writer still writes under, the writer is an instance of the other
+    /// Decision 102 (1): whether the change, not written after going back and above what the instance judged has received of its
+    /// stream, is of the stream its writer still writes under, the writer is an instance of the other
     /// site that answers (open or degraded), the instance judged knows that incarnation as retired with a fence at or above the
     /// change (so it needs it, I-7), the writer no longer holds the change's row or holds it only past a gap it pruned (K-1: a
     /// stream is never served across one), and no other instance holds the change.
@@ -757,7 +758,8 @@ public sealed class Ledger
     {
         var at = noted.Envelope.Coordinates;
         var writer = noted.Writer;
-        if (at.Origin == judged.Site || !_seen.TryGetValue(writer, out var w) || w.Log is null
+        if (at.Origin == judged.Site || noted.AfterGoingBack || !_seen.TryGetValue(writer, out var w) || w.Log is null
+            || (judged.Cursors.TryGetValue(at.Stream, out var cursor) && cursor.Received >= at.Sequence)
             || w.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded) || w.Replication.CurrentIncarnation != at.Incarnation
             || judged.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is not { Fence: { } fence }
             || fence < at.Sequence)
