@@ -1841,18 +1841,37 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Ruling F-13, no wider than its readings: the model's A#2 shown with no corroborated wall clock, so that its own
-    /// references give nothing to put its clock right to; it is left jumped, and what it then holds for skew is reported.
+    /// Seed 102,598 reduced (T-5; the ruling after decision 103). A's wall clock jumps 90 seconds; B reboots 90 seconds ahead and
+    /// is seeded from A; B's clock in A's pull corroborates A's jumped time, which T-5 lets move the corroborated reading and
+    /// not the second reference; B expunges a page. Before the ruling the convergence point put A's clock right from that
+    /// reading, to the jumped time: A stayed refusing writes, could not register B again, and never had the expunge.
+    /// </summary>
+    private static History JumpedClockCorroboratedByItsPeer() => new(102598UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new ClockChangeStep(8, "B", "Reboot", 0L, true, 90L),
+        new ClockChangeStep(15, "A", "Jump", 90L, false, 0L),
+        new ExportSeedStep(37, "A", "e37"),
+        new SeedSiteStep(38, "e37", "B", false, null),
+        new CreatePageStep(49, "B", "g49", "r49", "p2", null, "shape 49"),
+        new PullStep(55, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new ExpungeStep(57, "B", ["g49"]),
+        new ConvergeStep(58),
+    ]) { Unregistered = true };
+
+    /// <summary>
+    /// Seed 102,598: the put-right is what brings A to rest agreeing. The model's A shown refusing nothing for its clock, the
+    /// convergence point leaves its clock as it is, and the sites are reported apart.
     /// </summary>
     [Fact]
-    public async Task A_jumped_clock_in_maintenance_whose_readings_give_nothing_is_left_and_reported()
+    public async Task A_jumped_clock_left_as_it_is_is_reported()
     {
-        await AssertReported(JumpedClockInMaintenance(), new Plant
+        await AssertReported(JumpedClockCorroboratedByItsPeer(), new Plant
         {
             Armed = true,
-            Replication = (site, state) => site == new SiteRef("A", 2) ? state with { Clocks = state.Clocks with { LastCorroboratedWallClock = null } } : state,
+            Replication = (site, state) => site.Name == "A" && state.ReadOnly == ReadOnlyReason.ClockJumped ? state with { ReadOnly = null } : state,
         },
-            "invariant", "Model buffered at rest for ClockSkew");
+            "site-site", "Model sites differ");
     }
 
     /// <summary>

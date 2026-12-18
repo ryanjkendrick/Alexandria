@@ -185,6 +185,49 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int PutRightsInMaintenance { get; set; }
 
+    // Seed 102,598 (T-5; the ruling after decision 103): the true time, as the harness itself made it. World time moves with a
+    // clock step on every instance; an instance is ahead of it by what steps naming it let pass (elapse, suspend, a restart's or
+    // a reboot's downtime) and by what it took from the instance it replaced. What moves the wall clock alone (a jump, a set,
+    // a reboot's wall-clock error, a restore's or a seed's offset) moves no true time.
+    private TimeSpan _worldElapsed;
+    private readonly Dictionary<SiteRef, TimeSpan> _aheadOfWorld = [];
+
+    /// <summary>
+    /// The true time at an instance's machine, from the harness's own record of every clock step it performed and of the
+    /// instance each new one replaced: what an operator who knows the true time would set its wall clock to (seed 102,598).
+    /// </summary>
+    public DateTimeOffset TrueTime(SiteRef site) => Sim.Spec.Start + _worldElapsed + _aheadOfWorld.GetValueOrDefault(site);
+
+    private static TimeSpan Passed(ClockStep step) => step switch
+    {
+        ClockStep.Elapse e => e.Duration,
+        ClockStep.Suspend s => s.Duration,
+        ClockStep.RestartService r => r.Downtime,
+        ClockStep.Reboot r => r.Downtime,
+        _ => TimeSpan.Zero,
+    };
+
+    /// <summary>Follows the true time through an action performed: as the engine moves world time and each machine's clock.</summary>
+    private void FollowTrueTime(SimulationAction action, object? result, SiteRef? replaced)
+    {
+        switch (action)
+        {
+            case ChangeClock { Site: null } change:
+                _worldElapsed += Passed(change.Step);
+                break;
+            case ChangeClock { Site: { } site } change:
+                _aheadOfWorld[site] = _aheadOfWorld.GetValueOrDefault(site) + Passed(change.Step);
+                break;
+            case RestoreBackup restore when result is RestoreReport report:
+                // Replacing, the new instance takes the replaced one's machine clock, unless an offset from world time is given.
+                _aheadOfWorld[report.Instance] = restore.WallClockOffset is null && replaced is { } r ? _aheadOfWorld.GetValueOrDefault(r) : TimeSpan.Zero;
+                break;
+            case SeedSite seed when result is RestoreReport report:
+                _aheadOfWorld[report.Instance] = seed.WallClockOffset is null ? _aheadOfWorld.GetValueOrDefault(seed.Rebuild) : TimeSpan.Zero;
+                break;
+        }
+    }
+
     /// <summary>
     /// Ruling F-14: how many times a convergence point pulled explicitly at a site fenced as deregistered whose row for its
     /// peer is held but not enabled; the oracle counts and clears it after each convergence point.
@@ -555,7 +598,9 @@ public sealed class WorldRun : IAsyncDisposable
 
     private async Task<object?> Act<T>(SimulationAction<T> action)
     {
+        var replaced = action is RestoreBackup { ReplaceInstance: true } restore ? Site(restore.Backup.Site.Name) : null;
         var result = await Sim.Act(action);
+        FollowTrueTime(action, result, replaced);
         if (Ledger is not null)
         {
             await Ledger.After(action, result);
