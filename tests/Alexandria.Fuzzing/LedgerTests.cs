@@ -576,7 +576,6 @@ public sealed class LedgerTests(ITestOutputHelper output)
     [Fact]
     public async Task A_change_an_older_instance_pruned_of_its_own_stream_is_named_so_only_where_PrunedHistory_reports_it()
     {
-        WaitsForTheProduct.Skip();
         var history = FixedSeedRuns.Histories.Single(h => h.Name == "c142-retired-instance-pruned-its-own-stream").History;
         var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
         output.WriteLine(plain.Summary());
