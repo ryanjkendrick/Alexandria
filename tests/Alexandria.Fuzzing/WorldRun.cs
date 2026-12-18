@@ -168,6 +168,18 @@ public sealed class WorldRun : IAsyncDisposable
     public int SeedsFromOtherThanNewest { get; set; }
 
     /// <summary>
+    /// Decision 49 (seed 100,477): how many times a convergence point left a site showing pruned history unseeded because the
+    /// other site's chosen exporter had adopted nothing; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int PrunedLeftBesideUnadopted { get; set; }
+
+    /// <summary>
+    /// Seed 100,290: how many times a convergence point left an isolated newest instance as it was, beside a peer gone back, because
+    /// an older instance of the peer answered its enabling; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int IsolatedLeftBesideAnOlderPeer { get; set; }
+
+    /// <summary>
     /// Ruling F-13: how many times a convergence point's first put-right pass set the wall clock of an instance in
     /// maintenance; the oracle counts and clears it after each convergence point.
     /// </summary>

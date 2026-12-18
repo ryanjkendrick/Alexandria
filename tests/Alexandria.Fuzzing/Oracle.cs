@@ -320,6 +320,21 @@ public static partial class Oracle
     public const string SeedFromOtherThanNewestKey = "Convergence F-10: a site seeded from an instance of its peer other than the newest";
 
     /// <summary>
+    /// Decision 49 (seed 100,477): a site showing pruned history not seeded at a settle, because the instance of the other site the
+    /// convergence point would export from has adopted no incarnation or was refused by the pruned-history check, where an export is
+    /// not defined. Not an exclusion: the other site is seeded from this one in its turn, and the checks at rest still run.
+    /// </summary>
+    public const string PrunedLeftBesideUnadoptedKey = "Convergence I-9: a site at pruned history not seeded from a peer instance that has adopted nothing";
+
+    /// <summary>
+    /// Seed 100,290: an isolated newest instance beside a peer gone back not restored again, because an older instance of the peer
+    /// answered its enabling (seed 101,429's remedy is for an enabling left unanswered). Not an exclusion of its own: the site gone
+    /// back is then counted under GoneBackLeftKey, and what the isolated instance holds under the ledger's exclusion of an instance
+    /// no exchange reaches.
+    /// </summary>
+    public const string IsolatedLeftBesideAnOlderPeerKey = "Convergence I-6: an isolated restore beside a peer gone back left as it was, an older instance of the peer having answered it";
+
+    /// <summary>
     /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
     /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
     /// </summary>
@@ -855,6 +870,13 @@ public static partial class Oracle
             }
 
             world.SeedsFromOtherThanNewest = 0;
+
+            // Decision 49 (seed 100,477): each site that met pruned history left unseeded at a settle, the other site's chosen
+            // exporter having adopted nothing or been refused by the pruned-history check.
+            coverage.Count(PrunedLeftBesideUnadoptedKey, world.PrunedLeftBesideUnadopted);
+            world.PrunedLeftBesideUnadopted = 0;
+            coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
+            world.IsolatedLeftBesideAnOlderPeer = 0;
 
             // Rulings F-13 and F-14: each wall clock put right at an instance in maintenance, and each explicit pull at a
             // site fenced as deregistered whose row for its peer is not enabled.
@@ -1703,6 +1725,16 @@ public static partial class Oracle
                             continue;
                         }
 
+                        // Decision 49 (seed 100,477): exporting a seed is defined only at an instance that has adopted an
+                        // incarnation and was not refused by the pruned-history check, as the guard of a drawn ExportSeed says.
+                        // Where that is all the other site has (every instance that answers fenced as retired, the newest itself
+                        // at pruned history), this site is left for now; the other is seeded from it in its turn.
+                        if (!world.HasAdopted(other) || (await world.Observe.Replication(other)).RestoreStep == RestoreStep.PrunedHistory)
+                        {
+                            world.PrunedLeftBesideUnadopted++;
+                            continue;
+                        }
+
                         // K-4, I-7: a site that can no longer catch up returns only by a seed, once its peer holds its writes.
                         await Do(Pull.Everything(other, newest));
                         var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
@@ -1815,6 +1847,17 @@ public static partial class Oracle
 
                     if (goneBack == 0 || others > 0)
                     {
+                        continue;
+                    }
+
+                    // Seed 100,290: seed 101,429's remedy is for an enabling the peer left unanswered. Where an older instance of the
+                    // peer answers, it answered the enabling and now knows the isolated instance's incarnation as current, so a
+                    // restore again that opens degraded (the peer's newest gone back) adopts below it and is retired at its first
+                    // exchange with that older instance (I-5, I-6): the site is left with no current instance, and what only the
+                    // isolated one held is lost by the convergence point's own act. The isolated instance is left as it is.
+                    if (isolated && older > 0)
+                    {
+                        world.IsolatedLeftBesideAnOlderPeer++;
                         continue;
                     }
 

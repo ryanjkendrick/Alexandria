@@ -772,6 +772,14 @@ public sealed class Ledger
             return false;
         }
 
+        // Seeds 100,561, 101,596 and 102,205: pruned, not lost. A writer put back to a state before the change no longer holds
+        // it by this record (the put back replaced its holding), and the change was lost with its instance, not pruned (K-1);
+        // only a writer that still holds it and shows no row, or only past a gap, has pruned it.
+        if (!_instances.TryGetValue(writer, out var written) || !written.Has.Contains(noted.Envelope.Id))
+        {
+            return false;
+        }
+
         return !w.Log.Changes.Any(r => r.Envelope.Id == noted.Envelope.Id) || !CanServe(w, judged, at);
     }
 

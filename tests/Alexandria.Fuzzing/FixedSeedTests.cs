@@ -2889,6 +2889,65 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(55),
             new ClockChangeStep(56, null, "Elapse", 90000L, false, 0L),
         ]) { Unregistered = true }),
+        // Decision 49, seed 100,477 reduced (an unregistered world): B deregisters A and prunes 91 days on; A is restored isolated
+        // and then rejoining from an old backup. At the convergence point A's newest shows pruned history naming B while every B
+        // instance that answers is retired and B's newest was itself refused by the pruned-history check: no seed is exported from
+        // an instance that has adopted nothing (counted), and B is seeded from A in its turn.
+        ("s100477-no-seed-from-an-instance-at-pruned-history", new History(100477UL, true,
+        [
+            new TakeBackupStep(54, "B", "b54"),
+            new ConfigurePeerStep(123, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(126, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(128, "B", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(131, "b54", false, true, false, true, 120L),
+            new ForgeStep(132, "B", "c50.1", "Extra"),
+            new UpdateModelProfileStep(174, "A", "f7", null, null),
+            new ConvergeStep(175),
+            new RestoreBackupStep(176, "b54", true, true, true, false, null),
+            new ConfigurePeerStep(195, "B", "A", PeerAction.Register),
+            new SettleStep(196, 20),
+            new ConvergeStep(197),
+        ]) { Unregistered = true }),
+        // Seed 101,596 reduced: B writes a page after its backup, is restored rejoining (B#2), and A's pull from B#1 fences it;
+        // B#1 is then put back to the backup, losing the page. A is seeded at the convergence point and needs the page (it knows
+        // B#1's incarnation retired with a fence at or above it), which nobody holds: lost with its instance at a put back, not
+        // pruned by its writer (decision 102's name is for a writer that still holds it, ledger).
+        ("s101596-lost-at-a-put-back-not-pruned", new History(101596UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ConfigurePeerStep(5, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(10, "B", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(11, "B", "A", "None"),
+            new TakeBackupStep(26, "B", "b26"),
+            new CreatePageStep(27, "B", "g27", "r27", "p2", null, "before 27"),
+            new RestoreBackupStep(28, "b26", true, false, false, true, null),
+            new PullStep(30, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(49, "b26"),
+            new ConvergeStep(57),
+        ])),
+        // Seed 100,290 reduced: B is restored rejoining (B#2) and A isolated from an old backup (A#2); B#2 is backed up, writes,
+        // and is put back, so it has gone back. At the convergence point A#2's enabling is answered by the older B#1, which then
+        // knows A#2's incarnation as current; restoring A again would open degraded below it and be retired at once, so A#2 is
+        // left isolated (counted) and B, gone back, is left (counted).
+        ("s100290-isolated-beside-an-older-peer-instance", new History(100290UL, false,
+        [
+            new SettleStep(37, 20),
+            new TakeBackupStep(32, "A", "b32"),
+            new CreateLabelStep(33, "A", "l33", "after 33"),
+            new ConvergeStep(43),
+            new CreateProjectStep(45, "A", "p45", "docs"),
+            new TakeBackupStep(100, "B", "b100"),
+            new RestoreBackupStep(102, "b100", true, false, false, true, null),
+            new RestoreBackupStep(116, "b32", false, true, true, false, null),
+            new TakeBackupStep(117, "B", "b117"),
+            new CreatePageStep(119, "B", "g119", "r119", "p45", null, "put back 119"),
+            new PullStep(120, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(122, "b117"),
+            new PullStep(123, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(124),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3431,6 +3490,18 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.ReplayHeldForLostDependencyKey],
             Facts = [(56, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Maintenance, restore Replaying, high-water mark of 3 streams; alerts LostHistory naming A")],
+        },
+        ["s100477-no-seed-from-an-instance-at-pruned-history"] = new(10, 2)
+        {
+            Counters = [Oracle.PrunedLeftBesideUnadoptedKey],
+        },
+        ["s101596-lost-at-a-put-back-not-pruned"] = new(12, 0)
+        {
+            Counters = [Ledger.LostAtOrBelowAFence],
+        },
+        ["s100290-isolated-beside-an-older-peer-instance"] = new(14, 0)
+        {
+            Counters = [Oracle.IsolatedLeftBesideAnOlderPeerKey],
         },
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {
