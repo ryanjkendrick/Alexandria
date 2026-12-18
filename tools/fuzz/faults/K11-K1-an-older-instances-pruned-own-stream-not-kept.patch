@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 71ed2e4..91b6e70 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -544,7 +544,7 @@ public sealed partial class SiteService
+             var own = new OriginStream(peer, incarnation);
+             if (reported.FirstOrDefault(i => i.Stream == own)?.Lowest is { } from && Needed(incarnation, from))
+             {
+-                kept[incarnation] = from;
++                _ = from;
+             }
+         }
+ 

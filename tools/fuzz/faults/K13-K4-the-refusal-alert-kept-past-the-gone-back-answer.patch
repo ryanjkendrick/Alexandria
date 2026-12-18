@@ -1,0 +1,20 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 71ed2e4..c009938 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -412,7 +412,6 @@ public sealed partial class SiteService
+             }
+ 
+             await GoneBackCheck.Stop(writer, peer, cancellationToken);
+-            await PullerHandshake.EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+             return TransactionEnd<ExchangeOutcome>.Committed(ExchangeOutcome.GoneBack, null);
+         }
+     }
+@@ -580,7 +579,6 @@ public sealed partial class SiteService
+                 // K-4 (decision 102): the answer that shows this site that it has gone back is an
+                 // answer of another kind than the refusal as deregistered, and ends its alert.
+                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
+-                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.GoneBack), null);
+             }
+ 

@@ -385,6 +385,15 @@ internal sealed class PeerRecord
     /// </summary>
     public Dictionary<OriginStream, PrunedStream> Pruned { get; set; } = [];
 
+    /// <summary>
+    /// K-1 (decision 102): the one thing an older instance of the peer says that is kept beside the report of the peer's current incarnation, on either side of an
+    /// exchange: from where it serves the stream it writes under itself, where that is above what this site then needed of the stream. The current incarnation's
+    /// reports neither clear nor replace it. It raises the alert of pruned history while this site needs any of those changes (<see cref="PrunedStream.StillNeeded"/>),
+    /// and does nothing else: it acknowledges nothing, holds no retention and stops nothing (I-7 reads <see cref="Pruned"/> alone). It is kept with the peer's row, so a
+    /// backup holds it and a restore keeps it; a seed and a new registration start a new row, which holds none.
+    /// </summary>
+    public Dictionary<OriginStream, PrunedStream> PrunedByOlder { get; set; } = [];
+
     /// <summary>P-9: the peer's rule version is below this site's minimum compatible version; cleared when an exchange succeeds.</summary>
     public bool BelowMinimum { get; set; }
 
@@ -411,6 +420,7 @@ internal sealed class PeerRecord
         LastSuccessBy = LastSuccessBy,
         LastRules = LastRules,
         Pruned = new(Pruned),
+        PrunedByOlder = new(PrunedByOlder),
         BelowMinimum = BelowMinimum,
     };
 }

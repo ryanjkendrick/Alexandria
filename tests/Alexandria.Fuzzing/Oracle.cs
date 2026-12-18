@@ -219,6 +219,14 @@ public static partial class Oracle
     public const string ReplayHeldForCounterKey = "Excluded F-9: a restore left replaying whose mark needs only what it holds for skew, its acceptance refused for the logical counter";
 
     /// <summary>
+    /// Decision 102 (3), D-10 (seeds 101,109 and 101,467): a restore left replaying whose mark is unreached only because of changes
+    /// buffered for missing dependencies that no running instance of either site holds (as a change of that entity not itself
+    /// waiting in that instance's buffer), so that no instance in reach can serve them. D-10: "A restore that such a change keeps
+    /// short of its mark does not open: it is reported as any other site is, and is seeded."
+    /// </summary>
+    public const string ReplayHeldForLostDependencyKey = "Excluded D-10: a restore left replaying whose mark needs only changes buffered for dependencies no running instance holds (decision 102)";
+
+    /// <summary>
     /// The coverage key of ruling F-12 (round eighteen, part fourteen b, seed 3393): a change buffered as an unknown
     /// operation, left out at rest at an instance that is not the newest of its site and is stopped at pruned history.
     /// </summary>
@@ -279,7 +287,25 @@ public static partial class Oracle
     /// <summary>Decision 98: a replay at the convergence point that pulled the peer's newest instance before an older one.</summary>
     public const string CurrentPulledBeforeAnOlderKey = "Convergence I-10: a replay pulled the peer's newest instance before an older one";
 
+    /// <summary>
+    /// Decision 98 (seeds 100,086 and 101,234): a replay at the convergence point from an instance of the peer the restore does not
+    /// know as older, passing over a later-numbered instance that holds what the mark needs but that it knows as older.
+    /// </summary>
+    public const string CurrentChosenOverAnOlderKey = "Convergence I-10: a replay from the peer's current instance, passing over a newer-numbered older one";
+
     public const string RestoredAgainKey = "Convergence I-6: a restore left replaying beside a peer gone back, restored again degraded";
+
+    /// <summary>
+    /// Decision 98 (seeds 100,091 and others): of the restores left replaying under decision 57's limit, those beside an older instance
+    /// of the peer that answers and holds what the mark needs, which the restore knows as older and may not open from.
+    /// </summary>
+    public const string Decision57BesideOlderKey = "Excluded: a restore left replaying under decision 57's limit beside an older instance of the peer (decision 98)";
+
+    /// <summary>
+    /// Seed 101,429 (I-6, I-10): of those restored again, an isolated restore whose enabling at the convergence point was left
+    /// unanswered because every instance of its peer that runs had gone back.
+    /// </summary>
+    public const string RestoredAgainIsolatedKey = "Convergence I-6: an isolated restore beside a peer gone back, restored again degraded";
 
     public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
 
@@ -813,6 +839,8 @@ public static partial class Oracle
             }
 
             world.OlderPeerReplays = 0;
+            coverage.Count(CurrentChosenOverAnOlderKey, world.CurrentChosenOverAnOlder);
+            world.CurrentChosenOverAnOlder = 0;
             for (var i = 0; i < world.CurrentPulledBeforeAnOlder; i++)
             {
                 coverage.Count(CurrentPulledBeforeAnOlderKey);
@@ -857,6 +885,8 @@ public static partial class Oracle
             coverage.Count(RestoredAgainKey, world.RestoredAgainBesideGoneBack);
             coverage.Count(RestoredAgainBesideAnOlderPeerKey, world.RestoredAgainBesideAnOlderPeer);
             world.RestoredAgainBesideAnOlderPeer = 0;
+            coverage.Count(RestoredAgainIsolatedKey, world.RestoredAgainIsolatedBesideGoneBack);
+            world.RestoredAgainIsolatedBesideGoneBack = 0;
             coverage.Count(SeedLeftKey, world.SeedLeftBesideGoneBack);
             world.RestoredAgainBesideGoneBack = 0;
             world.SeedLeftBesideGoneBack = 0;
@@ -1748,7 +1778,11 @@ public static partial class Oracle
                 foreach (var name in new[] { "A", "B" })
                 {
                     var newest = world.Site(name)!;
-                    if ((await world.Observe.Replication(newest)).Mode != SiteMode.Maintenance)
+                    // Seed 101,429: an isolated restore whose enabling a peer gone back left unanswered is out of reach of its peer
+                    // as a restore in maintenance is (I-6, I-10), and has the same remedy; only one this point has enabled.
+                    var mode = (await world.Observe.Replication(newest)).Mode;
+                    var isolated = mode == SiteMode.OpenIsolated && world.ConvergenceEnabled(newest);
+                    if (mode != SiteMode.Maintenance && !isolated)
                     {
                         continue;
                     }
@@ -1794,6 +1828,7 @@ public static partial class Oracle
                     await RegisterPeers(world, Do);
                     world.RestoredAgainBesideGoneBack++;
                     world.RestoredAgainBesideAnOlderPeer += older > 0 ? 1 : 0;
+                    world.RestoredAgainIsolatedBesideGoneBack += isolated ? 1 : 0;
                     restored = true;
                 }
 
@@ -1938,9 +1973,14 @@ public static partial class Oracle
             // Ruling F-2 (round eighteen, part ten, seed 1345): among the instances that answer, the newest that holds what
             // the mark still needs, by the same test decision 57's excuse reads (HoldsWhatTheMarkNeeds); failing one, the
             // newest that answers, as before.
+            // Decision 98 (I-6, I-10; seeds 100,086 and 101,234): of those, one the restore does not know as an older instance of its
+            // peer comes first, since a rejoining restore opens only once the peer's current incarnation has reported to it, and takes
+            // nothing of its own site's streams from an older one before that: where the peer's newest instance is an older one (its
+            // incarnation retired by a later adoption of an instance with a lower number), its current one is another instance.
             var state = await world.Observe.Replication(site);
             SiteRef? answering = null;
             SiteRef? chosen = null;
+            SiteRef? olderHolder = null;
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name == name).OrderByDescending(s => s.Instance))
             {
                 if (!await Answers(world, candidate))
@@ -1951,11 +1991,23 @@ public static partial class Oracle
                 answering ??= candidate;
                 if (await HoldsWhatTheMarkNeeds(world, candidate, state))
                 {
+                    if (KnownAsOlder(state, await world.Observe.Replication(candidate)) && !world.IsIsolatedRestore(site))
+                    {
+                        olderHolder ??= candidate;
+                        continue;
+                    }
+
                     chosen = candidate;
                     break;
                 }
             }
 
+            if (chosen is not null && olderHolder is not null)
+            {
+                world.CurrentChosenOverAnOlder++;
+            }
+
+            chosen ??= olderHolder;
             if ((chosen ?? answering) is not { } peer)
             {
                 return newest;
@@ -3508,7 +3560,16 @@ public static partial class Oracle
                         coverage.Count(ReplayHeldForCounterKey);
                     }
 
-                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && !replayHeldForCounter && world.Site(site.Name) == site)
+                    // Decision 102 (3), D-10 (seeds 101,109 and 101,467): the mark needs only changes buffered for dependencies that no
+                    // running instance holds; lost history, reported and seeded. No wider (ReplayHeldForLostDependency).
+                    var replayHeldForLost = !retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone
+                        && !replayHeldForCounter && await ReplayHeldForLostDependency(world, site, state);
+                    if (replayHeldForLost)
+                    {
+                        coverage.Count(ReplayHeldForLostDependencyKey);
+                    }
+
+                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && !replayHeldForCounter && !replayHeldForLost && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
@@ -3519,6 +3580,10 @@ public static partial class Oracle
                     if (waitingOnEachOther && !retired && !pruned && !counterRefused)
                     {
                         coverage.Count("Excluded: a restore left replaying under decision 57's limit");
+                        if (await OlderHolderInReach(world, site, state))
+                        {
+                            coverage.Count(Decision57BesideOlderKey);
+                        }
                     }
                 }
             }
@@ -3599,6 +3664,76 @@ public static partial class Oracle
         }
 
         /// <summary>
+        /// Decision 102 (3), D-10: the newest instance of its site, in maintenance and replaying; every stream its mark still needs
+        /// it has received to the mark; on each, the first change it has not applied is buffered for missing dependencies, and every
+        /// change up to the mark it has not applied is so buffered or held applied; and no running instance of either site holds a
+        /// change of any entity those buffered changes wait for, other than one itself waiting in that instance's buffer (a
+        /// dependency on a change that waits so is lost with it). Then nothing in reach can bring the mark: no wider.
+        /// </summary>
+        private static async Task<bool> ReplayHeldForLostDependency(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site)
+            {
+                return false;
+            }
+
+            var buffered = state.Buffer.Where(b => b.Reason is BufferReason.MissingDependencies).ToDictionary(b => b.Change.Coordinates);
+            var needed = state.HighWaterMark
+                .Where(m => !state.Cursors.TryGetValue(m.Key, out var cursor) || cursor.Applied.Value < m.Value.Value)
+                .ToList();
+            if (needed.Count == 0)
+            {
+                return false;
+            }
+
+            var log = (await world.Observe.Log(site)).Changes.ToDictionary(r => r.Envelope.Coordinates);
+            var waitsFor = new HashSet<EntityId>();
+            foreach (var (stream, mark) in needed)
+            {
+                if (!state.Cursors.TryGetValue(stream, out var cursor) || cursor.Received.Value < mark.Value)
+                {
+                    return false;
+                }
+
+                for (var sequence = cursor.Applied.Value + 1; sequence <= mark.Value; sequence++)
+                {
+                    var at = new Coordinates(stream.Site, stream.Incarnation, new Sequence(sequence));
+                    if (buffered.TryGetValue(at, out var entry))
+                    {
+                        waitsFor.UnionWith(entry.MissingDependencies.Select(d => d.Id));
+                    }
+                    else if (sequence == cursor.Applied.Value + 1 || !log.ContainsKey(at) || state.Buffer.Any(b => b.Change.Coordinates == at))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            if (waitsFor.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (var instance in world.Sim.Sites)
+            {
+                var held = await world.Observe.Replication(instance);
+                if (held.Mode == SiteMode.Stopped)
+                {
+                    continue;
+                }
+
+                var waiting = held.Buffer.Select(b => b.Change.Id).ToHashSet();
+                if ((await world.Observe.Log(instance)).Changes.Any(r => waitsFor.Contains(r.Envelope.EntityId) && !waiting.Contains(r.Envelope.Id)
+                    && r.Disposition is not { Kind: DispositionKind.Rejected }))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Ruling F-9 (round eighteen, part thirteen, seed 2631): a restore waiting on an override it cannot run (T-5). An
         /// instance is excused, no wider than the ruling, when it is the newest of its site, in maintenance, replaying (not
         /// retired nor stopped at pruned history, which the caller checks); its mark still needs something of at least one
@@ -3657,6 +3792,9 @@ public static partial class Oracle
         /// Ruling F7 (round eighteen, seed 1013): only while no running, open instance of the peer site holds what
         /// the mark still needs (<see cref="OpenHolderInReach"/>); the convergence point replays from one where
         /// there is one, so a restore left replaying beside one is a failure, not this limit.
+        /// Decision 98 (I-6, I-10; seeds 100,091, 100,170, 100,226, 100,270 and others): an instance the restore knows as an older
+        /// one of its peer is no way out, since a rejoining restore opens only once the peer's current incarnation has reported to
+        /// it, and that is the other instance replaying; such a holder is not counted (<see cref="OpenHolderInReach"/>).
         /// </summary>
         private static async Task<bool> WaitingOnEachOther(WorldRun world, SiteRef site, ReplicationState state)
         {
@@ -3668,20 +3806,29 @@ public static partial class Oracle
             var peer = world.Site(site.Name == "A" ? "B" : "A");
             return peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
                 && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying }
-                && !await OpenHolderInReach(world, site, state);
+                && !await OpenHolderInReach(world, site, state, olderCounts: false);
         }
+
+        /// <summary>
+        /// Decision 98: whether an instance the restore knows as an older one of its peer answers and holds what its mark still
+        /// needs, which decision 57's limit no longer counts as a way out (<see cref="WaitingOnEachOther"/>). For the counter only.
+        /// </summary>
+        private static async Task<bool> OlderHolderInReach(WorldRun world, SiteRef site, ReplicationState state) =>
+            await OpenHolderInReach(world, site, state) && !await OpenHolderInReach(world, site, state, olderCounts: false);
 
         /// <summary>
         /// Ruling F7: whether an instance of the other site runs, is neither in maintenance nor open isolated (so it
         /// answers; every link is up at rest), and holds what the replaying instance's mark still needs: for each
         /// stream of the mark the instance has not yet received to the mark, a row at or above it. A pending mark
-        /// (none captured, I-6) needs only an answer, so any such instance holds what it needs.
+        /// (none captured, I-6) needs only an answer, so any such instance holds what it needs. With <paramref name="olderCounts"/>
+        /// false, an instance the replaying instance knows as an older one of its peer (<see cref="KnownAsOlder"/>) is passed over.
         /// </summary>
-        private static async Task<bool> OpenHolderInReach(WorldRun world, SiteRef site, ReplicationState state)
+        private static async Task<bool> OpenHolderInReach(WorldRun world, SiteRef site, ReplicationState state, bool olderCounts = true)
         {
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name != site.Name))
             {
-                if (await Answers(world, candidate) && await HoldsWhatTheMarkNeeds(world, candidate, state))
+                if (await Answers(world, candidate) && await HoldsWhatTheMarkNeeds(world, candidate, state)
+                    && (olderCounts || !KnownAsOlder(state, await world.Observe.Replication(candidate))))
                 {
                     return true;
                 }

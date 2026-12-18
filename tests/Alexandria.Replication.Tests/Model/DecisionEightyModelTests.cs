@@ -36,10 +36,12 @@ public sealed class DecisionEightyModelTests
 
     // X-3: an answer from any other instance of the peer "still delivers its changes and records nothing of the peer" (M73, unchanged by decision 80). The sites settle; B writes a page A
     // has not pulled and is restored beside its running instance (B#2), which holds the page. B#1 deregisters A, prunes the page 91 days on, and registers A again. A learns
-    // from B#2's own stream that B#2 is B's current instance, then pulls B#1, whose answer shows the page pruned. A is open, so there is no restore to stop, and that answer
-    // records nothing of B: A shows no alert of pruned history.
+    // from B#2's own stream that B#2 is B's current instance, then pulls B#1, whose answer shows the page pruned. A is open, so there is no restore to stop.
+    // Decision 102 (K-1) keeps one thing such an answer says: the page is at the start of the stream B#1 writes under itself, so A raises the alert of pruned history,
+    // which stands while A needs anything B#1 pruned. B#2 holds the page and serves it, but not B#1's deregistration of A, which B#1 wrote after the backup and pruned
+    // with the page: A needs that still, nobody serves it, and the alert stands.
     [RuleFact("X-3", "K-1", "I-7")]
-    public async Task M77_an_old_instances_answer_that_shows_a_gap_still_records_nothing_of_the_peer()
+    public async Task M77_an_old_instances_answer_that_shows_a_gap_records_only_what_it_has_pruned_of_its_own_stream()
     {
         await using var w = await ModelWorld();
         var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p2", "ops"))).Value;
@@ -57,7 +59,14 @@ public sealed class DecisionEightyModelTests
         var pulled = await w.Pull(w.A, w.B);
 
         AssertSetup(pulled.Result == ExchangeResult.Completed, "B#1 to answer A's pull");
-        Assert.DoesNotContain((await w.Report(w.A)).Alerts, a => a.Kind == AlertKind.PrunedHistory && a.IsActive);
+        Assert.Contains((await w.Report(w.A)).Alerts, a => a.Kind == AlertKind.PrunedHistory && a.IsActive);
+
+        (await w.Pull(w.A, b2.Instance)).AssertExchange(ExchangeResult.Completed);
+        Assert.True((await w.Registers(w.A)).Pages.ContainsKey(page.Value.Page.Id), "B#2 serves the page B#1 pruned.");
+        var streamB1 = page.Changes[0].Coordinates.Stream;
+        var lowest = (await w.Log(w.B)).Changes.Where(c => c.Envelope.Coordinates.Stream == streamB1).Min(c => c.Envelope.Coordinates.Sequence.Value);
+        AssertSetup((await w.Replication(w.A)).Cursors[streamB1].Received.Value + 1 < lowest, "A to lack something B#1 pruned that B#2 does not hold");
+        Assert.Contains((await w.Report(w.A)).Alerts, a => a.Kind == AlertKind.PrunedHistory && a.IsActive);
     }
 
     // ---- M78: G-7 (decision 80), an origin deregistered, or never reached, is not waited for -------------------------------------------------------

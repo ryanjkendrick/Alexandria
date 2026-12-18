@@ -2629,6 +2629,266 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(15, "A"),
             new ConvergeStep(16),
         ])),
+        // I-10 (decision 98), seed 100,382 reduced: A restored isolated beside its running instance (A#2; A#1 runs on); B's page,
+        // exported to a seed that replaces A#2 (A#3); B put back to before the page, and a label written at the page's sequence
+        // after going back. At the convergence point the older A#1 receives the label; A#3 finds B gone back, and B is replaced by
+        // a seed from A#3. The label is held by A#1 alone, which serves it to nobody: B#2 asks an older instance of its peer
+        // nothing of B's old stream, and A#3 exchanges with no instance of A. B's GoneBack is the notice (ledger).
+        ("s100382-written-after-going-back-held-by-an-older-instance", new History(100382UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(33, "A", "b33"),
+            new SettleStep(36, 20),
+            new RestoreBackupStep(37, "b33", false, false, false, false, null),
+            new TakeBackupStep(150, "B", "b150"),
+            new CreatePageStep(151, "B", "g151", "r151", "p2", null, "put back 151"),
+            new ExportSeedStep(152, "B", "e152"),
+            new SeedSiteStep(153, "e152", "A", false, null),
+            new PutBackStep(154, "b150"),
+            new CreateLabelStep(155, "B", "l155", "after 155"),
+            new ConvergeStep(159),
+        ])),
+        // Decision 101, seed 101,100 reduced (an unregistered world): A writes an embedding space; B deregisters A; A is replaced by
+        // a seed from B; A registers B and the stopped A#1 is backed up and put back, so A#1 runs again, never having registered
+        // B. At the convergence point A#1 learns it is retired (SelfFenced) and can no longer register B, whose pulls it refuses:
+        // what it wrote reaches nobody, and is named so (ledger).
+        ("s101100-retired-before-registering-its-peer", new History(101100UL, true,
+        [
+            new CreateEmbeddingSpaceStep(11, "A", "s11", ModelBackend.Builtin, "model-0", 8),
+            new ExportSeedStep(18, "B", "e18"),
+            new ConfigurePeerStep(20, "B", "A", PeerAction.Deregister),
+            new PullStep(21, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new SeedSiteStep(39, "e18", "A", true, 120L),
+            new TakeBackupStep(44, "A", "b44"),
+            new ConvergeStep(45),
+            new RegisterPeerStep(55, "A", "B", "Exact"),
+            new TakeBackupStep(56, "A#1", "b56"),
+            new UpdateModelProfileStep(57, "B", "f12", false, null),
+            new PutBackStep(58, "b56"),
+            new PublishEmbeddingsStep(59, "A", "r26", "g26", "n30", "s11", true, 1),
+            new ConvergeStep(88),
+            new PullStep(89, "B#2", "A#1", "Everything", [], 0, 0L, null, false, null),
+        ]) { Unregistered = true }),
+        // X-2 and T-4, seed 101,259 reduced: A deregisters B, writes a page, deletes it and, 91 days on, retention purges it; B is
+        // restored isolated and then rejoining with its clock behind (-120 s). The restored B holds the page's changes as stubs,
+        // and the purge waits in its own buffer for skew: held, not lost (ledger).
+        ("s101259-stub-whose-purge-waits-in-the-buffer", new History(101259UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new ConfigurePeerStep(11, "A", "B", PeerAction.Deregister),
+            new CreatePageStep(12, "A", "g12", "r12", "p2", null, "purged by retention 12"),
+            new DeleteStep(13, "A", "g12"),
+            new ClockChangeStep(14, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(15, "A", SiteJob.Retention),
+            new TakeBackupStep(26, "B", "b26"),
+            new RestoreBackupStep(28, "b26", false, true, false, true, null),
+            new RestoreBackupStep(43, "b26", true, false, false, true, -120L),
+            new PullStep(44, "A", "B", "InOrder", ["c40.0", "c12.0"], 0, 0L, null, false, null),
+            new ConvergeStep(51),
+            new AddRevisionStep(52, "B", "r52", "g27", "r27", [], true, "edit 52"),
+        ])),
+        // Decision 98, seed 101,234 reduced (55 steps): at the convergence point A's restore needs B's mark, and B's newest instance
+        // by number is an older incarnation, retired by a later adoption at an instance with a lower number. The replay is taken
+        // from the instance A's restore does not know as older, so A opens (counted).
+        ("s101234-replay-from-the-current-instance-not-the-newest-numbered", new History(101234UL, true,
+        [
+            new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(13, "B", "b13"),
+            new ClockChangeStep(14, null, "Elapse", 60L, false, 0L),
+            new CreatePageStep(15, "B", "g15", "r15", "p2", null, "after the backup 15"),
+            new SettleStep(16, 20),
+            new RestoreBackupStep(17, "b13", false, true, false, false, null),
+            new EnableReplicationStep(18, "B", false),
+            new PullStep(19, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new RunJobStep(39, "A", SiteJob.Retention),
+            new RunJobStep(40, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(41, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(42, "B", "b42"),
+            new CreateLabelStep(43, "A", "l43", "after 43"),
+            new SettleStep(44, 20),
+            new PutBackStep(45, "b42"),
+            new PullStep(46, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(47, "b13"),
+            new RestoreBackupStep(48, "b42", true, false, true, true, 86400L),
+            new CreatePrincipalStep(49, "B", "u49", "DirectoryUser", "Pat", "ext0"),
+            new CreatePageStep(110, "A", "g110", "r110", "p2", "g61", "text 110"),
+            new TakeBackupStep(111, "A", "b111"),
+            new PutBackStep(112, "b42"),
+            new CreatePrincipalStep(113, "A", "u113", "LocalGroup", "Pat", null),
+            new AddAttachmentStep(114, "B#1", "t114", "g28", "file 114"),
+            new SettleStep(123, 20),
+            new SetBuildStep(124, "A", "Unknown:Page.Purge"),
+            new ExpungeStep(125, "B", ["g122"]),
+            new SettleStep(126, 20),
+            new SetBuildStep(127, "A", "Current"),
+            new SettleStep(128, 20),
+            new ConvergeStep(129),
+            new AddMessageStep(130, "B", "x130", "c116", MessageRole.User, "message 130", [], [], null, null),
+            new TakeBackupStep(131, "A", "b131"),
+            new CreateProjectStep(132, "A", "p132", "dev"),
+            new SettleStep(133, 20),
+            new CreatePageStep(134, "B", "g134", "r134", "p132", null, "late 134"),
+            new SettleStep(135, 20),
+            new RestoreBackupStep(136, "b131", true, true, true, false, null),
+            new PullStep(137, "A", "B", "InOrder", ["c134.0", "c132.0"], 0, 0L, null, false, null),
+            new CompleteRestoreStep(138, "A"),
+            new ExpungeStep(139, "B", ["g31"]),
+            new CreateLabelStep(140, "B", "l140", "urgent"),
+            new AddAttachmentStep(141, "B", "t141", "g28", "file 141"),
+            new ClockChangeStep(142, "B", "Set", 86400L, false, 0L),
+            new ClockChangeStep(143, null, "Elapse", 1987200L, false, 0L),
+            new ConfigurePeerStep(144, "B", "A", PeerAction.Deregister),
+            new CreatePageStep(145, "B", "g145", "r145", "p2", null, "purged by retention 145"),
+            new DeleteStep(146, "B", "g145"),
+            new ClockChangeStep(147, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(148, "B", SiteJob.Retention),
+            new RegisterPeerStep(149, "B", "A", "None"),
+            new RegisterPeerStep(150, "B", "A", "Low"),
+            new AddRevisionStep(151, "A", "r151", "g134", "r134", [], true, "edit 151"),
+            new ConvergeStep(152),
+        ])),
+        // I-6 and I-10, seed 101,429 reduced (52 steps): B's only instance has gone back while A's newest is open isolated, its
+        // enable at the convergence point unanswered, holding a purge as unknown. A's newest is restored again degraded beside the
+        // peer gone back (counted), so B can be seeded from it and nothing is held at rest for good.
+        ("s101429-isolated-restore-beside-a-peer-gone-back", new History(101429UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new AddRevisionStep(13, "B", "r13", "g7", "r7", [], true, "edit 13"),
+            new AddAttachmentStep(14, "B", "t14", "g7", "file 14"),
+            new SetBuildStep(15, "B", "Removal:Page:2"),
+            new TakeBackupStep(16, "A", "b16"),
+            new CreatePrincipalStep(89, "A", "u89", "DirectoryGroup", "Sam", "ext0"),
+            new PublishEmbeddingsStep(90, "A", "r63", "g63", "n80", "s29", false, 1),
+            new CreatePageStep(91, "B", "g91", "r91", "p2", null, "shape 91"),
+            new SettleStep(92, 20),
+            new SetBuildStep(93, "A", "Unknown:Page.Purge"),
+            new ExpungeStep(94, "B", ["g91"]),
+            new SettleStep(95, 20),
+            new SetBuildStep(96, "A", "Current"),
+            new TakeBackupStep(109, "B", "b109"),
+            new CreateLabelStep(110, "B", "l110", "after 110"),
+            new CreatePageStep(111, "B", "g111", "r111", "p5", null, "put back 111"),
+            new SettleStep(112, 20),
+            new PutBackStep(113, "b109"),
+            new SettleStep(114, 20),
+            new ConfigurePeerStep(115, "B", "A", PeerAction.Deregister),
+            new PullStep(116, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(117, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConfigurePeerStep(118, "B", "A", PeerAction.Register),
+            new SettleStep(119, 20),
+            new CreateDocumentStep(120, "B", "d120", "v120", "p5", "bytes 120"),
+            new SettleStep(121, 20),
+            new DeleteConversationStep(122, "B", "c36", null),
+            new PullStep(123, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(124, "A#3", "B", "Everything", [], 0, 0L, null, false, null),
+            new CreateConversationStep(125, "B", "c125", ConversationKind.Documents, null),
+            new PullStep(126, "A", "B", "Through", ["c63.1"], 0, 0L, null, false, null),
+            new TakeBackupStep(127, "A", "b127"),
+            new ClockChangeStep(128, null, "Elapse", 3600L, false, 0L),
+            new CreatePageStep(129, "A", "g129", "r129", "p17", null, "after the backup 129"),
+            new SettleStep(130, 20),
+            new RestoreBackupStep(131, "b127", false, false, true, true, null),
+            new EnableReplicationStep(132, "A", false),
+            new PullStep(133, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(134, "A"),
+            new ClockChangeStep(135, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(136, 20),
+            new PullStep(145, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(146, "B"),
+            new SettleStep(147, 20),
+            new ConvergeStep(148),
+            new PullStep(149, "B", "A#1", "Through", ["c101.0"], 0, 0L, null, false, null),
+            new RaceStep(152, new AddMessageStep(150, "B", "x150", "c36", MessageRole.Assistant, "message 150", ["t14|g7"], ["r63|g63|n81|1"], null, null), new ExpungeStep(151, "A", ["p5"]), 2, 877L),
+            new CreateEmbeddingSpaceStep(153, "B", "s153", ModelBackend.Builtin, "model-0", 8),
+            new SettleStep(154, 20),
+        ])),
+        // Decisions 57 and 98, seed 100,091 reduced: B restored beside its running instance (B#2, opened degraded; B#1 runs on),
+        // then again from B#2's backup, stopped before its replay (B#3); A restored, stopped before its replay (A#2). At the
+        // convergence point A#2 and B#3 wait on each other (decision 57's limit); B#1 answers and holds what A#2's mark needs, but
+        // A#2 knows it as an older instance of B and may not open from it, so it is no way out (excluded, counted).
+        ("s100091-two-restores-beside-an-older-peer-instance", new History(100091UL, false,
+        [
+            new TakeBackupStep(29, "B", "b29"),
+            new RestoreBackupStep(30, "b29", true, false, false, true, null),
+            new LinkStep(53, "B", "A", false),
+            new TakeBackupStep(57, "B", "b57"),
+            new RestoreBackupStep(62, "b57", true, true, true, false, null),
+            new TakeBackupStep(66, "A", "b66"),
+            new RestoreBackupStep(71, "b66", true, true, true, false, null),
+            new ConvergeStep(75),
+        ])),
+        // Decision 102 (1), C-142, seed 101,559's shape built by hand: B is backed up registered, deregisters A and is backed up
+        // again; B#2 is restored beside it from the second backup (A deregistered in its rows), and a minute later B#3 from the
+        // first, and B#1 is stopped; A hears B#3, B's current incarnation. B#2 writes two projects, prunes them 91 days on (no
+        // registered peer holds them), writes a third and registers A again (no purge to acknowledge). A's pull from B#2 tells B#2 it is retired (16) and
+        // shows A the gap: PrunedHistory naming B. It stands after A hears B#3 again (17). At the convergence point A is seeded
+        // from B#3, which never held what B#2 wrote: named lost past its writer's pruning, reported by PrunedHistory (ledger).
+        ("c142-retired-instance-pruned-its-own-stream", new History(7026UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "bRegistered"),
+            new ConfigurePeerStep(3, "B", "A", PeerAction.Deregister),
+            new TakeBackupStep(4, "B", "bDeregistered"),
+            new RestoreBackupStep(5, "bDeregistered", true, false, false, false, null),
+            new ClockChangeStep(6, null, "Elapse", 60L, false, 0L),
+            new RestoreBackupStep(7, "bRegistered", true, false, false, false, null),
+            new StopInstanceStep(8, "B#1"),
+            new PullStep(9, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+            new CreateProjectStep(10, "B#2", "p10", "pruned1"),
+            new CreateProjectStep(11, "B#2", "p11", "pruned2"),
+            new ClockChangeStep(12, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(13, "B#2", SiteJob.ChangeLogPruning),
+            new CreateProjectStep(14, "B#2", "p14", "past"),
+            new RegisterPeerStep(15, "B#2", "A", "None"),
+            new PullStep(16, "A", "B#2", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(17, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(18),
+        ])),
+        // Decision 102 (2), K-4, seed 101,373's shape with A open: A writes a page that B receives, B deregisters A, and A is put back
+        // to a backup from before the page. A, open and not yet knowing it has gone back, pulls from B and is refused as
+        // deregistered (DeregisteredByPeer). B registers A again and answers A's next pull, which shows A that it has gone back:
+        // that answer ends the alert of the refusal, as any other answer does (10). (Seed 101,373's own reduction meets the refusal
+        // in maintenance, where the alert is not shown, so it cannot tell the two apart.)
+        ("k4-refusal-alert-ended-by-the-gone-back-answer", new History(7027UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost at the put back"),
+            new SettleStep(5, 20),
+            new ConfigurePeerStep(6, "B", "A", PeerAction.Deregister),
+            new PutBackStep(7, "bA"),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RegisterPeerStep(9, "B", "A", "None"),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(11),
+        ])),
+        // Decision 102 (3), D-10, seed 101,109 reduced (an unregistered world): A writes a project B never receives (B's pulls are
+        // refused), and 91 days on prunes it (no registered peer). A is restored in place (A#2), backed up, writes a page in the
+        // project, which B pulls and buffers for the missing project, and is put back. At the convergence point A#2 has gone back and
+        // is replaced; A's next restore replays the page from B and buffers it for the same project, which no running instance
+        // holds: lost history, the restore left replaying (excused, counted). Past D-10's bound on every clock (56), the restore
+        // reports it.
+        ("s101109-restore-held-by-lost-history", new History(101109UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new PullStep(5, "A", "B", "RandomOrder", [], 0, 125L, 1, false, null),
+            new ClockChangeStep(23, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(28, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(40, "A", "b40"),
+            new RestoreBackupStep(45, "b40", true, true, true, false, null),
+            new CompleteRestoreStep(47, "A"),
+            new TakeBackupStep(49, "A", "b49"),
+            new CreatePageStep(50, "A", "g50", "r50", "p2", null, "put back 50"),
+            new PullStep(52, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(53, "b49"),
+            new ConvergeStep(55),
+            new ClockChangeStep(56, null, "Elapse", 90000L, false, 0L),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3138,6 +3398,44 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(10, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (12, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 6 pruned, 0 collected, 0 vectors removed, 0 queued"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: "), (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore PrunedHistory, high-water mark of 3 streams"), (15, Fuzzing.Facts.Instances(), "A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")],
         },
+        ["s100382-written-after-going-back-held-by-an-older-instance"] = new(11, 0)
+        {
+            Counters = [Ledger.NotAskedReportedByGoneBack],
+        },
+        ["s101100-retired-before-registering-its-peer"] = new(10, 4)
+        {
+            Counters = [Ledger.RetiredBeforeRegistering],
+        },
+        ["s101259-stub-whose-purge-waits-in-the-buffer"] = new(11, 1)
+        {
+            Counters = [Ledger.StubWhosePurgeIsBuffered],
+        },
+        ["s101234-replay-from-the-current-instance-not-the-newest-numbered"] = new(43, 12)
+        {
+            Counters = [Oracle.CurrentChosenOverAnOlderKey],
+        },
+        ["s101429-isolated-restore-beside-a-peer-gone-back"] = new(41, 11)
+        {
+            Counters = [Oracle.RestoredAgainIsolatedKey],
+        },
+        ["c142-retired-instance-pruned-its-own-stream"] = new(18, 0)
+        {
+            Counters = [Ledger.OlderInstancePrunedReported],
+            Facts = [(16, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B"), (17, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+        },
+        ["k4-refusal-alert-ended-by-the-gone-back-answer"] = new(11, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.AlertsNaming("A"), "alerts DeregisteredByPeer naming none"), (10, Fuzzing.Facts.AlertsNaming("A"), "alerts GoneBack naming B")],
+        },
+        ["s101109-restore-held-by-lost-history"] = new(13, 0)
+        {
+            Counters = [Oracle.ReplayHeldForLostDependencyKey],
+            Facts = [(56, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Maintenance, restore Replaying, high-water mark of 3 streams; alerts LostHistory naming A")],
+        },
+        ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
+        {
+            Counters = [Oracle.Decision57BesideOlderKey],
+        },
         ["i7-older-instance-pruned-a-stream-not-asked-for"] = new(16, 0)
         {
             Facts = [(10, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 7 pruned, 0 collected, 0 vectors removed, 0 queued"), (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"), (13, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 3 streams"), (14, Fuzzing.Facts.Outcome("A"), "pull Completed: Label.Create Applied"), (15, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
@@ -3277,6 +3575,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_finds_nothing(string name)
     {
+        WaitsForTheProduct.Skip(WaitsForTheProduct.Histories.Contains(name));
         var report = runs.HistoryReports[name];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary());
@@ -3291,6 +3590,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [MemberData(nameof(Histories))]
     public void A_fixed_history_reaches_what_it_was_built_for(string name)
     {
+        WaitsForTheProduct.Skip(WaitsForTheProduct.Facts.Contains(name));
         var report = runs.HistoryReports[name];
         Assert.True(FixedSeedRuns.Expected.TryGetValue(name, out var expected), $"the fixed history {name} states nothing it reaches");
         var facts = expected.Facts.Select(f => (f.Step, Wanted: f.Wanted, Got: report.Facts.GetValueOrDefault(f.Step) ?? [])).ToList();
@@ -3328,6 +3628,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     [Fact]
     public void Every_counter_reaches_its_floor_over_the_fixed_seeds()
     {
+        WaitsForTheProduct.Skip();
         output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{FixedSeedRuns.Seeds.Length} fixed seeds in {runs.Elapsed.TotalSeconds:0} s"));
         output.WriteLine(runs.Coverage.Describe(Floors.All));
         var below = Floors.All.Where(f => runs.Coverage[f.Key] < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();

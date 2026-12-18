@@ -1308,6 +1308,99 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(0, report.Coverage[Oracle.RestoredAgainKey]);
     }
 
+    /// <summary>Both worlds planted alike, every comparison but the ledger's.</summary>
+    private async Task<RunReport> RunPlantedAlike(History history, Func<ISimulation, PlantedWorld>? plant)
+    {
+        var report = await Oracle.Run(history, new OracleOptions
+        {
+            MaxFindings = 50,
+            Plant = plant is null ? null : (_, inner) => plant(inner),
+            Comparisons = Comparisons.All & ~Comparisons.Ledger,
+        });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    private static History Fixed(string name) => FixedSeedRuns.Histories.Single(h => h.Name == name).History;
+
+    /// <summary>
+    /// Decision 98 (seed 101,234): the convergence point replays A's restore from the instance of B it does not know as older, and
+    /// it opens (counted). With A#2 shown knowing no current incarnation of B, the point takes B's newest instance by number again,
+    /// an older one, and the restore left replaying is reported in both worlds.
+    /// </summary>
+    [Fact]
+    public async Task A_replay_from_the_peers_current_instance_opens_the_restore_and_without_it_the_restore_left_replaying_is_reported()
+    {
+        var history = Fixed("s101234-replay-from-the-current-instance-not-the-newest-numbered");
+        var clean = await RunPlantedAlike(history, null);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.True(clean.Coverage[Oracle.CurrentChosenOverAnOlderKey] > 0, "the replay did not pass over the older instance");
+
+        var planted = await RunPlantedAlike(history, inner => new PlantedWorld(inner)
+        {
+            Replication = (site, state) => site != new SiteRef("A", 2) ? state : state with
+            {
+                Incarnations = new ValueList<KnownIncarnation>([.. state.Incarnations.Where(i => i.Site == state.Site || !i.IsCurrent)]),
+            },
+        });
+        Assert.Contains(planted.Findings, f => f.Comparison == "invariant" && f.Signature.Contains("a restore left replaying", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Oracle.CurrentChosenOverAnOlderKey]);
+    }
+
+    /// <summary>
+    /// I-6 and I-10 (seed 101,429): A's newest, open isolated beside B gone back, is restored again degraded (counted), and nothing
+    /// is held at rest. With it shown open, the point leaves it as it is, and what it holds as unknown is reported in both worlds.
+    /// </summary>
+    [Fact]
+    public async Task An_isolated_restore_beside_a_peer_gone_back_is_restored_again_and_without_it_what_it_holds_is_reported()
+    {
+        var history = Fixed("s101429-isolated-restore-beside-a-peer-gone-back");
+        var clean = await RunPlantedAlike(history, null);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.True(clean.Coverage[Oracle.RestoredAgainIsolatedKey] > 0, "the isolated restore was not made again");
+
+        var planted = await RunPlantedAlike(history, inner => new PlantedWorld(inner)
+        {
+            Replication = (_, state) => state.Mode != SiteMode.OpenIsolated ? state : state with { Mode = SiteMode.Open },
+        });
+        Assert.Contains(planted.Findings, f => f.Comparison == "invariant" && f.Signature.Contains("buffered at rest", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Oracle.RestoredAgainIsolatedKey]);
+    }
+
+    /// <summary>Decisions 57 and 98: seed 100,091 reduced (the fixed history), two restores waiting on each other beside an older B#1.</summary>
+    private static History TwoRestoresBesideAnOlderPeer() =>
+        FixedSeedRuns.Histories.Single(h => h.Name == "s100091-two-restores-beside-an-older-peer-instance").History;
+
+    /// <summary>Decision 98: an older instance of the peer that A#2 knows as older is no way out of decision 57's limit; counted.</summary>
+    [Fact]
+    public async Task Two_restores_waiting_on_each_other_beside_an_instance_known_as_an_older_one_of_the_peer_are_excused_and_counted()
+    {
+        var report = await Run(TwoRestoresBesideAnOlderPeer(), null);
+        Assert.False(report.Failed, "Seed 100091's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.Decision57BesideOlderKey] > 0, "the excuse beside an older instance was not counted");
+    }
+
+    /// <summary>
+    /// Decision 98, no wider: the model's A#2 shown knowing no current incarnation of B, so that B#1, which answers and holds what
+    /// its mark needs, is not known as older: a way out, and A#2 left replaying is still reported.
+    /// </summary>
+    [Fact]
+    public Task Two_restores_waiting_on_each_other_beside_an_instance_not_known_as_older_are_still_reported() =>
+        AssertReported(TwoRestoresBesideAnOlderPeer(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site != new SiteRef("A", 2) ? state : state with
+            {
+                Incarnations = new ValueList<KnownIncarnation>([.. state.Incarnations.Where(i => i.Site == state.Site || !i.IsCurrent)]),
+            },
+        },
+            "invariant", "Model a restore left replaying");
+
     /// <summary>
     /// Round eighteen, part twelve (ruling F-8): seed 1970 reduced. An export of A; a convergence point; B seeded from it
     /// (B#2, its clock 120 s ahead); a backup of A restored as A#2, rejoining, stopped before its replay; B seeded again from
@@ -1397,6 +1490,47 @@ public sealed class PlantTests(ITestOutputHelper output)
         var report = await Run(ReplayHeldForTheCounter(), null);
         Assert.False(report.Failed, "Seed 2631's shape must be excused: " + report.Summary());
         Assert.True(report.Coverage[Oracle.ReplayHeldForCounterKey] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>Decision 102 (3), D-10: seed 101,109's shape is excused at the convergence point and counted.</summary>
+    [Fact]
+    public async Task A_restore_left_replaying_whose_mark_needs_only_changes_waiting_for_lost_dependencies_is_excused()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s101109-restore-held-by-lost-history").History;
+        var report = await Run(history, null);
+        Assert.False(report.Failed, "Seed 101,109's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.ReplayHeldForLostDependencyKey] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>
+    /// Decision 102 (3), no wider: the dependency present somewhere in reach. The model's A#3 shown waiting, in each buffered
+    /// change, for an entity that B holds applied (the first one its log shows applied) is reported again.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_missing_dependency_an_instance_in_reach_holds_is_still_reported()
+    {
+        EntityRef? held = null;
+        return AssertReported(FixedSeedRuns.Histories.Single(h => h.Name == "s101109-restore-held-by-lost-history").History, new Plant
+        {
+            Armed = true,
+            Log = (site, log) =>
+            {
+                if (site.Name == "B" && held is null && log.Changes.FirstOrDefault(r => r.Disposition is { Kind: DispositionKind.Applied }) is { } row)
+                {
+                    held = new EntityRef(row.Envelope.EntityType, row.Envelope.EntityId);
+                }
+
+                return log;
+            },
+            Replication = (site, state) => site == new SiteRef("A", 3) && held is { } entity && state.RestoreStep == RestoreStep.Replaying
+                ? state with
+                {
+                    Buffer = new ValueList<BufferEntry>([.. state.Buffer.Select(b => b.Reason is BufferReason.MissingDependencies
+                        ? b with { MissingDependencies = new ValueSet<EntityRef>([entity]) } : b)]),
+                }
+                : state,
+        },
+            "invariant", "Model a restore left replaying");
     }
 
     /// <summary>

@@ -125,6 +125,25 @@ public static class Floors
         // older one (held by m77).
         [Ledger.BeforeGoingBackReported] = 1,
         [Oracle.CurrentPulledBeforeAnOlderKey] = 1,
+        // Seeds 100,382, 101,200 and 101,468 (I-10, decision 98): a change held only by an older instance the newest may not ask,
+        // reported by its writer's GoneBack (held by s100382-written-after-going-back-held-by-an-older-instance).
+        [Ledger.NotAskedReportedByGoneBack] = 1,
+        // Seed 101,100 (decision 101): held by its writer, retired before it registered its peer, reported by SelfFenced (held by
+        // s101100-retired-before-registering-its-peer).
+        [Ledger.RetiredBeforeRegistering] = 1,
+        // Seed 101,259: a stub whose purge waits in its own buffer (held by s101259-stub-whose-purge-waits-in-the-buffer).
+        [Ledger.StubWhosePurgeIsBuffered] = 1,
+        // Decision 102 (1), C-142 (seed 101,559): pruned by an older instance of its own stream, held by nobody else, reported by
+        // PrunedHistory (held by c142-retired-instance-pruned-its-own-stream).
+        [Ledger.OlderInstancePrunedReported] = 1,
+        // Decision 102 (3), D-10 (seeds 101,109 and 101,467): a restore left replaying whose mark needs only changes buffered for
+        // dependencies no running instance holds (held by s101109-restore-held-by-lost-history).
+        [Oracle.ReplayHeldForLostDependencyKey] = 1,
+        // Decision 98 (seeds 100,086, 101,234): a replay from the peer's current instance over a newer-numbered older one (held by
+        // s101234-replay-from-the-current-instance-not-the-newest-numbered); I-6 (seed 101,429): an isolated restore beside a peer
+        // gone back restored again (held by s101429-isolated-restore-beside-a-peer-gone-back).
+        [Oracle.CurrentChosenOverAnOlderKey] = 1,
+        [Oracle.RestoredAgainIsolatedKey] = 1,
         // P1A-0, part D, second half: going back (I-10) and registering again (K-4), over the fixed set with seeds 100013 and
         // 100028 and the nine histories (measured: 24 written after going back; 9, 3, 49, 44, 11, 3, 3, 1, 10, 5, 7 and 1 below).
         ["Alert GoneBack"] = 6,
@@ -194,7 +213,10 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> Ceilings { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["Excluded F63: two restores would wait on each other"] = 2,
-        [Ledger.HeldWhereNothingAnswers] = 0,
+        // Decision 102 (3): the three changes s101109-restore-held-by-lost-history's restore writes as it adopts, held only by it
+        // while D-10 leaves it replaying (ceiling 0 before it).
+        [Ledger.HeldWhereNothingAnswers] = 3,
+        [Oracle.ReplayHeldForLostDependencyKey] = 1,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
         ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
         ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,
@@ -206,8 +228,10 @@ public static class Floors
 
         // Ruling F7 (round eighteen): the excuse of decision 57, two newest instances replaying and waiting on each
         // other with no open instance of either site in reach to hold what the other's mark needs; the fixed set does
-        // not reach it.
-        ["Excluded: a restore left replaying under decision 57's limit"] = 0,
+        // not reach it. P1A-0 (decision 98, seed 100,091): s100091-two-restores-beside-an-older-peer-instance reaches it beside an
+        // older instance of the peer, which is no way out since decision 98; it counts 2, and 1 of them beside that instance.
+        ["Excluded: a restore left replaying under decision 57's limit"] = 2,
+        [Oracle.Decision57BesideOlderKey] = 1,
 
         // Round eighteen, part nine (seed 1085): finding 63's shape reached past the executor's check, a rejoining restore
         // left replaying beside its peer's isolated restore, whose enable at the convergence point was not answered; the
