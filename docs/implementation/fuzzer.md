@@ -1277,6 +1277,87 @@ the name now leaves out a change written after going back or at or below what th
 Run again, the four are clean and compared to the end (`4 histories in 187 s; 4 clean, 4 compared to the end`). The 56 were
 not run again: the change only narrows the name.
 
+### P1A-0, the three hosted surveys after decision 102
+
+Twelve seeds failed in the three hosted surveys (100,001 to 100,600, 101,001 to 101,600 and 102,001 to 102,600, on
+decisions 101 and 102). Each was replayed here and failed the same way.
+
+**The harness's own, corrected.**
+
+- Seeds 100,561, 101,596 and 102,205: decision 102's ledger name was too wide. The changes it named were lost at a put back,
+  not pruned. K-1 says the alert reports changes "its writer has pruned"; the name now also needs the writer to hold the
+  change still, by the ledger's record. `s101596-lost-at-a-put-back-not-pruned` (12 steps) keeps it, and its changes are
+  named `Ledger lost with its instance, at or below a fence held`. Seed 100,561 fails at the product only because the ledger's
+  records of the two sides differ at a stopped instance (A#4, left out of the comparisons). Neither side raises the alert.
+- Seed 100,477: the convergence point asked B#8 for a seed while B#8 was stopped at pruned history and had adopted nothing.
+  Decision 49 defines an export only at an adopted instance, so the product threw (`InvalidOperationException`: "the
+  contract's ExportSeed has no refusal to carry it"). The case became reachable when decision 102 (1)'s alert brought A#6 to
+  PrunedHistory naming B. `SeedWherePruned` now leaves such a site as it is: `Convergence I-9: a site at pruned history not
+  seeded from a peer instance that has adopted nothing` (floor 1), with `s100477-no-seed-from-an-instance-at-pruned-history`
+  (12 steps, 2 skipped).
+- Seed 100,290: seed 101,429's isolated restore again (added after this range last ran) restored A again while an older
+  instance of B (B#1) had answered A's enabling. The new A#3 adopted below what B#1 knew current and was retired at its first
+  exchange with B#1 (I-5). B#3, seeded from A#3, was retired too, and the label only B#1 held was lost, because A may not ask
+  B#1 for it (I-10, decision 98). The isolated path is now skipped where an older instance answers: `Convergence I-6: an
+  isolated restore beside a peer gone back left as it was, an older instance of the peer having answered it` (floor 1). The
+  history is `s100290-isolated-beside-an-older-peer-instance` (14 steps). `Excluded I-10: a site gone back with no instance of
+  its peer to seed it from` has a ceiling of 1 (0 before).
+- Seed 102,521: B expunged a page, A received a message that cites it in its redacted form but not the purge, and B was
+  seeded over from A, so the purge was lost with B#1. As for a stub whose purge is lost, `Ledger a message in another form
+  whose purge is lost` (floor 1) is counted and nothing is named. The history is `s102521-redacted-where-the-purge-is-lost`
+  (10 steps).
+
+Run again with the changes, the six seeds (100,290, 100,477, 100,561, 101,596, 102,205 and 102,521) are each clean and
+compared to the end.
+
+**Product, model, or not settled.** Reported to the lead with the reduced histories: 102,163 (the product keeps K-4's
+alert and fence after completed exchanges with B's current incarnation), 102,462 (the model holds X-3's purge for K-1's fence
+hold) and 102,598 (the convergence point puts a jumped clock right from a corroboration, which T-5 says moves no reference;
+the harness's own, not corrected). 102,143, 102,547 and 102,571 are on both sides and not classified yet.
+
+**Seeded faults brought back.** I13-I7, I17-I10, I9-I7 and K4-K4 no longer applied after the exchange code moved. Each was
+made again in a scratch copy and was found alone by `ProductAgainstModel` over the fixed set:
+
+| Fault | Found at | First finding |
+|---|---|---|
+| I13-I7 | core seed 110, step 81 | Report differs at Report.Alerts |
+| I17-I10 | core seed 100,028, step 70 | outcome differs at exchange |
+| I9-I7 | `i7-older-instance-shows-the-peers-own-stream-pruned`, step 13 | Replication differs at Replication |
+| K4-K4 | `f151`, step 172 | Report differs at Report.Alerts |
+
+K4-K4 now removes only the two calls. The method stays because the gone-back answer of decision 102 (2) calls it.
+
+**After the rulings (decision 103).**
+
+- **Seed 102,462.** The model was corrected (decision 103: X-3 and K-3 (b) read the acknowledgement alone). The reduced
+  history is kept as `s102462-purge-read-from-the-acknowledgement-alone` (14 steps). Its fact is the purge B's retention
+  issues at step 71 (`job Retention: 1 purged, …`). By the first trace, the old model issued nothing there, so the fact would
+  fail on the old model.
+- **Seed 102,598: the true time.** The convergence point now puts a jumped clock right as an operator who knows the true time
+  would. It reads `WorldRun.TrueTime`, which is the harness's own record, never a reading the site keeps of itself.
+  - World time moves with a clock step on every instance. An instance is ahead of world time by the time that steps naming
+    it let pass (elapse, suspend, a restart's or a reboot's downtime). It is also ahead by whatever it took from the
+    instance it replaced: a restore that replaces, or a seed, takes the replaced machine's clock unless an offset is given.
+  - A jump, a set, a reboot's wall-clock error and a restore's or seed's offset move the wall clock alone, not the true time.
+  - The clock is set back only where it is ahead of the true time. A clock behind the true time is not jumped, and setting
+    it forward could make it so.
+  - Before the change, a corroboration by B#2's clock (which T-5 lets move the corroborated reading, not the second
+    reference) left A's clock "put right" to its jumped time. A then refused every write and never had B's expunge.
+  - The history is kept as `s102598-jumped-clock-put-right-to-the-true-time` (9 steps), with facts at step 55 (corroborated
+    00:01:30, read-only ClockJumped) and step 58 (corroborated 00:00:00, read-only no).
+  - The planted test `A_jumped_clock_left_as_it_is_is_reported` shows the model's A, when it shows no jumped clock, left as
+    it is and reported (site-site, "Model sites differ"). It replaces the planted test that hid the corroborated reading,
+    which no longer decides anything.
+  - `m86` keeps its point, but its accepted time is now 23:58:30, because A's clock, 90 s behind, is left behind.
+- **Seed 102,571: not classified.**
+  - Reduced to 13 steps: A is put back after B was seeded from it, then writes on; B is restored rejoining, stopped before
+    its replay; A is restored isolated.
+  - B#3's mark asks for siteA/#1 to 10. It holds a cursor at 9 and no row of the stream, which is A#1's first history,
+    received by the seed. A#2 holds another history of #1 to 10 and serves nothing of it, on either side.
+  - I-10's comparison of identifiers ("nothing is concluded where either side has no identifier to give") is where I
+    stopped.
+- **Seeds 102,143 (57 steps) and 102,547 (not reduced):** not looked at again.
+
 ## Round twenty-one
 
 Against decision 84, at the fuzzer branch with the product's fixes for findings 155 and 156 and the model's M88 to M91

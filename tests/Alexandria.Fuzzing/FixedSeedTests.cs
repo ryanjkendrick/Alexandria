@@ -1877,8 +1877,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         // M86 (seed 5419 reduced; decision 83): in a world with no peers, A is restored over itself, rejoining, stopped before
         // its replay; 91 days pass; A reboots with its clock 90 s behind, so its acceptance is owed (decision 69). The convergence
-        // point sets A's wall clock to its last HLC's millisecond and opens it; its first write accepts the time within the skew
-        // bound with no event (T-5, decision 83).
+        // point opens it; its first write accepts the time within the skew bound with no event (T-5, decision 83). Since seed
+        // 102,598 the convergence point puts a clock right only to the true time and only where it is ahead, so A's clock is
+        // left 90 s behind (it was set to its last HLC's millisecond before), and the time accepted is 23:58:30.
         ("m86", new History(5419UL, true,
         [
             new TakeBackupStep(15, "A", "b15"),
@@ -2889,6 +2890,116 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(55),
             new ClockChangeStep(56, null, "Elapse", 90000L, false, 0L),
         ]) { Unregistered = true }),
+        // Decision 49, seed 100,477 reduced (an unregistered world): B deregisters A and prunes 91 days on; A is restored isolated
+        // and then rejoining from an old backup. At the convergence point A's newest shows pruned history naming B while every B
+        // instance that answers is retired and B's newest was itself refused by the pruned-history check: no seed is exported from
+        // an instance that has adopted nothing (counted), and B is seeded from A in its turn.
+        ("s100477-no-seed-from-an-instance-at-pruned-history", new History(100477UL, true,
+        [
+            new TakeBackupStep(54, "B", "b54"),
+            new ConfigurePeerStep(123, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(126, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(128, "B", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(131, "b54", false, true, false, true, 120L),
+            new ForgeStep(132, "B", "c50.1", "Extra"),
+            new UpdateModelProfileStep(174, "A", "f7", null, null),
+            new ConvergeStep(175),
+            new RestoreBackupStep(176, "b54", true, true, true, false, null),
+            new ConfigurePeerStep(195, "B", "A", PeerAction.Register),
+            new SettleStep(196, 20),
+            new ConvergeStep(197),
+        ]) { Unregistered = true }),
+        // Seed 101,596 reduced: B writes a page after its backup, is restored rejoining (B#2), and A's pull from B#1 fences it;
+        // B#1 is then put back to the backup, losing the page. A is seeded at the convergence point and needs the page (it knows
+        // B#1's incarnation retired with a fence at or above it), which nobody holds: lost with its instance at a put back, not
+        // pruned by its writer (decision 102's name is for a writer that still holds it, ledger).
+        ("s101596-lost-at-a-put-back-not-pruned", new History(101596UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ConfigurePeerStep(5, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(10, "B", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(11, "B", "A", "None"),
+            new TakeBackupStep(26, "B", "b26"),
+            new CreatePageStep(27, "B", "g27", "r27", "p2", null, "before 27"),
+            new RestoreBackupStep(28, "b26", true, false, false, true, null),
+            new PullStep(30, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(49, "b26"),
+            new ConvergeStep(57),
+        ])),
+        // Seed 100,290 reduced: B is restored rejoining (B#2) and A isolated from an old backup (A#2); B#2 is backed up, writes,
+        // and is put back, so it has gone back. At the convergence point A#2's enabling is answered by the older B#1, which then
+        // knows A#2's incarnation as current; restoring A again would open degraded below it and be retired at once, so A#2 is
+        // left isolated (counted) and B, gone back, is left (counted).
+        ("s100290-isolated-beside-an-older-peer-instance", new History(100290UL, false,
+        [
+            new SettleStep(37, 20),
+            new TakeBackupStep(32, "A", "b32"),
+            new CreateLabelStep(33, "A", "l33", "after 33"),
+            new ConvergeStep(43),
+            new CreateProjectStep(45, "A", "p45", "docs"),
+            new TakeBackupStep(100, "B", "b100"),
+            new RestoreBackupStep(102, "b100", true, false, false, true, null),
+            new RestoreBackupStep(116, "b32", false, true, true, false, null),
+            new TakeBackupStep(117, "B", "b117"),
+            new CreatePageStep(119, "B", "g119", "r119", "p45", null, "put back 119"),
+            new PullStep(120, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(122, "b117"),
+            new PullStep(123, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(124),
+        ])),
+
+        // Seed 102,521 (X-6, K-4): B redacts a message by expunging the page it cites; A receives the message, redacted, and
+        // not the purge; B is seeded over from A, and the purge is lost with B's first instance. A holds the redacted form.
+        ("s102521-redacted-where-the-purge-is-lost", new History(102521UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(37, 20),
+            new CreatePageStep(50, "B", "g50", "r50", "p2", null, "shape 50"),
+            new CreateConversationStep(51, "B", "c51", ConversationKind.General, null),
+            new AddMessageStep(53, "B", "x53", "c51", MessageRole.User, "draws 53", ["r50|g50"], [], null, null),
+            new ExpungeStep(54, "B", ["g50"]),
+            new PullStep(55, "A", "B", "InOrder", ["c53.0"], 0, 0L, null, false, null),
+            new ExportSeedStep(83, "A", "e83"),
+            new SeedSiteStep(84, "e83", "B", true, null),
+            new ConvergeStep(231),
+        ])),
+
+        // Seed 102,462 (X-3, K-3 (b), decision 103): B's retention purges A's deleted page once A's acknowledgement has passed
+        // the delete record, though it stands below the fence of A's retired stream: K-1's hold to the fence keeps rows only.
+        ("s102462-purge-read-from-the-acknowledgement-alone", new History(102462UL, true,
+        [
+            new SettleStep(3, 20),
+            new CreateProjectStep(4, "A", "p4", "ops-2"),
+            new CreatePageStep(51, "A", "g51", "r51", "p4", null, "purged by retention 51"),
+            new DeleteStep(52, "A", "g51"),
+            new ConfigurePeerStep(60, "A", "B", PeerAction.Disable),
+            new TakeBackupStep(62, "A", "b62"),
+            new CreatePageStep(64, "A", "g64", "r64", "p4", null, "after the backup 64"),
+            new SettleStep(65, 20),
+            new RestoreBackupStep(66, "b62", true, true, false, false, null),
+            new PullStep(67, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(68, "A"),
+            new ClockChangeStep(69, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(70, 20),
+            new RunJobStep(71, "B", SiteJob.Retention),
+        ])),
+
+        // Seed 102,598 (T-5; the ruling after decision 103): A's jumped clock, corroborated at the jumped time by its peer's,
+        // is put right at the convergence point to the true time the harness made, and A has B's expunge.
+        ("s102598-jumped-clock-put-right-to-the-true-time", new History(102598UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new ClockChangeStep(8, "B", "Reboot", 0L, true, 90L),
+            new ClockChangeStep(15, "A", "Jump", 90L, false, 0L),
+            new ExportSeedStep(37, "A", "e37"),
+            new SeedSiteStep(38, "e37", "B", false, null),
+            new CreatePageStep(49, "B", "g49", "r49", "p2", null, "shape 49"),
+            new PullStep(55, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ExpungeStep(57, "B", ["g49"]),
+            new ConvergeStep(58),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3231,7 +3342,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(96, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Incarnations("B")),
                 "mode Maintenance, restore Adopted, high-water mark of 0 streams; own incarnations 1 current, 1 retired, writes under the current one")],
         },
-        ["m86"] = new(6, 0) { Facts = [(167, Fuzzing.Facts.All(Fuzzing.Facts.AuditLogged("A", "ClockAcceptedWithoutPeer"), Fuzzing.Facts.Clock("A")), "ClockAcceptedWithoutPeer logged 0 times; corroborated 00:00:00, read-only no")] },
+        ["m86"] = new(6, 0) { Facts = [(167, Fuzzing.Facts.All(Fuzzing.Facts.AuditLogged("A", "ClockAcceptedWithoutPeer"), Fuzzing.Facts.Clock("A")), "ClockAcceptedWithoutPeer logged 0 times; corroborated 23:58:30, read-only no")] },
         ["m87"] = new(13, 0)
         {
             Counters = [Oracle.PrunedHistoryEndedKey],
@@ -3431,6 +3542,31 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.ReplayHeldForLostDependencyKey],
             Facts = [(56, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Maintenance, restore Replaying, high-water mark of 3 streams; alerts LostHistory naming A")],
+        },
+        ["s100477-no-seed-from-an-instance-at-pruned-history"] = new(10, 2)
+        {
+            Counters = [Oracle.PrunedLeftBesideUnadoptedKey],
+        },
+        ["s101596-lost-at-a-put-back-not-pruned"] = new(12, 0)
+        {
+            Counters = [Ledger.LostAtOrBelowAFence],
+        },
+        ["s102462-purge-read-from-the-acknowledgement-alone"] = new(14, 0)
+        {
+            Facts = [(71, Fuzzing.Facts.Outcome("B"), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")],
+        },
+        ["s102598-jumped-clock-put-right-to-the-true-time"] = new(9, 0)
+        {
+            Facts = [(55, Fuzzing.Facts.Clock("A"), "corroborated 00:01:30, read-only ClockJumped"),
+                (58, Fuzzing.Facts.Clock("A"), "corroborated 00:00:00, read-only no")],
+        },
+        ["s102521-redacted-where-the-purge-is-lost"] = new(10, 0)
+        {
+            Counters = [Ledger.RedactedWhosePurgeIsLost],
+        },
+        ["s100290-isolated-beside-an-older-peer-instance"] = new(14, 0)
+        {
+            Counters = [Oracle.IsolatedLeftBesideAnOlderPeerKey],
         },
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {

@@ -18,10 +18,10 @@ index 2bb910d..d19f96f 100644
 +    }
  }
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index bdfa8e7..f8adafb 100644
+index 71ed2e4..be90aa1 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -901,7 +901,7 @@ public sealed partial class SiteService
+@@ -1193,7 +1193,7 @@ public sealed partial class SiteService
              await writer.Flush(cancellationToken);
              if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
              {
@@ -29,4 +29,4 @@ index bdfa8e7..f8adafb 100644
 +                await writer.Put(WithReport(row, request, counter.Incarnation) with { LastReportedIncarnations = await PrunedHistoryCheck.KeptAsJudged(writer, request.Incarnations, cancellationToken) }, cancellationToken);
              }
  
-             var answer = new PullAnswer(
+             // K-1 (decision 102): the same of the caller's request, whichever side asked.
