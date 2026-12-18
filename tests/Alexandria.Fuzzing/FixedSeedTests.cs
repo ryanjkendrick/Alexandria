@@ -2848,28 +2848,24 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(17, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(18),
         ])),
-        // Decision 102 (2), K-4, seed 101,373 reduced: B is seeded from A, A is put back and writes again, and B deregisters A. A is
-        // restored, rejoining, stopped before its replay (A#2); its pull is refused as deregistered (DeregisteredByPeer). At the
-        // convergence point B registers A again and answers A#2's pull, which shows A#2 that it has gone back: that answer ends
-        // the alert of the refusal, as any other answer does.
-        ("s101373-refusal-alert-ended-by-the-gone-back-answer", new History(101373UL, true,
+        // Decision 102 (2), K-4, seed 101,373's shape with A open: A writes a page that B receives, B deregisters A, and A is put back
+        // to a backup from before the page. A, open and not yet knowing it has gone back, pulls from B and is refused as
+        // deregistered (DeregisteredByPeer). B registers A again and answers A's next pull, which shows A that it has gone back:
+        // that answer ends the alert of the refusal, as any other answer does (10). (Seed 101,373's own reduction meets the refusal
+        // in maintenance, where the alert is not shown, so it cannot tell the two apart.)
+        ("k4-refusal-alert-ended-by-the-gone-back-answer", new History(7027UL, false,
         [
-            new CreateProjectStep(2, "A", "p2", "ops"),
-            new SettleStep(3, 20),
-            new TakeBackupStep(5, "A", "b5"),
-            new CreatePageStep(6, "A", "g6", "r6", "p2", null, "put back 6"),
-            new ExportSeedStep(7, "A", "e7"),
-            new SeedSiteStep(8, "e7", "B", false, null),
-            new PutBackStep(9, "b5"),
-            new CreatePageStep(10, "A", "g10", "r10", "p2", null, "put back 10"),
-            new ConfigurePeerStep(37, "B", "A", PeerAction.Deregister),
-            new CreatePageStep(38, "B", "g38", "r38", "p2", null, "purged by retention 38"),
-            new PullStep(108, "B", "A", "InOrder", ["c78.1", "c89.0"], 0, 0L, null, false, null),
-            new TakeBackupStep(109, "A", "b109"),
-            new RestoreBackupStep(114, "b109", true, true, true, false, null),
-            new PullStep(115, "A", "B", "InOrder", ["c112.0", "c110.0"], 0, 0L, null, false, null),
-            new CompleteRestoreStep(116, "A"),
-            new ConvergeStep(233),
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost at the put back"),
+            new SettleStep(5, 20),
+            new ConfigurePeerStep(6, "B", "A", PeerAction.Deregister),
+            new PutBackStep(7, "bA"),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RegisterPeerStep(9, "B", "A", "None"),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(11),
         ])),
     ];
 
@@ -3405,7 +3401,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Counters = [Ledger.OlderInstancePrunedReported],
             Facts = [(16, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B"), (17, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
         },
-        ["s101373-refusal-alert-ended-by-the-gone-back-answer"] = new(14, 2),
+        ["k4-refusal-alert-ended-by-the-gone-back-answer"] = new(11, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.AlertsNaming("A"), "alerts DeregisteredByPeer naming none"), (10, Fuzzing.Facts.AlertsNaming("A"), "alerts GoneBack naming B")],
+        },
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {
             Counters = [Oracle.Decision57BesideOlderKey],
