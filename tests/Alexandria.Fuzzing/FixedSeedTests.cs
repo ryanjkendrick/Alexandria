@@ -2867,6 +2867,28 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(11),
         ])),
+        // Decision 102 (3), D-10, seed 101,109 reduced (an unregistered world): A writes a project B never receives (B's pulls are
+        // refused), and 91 days on prunes it (no registered peer). A is restored in place (A#2), backed up, writes a page in the
+        // project, which B pulls and buffers for the missing project, and is put back. At the convergence point A#2 has gone back and
+        // is replaced; A's next restore replays the page from B and buffers it for the same project, which no running instance
+        // holds: lost history, the restore left replaying (excused, counted). Past D-10's bound on every clock (56), the restore
+        // reports it.
+        ("s101109-restore-held-by-lost-history", new History(101109UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new PullStep(5, "A", "B", "RandomOrder", [], 0, 125L, 1, false, null),
+            new ClockChangeStep(23, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(28, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(40, "A", "b40"),
+            new RestoreBackupStep(45, "b40", true, true, true, false, null),
+            new CompleteRestoreStep(47, "A"),
+            new TakeBackupStep(49, "A", "b49"),
+            new CreatePageStep(50, "A", "g50", "r50", "p2", null, "put back 50"),
+            new PullStep(52, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(53, "b49"),
+            new ConvergeStep(55),
+            new ClockChangeStep(56, null, "Elapse", 90000L, false, 0L),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3404,6 +3426,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["k4-refusal-alert-ended-by-the-gone-back-answer"] = new(11, 0)
         {
             Facts = [(8, Fuzzing.Facts.AlertsNaming("A"), "alerts DeregisteredByPeer naming none"), (10, Fuzzing.Facts.AlertsNaming("A"), "alerts GoneBack naming B")],
+        },
+        ["s101109-restore-held-by-lost-history"] = new(13, 0)
+        {
+            Counters = [Oracle.ReplayHeldForLostDependencyKey],
+            Facts = [(56, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Maintenance, restore Replaying, high-water mark of 3 streams; alerts LostHistory naming A")],
         },
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {

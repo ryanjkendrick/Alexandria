@@ -219,6 +219,14 @@ public static partial class Oracle
     public const string ReplayHeldForCounterKey = "Excluded F-9: a restore left replaying whose mark needs only what it holds for skew, its acceptance refused for the logical counter";
 
     /// <summary>
+    /// Decision 102 (3), D-10 (seeds 101,109 and 101,467): a restore left replaying whose mark is unreached only because of changes
+    /// buffered for missing dependencies that no running instance of either site holds (as a change of that entity not itself
+    /// waiting in that instance's buffer), so that no instance in reach can serve them. D-10: "A restore that such a change keeps
+    /// short of its mark does not open: it is reported as any other site is, and is seeded."
+    /// </summary>
+    public const string ReplayHeldForLostDependencyKey = "Excluded D-10: a restore left replaying whose mark needs only changes buffered for dependencies no running instance holds (decision 102)";
+
+    /// <summary>
     /// The coverage key of ruling F-12 (round eighteen, part fourteen b, seed 3393): a change buffered as an unknown
     /// operation, left out at rest at an instance that is not the newest of its site and is stopped at pruned history.
     /// </summary>
@@ -3552,7 +3560,16 @@ public static partial class Oracle
                         coverage.Count(ReplayHeldForCounterKey);
                     }
 
-                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && !replayHeldForCounter && world.Site(site.Name) == site)
+                    // Decision 102 (3), D-10 (seeds 101,109 and 101,467): the mark needs only changes buffered for dependencies that no
+                    // running instance holds; lost history, reported and seeded. No wider (ReplayHeldForLostDependency).
+                    var replayHeldForLost = !retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone
+                        && !replayHeldForCounter && await ReplayHeldForLostDependency(world, site, state);
+                    if (replayHeldForLost)
+                    {
+                        coverage.Count(ReplayHeldForLostDependencyKey);
+                    }
+
+                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && !replayHeldForCounter && !replayHeldForLost && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
@@ -3654,6 +3671,76 @@ public static partial class Oracle
         /// the mark, in its buffer for skew; and it holds them for the logical counter (<see cref="SkewHeldForCounter"/>):
         /// its last acceptance of the skew was refused because the counter cannot stamp, its wall clock not moved since.
         /// </summary>
+        /// <summary>
+        /// Decision 102 (3), D-10: the newest instance of its site, in maintenance and replaying; every stream its mark still needs
+        /// it has received to the mark; on each, the first change it has not applied is buffered for missing dependencies, and every
+        /// change up to the mark it has not applied is so buffered or held applied; and no running instance of either site holds a
+        /// change of any entity those buffered changes wait for, other than one itself waiting in that instance's buffer (a
+        /// dependency on a change that waits so is lost with it). Then nothing in reach can bring the mark: no wider.
+        /// </summary>
+        private static async Task<bool> ReplayHeldForLostDependency(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site)
+            {
+                return false;
+            }
+
+            var buffered = state.Buffer.Where(b => b.Reason is BufferReason.MissingDependencies).ToDictionary(b => b.Change.Coordinates);
+            var needed = state.HighWaterMark
+                .Where(m => !state.Cursors.TryGetValue(m.Key, out var cursor) || cursor.Applied.Value < m.Value.Value)
+                .ToList();
+            if (needed.Count == 0)
+            {
+                return false;
+            }
+
+            var log = (await world.Observe.Log(site)).Changes.ToDictionary(r => r.Envelope.Coordinates);
+            var waitsFor = new HashSet<EntityId>();
+            foreach (var (stream, mark) in needed)
+            {
+                if (!state.Cursors.TryGetValue(stream, out var cursor) || cursor.Received.Value < mark.Value)
+                {
+                    return false;
+                }
+
+                for (var sequence = cursor.Applied.Value + 1; sequence <= mark.Value; sequence++)
+                {
+                    var at = new Coordinates(stream.Site, stream.Incarnation, new Sequence(sequence));
+                    if (buffered.TryGetValue(at, out var entry))
+                    {
+                        waitsFor.UnionWith(entry.MissingDependencies.Select(d => d.Id));
+                    }
+                    else if (sequence == cursor.Applied.Value + 1 || !log.ContainsKey(at) || state.Buffer.Any(b => b.Change.Coordinates == at))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            if (waitsFor.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (var instance in world.Sim.Sites)
+            {
+                var held = await world.Observe.Replication(instance);
+                if (held.Mode == SiteMode.Stopped)
+                {
+                    continue;
+                }
+
+                var waiting = held.Buffer.Select(b => b.Change.Id).ToHashSet();
+                if ((await world.Observe.Log(instance)).Changes.Any(r => waitsFor.Contains(r.Envelope.EntityId) && !waiting.Contains(r.Envelope.Id)
+                    && r.Disposition is not { Kind: DispositionKind.Rejected }))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private static bool ReplayHeldForCounter(WorldRun world, SiteRef site, ReplicationState state)
         {
             if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site

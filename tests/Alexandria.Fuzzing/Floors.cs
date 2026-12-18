@@ -136,6 +136,9 @@ public static class Floors
         // Decision 102 (1), C-142 (seed 101,559): pruned by an older instance of its own stream, held by nobody else, reported by
         // PrunedHistory (held by c142-retired-instance-pruned-its-own-stream).
         [Ledger.OlderInstancePrunedReported] = 1,
+        // Decision 102 (3), D-10 (seeds 101,109 and 101,467): a restore left replaying whose mark needs only changes buffered for
+        // dependencies no running instance holds (held by s101109-restore-held-by-lost-history).
+        [Oracle.ReplayHeldForLostDependencyKey] = 1,
         // Decision 98 (seeds 100,086, 101,234): a replay from the peer's current instance over a newer-numbered older one (held by
         // s101234-replay-from-the-current-instance-not-the-newest-numbered); I-6 (seed 101,429): an isolated restore beside a peer
         // gone back restored again (held by s101429-isolated-restore-beside-a-peer-gone-back).

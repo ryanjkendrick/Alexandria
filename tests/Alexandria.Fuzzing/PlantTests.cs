@@ -1492,6 +1492,47 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.True(report.Coverage[Oracle.ReplayHeldForCounterKey] > 0, "the excuse was not counted");
     }
 
+    /// <summary>Decision 102 (3), D-10: seed 101,109's shape is excused at the convergence point and counted.</summary>
+    [Fact]
+    public async Task A_restore_left_replaying_whose_mark_needs_only_changes_waiting_for_lost_dependencies_is_excused()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s101109-restore-held-by-lost-history").History;
+        var report = await Run(history, null);
+        Assert.False(report.Failed, "Seed 101,109's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.ReplayHeldForLostDependencyKey] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>
+    /// Decision 102 (3), no wider: the dependency present somewhere in reach. The model's A#3 shown waiting, in each buffered
+    /// change, for an entity that B holds applied (the first one its log shows applied) is reported again.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_missing_dependency_an_instance_in_reach_holds_is_still_reported()
+    {
+        EntityRef? held = null;
+        return AssertReported(FixedSeedRuns.Histories.Single(h => h.Name == "s101109-restore-held-by-lost-history").History, new Plant
+        {
+            Armed = true,
+            Log = (site, log) =>
+            {
+                if (site.Name == "B" && held is null && log.Changes.FirstOrDefault(r => r.Disposition is { Kind: DispositionKind.Applied }) is { } row)
+                {
+                    held = new EntityRef(row.Envelope.EntityType, row.Envelope.EntityId);
+                }
+
+                return log;
+            },
+            Replication = (site, state) => site == new SiteRef("A", 3) && held is { } entity && state.RestoreStep == RestoreStep.Replaying
+                ? state with
+                {
+                    Buffer = new ValueList<BufferEntry>([.. state.Buffer.Select(b => b.Reason is BufferReason.MissingDependencies
+                        ? b with { MissingDependencies = new ValueSet<EntityRef>([entity]) } : b)]),
+                }
+                : state,
+        },
+            "invariant", "Model a restore left replaying");
+    }
+
     /// <summary>
     /// Ruling F-9, no wider: the model's B#2 shown with a mark one above what it has received of a stream, which no buffer
     /// holds, is still reported.
