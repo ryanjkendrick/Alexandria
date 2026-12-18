@@ -1,0 +1,15 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 71ed2e4..c328320 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -547,6 +547,10 @@ public sealed partial class SiteService
+                 kept[incarnation] = from;
+             }
+         }
++        else if (reporter is not null)
++        {
++            kept.Clear();
++        }
+ 
+         var next = new ValueMap<IncarnationId, Sequence>(kept);
+         if (!next.Equals(row.OlderInstancesServeFrom))

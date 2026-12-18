@@ -1,3 +1,5 @@
 # Test files that may skip a test from its body (Assert.Skip, Assert.SkipWhen, Assert.SkipUnless).
-# One per line: file (relative to tests, forward slashes) | reason. Empty today: a catalogue test is
+# One per line: file (relative to tests, forward slashes) | reason. A catalogue test is
 # skipped only through pending-cases.txt, and PostgreSQL tests (decision 7) arrive with their own entry.
+Alexandria.Fuzzing/WaitsForTheProduct.cs | Some tests compare the product with the model, which follows decision 102 before the product does; they wait with C-142 on the pending list.
+Alexandria.Replication.Tests/Model/DecisionOneHundredTwoModelTests.cs | One test of decision 102 (2) runs against the product, which does not yet end the alert for a running site; it waits with C-142 on the pending list.

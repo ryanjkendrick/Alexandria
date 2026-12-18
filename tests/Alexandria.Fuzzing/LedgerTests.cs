@@ -502,6 +502,129 @@ public sealed class LedgerTests(ITestOutputHelper output)
         Assert.Equal(0, planted.Coverage[Ledger.BeforeGoingBackReported]);
     }
 
+    /// <summary>
+    /// I-10 (decision 98; seeds 100,382, 101,200, 101,468): a change written by an instance that went back, held only by an older
+    /// instance of the other site that the newest instance of the writer's site may not ask for that stream, is named reported by
+    /// the writer's GoneBack. With that alert hidden it is owed, a finding; and so it is where the newest instance of the writer's
+    /// site is shown to have received less of the stream than the other site's newest has, so that it may ask the older one.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_by_an_older_instance_the_newest_may_not_ask_is_named_so_only_where_GoneBack_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s100382-written-after-going-back-held-by-an-older-instance").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.NotAskedReportedByGoneBack] > 0, "the change was not named held where the newest may not ask");
+
+        foreach (var (plant, what) in new (Func<ISimulation, PlantedWorld>, string)[]
+        {
+            (inner => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.GoneBack)]) },
+            }, "GoneBack hidden"),
+            (inner => new PlantedWorld(inner)
+            {
+                // A's newest shown past every stream of B's, so B's newest has received less of B's old stream and may ask.
+                Replication = (site, state) => site != new SiteRef("A", 3) ? state : state with
+                {
+                    Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.Select(kv =>
+                        KeyValuePair.Create(kv.Key, kv.Key.Site != state.Site ? new StreamCursor(new Sequence(1000), new Sequence(1000)) : kv.Value))),
+                },
+            }, "the newest of the writer's site shown behind the other's"),
+        })
+        {
+            var planted = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger, MaxFindings = 50, Plant = (_, inner) => plant(inner) });
+            output.WriteLine($"{what}: {planted.Summary()}");
+            Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal));
+            Assert.Equal(0, planted.Coverage[Ledger.NotAskedReportedByGoneBack]);
+        }
+    }
+
+    /// <summary>
+    /// Decision 101 (seed 101,100): what an instance wrote before it learned it is retired, never having registered its peer, is
+    /// named reported by its SelfFenced. With that alert hidden it is owed, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_by_its_writer_retired_before_it_registered_its_peer_is_named_so_only_where_SelfFenced_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s101100-retired-before-registering-its-peer").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.RetiredBeforeRegistering] > 0, "the change was not named held by a writer retired before registering");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.SelfFenced)]) },
+            },
+        });
+        output.WriteLine($"SelfFenced hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.RetiredBeforeRegistering]);
+    }
+
+    /// <summary>
+    /// Decision 102 (1), C-142 (seed 101,559): what an older instance of B pruned of its own stream, and wrote past the gap, held by
+    /// nobody else, is named reported only where A shows PrunedHistory naming B. With that alert hidden it is a finding: the
+    /// convergence point no longer seeds A for it, and A lacks it with no notice.
+    /// </summary>
+    [Fact]
+    public async Task A_change_an_older_instance_pruned_of_its_own_stream_is_named_so_only_where_PrunedHistory_reports_it()
+    {
+        WaitsForTheProduct.Skip();
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "c142-retired-instance-pruned-its-own-stream").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.OlderInstancePrunedReported] > 0, "the change was not named pruned by an older instance of its own stream");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.PrunedHistory)]) },
+            },
+        });
+        output.WriteLine($"PrunedHistory hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger"
+            && f.Signature.StartsWith("Product: a committed change an older instance pruned of its own stream, not received, and no alert of pruned history names its site", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.OlderInstancePrunedReported]);
+    }
+
+    /// <summary>
+    /// Seed 101,259 (X-2, T-4): a stub whose purge waits in the same instance's buffer is held, not lost. With the buffered entries
+    /// hidden the stub has no purge there, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_stub_whose_purge_waits_in_its_own_buffer_is_held_and_without_the_entry_is_a_finding()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s101259-stub-whose-purge-waits-in-the-buffer").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.StubWhosePurgeIsBuffered] > 0, "the stub was not named held with its purge buffered");
+
+        var planted = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Replication = (_, state) => state with { Buffer = new ValueList<BufferEntry>([.. state.Buffer.Where(b => b.Reason != BufferReason.ClockSkew)]) },
+            },
+        });
+        output.WriteLine($"buffered entries hidden: {planted.Summary()}");
+        Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a change held in another form where its purge is not held", StringComparison.Ordinal));
+        Assert.Equal(0, planted.Coverage[Ledger.StubWhosePurgeIsBuffered]);
+    }
+
     // ---- What is received is what was committed ---------------------------------------------------
 
     /// <summary>The peer's cursor passes the change, and its rows are planted away from the start, its cursor left as it is: never stored.</summary>

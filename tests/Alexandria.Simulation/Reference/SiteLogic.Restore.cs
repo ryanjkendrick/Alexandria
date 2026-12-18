@@ -491,6 +491,22 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>
+    /// K-1 (decision 102): an older instance of the peer, <paramref name="by"/>, says from where it serves the stream it writes under itself. Where that is above what this
+    /// site then needs of the stream, it is kept beside the report of the peer's current incarnation; of every other stream it says nothing that is kept.
+    /// </summary>
+    private void NotePrunedByOlder(PeerRecord peer, SiteId peerSite, IncarnationId by, IEnumerable<IncarnationEntry> entries)
+    {
+        var own = new OriginStream(peerSite, by);
+        foreach (var entry in entries.Where(e => e.Stream == own))
+        {
+            if (Received(entry.Stream) < entry.Head && Received(entry.Stream).Value + 1 < entry.Low.Value)
+            {
+                peer.PrunedByOlder[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
+            }
+        }
+    }
+
     private bool StillNeeded(OriginStream stream, PrunedStream pruned) =>
         pruned.StillNeeded(Received(stream), Store.Retired.TryGetValue(stream.Incarnation, out var retired) ? retired.Fence : null);
 

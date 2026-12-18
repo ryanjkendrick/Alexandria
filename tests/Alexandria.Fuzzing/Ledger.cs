@@ -41,6 +41,10 @@ public sealed class Ledger
     /// <summary>A change held as a stub whose purge is a noted change the ledger names lost (above a fence, or lost with its instance).</summary>
     public const string StubWhosePurgeIsLost = "Ledger a stub whose purge is lost";
 
+    /// <summary>Seed 101,259: a change held as a stub whose purge waits in the same instance's buffer.</summary>
+    public const string StubWhosePurgeIsBuffered = "Ledger a stub whose purge waits in its own buffer";
+
+
     /// <summary>
     /// Decision 98 (I-10, C-140): a change of a stream that parted between the newest instances and an older instance of the other site,
     /// held only by that older instance, where the instance judged or the newest instance of the stream's site raises the alert
@@ -56,7 +60,26 @@ public sealed class Ledger
     /// </summary>
     public const string BeforeGoingBackReported = "Ledger written before going back, held by an older instance, reported by GoneBack";
 
+    /// <summary>
+    /// I-10 (decision 98; seeds 100,382, 101,200 and 101,468): a change of a stream of its writer's site, held only by older instances
+    /// of the other site, which serve it to nobody: the newest instance of their own site never exchanges with them, and the newest
+    /// instance of the writer's site asks an older instance of its peer nothing of that stream while it has received as much of it as
+    /// the peer's newest instance has. Only where the writer raised GoneBack, whose alert is the notice that what it wrote, since it
+    /// went back or before, held by an older instance of the peer alone, is carried over by hand.
+    /// </summary>
+    /// <summary>Decision 101 (seed 101,100): held only by its writer, retired before it registered its peer, as SelfFenced reports.</summary>
+    public const string RetiredBeforeRegistering = "Ledger held by its writer, retired before it registered its peer, reported by SelfFenced (decision 101)";
+
+    public const string NotAskedReportedByGoneBack = "Ledger held by an older instance the newest may not ask (I-10), reported by GoneBack";
+
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
+
+    /// <summary>
+    /// Decision 102 (1), K-1, C-142 (seed 101,559): a change of the stream an older instance of the other site writes under itself,
+    /// which that instance pruned (or holds only past a gap it pruned) and nobody else holds, that the instance judged needs, where
+    /// it shows the alert of pruned history naming that site: what that instance wrote from the gap on is carried over by hand.
+    /// </summary>
+    public const string OlderInstancePrunedReported = "Ledger pruned by an older instance of its own stream, held by nobody else, reported by PrunedHistory (decision 102)";
 
     private readonly WorldRun _world;
     private readonly Dictionary<ChangeId, Noted> _noted = [];
@@ -72,6 +95,16 @@ public sealed class Ledger
 
     /// <summary>The writers of <see cref="_lostAtPutBack"/> whose report shows the alert GoneBack, as read at the last judgement.</summary>
     private readonly HashSet<SiteRef> _goneBackAlerted = [];
+
+    /// <summary>Every writer of a noted change whose report shows the alert GoneBack, as read at the last judgement.</summary>
+    private readonly HashSet<SiteRef> _writersGoneBack = [];
+
+    /// <summary>
+    /// Decision 101 (seed 101,100): every writer of a noted change whose incarnation is retired, whose report shows SelfFenced and
+    /// which holds no row of its peer, as read at the last judgement: it can no longer register its peer, so what it wrote reaches
+    /// nobody and is carried over by hand.
+    /// </summary>
+    private readonly HashSet<SiteRef> _writersRetiredUnregistered = [];
 
     internal Ledger(WorldRun world) => _world = world;
 
@@ -268,6 +301,24 @@ public sealed class Ledger
             }
         }
 
+        _writersGoneBack.Clear();
+        _writersRetiredUnregistered.Clear();
+        foreach (var writer in _noted.Values.Select(n => n.Writer).Distinct())
+        {
+            var alerts = (await _world.Observe.Report(writer)).Alerts;
+            if (alerts.Any(a => a.Kind == AlertKind.GoneBack))
+            {
+                _writersGoneBack.Add(writer);
+            }
+
+            var state = await _world.Observe.Replication(writer);
+            if (alerts.Any(a => a.Kind == AlertKind.SelfFenced) && state.ReadOnly is ReadOnlyReason.IncarnationRetired
+                && state.Peers.All(p => p.Peer == state.Site))
+            {
+                _writersRetiredUnregistered.Add(writer);
+            }
+        }
+
         foreach (var site in newest.OrderBy(s => s.Name, StringComparer.Ordinal))
         {
             var seen = _seen[site];
@@ -345,6 +396,10 @@ public sealed class Ledger
         }
 
         var purged = (await _world.Observe.State(site)).Registers.PurgeSet;
+
+        // Decision 102 (1): the sites the instance judged names in an active alert of pruned history.
+        var prunedNamed = (await _world.Observe.Report(site)).Alerts
+            .Where(a => a.IsActive && a.Kind == AlertKind.PrunedHistory && a.Origin is not null).Select(a => a.Origin!.Value).ToHashSet();
         foreach (var noted in _noted.Values.OrderBy(n => n.Envelope.Coordinates))
         {
             var c = noted.Envelope;
@@ -393,6 +448,14 @@ public sealed class Ledger
                         continue;
                     }
 
+                    if (!held && row.Form == StoredForm.Stub && PurgeWaitsInTheBuffer(c, seen))
+                    {
+                        // Seed 101,259 (X-2, T-4): the purge that made it a stub is held here, waiting in this instance's own
+                        // buffer; it applies when its wait ends, so the stub is not a loss.
+                        coverage.Count(StubWhosePurgeIsBuffered);
+                        continue;
+                    }
+
                     if (!held)
                     {
                         Find("a change held in another form where its purge is not held", $"{Describe(c)}, {row.Form}");
@@ -410,7 +473,7 @@ public sealed class Ledger
             }
 
             // Not received: who could still give it, and to whom (Classify).
-            var gone = Classify(noted, site, seen, holding, newest, parted);
+            var gone = Classify(noted, site, seen, holding, newest, parted, prunedNamed);
             switch (gone.Kind)
             {
                 case Gone.Answering:
@@ -434,6 +497,20 @@ public sealed class Ledger
                     break;
                 case Gone.BeforeGoingBack:
                     coverage.Count(BeforeGoingBackReported);
+                    break;
+                case Gone.NotAsked:
+                    coverage.Count(NotAskedReportedByGoneBack);
+                    break;
+                case Gone.RetiredUnregistered:
+                    coverage.Count(RetiredBeforeRegistering);
+                    break;
+                case Gone.OlderPrunedReported:
+                    coverage.Count(OlderInstancePrunedReported);
+                    break;
+                case Gone.OlderPrunedUnreported:
+                    // K-1 (decision 102): the site that needs what an older instance of its peer pruned of its own stream raises the
+                    // alert of pruned history naming the peer, and it stands while the site needs any of it.
+                    Find("a committed change an older instance pruned of its own stream, not received, and no alert of pruned history names its site", $"{Describe(c)}, committed by {noted.Writer}");
                     break;
                 case Gone.AboveAFence:
                     coverage.Count(AboveAFence);
@@ -476,6 +553,18 @@ public sealed class Ledger
 
         /// <summary>Written before going back, above the state put back to, held only by an older instance, as GoneBack reports.</summary>
         BeforeGoingBack,
+
+        /// <summary>Held only by its writer, retired before it registered its peer, as SelfFenced reports (decision 101).</summary>
+        RetiredUnregistered,
+
+        /// <summary>Pruned of its own stream by an older instance of the other site, held by nobody else, as PrunedHistory reports.</summary>
+        OlderPrunedReported,
+
+        /// <summary>The same with no alert of pruned history naming the writer's site at the instance judged: a finding.</summary>
+        OlderPrunedUnreported,
+
+        /// <summary>Held only by older instances of the other site that the newest may not ask (I-10), as the writer's GoneBack reports.</summary>
+        NotAsked,
         AboveAFence,
         LostAtOrBelowAFence,
         Lost,
@@ -492,21 +581,43 @@ public sealed class Ledger
     /// from the ledger's own record.
     /// </summary>
     private Missed Classify(
-        Noted noted, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted)
+        Noted noted, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, Dictionary<OriginStream, (long Sequence, SiteRef At)> parted,
+        IReadOnlySet<SiteId>? prunedNamed = null)
     {
         var c = noted.Envelope;
         var at = c.Coordinates;
         var replication = seen.Replication;
+
+        // Decision 102 (1), K-1, C-142 (seed 101,559): a change of the stream an older instance of the other site writes under
+        // itself, which that instance has pruned, or holds only past a gap it pruned, and which no other instance holds. The site
+        // judged needs it (it knows that incarnation retired with a fence at or above the change) and nobody can serve it. Named
+        // so only where the instance judged shows the alert of pruned history naming the writer's site; without it, a finding.
+        if (WriterPrunedItsOwnStream(noted, replication))
+        {
+            return new Missed(prunedNamed?.Contains(at.Origin) == true ? Gone.OlderPrunedReported : Gone.OlderPrunedUnreported, [noted.Writer]);
+        }
+
         var answering = new List<SiteRef>();
         var waiting = new List<SiteRef>();
         var pruned = new List<SiteRef>();
         var cannotServe = new List<SiteRef>();
         var partedFrom = new List<SiteRef>();
         var heldBeforeGoingBack = new List<SiteRef>();
+        var notAsked = new List<SiteRef>();
+        var retiredUnregistered = new List<SiteRef>();
         foreach (var (other, held) in _instances)
         {
             if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
             {
+                continue;
+            }
+
+            // Decision 101 (seed 101,100): the writer itself, retired before it registered its peer, holds it; it can no longer
+            // register the peer (the registration writes an audit event), so the peer's pulls stay refused and what it wrote reaches
+            // nobody. Its standing SelfFenced is the notice.
+            if (other == noted.Writer && _writersRetiredUnregistered.Contains(other))
+            {
+                retiredUnregistered.Add(other);
                 continue;
             }
 
@@ -527,6 +638,16 @@ public sealed class Ledger
                 && _lostAtPutBack.TryGetValue(c.Id, out var writer) && writer == noted.Writer && _goneBackAlerted.Contains(writer))
             {
                 heldBeforeGoingBack.Add(other);
+                continue;
+            }
+
+            // I-10 (decision 98; seeds 100,382, 101,200, 101,468): an older instance of the other site gives a change of a stream of the
+            // writer's site to nobody while the newest instance of the writer's site may not ask it (NotAskedOf). Only where the writer
+            // raised GoneBack, which stands for good and is the notice of what it wrote that an older instance of the peer alone holds.
+            if (other.Name != noted.Writer.Name && !newest.Contains(other) && _writersGoneBack.Contains(noted.Writer)
+                && NotAskedOf(at, noted.Writer.Name, newest))
+            {
+                notAsked.Add(other);
                 continue;
             }
 
@@ -576,6 +697,16 @@ public sealed class Ledger
             return new Missed(Gone.BeforeGoingBack, heldBeforeGoingBack);
         }
 
+        if (notAsked.Count > 0)
+        {
+            return new Missed(Gone.NotAsked, notAsked);
+        }
+
+        if (retiredUnregistered.Count > 0)
+        {
+            return new Missed(Gone.RetiredUnregistered, retiredUnregistered);
+        }
+
         if (noted.AfterGoingBack)
         {
             return new Missed(Gone.AfterGoingBack, []);
@@ -587,6 +718,61 @@ public sealed class Ledger
         }
 
         return new Missed(Gone.Lost, []);
+    }
+
+    /// <summary>
+    /// I-10 (decision 98): whether the newest instance of the stream's site, which does not write under it, asks an older instance of
+    /// its peer nothing of it: it has received of the stream at least what the newest instance of the other site has (whose report
+    /// counts as the peer's current incarnation's), both open, and the writer's newest holding no row at the change's sequence (a
+    /// seed holds none), so that no identifiers are compared there. The newest of the other site never exchanges with an older instance of
+    /// its own site, so then nobody is given what only such an older instance holds.
+    /// </summary>
+    private bool NotAskedOf(Coordinates at, string writerSite, HashSet<SiteRef> newest)
+    {
+        var stream = at.Stream;
+        if (newest.FirstOrDefault(s => s.Name == writerSite) is not { } own || newest.FirstOrDefault(s => s.Name != writerSite) is not { } peer
+            || !_seen.TryGetValue(own, out var mine) || !_seen.TryGetValue(peer, out var theirs)
+            || mine.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded) || theirs.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded)
+            || stream == new OriginStream(mine.Replication.Site, mine.Replication.CurrentIncarnation))
+        {
+            return false;
+        }
+
+        static long ReceivedOf(ReplicationState state, OriginStream stream) =>
+            state.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received.Value : 0;
+
+        // Where the newest of the writer's site holds a row at that sequence, the two identifiers are compared once either asks the
+        // other, and a stream that parted is reported by StreamParted (decision 98, C-140; c136-older-peer-instance): not this.
+        return ReceivedOf(mine.Replication, stream) >= ReceivedOf(theirs.Replication, stream)
+            && mine.Log?.Changes.Any(r => r.Envelope.Coordinates == at) != true;
+    }
+
+    /// <summary>
+    /// Decision 102 (1): whether the change, not written after going back and above what the instance judged has received of its
+    /// stream, is of the stream its writer still writes under, the writer is an instance of the other
+    /// site that answers (open or degraded), the instance judged knows that incarnation as retired with a fence at or above the
+    /// change (so it needs it, I-7), the writer no longer holds the change's row or holds it only past a gap it pruned (K-1: a
+    /// stream is never served across one), and no other instance holds the change.
+    /// </summary>
+    private bool WriterPrunedItsOwnStream(Noted noted, ReplicationState judged)
+    {
+        var at = noted.Envelope.Coordinates;
+        var writer = noted.Writer;
+        if (at.Origin == judged.Site || noted.AfterGoingBack || !_seen.TryGetValue(writer, out var w) || w.Log is null
+            || (judged.Cursors.TryGetValue(at.Stream, out var cursor) && cursor.Received >= at.Sequence)
+            || w.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded) || w.Replication.CurrentIncarnation != at.Incarnation
+            || judged.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is not { Fence: { } fence }
+            || fence < at.Sequence)
+        {
+            return false;
+        }
+
+        if (_instances.Any(kv => kv.Key != writer && kv.Value.Has.Contains(noted.Envelope.Id)))
+        {
+            return false;
+        }
+
+        return !w.Log.Changes.Any(r => r.Envelope.Id == noted.Envelope.Id) || !CanServe(w, judged, at);
     }
 
     /// <summary>
@@ -611,6 +797,11 @@ public sealed class Ledger
     /// Whether a change held as a stub has a purge of one of the entities of its scope that is itself a noted change this
     /// instance does not hold, which the ledger names lost with its instance or above a fence: the purge nobody can give.
     /// </summary>
+    /// <summary>Whether a purge of an entity of the stub's scope waits in the instance's own buffer (seed 101,259).</summary>
+    private bool PurgeWaitsInTheBuffer(ChangeEnvelope stub, Seen seen) =>
+        seen.Replication.Buffer.Any(b => _noted.TryGetValue(b.Change.Id, out var purge) && purge.Envelope.Operation == OperationKind.Purge
+            && stub.PurgeScope.Entities.Any(e => e.Id == purge.Envelope.EntityId));
+
     private bool PurgeIsLost(ChangeEnvelope stub, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest) =>
         _noted.Values.Any(p => p.Envelope.Operation == OperationKind.Purge
             && stub.PurgeScope.Entities.Any(e => e.Id == p.Envelope.EntityId)
