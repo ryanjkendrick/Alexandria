@@ -656,7 +656,9 @@ internal sealed partial class SiteLogic
             // answer, and its fresh adoption is judged by the guard as a write of a running site is; a time still awaiting refuses it as uncorroborated.
             // K-4 (decision 95): enabling replication after an isolated restore is a restore that rejoins: the fresh adoption registers the peer where the instance holds
             // no row for it, and a refused one registers nothing.
-            var refused = Adopt(peer, Store.LastHlc, false, null, running: true, rejoins: true);
+            // T-8 (seed 103213): the fresh adoption loads nothing, so it names no one as a load does; its stamp is the site's own, above the HLC the site holds (Stamp),
+            // and one that raises only the logical counter leaves the name as it was.
+            var refused = Adopt(peer, null, false, null, running: true, rejoins: true);
             if (refused is not null)
             {
                 // The contract on EnableReplication (round fifteen, M19): a refused enable changes nothing. A re-adoption refused here (T-5) leaves the instance opened
@@ -809,7 +811,8 @@ internal sealed partial class SiteLogic
             }
 
             var step = Store.RestoreStep;
-            if (Adopt(markAnswer, Store.LastHlc, false, null, running: true) is { } refusedAfresh)
+            // T-8 (seed 103213): as at an enabling, the fresh adoption loads nothing and names no one as a load does; its own stamp leaves the name as T-8 has it.
+            if (Adopt(markAnswer, null, false, null, running: true) is { } refusedAfresh)
             {
                 Store.AdoptionRefused = false;
                 Store.Mode = SiteMode.Maintenance;
