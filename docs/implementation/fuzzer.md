@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 153 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 154 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 153 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 154 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1533,6 +1533,88 @@ offers no other step that makes it. No other path through the contract was found
 - I13-I7: the request handler moved.
 
 Every other patch applies (`git apply --check`). Run alone on the fixed set, I13 is still found by core seed 110 (step 81, `Report.Alerts`), and L1 is still found by the ledger (step 59).
+
+### P1A-0, the fresh range 103,001 to 103,600
+
+The hosted survey of this range found five seeds; the other 595 were clean. Each reproduces locally on this build with the
+same finding, and each was reduced and traced.
+
+**Seed 103,213: the model's (T-8).** Product and model disagree at step 157, `Report.Alerts`: the alert of an HLC ahead names B
+in the product and A in the model. Reduced to 14 steps (two of them skipped):
+
+```
+Restart(39, B, +60 s); Elapse(52, 91 days); CreateProject(63, A); Settle(64); CreatePage(65, B); Settle(66);
+TakeBackup(73, A, b73); RestoreBackup(81, b73, isolated, stop); CompleteRestore(83, A); RestoreBackup(85, b73, rejoining);
+SetClock(132, B); Converge(157)
+```
+
+- B's clock is 60 s ahead. B's page reaches A, so A's last HLC is B's, 60 s ahead of A's wall clock and within the skew bound.
+- A#2 is loaded from b73 at 00:00:00, below that HLC. So the load names B: "a load counts likewise, by the highest HLC the
+  loaded rows hold: it names the site written in that HLC ... when that HLC is ahead of the wall clock at the load". Product and
+  model both name B at the load, and A#2 opens isolated.
+- At the convergence point A#2's wall clock is set back to 3 January and its replication is enabled. The enable adopts afresh
+  (#36), and the adoption is A#2's own stamp, which raises only the logical counter (060000.2).
+- The product keeps B. The model takes the enable's adoption for a load of its own last HLC (060000.1@A#26) and names A.
+
+T-8 says "A stamp of the site's own that raises only the logical counter changes nothing in who is named". So the product
+follows the rule. Nor does "where the HLC is ahead only because the wall clock was set back afterwards, the site names
+itself" apply, since the HLC was already ahead at the load. In the model, `SiteLogic.Restore.cs` passes `Store.LastHlc` to
+`Adopt` as the last HLC loaded at an enabling that adopts afresh, and `Adopt` sets the origin as at a load. Left failing for the
+model.
+
+**Seeds 103,300 and 103,347: the fuzzer's own, one cause; corrected.** Both differ after settling at `Registers.AuditEvents`, in
+product and model alike: A#2 holds audit events that B#2 lacks. 103,347 reduces to 7 steps (deregister; prune; back up B; restore
+it twice from one backup, the second beside the first; converge), and 103,300 to 12. In both, B's newest-numbered instance, B#3,
+is fenced as retired. B#2, the instance that answers and is not fenced, shows PrunedHistory naming A, because A#2 cannot serve
+B's retired stream. A site at pruned history "returns only by a seed" (K-4, I-7), but the convergence point checked the newest
+instance alone, so it never seeded B. Now, where the newest is fenced as retired, it checks the newest instance that answers and
+is not fenced, as `SeedExporter` already chooses, and counts `Convergence K-4: a site seeded where its current instance, not its
+newest-numbered, met pruned history` (floor 1). The fixed history `s103347-pruned-history-at-the-current-not-the-newest` holds it.
+Both seeds replay clean and compared to the end (`144 steps, 128 performed`; `158 steps, 144 performed`).
+
+**Seed 103,091: product and model agree; ruling needed (I-10).** The ledger finds, at A#3, the two changes A#2 wrote as it adopted
+(A/#20, 1 and 2) not received while instances that answer hold them: A (instance 1, fenced) and B#4. Reduced to 14 steps:
+
+```
+ExportSeed(28, A, e28); Converge(69); TakeBackup(74, A, b74); RestoreBackup(78, b74, rejoining, A left running);
+Settle(102); TakeBackup(104, A#2, b104); CreateLabel(105, A); Pull(108, B <- A); PutBack(110, b104); Pull(113, B <- A);
+SeedSite(117, e28, B); TakeBackup(122, B, b122); RestoreBackup(131, b122, rejoining, replace); Converge(135)
+```
+
+- A#2 is put back after B received its label, so A#2 has gone back.
+- B#3, restored from b122, adopts #34 and is left replaying beside A#2. The convergence point restores B again degraded from b122
+  (B#4, #39). That restore does not know #34, and it is fenced as soon as A (instance 1) reports #34 as B's current incarnation.
+- A#2 is replaced by a seed from B#4 (A#3), exported before B#4 had A/#20. A#3 knows #20 retired at fence 2 and holds nothing of
+  it.
+- B's current incarnation, #34, is B#3's, which is stopped. I-10: "an instance asks an older instance of the peer for nothing
+  ... until the peer's current incarnation has reported to it since its load". That report never comes, so A#3 never asks B#4.
+
+No ledger name covers this: decision 98's needs the newest instance of the other site to stand for the peer's current
+incarnation, and here it does not. The question: is this the loss I-10 accepts ("None of this helps a site that does not know
+that a newer instance of its peer exists"), to be named, or is the convergence point's second degraded restore of B (from the
+same backup, beside an instance whose incarnation was already reported) an operator step the rules would not take? Left failing.
+
+**Seed 103,109: product and model agree; ruling needed (D-10).** At step 180 B#3 is a seed left replaying, in product and model
+alike: "a restore left replaying". The ledger's stub finding of the full seed is gone from the reduction. Reduced to 17 steps:
+
+```
+CreateProject(2, A); Settle(3); TakeBackup(4, A, b4); CreateEmbeddingSpace(9, A); Settle(23); Elapse(24, 91 days);
+RunJob(28, B, pruning); RunJob(29, A, pruning); CreatePage(62, A, g62); Settle(64); AddRevision(68, B, on g62);
+RestoreBackup(83, b4, rejoining, degraded, A left running); TakeBackup(97, B, b97); CreateLabel(98, B); Settle(100);
+PutBack(101, b97); Converge(180)
+```
+
+- B#3 is a seed from A#3 (A#3 is restored from b4, from before the page). It holds B's revision of the page (B/#3 4) waiting for
+  the page and its first revision (A/#1 9 and 10).
+- A#3 has A/#1 only to 8 and cannot serve them. The only running instance that holds them is A (instance 1): left running at the
+  restore, fenced as retired, and never the instance a replay is pointed at.
+- D-10's excuse (`ReplayHeldForLostDependency`) does not apply, because it counts any instance that is not stopped as a holder.
+
+D-10 calls a dependency lost when it "never arrives", and here it never does. But A (instance 1) serves its streams up to its
+fence (I-8), and I-10 asks that an older instance be "stopped, or cut off, before a restore". The question: does D-10's lost
+history cover a dependency held only by a running older instance of the peer that the replay is never pointed at, so that the
+excuse should count only the instances the replay can reach? Or should the convergence point point the replay at that instance?
+Left failing.
 
 ## Round twenty-one
 
