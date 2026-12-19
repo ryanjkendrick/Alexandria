@@ -327,6 +327,25 @@ public static partial class Oracle
     public const string PrunedLeftBesideUnadoptedKey = "Convergence I-9: a site at pruned history not seeded from a peer instance that has adopted nothing";
 
     /// <summary>
+    /// Seeds 103,300 and 103,347 (K-4, I-7): a site whose newest-numbered instance is fenced as retired, and whose instance that
+    /// answers and is not fenced (its current one) shows pruned history, is seeded as one whose newest shows it: an operator seeds
+    /// the site whose live instance can no longer catch up, whatever instance number the fenced one carries.
+    /// </summary>
+    public const string PrunedAtTheCurrentNotTheNewestKey = "Convergence K-4: a site seeded where its current instance, not its newest-numbered, met pruned history";
+
+    /// <summary>
+    /// Seed 103,091 (the ruling on it; I-6, I-8): a site with no running instance that is not fenced as retired, whose current
+    /// incarnation is a stopped instance's, restored again at a convergence point.
+    /// </summary>
+    public const string RestoredAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance restored again";
+
+    /// <summary>
+    /// Seed 103,109 (the ruling on it; K-1, I-10, D-10): a restore left replaying for a dependency whose only holders cannot
+    /// between them serve its stream without a gap from just above the restore's cursor; counted beside the excuse's own key.
+    /// </summary>
+    public const string DependencyHeldOnlyPastAGapKey = "Convergence D-10: a restore held by a dependency held only past a gap";
+
+    /// <summary>
     /// Seed 100,290: an isolated newest instance beside a peer gone back not restored again, because an older instance of the peer
     /// answered its enabling (seed 101,429's remedy is for an enabling left unanswered). Not an exclusion of its own: the site gone
     /// back is then counted under GoneBackLeftKey, and what the isolated instance holds under the ledger's exclusion of an instance
@@ -875,6 +894,10 @@ public static partial class Oracle
             // exporter having adopted nothing or been refused by the pruned-history check.
             coverage.Count(PrunedLeftBesideUnadoptedKey, world.PrunedLeftBesideUnadopted);
             world.PrunedLeftBesideUnadopted = 0;
+            coverage.Count(PrunedAtTheCurrentNotTheNewestKey, world.PrunedAtTheCurrentNotTheNewest);
+            world.PrunedAtTheCurrentNotTheNewest = 0;
+            coverage.Count(RestoredAgainWithoutCurrentKey, world.RestoredAgainWithoutCurrent);
+            world.RestoredAgainWithoutCurrent = 0;
             coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
             world.IsolatedLeftBesideAnOlderPeer = 0;
 
@@ -1703,6 +1726,18 @@ public static partial class Oracle
                 {
                     var newest = world.Site(name)!;
                     var other = world.Site(name == "A" ? "B" : "A")!;
+
+                    // Seeds 103,300 and 103,347: where the newest-numbered instance is fenced as retired, the site's live instance is
+                    // its newest that answers and is not fenced (as SeedExporter chooses), and that is the one whose pruned history
+                    // counts. Only then; otherwise the newest, as before.
+                    var current = await CurrentWhereNewestIsFenced(world, newest);
+                    if (current != newest && (await world.Observe.Report(current)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
+                        && !(await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory))
+                    {
+                        world.PrunedAtTheCurrentNotTheNewest++;
+                        newest = current;
+                    }
+
                     if ((await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
                         && await world.IsRunning(other))
                     {
@@ -1870,9 +1905,53 @@ public static partial class Oracle
                 return restored;
             }
 
+            // Seed 103,091 (the ruling on it; I-6, I-8): a site left with no running instance that is not fenced as retired,
+            // whose current incarnation is a stopped instance's, has no current instance at all; "the remedy is another restore"
+            // (I-6). Restored again from the backup its newest instance was restored from, as RestoreAgainBesideGoneBack does,
+            // rejoining, opening degraded where its peer is out of reach.
+            async Task<bool> RestoreAgainWithoutCurrent()
+            {
+                var restored = false;
+                foreach (var name in new[] { "A", "B" })
+                {
+                    var instances = world.Sim.Sites.Where(s => s.Name == name).ToList();
+                    var states = new List<(SiteRef Site, ReplicationState State)>();
+                    foreach (var instance in instances)
+                    {
+                        states.Add((instance, await world.Observe.Replication(instance)));
+                    }
+
+                    var running = states.Where(s => s.State.Mode != SiteMode.Stopped).ToList();
+                    if (running.Count == 0 || running.Any(s => s.State.ReadOnly is not ReadOnlyReason.IncarnationRetired))
+                    {
+                        continue;
+                    }
+
+                    var own = running[0].State.Site;
+                    if (running[0].State.Incarnations.FirstOrDefault(i => i.Site == own && i.IsCurrent) is not { } current
+                        || !states.Any(s => s.State.Mode == SiteMode.Stopped && s.State.CurrentIncarnation == current.Incarnation))
+                    {
+                        continue;
+                    }
+
+                    if (instances.OrderByDescending(s => s.Instance).Select(world.RestoredBy).FirstOrDefault(r => r is not null) is not { } restore)
+                    {
+                        continue;
+                    }
+
+                    await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
+                    await RegisterPeers(world, Do);
+                    world.RestoredAgainWithoutCurrent++;
+                    restored = true;
+                }
+
+                return restored;
+            }
+
             await Do(new Settle());
             await SeedWherePruned();
             await RestoreAgainBesideGoneBack();
+            await RestoreAgainWithoutCurrent();
             await ReplaceGoneBack();
 
             // Until nothing changes, at most three rounds: the skew deferred anywhere accepted (T-6, which may
@@ -1917,6 +1996,7 @@ public static partial class Oracle
                 await Do(new Settle());
                 acted |= await SeedWherePruned();
                 acted |= await RestoreAgainBesideGoneBack();
+                acted |= await RestoreAgainWithoutCurrent();
                 acted |= await ReplaceGoneBack();
                 if (!acted)
                 {
@@ -1947,6 +2027,28 @@ public static partial class Oracle
         /// fenced because its incarnation is retired; failing one, the newest instance of the other site, as before the
         /// ruling. The counterpart for a seed of what F7 and F-2 ruled for a replay.
         /// </summary>
+        /// <summary>
+        /// Seeds 103,300 and 103,347: where the newest instance of a site is fenced as retired, the newest of its instances that
+        /// answers and is not; otherwise the newest itself.
+        /// </summary>
+        private static async Task<SiteRef> CurrentWhereNewestIsFenced(WorldRun world, SiteRef newest)
+        {
+            if ((await world.Observe.Replication(newest)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+            {
+                return newest;
+            }
+
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name && s != newest).OrderByDescending(s => s.Instance))
+            {
+                if (await Answers(world, candidate) && (await world.Observe.Replication(candidate)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    return candidate;
+                }
+            }
+
+            return newest;
+        }
+
         private static async Task<SiteRef> SeedExporter(WorldRun world, SiteRef newest)
         {
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name).OrderByDescending(s => s.Instance))
@@ -3604,6 +3706,9 @@ public static partial class Oracle
                         coverage.Count(ReplayHeldForLostDependencyKey);
                     }
 
+                    coverage.Count(DependencyHeldOnlyPastAGapKey, replayHeldForLost ? world.DependencyHeldOnlyPastAGap : 0);
+                    world.DependencyHeldOnlyPastAGap = 0;
+
                     if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && !replayHeldForCounter && !replayHeldForLost && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
@@ -3750,6 +3855,11 @@ public static partial class Oracle
                 return false;
             }
 
+            // Seed 103,109 (the ruling on it; K-1): a holder counts only where the instances that still take part in exchanges
+            // (neither stopped nor gone back) can between them serve the holder's row's stream without a gap from just above what
+            // this restore has received of it: a site "serves a stream only from where it holds it without a gap".
+            var logs = new List<ChangeLogState>();
+            var holders = new List<(ReplicationState State, ChangeLogState Log)>();
             foreach (var instance in world.Sim.Sites)
             {
                 var held = await world.Observe.Replication(instance);
@@ -3758,9 +3868,54 @@ public static partial class Oracle
                     continue;
                 }
 
+                var instanceLog = await world.Observe.Log(instance);
+                holders.Add((held, instanceLog));
+                if (instance != site && held.Mode != SiteMode.GoneBack)
+                {
+                    logs.Add(instanceLog);
+                }
+            }
+
+            var pastAGap = false;
+            foreach (var (held, heldLog) in holders)
+            {
                 var waiting = held.Buffer.Select(b => b.Change.Id).ToHashSet();
-                if ((await world.Observe.Log(instance)).Changes.Any(r => waitsFor.Contains(new EntityRef(r.Envelope.EntityType, r.Envelope.EntityId)) && !waiting.Contains(r.Envelope.Id)
+                foreach (var r in heldLog.Changes.Where(r => waitsFor.Contains(new EntityRef(r.Envelope.EntityType, r.Envelope.EntityId)) && !waiting.Contains(r.Envelope.Id)
                     && r.Disposition is not { Kind: DispositionKind.Rejected }))
+                {
+                    if (ServableBetween(logs, state, r.Envelope.Coordinates))
+                    {
+                        return false;
+                    }
+
+                    pastAGap = true;
+                }
+            }
+
+            if (pastAGap)
+            {
+                world.DependencyHeldOnlyPastAGap++;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Seed 103,109 (K-1): whether the instances whose logs are given hold, between them, a row of the change's stream at every
+        /// sequence from just above what the restore has received of it up to the change.
+        /// </summary>
+        private static bool ServableBetween(List<ChangeLogState> logs, ReplicationState state, Coordinates at)
+        {
+            if (at.Stream == new OriginStream(state.Site, state.CurrentIncarnation))
+            {
+                return true;
+            }
+
+            var from = (state.Cursors.TryGetValue(at.Stream, out var cursor) ? cursor.Received.Value : 0) + 1;
+            var held = logs.SelectMany(l => l.Changes).Where(r => r.Envelope.Coordinates.Stream == at.Stream).Select(r => r.Envelope.Coordinates.Sequence.Value).ToHashSet();
+            for (var sequence = from; sequence <= at.Sequence.Value; sequence++)
+            {
+                if (!held.Contains(sequence))
                 {
                     return false;
                 }

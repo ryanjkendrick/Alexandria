@@ -3096,6 +3096,115 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(173),
         ]) { Unregistered = true }),
 
+        // Seed 103,091 reduced (the ruling on it; I-6, I-8): A#2 goes back after B received its label; B#3 adopts #34 and is left
+        // replaying beside it, and the convergence point restores B again degraded (B#4, #39), which loses the contest to #34 on
+        // the word of A's first instance, while #34's instance is stopped. B has no current instance: restored again, the restore
+        // stops at pruned history (the seed A#3 holds none of B's earlier streams) and is seeded from A#3; B's seed then reports
+        // to A#3 as B's current incarnation, and A#3 takes A#2's two adoption changes (A/#20, 1 and 2) at the fence.
+        ("s103091-restored-again-without-a-current-instance", new History(103091UL, true,
+        [
+            new ExportSeedStep(28, "A", "e28"),
+            new ConvergeStep(69),
+            new TakeBackupStep(74, "A", "b74"),
+            new RestoreBackupStep(78, "b74", true, false, false, false, null),
+            new SettleStep(102, 20),
+            new TakeBackupStep(104, "A", "b104"),
+            new CreateLabelStep(105, "A", "l105", "after 105"),
+            new PullStep(108, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(110, "b104"),
+            new PullStep(113, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new SeedSiteStep(117, "e28", "B", true, null),
+            new TakeBackupStep(122, "B", "b122"),
+            new RestoreBackupStep(131, "b122", true, true, true, false, null),
+            new ConvergeStep(135),
+        ])),
+
+        // Seed 103,109 reduced (the ruling on it; K-1, I-10, D-10): A pruned its log after B received A/#1 9 (an embedding space),
+        // then wrote a page (A/#1 10 and 11), which B revised; A is restored from before them with its first instance left
+        // running, and B is put back and goes back. B, seeded from A#3, holds B's revision waiting for the page. A's first instance
+        // holds the page but only past the gap at 9, and B's instances that hold 9 are stopped: nothing can serve it, so it is
+        // lost history (D-10), and the excuse holds the restore.
+        ("s103109-restore-held-by-a-dependency-past-a-gap", new History(103109UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateEmbeddingSpaceStep(9, "A", "s9", ModelBackend.Builtin, "model-0", 8),
+            new SettleStep(23, 20),
+            new ClockChangeStep(24, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(28, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
+            new CreatePageStep(62, "A", "g62", "r62", "p2", null, "shape 62"),
+            new SettleStep(64, 20),
+            new AddRevisionStep(68, "B", "r68", "g62", "r62", [], false, "kept 68"),
+            new RestoreBackupStep(83, "b4", true, false, false, true, null),
+            new TakeBackupStep(97, "B", "b97"),
+            new CreateLabelStep(98, "B", "l98", "after 98"),
+            new SettleStep(100, 20),
+            new PutBackStep(101, "b97"),
+            new ConvergeStep(180),
+        ])),
+
+        // Seed 103,109's stub finding reduced (K-1): A expunges B's conversation and message after B received A/#1 9; A is restored
+        // from before the purge with its first instance left running, and B goes back. A#3 holds the conversation and message as
+        // stubs, and the purge only A's first instance holds, past its gap at 9: a stub whose purge is held only past a gap.
+        ("s103109-stub-whose-purge-is-past-a-gap", new History(103109UL, false,
+        [
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateEmbeddingSpaceStep(9, "A", "s9", ModelBackend.Builtin, "model-0", 8),
+            new SettleStep(23, 20),
+            new ClockChangeStep(24, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(28, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
+            new CreatePrincipalStep(50, "B", "u50", "LocalUser", "Member 50", null),
+            new CreateConversationStep(54, "B", "c54", ConversationKind.General, "u50"),
+            new AddMessageStep(55, "B", "x55", "c54", MessageRole.User, "dated 55", [], [], null, "u50"),
+            new SettleStep(56, 20),
+            new ExpungeConversationsOfStep(57, "A", "u50", null, 9, null),
+            new RestoreBackupStep(83, "b4", true, false, false, true, null),
+            new TakeBackupStep(97, "B", "b97"),
+            new CreateLabelStep(98, "B", "l98", "after 98"),
+            new SettleStep(100, 20),
+            new PutBackStep(101, "b97"),
+            new ConvergeStep(180),
+        ])),
+
+        // Seed 103,213 reduced (T-8; the model's correction): B's clock 60 s ahead carries A's HLC; A#2 is loaded from a backup
+        // while that HLC is ahead of its wall clock, so the load names B; at the convergence point A#2's wall clock is set back and
+        // its enabling adopts afresh, a stamp of its own that raises only the logical counter: the alert still names B.
+        ("s103213-enable-adopting-afresh-keeps-the-name", new History(103213UL, false,
+        [
+            new ClockChangeStep(39, "B", "Restart", 60L, false, 0L),
+            new ClockChangeStep(52, null, "Elapse", 7862400L, false, 0L),
+            new CreateProjectStep(63, "A", "p63", "ops-2"),
+            new SettleStep(64, 20),
+            new CreatePageStep(65, "B", "g65", "r65", "p63", null, "late 65"),
+            new SettleStep(66, 20),
+            new TakeBackupStep(73, "A", "b73"),
+            new RestoreBackupStep(81, "b73", false, true, true, false, null),
+            new CompleteRestoreStep(83, "A"),
+            new RestoreBackupStep(85, "b73", true, false, false, false, null),
+            new ClockChangeStep(132, "B", "Set", 172800L, false, 0L),
+            new ConvergeStep(157),
+        ])),
+
+        // Seeds 103,347 (reduced) and 103,300 (K-4, I-7): B deregisters A and prunes its log; B is restored twice from one backup,
+        // the second restore left beside the first. At the convergence point the newest-numbered instance, B#3, is fenced as
+        // retired, and B#2, the instance that answers and is not fenced, meets pruned history. The convergence point seeds B as it
+        // seeds a site whose newest instance meets it; before the correction it looked at B#3 alone and left B#2 unseeded, and the
+        // sites differed after settling.
+        ("s103347-pruned-history-at-the-current-not-the-newest", new History(103347UL, true,
+        [
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(9, "B", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(23, "B", "b23"),
+            new RestoreBackupStep(35, "b23", true, true, true, true, null),
+            new RestoreBackupStep(40, "b23", true, true, false, true, null),
+            new ConvergeStep(65),
+        ])),
+
         // Decision 104 (2), C-144, seed 102,547 reduced (an unregistered world): A is put back beside its restored instance, so
         // A#1 runs on, fenced, and holds no row of B (B's creation was pruned before A#1 could pull it). B#2 is backed up and
         // writes a page that only A#1 pulls (the link to A#2 down); B is restored from that backup degraded (B#3), fence 2 of
@@ -3702,6 +3811,26 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (171, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "pull Completed: ; marks A 3, A 9, B 3"),
                 (172, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "restore Open; marks A 3, A 9, B 3"),
                 (173, Fuzzing.Facts.All(Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Instances()), "no alert; A Stopped, A#2 Stopped, A#3 Open, B Stopped, B#2 Stopped, B#3 Open")],
+        },
+        ["s103109-restore-held-by-a-dependency-past-a-gap"] = new(17, 0)
+        {
+            Counters = [Oracle.ReplayHeldForLostDependencyKey, Oracle.DependencyHeldOnlyPastAGapKey],
+        },
+        ["s103109-stub-whose-purge-is-past-a-gap"] = new(18, 0)
+        {
+            Counters = [Ledger.StubWhosePurgeIsHeldOnlyPastAGap],
+        },
+        ["s103213-enable-adopting-afresh-keeps-the-name"] = new(12, 0)
+        {
+            Facts = [(157, Fuzzing.Facts.AlertsNaming("A#2"), "alerts HlcAheadOfWallClock naming B")],
+        },
+        ["s103091-restored-again-without-a-current-instance"] = new(14, 0)
+        {
+            Counters = [Oracle.RestoredAgainWithoutCurrentKey],
+        },
+        ["s103347-pruned-history-at-the-current-not-the-newest"] = new(7, 0)
+        {
+            Counters = [Oracle.PrunedAtTheCurrentNotTheNewestKey],
         },
         ["s102547-parted-above-the-fence-at-an-older-instance"] = new(18, 0)
         {

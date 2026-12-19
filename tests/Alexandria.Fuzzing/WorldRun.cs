@@ -174,6 +174,24 @@ public sealed class WorldRun : IAsyncDisposable
     public int PrunedLeftBesideUnadopted { get; set; }
 
     /// <summary>
+    /// Seeds 103,300 and 103,347: how many times a convergence point seeded a site whose current instance, not its newest-numbered
+    /// (fenced as retired), showed pruned history; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int PrunedAtTheCurrentNotTheNewest { get; set; }
+
+    /// <summary>
+    /// Seed 103,091: how many times a convergence point restored again a site with no running instance not fenced as retired,
+    /// whose current incarnation is a stopped instance's; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int RestoredAgainWithoutCurrent { get; set; }
+
+    /// <summary>
+    /// Seed 103,109: how many times D-10's excuse held a restore for a dependency whose only holders cannot serve it across a gap;
+    /// the oracle counts and clears it where the excuse is counted.
+    /// </summary>
+    public int DependencyHeldOnlyPastAGap { get; set; }
+
+    /// <summary>
     /// Seed 100,290: how many times a convergence point left an isolated newest instance as it was, beside a peer gone back, because
     /// an older instance of the peer answered its enabling; the oracle counts and clears it after each convergence point.
     /// </summary>
