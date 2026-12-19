@@ -221,9 +221,9 @@ public static class Floors
     {
         ["Excluded F63: two restores would wait on each other"] = 2,
         // Decision 102 (3): the three changes s101109-restore-held-by-lost-history's restore writes as it adopts, held only by it
-        // while D-10 leaves it replaying (ceiling 0 before it).
-        [Ledger.HeldWhereNothingAnswers] = 3,
-        [Oracle.ReplayHeldForLostDependencyKey] = 1,
+        // while D-10 leaves it replaying (ceiling 0 before it), and the two of s102143-restore-held-by-a-project-only-a-seed-held.
+        [Ledger.HeldWhereNothingAnswers] = 5,
+        [Oracle.ReplayHeldForLostDependencyKey] = 2,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
         // Seed 100,290: s100290-isolated-beside-an-older-peer-instance leaves B gone back beside A's isolated newest, which an older
