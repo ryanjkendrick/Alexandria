@@ -18,11 +18,11 @@ index 2bb910d..d19f96f 100644
 +    }
  }
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index 71ed2e4..be90aa1 100644
+index d26224f..a24b196 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -1193,7 +1193,7 @@ public sealed partial class SiteService
-             await writer.Flush(cancellationToken);
+@@ -1257,7 +1257,7 @@ public sealed partial class SiteService
+             await GoneBackCheck.RecordAboveFence(writer, environment.Site, caller, verdict!, request.UnknownStreams, cancellationToken);
              if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
              {
 -                await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);

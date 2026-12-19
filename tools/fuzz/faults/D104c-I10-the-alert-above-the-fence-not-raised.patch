@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index 15b7ff7..955347e 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -330,7 +330,7 @@ internal static class GoneBackCheck
+         ArgumentNullException.ThrowIfNull(writer);
+         ArgumentNullException.ThrowIfNull(verdict);
+         ArgumentNullException.ThrowIfNull(unknown);
+-        if (!verdict.FromOlder || !unknown.Any(u => u.Stream.Site == self))
++        if (!verdict.FromOlder || !unknown.Any(u => u.Stream.Site == self) || unknown.Count > 0) // Seeded fault D104c: the alert is never raised.
+         {
+             return;
+         }

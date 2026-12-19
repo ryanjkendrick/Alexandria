@@ -3073,7 +3073,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // restore completes and opens, and at the convergence point A#2, holding B's row, finds it has gone back and is rebuilt
         // from a seed of B. A registers B (167, so that B#3 may pull); B#3's first completion takes the mark A#2 reports, 10 of
         // A's earlier stream (170); the next pull is told A#2 holds another change there, and the mark falls to the 9 B#3 has
-        // received (171), so the completion opens B#3 (172). Seeded faults D104a to D104c.
+        // received (171), so the completion opens B#3 (172). Seeded fault D104a.
         ("s102571-mark-falls-on-the-peer-holding-another", new History(102571UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
@@ -3101,7 +3101,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // writes a page that only A#1 pulls (the link to A#2 down); B is restored from that backup degraded (B#3), fence 2 of
         // B#2's stream. A#1 cannot learn the incarnation retired (I-5), so its fence never rises; once A's current incarnation
         // has reported, B#3 raises StreamParted naming A, B#2's stream and the first sequence above the fence, and admits
-        // nothing above it. The two changes are named reported, not owed.
+        // nothing above it. The two changes are named reported, not owed. Seeded fault D104c.
         ("s102547-parted-above-the-fence-at-an-older-instance", new History(102547UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
