@@ -3170,6 +3170,70 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(180),
         ])),
 
+        // Seed 100,246 reduced (ruling F-8; I-6): A is restored and put back; B is backed up and restored, its replay from A
+        // partial; A is backed up and restored again, both restores left replaying. At the convergence point B is restored again
+        // beside A#4 (RestoreAgainBesideGoneBack); the new instance is fenced as retired at once, since A#4 holds as B's current
+        // the incarnation of B#2, now stopped. That is ruling F-8's state, left as it is; before the correction the convergence
+        // point restored B again and again (no current instance), each new instance retired in the same way, and A#4 was left
+        // replaying without the excuse.
+        ("s100246-no-current-instance-left-to-f8", new History(100246UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+            new TakeBackupStep(50, "A", "b50"),
+            new CreateProjectStep(51, "A", "p51", "docs"),
+            new SettleStep(54, 20),
+            new RestoreBackupStep(55, "b50", true, true, true, false, null),
+            new ConvergeStep(77),
+            new PutBackStep(91, "b50"),
+            new CreatePageStep(95, "B", "g95", "r95", "p2", null, "shape 95"),
+            new SettleStep(96, 20),
+            new TakeBackupStep(97, "B", "b97"),
+            new LinkStep(98, "A", "B", false),
+            new PublishGenerationStep(99, "A", "n99", "r95", "g95", 1, 1, "k7", ["chunk why"]),
+            new ClockChangeStep(100, null, "Elapse", 1L, false, 0L),
+            new PublishGenerationStep(101, "B", "n101", "r95", "g95", 1, 1, "k7", ["chunk ex"]),
+            new LinkStep(102, "A", "B", true),
+            new SettleStep(103, 20),
+            new RestoreBackupStep(106, "b97", true, true, true, false, null),
+            new PullStep(107, "B", "A", "InOrder", ["c104.0", "c101.0"], 0, 0L, null, false, null),
+            new TakeBackupStep(114, "A", "b114"),
+            new CreateProjectStep(115, "A", "p115", "ops-2"),
+            new SettleStep(118, 20),
+            new RestoreBackupStep(119, "b114", true, true, true, false, null),
+            new SetBuildStep(124, "A", "Current"),
+            new ConvergeStep(125),
+        ])),
+
+        // Seed 101,245 reduced (ruling F-8; I-6): the same state reached through a deregistration and pruned history: A and B are
+        // each restored, A's restore replaying in part. Before the correction the convergence point restored B again (three
+        // times in the full seed), and A's newest instance was left holding B's change buffered for skew at rest.
+        ("s101245-no-current-instance-left-to-f8-skew", new History(101245UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ConfigurePeerStep(9, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(12, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(14, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(66, "B", "b66"),
+            new CreatePageStep(75, "B", "g75", "r75", "p2", null, "derived 75"),
+            new ConvergeStep(85),
+            new ClockChangeStep(89, "B", "Elapse", 3600L, false, 0L),
+            new ExpungeStep(90, "B", ["r49"]),
+            new PutBackStep(91, "b66"),
+            new CreateEmbeddingSpaceStep(95, "B", "s95", ModelBackend.Builtin, "model-1", 8),
+            new SettleStep(98, 20),
+            new AddRevisionStep(99, "A#3", "r99", "g75", "r75", [], false, "edit 99"),
+            new TakeBackupStep(100, "A", "b100"),
+            new CreateProjectStep(101, "A", "p101", "ops-2"),
+            new SettleStep(104, 20),
+            new RestoreBackupStep(105, "b100", true, true, true, false, null),
+            new PullStep(106, "A", "B", "InOrder", ["c103.0", "c101.0"], 0, 0L, 1, false, null),
+            new TakeBackupStep(120, "B", "b120"),
+            new RestoreBackupStep(125, "b120", true, true, true, false, null),
+            new ConvergeStep(136),
+        ])),
+
         // Seed 103,213 reduced (T-8; the model's correction): B's clock 60 s ahead carries A's HLC; A#2 is loaded from a backup
         // while that HLC is ahead of its wall clock, so the load names B; at the convergence point A#2's wall clock is set back and
         // its enabling adopts afresh, a stamp of its own that raises only the logical counter: the alert still names B.
@@ -3823,6 +3887,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["s103213-enable-adopting-afresh-keeps-the-name"] = new(12, 0)
         {
             Facts = [(157, Fuzzing.Facts.AlertsNaming("A#2"), "alerts HlcAheadOfWallClock naming B")],
+        },
+        ["s100246-no-current-instance-left-to-f8"] = new(25, 0)
+        {
+            Counters = [Oracle.LeftToRetiredPeerHolderGoneKey, Oracle.RetiredPeerHolderGoneKey],
+        },
+        ["s101245-no-current-instance-left-to-f8-skew"] = new(20, 2)
+        {
+            Counters = [Oracle.LeftToRetiredPeerHolderGoneKey, Oracle.RetiredPeerHolderGoneKey],
         },
         ["s103091-restored-again-without-a-current-instance"] = new(14, 0)
         {
