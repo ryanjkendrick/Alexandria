@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 150 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 151 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 150 fixed histories first without any fault (they must find nothing), then each of the 119 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 151 fixed histories first without any fault (they must find nothing), then each of the 119 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1359,6 +1359,59 @@ K4-K4 now removes only the two calls. The method stays because the gone-back ans
 - **Seeds 102,143 (57 steps) and 102,547 (not reduced):** not looked at again.
 
 ### P1A-0, the open seeds of the hosted surveys
+
+**Seed 102,547: a peer's writes held only by an older instance that cannot learn they are fenced; the rules do not say.**
+Reduced with the ledger alone from 165 to 18 steps, then replayed with every comparison and traced. The product and the model
+agree on every report, and the ledger alone finds it, in both, at step 165. In outline:
+
+- A creates a project and is backed up (b29). It is restored rejoining (A#2), pulls B, and B prunes its log. A is put back
+  to b29 (step 77), so A#1 runs again beside A#2. At the convergence point A#1 learns it is retired and fences itself
+  (SelfFenced). It also holds no row of site B: B's creation was pruned before A#1 could pull it, so A#1 shows PrunedHistory,
+  and every later Site.Update of B waits in A#1's buffer for `Site:siteB`.
+- B is restored rejoining (B#2, incarnation #29) and opens. The link between A#2 and B goes down. B#2 is backed up (b141,
+  B/#29 at 2) and writes a page (B/#29 3 and 4). At the next settle only A#1 pulls it, and applies the page.
+- B is restored from b141 (B#3). A#2 is out of reach, so B#3 opens degraded on the operator's acknowledgement (I-6). B#3,
+  and A#2 after it, hold #29 retired with fence 2.
+
+At step 165, B#3 and A#2 hold B/#29 to 2, and A#1 alone holds 3 and 4. B#3 pulls from A#1 and completes with nothing to
+deliver, because a complete retired stream is not asked for until its fence rises (I-7). Under I-3, the fence would rise
+to 4 the moment A#1 learned #29 was retired, since A#1 has received 4. But I-5 lets a site merge incarnation reports only
+into a Site row it holds, and A#1 holds none, so it never learns it. So nothing moves, and no alert names the two changes. The
+only notices are B#3's degraded acknowledgement, which accepts that the restore "may lack its own site's later writes, which
+the peer holds" (I-6), and A#1's SelfFenced and PrunedHistory alerts.
+
+The ledger finds `a committed change not received while an instance that answers holds it` at A#2 and at B#3, and names
+A#1 as the holder. Its `AboveAFence` name applies only where the writer's site alone holds the change, and here A#1 holds it too.
+No decision covers this case:
+
+- Decision 98's excuse (an older instance of the peer, never asked) needs the writer to have raised GoneBack, and B#2 did not
+  go back. It was replaced by a degraded restore.
+- Decision 101's excuse (SelfFenced) is for the writer itself, not for a holder.
+- Decision 102 (1) is for a stream the writer pruned.
+
+The case is neither a model fault nor a product fault. The harness should not excuse it until a rule says the loss is accepted.
+
+**Question for a ruling.** I-8 promises that a peer "takes everything the instance wrote". I-3 and I-5 together leave
+another site's later writes, held only by an older instance with no Site row of their writer, below no fence that will ever
+rise. Which outcome is right?
+
+- (a) The loss is accepted. Then the ledger needs a name for it: held only by an older instance of the other site that knows
+  no Site row of the writer, above the fence the newest instances hold. The notice would be the degraded acknowledgement,
+  and I-10's advice to stop older instances before a restore.
+- (b) The instance should report it. For example, an instance with incarnation reports waiting on a missing Site row
+  reports the heads it holds of that site's streams, so the puller raises its fence or reports the gap as a rejection (I-2,
+  D-7).
+
+The reduced history (unregistered world) is below. It is not added as a fixed history, because it fails on this build and
+waits for the ruling:
+
+```
+CreateProject(2, A, p2); TakeBackup(29, A, b29); RestoreBackup(36, b29, rejoining); EnableReplication(64, A);
+Pull(65, A <- B, Everything); Elapse(67, 7,862,400 s); RunJob(71, B, ChangeLogPruning); PutBack(77, b29); Converge(78);
+TakeBackup(79, B, b79); RestoreBackup(84, b79, rejoining); CompleteRestore(86, B); Link(128, A, B, down);
+TakeBackup(141, B, b141); CreatePage(143, B, g143 in p2); Settle(144, 20); RestoreBackup(145, b141, degraded);
+Converge(165)
+```
 
 **Seed 102,143: D-10's excuse was too narrow (the harness's own); corrected.** Reduced from 57 to 18 steps:
 
