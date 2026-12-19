@@ -394,7 +394,14 @@ it lost, what it writes there next parts from nothing. The fall is of that part 
 falls below what the site itself has received of the stream, the loaded rows and what it has
 received since, which it holds already and has nothing to wait for. Nor does it ever raise one: a
 site that has received more of a stream than its mark asks for, some of it still waiting in its
-buffer, keeps the mark it has. Where the same handshake shows
+buffer, keeps the mark it has. The peer's part of the mark of a
+stream of the peer's own site is nothing where the peer's current incarnation answers a request for
+that stream that it holds another change at the sequence asked from (I-10): what it reports of the
+stream is of another history than the site holds, no exchange with it can bring what would follow
+the site's own rows, and the mark is what the site itself has received. That peer has gone back,
+and nothing more is made of it here: it is found as I-10 says once it knows this site's current
+incarnation, which a restore that went on waiting could never show it. Where the same handshake
+shows
 the instance retired, pruned history is the end that is shown, since a seed answers both; the
 retirement is reported beside it. It is not forwarding between three live sites, which is out of
 scope.
@@ -447,7 +454,11 @@ gone back** where the peer has received more of the stream the instance writes u
 instance has written, where the instance holds another change at the sequence reported, or where a
 responder says that it holds another change at the sequence the instance asked from. A responder
 that finds so of a stream of the puller's site serves nothing of it and says so; one that finds so
-of a stream of its own site has gone back itself, and is judged before it serves anything. A peer
+of a stream of its own site has gone back itself, and is judged before it serves anything. Where
+it concludes nothing of that stream, because it does not know the puller as the peer's current
+incarnation, it serves nothing of the stream and says that it holds another change there, as it
+does of a stream of the puller's site: a restore that asked would otherwise wait for good on a mark
+that no exchange can bring (I-7). A peer
 that has received more than the instance has written is evidence by the sequence alone. Of a stream
 of its own site that the instance does not write under, only the peer's current incarnation shows
 it, as this site knows that incarnation once the report is merged (I-5). A load that has adopted
@@ -462,6 +473,17 @@ from somewhere at or below it on, the older instance holds other changes than th
 they are lost with that instance unless they are carried over by hand. They may be what this site
 wrote after it went back, or what it wrote before, where only the older instance had received that.
 The alert stands for good, since nothing the site can see ends it; dismissing it is an operator's.
+The same alert is raised for what an older instance of the peer alone has received and cannot
+offer. A report of how far a side has received gives every stream it holds changes of, whether or
+not it knows the stream's incarnation (I-5). Where an older instance of the peer so shows, on either
+side of an exchange, that it has received more of a retired stream of the instance's own site than
+the fence the instance holds once that exchange is merged, the instance admits nothing above the
+fence (I-2) and reports it: the alert names the first sequence above the fence. An older instance
+that knows the incarnation as retired raises its own fence to what it has received and reports it
+(I-3), so that nothing is left above and the instance takes it as before; one that holds no row of
+the site can never learn that (I-5). The alert is not raised before the peer's current incarnation
+has reported since the load, since the fence may still rise with that report. A showing made before
+it is not kept: the next exchange with the older instance makes it again.
 Of two changes at one sequence nothing is concluded where either side has no identifier to give or
 the instance no longer holds a row there: neither is evidence. The comparison is made under the
 exclusion that allocates sequences (T-1), against the head at that moment, and before anything else
@@ -1769,3 +1791,5 @@ named after the rules it exercises.
 | C-140 | A lost instance's stream parted between the peer's current incarnation and an older one, the older holding what was written before the site went back or after it; the instance that replaced the lost one goes on and raises the alert that names the stream and the sequence | I-10 | 1A |
 | C-141 | A peer put back to an earlier state during a restore here, what it lost having been received by nobody; the mark falls to what it now reports, and the restore opens | I-7, I-10 | 1A |
 | C-142 | A site restored from a backup that holds its peer deregistered, which writes, prunes what it wrote by age, registers the peer again, and learns from it that it is retired; the peer, which received none of it, raises the alert of pruned history, and the alert stands while the peer needs any of it | K-1, I-7, I-8, K-4 | 1A |
+| C-143 | A site seeded from its peer, the peer then put back to before the seed and writing on under the same incarnation, and both restored, the peer's new instance holding no row of the site; asked by the site's restore for its own earlier stream, the peer's instance says that it holds another change there, the restore's mark of that stream falls to what the restore has received and it opens, and the peer's instance, once it holds the site's row, finds that it has gone back and stops | I-7, I-10 | 1A |
+| C-144 | An older instance of the peer, which holds no row of the site, alone received what an instance of the site wrote after a backup; the site, restored from that backup, admits none of it above its fence, and once the peer's current incarnation has reported raises the alert of a parted stream, which names the peer, the stream and the first sequence above the fence | I-10, I-5, I-2 | 1A |
