@@ -415,6 +415,13 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
         // through a deregistration and a registration again; the alert stands while the site needs
         // those changes, and that instance, fenced, may never report again.
         var deregistered = (await writer.Data.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
+        var state = await writer.Data.State(cancellationToken);
+
+        // K-4: a refusal as deregistered that the site kept on its state, holding no row for the peer
+        // that refused it, moves to the row registered for that peer, the fence and the alert alike
+        // (phase 0 has one peer): registering lifts neither. From then on the row's answers end the
+        // alert and a completed exchange with the peer's current incarnation lifts the fence, as on
+        // any peer's row; kept on the state, nothing would ever lift them once the row is held.
         await writer.Data.Put(
             new ReplicationPeerRow
             {
@@ -422,11 +429,22 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
                 IsEnabled = true,
                 RegisteredAt = writer.Stamp.WallClock,
                 OlderInstancesServeFrom = deregistered?.OlderInstancesServeFrom ?? ValueMap<IncarnationId, Sequence>.Empty,
+                FencedAsDeregistered = state?.FencedAsDeregisteredWithoutPeerRow == true,
+                LastError = state?.LastAnsweredDeregisteredWithoutPeerRow == true ? PeerError.Deregistered : null,
             },
             cancellationToken);
-        if (await writer.Data.State(cancellationToken) is { PeerToRegister: { } waited } state && waited == peer)
+        if (state is not null)
         {
-            await writer.Data.Put(state with { PeerToRegister = null }, cancellationToken);
+            var next = state with
+            {
+                PeerToRegister = state.PeerToRegister == peer ? null : state.PeerToRegister,
+                FencedAsDeregisteredWithoutPeerRow = false,
+                LastAnsweredDeregisteredWithoutPeerRow = false,
+            };
+            if (next != state)
+            {
+                await writer.Data.Put(next, cancellationToken);
+            }
         }
 
         await writer.Audit(

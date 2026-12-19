@@ -498,23 +498,25 @@ public sealed partial class SiteService
             state = state with { PeerToRegister = null };
         }
 
+        // K-4: a refusal kept on the state of a site that held no row for its peer, a seed's refused
+        // attempt's or a restore's loaded rows', moved to the row registered above; the state written
+        // below is what the registration left of it.
+        if (await writer.State(cancellationToken) is { } registeredState)
+        {
+            state = state with
+            {
+                FencedAsDeregisteredWithoutPeerRow = registeredState.FencedAsDeregisteredWithoutPeerRow,
+                LastAnsweredDeregisteredWithoutPeerRow = registeredState.LastAnsweredDeregisteredWithoutPeerRow,
+            };
+        }
+
         // K-4: a call refused as deregistered reached a peer that refuses this site; the load went on
         // as with a peer out of reach, and the site is fenced by the refusal from the moment it
         // opens, until the peer registers it again and an exchange with it completes. A site that holds
-        // no row for that peer keeps the refusal on its state, written with the state below. A refusal
-        // a seed's refused attempt kept on its state (its load's state holds none) moves to the
-        // exporter's row, registered above; a restore's is on its rows or state already.
-        var kept = isSeed && state.FencedAsDeregisteredWithoutPeerRow;
-        if (deregistered || kept)
+        // no row for that peer keeps the refusal on its state, written with the state below.
+        if (deregistered && !await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
         {
-            if (!await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
-            {
-                state = WithoutPeerRowDeregistered(state);
-            }
-            else if (kept)
-            {
-                state = state with { FencedAsDeregisteredWithoutPeerRow = false, LastAnsweredDeregisteredWithoutPeerRow = false };
-            }
+            state = WithoutPeerRowDeregistered(state);
         }
 
         // What the peer says of the incarnations of every other site whose row the loaded rows hold
