@@ -1,0 +1,86 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 8a9f622..ae9bb41 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -498,25 +498,23 @@ public sealed partial class SiteService
+             state = state with { PeerToRegister = null };
+         }
+ 
+-        // K-4: a refusal kept on the state of a site that held no row for its peer, a seed's refused
+-        // attempt's or a restore's loaded rows', moved to the row registered above; the state written
+-        // below is what the registration left of it.
+-        if (await writer.State(cancellationToken) is { } registeredState)
+-        {
+-            state = state with
+-            {
+-                FencedAsDeregisteredWithoutPeerRow = registeredState.FencedAsDeregisteredWithoutPeerRow,
+-                LastAnsweredDeregisteredWithoutPeerRow = registeredState.LastAnsweredDeregisteredWithoutPeerRow,
+-            };
+-        }
+-
+         // K-4: a call refused as deregistered reached a peer that refuses this site; the load went on
+         // as with a peer out of reach, and the site is fenced by the refusal from the moment it
+         // opens, until the peer registers it again and an exchange with it completes. A site that holds
+-        // no row for that peer keeps the refusal on its state, written with the state below.
+-        if (deregistered && !await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
++        // no row for that peer keeps the refusal on its state, written with the state below. A refusal
++        // a seed's refused attempt kept on its state (its load's state holds none) moves to the
++        // exporter's row, registered above; a restore's is on its rows or state already.
++        var kept = isSeed && state.FencedAsDeregisteredWithoutPeerRow;
++        if (deregistered || kept)
+         {
+-            state = WithoutPeerRowDeregistered(state);
++            if (!await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
++            {
++                state = WithoutPeerRowDeregistered(state);
++            }
++            else if (kept)
++            {
++                state = state with { FencedAsDeregisteredWithoutPeerRow = false, LastAnsweredDeregisteredWithoutPeerRow = false };
++            }
+         }
+ 
+         // What the peer says of the incarnations of every other site whose row the loaded rows hold
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+index 90639cb..71d8cc3 100644
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -415,13 +415,6 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
+         // through a deregistration and a registration again; the alert stands while the site needs
+         // those changes, and that instance, fenced, may never report again.
+         var deregistered = (await writer.Data.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
+-        var state = await writer.Data.State(cancellationToken);
+-
+-        // K-4: a refusal as deregistered that the site kept on its state, holding no row for the peer
+-        // that refused it, moves to the row registered for that peer, the fence and the alert alike
+-        // (phase 0 has one peer): registering lifts neither. From then on the row's answers end the
+-        // alert and a completed exchange with the peer's current incarnation lifts the fence, as on
+-        // any peer's row; kept on the state, nothing would ever lift them once the row is held.
+         await writer.Data.Put(
+             new ReplicationPeerRow
+             {
+@@ -429,22 +422,11 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
+                 IsEnabled = true,
+                 RegisteredAt = writer.Stamp.WallClock,
+                 OlderInstancesServeFrom = deregistered?.OlderInstancesServeFrom ?? ValueMap<IncarnationId, Sequence>.Empty,
+-                FencedAsDeregistered = state?.FencedAsDeregisteredWithoutPeerRow == true,
+-                LastError = state?.LastAnsweredDeregisteredWithoutPeerRow == true ? PeerError.Deregistered : null,
+             },
+             cancellationToken);
+-        if (state is not null)
++        if (await writer.Data.State(cancellationToken) is { PeerToRegister: { } waited } state && waited == peer)
+         {
+-            var next = state with
+-            {
+-                PeerToRegister = state.PeerToRegister == peer ? null : state.PeerToRegister,
+-                FencedAsDeregisteredWithoutPeerRow = false,
+-                LastAnsweredDeregisteredWithoutPeerRow = false,
+-            };
+-            if (next != state)
+-            {
+-                await writer.Data.Put(next, cancellationToken);
+-            }
++            await writer.Data.Put(state with { PeerToRegister = null }, cancellationToken);
+         }
+ 
+         await writer.Audit(
