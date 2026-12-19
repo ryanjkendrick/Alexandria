@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 155 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 158 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 155 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 158 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1653,6 +1653,35 @@ fuzzer's reading of a holder that K-1 keeps from serving. In the product and the
 anyone who lacks 9. The question: is a change held only by an instance that can serve it to no one across a gap it pruned lost
 (D-10's lost history, and lost for the ledger), so that both should count a holder only where it can serve from the asker's
 cursor? Left failing until ruled.
+
+*103,091, ruled.* The change stands. The site returns by the seed that follows: the restore stops at the pruned-history
+check, and the seed then brings it back. That is the rules' own sequence (I-7, K-4).
+
+*103,109, ruled: lost history; corrected.* The ruling: a change is lost to an asker where no instance that still takes part in
+exchanges can serve it to that asker without a gap (K-1). The loss is the one I-10 names, where one site has gone back and the
+other was restored: what the stopped site "had received of the restored one, and the backup lacks, is then held by the stopped
+site alone", here A/#1 9 to 11. D-10 covers the waiting change. Two names now count a holder only that way:
+
+- D-10's excuse (`ReplayHeldForLostDependency`) counts a holder's row only where the instances that are neither stopped nor gone
+  back between them hold that stream at every sequence from just above the restore's cursor up to the row. Where only such rows
+  remain, the restore is held, and `Convergence D-10: a restore held by a dependency held only past a gap` is counted.
+- The ledger's stub branch names a stub `Ledger a stub whose purge is held only past a gap` where the purge's holders cannot
+  between them serve it the same way. It is checked before the existing `a stub whose purge is lost`, and that name and the
+  redacted form's are unchanged.
+
+Each new name has a floor of 1. The fixed histories `s103109-restore-held-by-a-dependency-past-a-gap` (17 steps) and
+`s103109-stub-whose-purge-is-past-a-gap` (18 steps) hold them. The ceilings rise: D-10's excuse from 2 to 3, and `Excluded
+ledger: a change held only at an instance that no exchange reaches at rest` from 5 to 8 (the restore's three adoption
+changes). The full seed now replays clean and compared to the end (`178 steps, 147 performed, 31 skipped`).
+
+An open point, stated and not solved: after D-10's report the remedy is a seed. A#3 holds B's revision (B/#3 4) in its log
+while it waits in its own buffer for the page. A seed of B from A#3 carries A#3's cursor of B/#3 (received 5, applied 3), and
+the replay pulls B/#3 4 again from A#3. In the trace, every seed of B from A#3 (B#2, B#3) buffers it again, waiting for the
+page, in product and model alike, and so every such seed is left replaying again.
+
+*103,213, after the model's correction.* The full seed replays clean and compared to the end (`151 steps, 142 performed, 9
+skipped`), and so does the reduction. It is kept, without its two skipped steps, as `s103213-enable-adopting-afresh-keeps-the-name`
+(12 steps). Its fact at step 157 is `alerts HlcAheadOfWallClock naming B`, in both.
 
 *Cost.* The whole fixed set without and with the two changes (Release, survey mode): every history that was there performs and
 skips the same steps and is compared to the end. Every coverage count that differs (`Alert PrunedHistory` 50 to 53, `D-7
