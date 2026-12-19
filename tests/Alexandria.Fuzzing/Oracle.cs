@@ -327,6 +327,13 @@ public static partial class Oracle
     public const string PrunedLeftBesideUnadoptedKey = "Convergence I-9: a site at pruned history not seeded from a peer instance that has adopted nothing";
 
     /// <summary>
+    /// Seeds 103,300 and 103,347 (K-4, I-7): a site whose newest-numbered instance is fenced as retired, and whose instance that
+    /// answers and is not fenced (its current one) shows pruned history, is seeded as one whose newest shows it: an operator seeds
+    /// the site whose live instance can no longer catch up, whatever instance number the fenced one carries.
+    /// </summary>
+    public const string PrunedAtTheCurrentNotTheNewestKey = "Convergence K-4: a site seeded where its current instance, not its newest-numbered, met pruned history";
+
+    /// <summary>
     /// Seed 100,290: an isolated newest instance beside a peer gone back not restored again, because an older instance of the peer
     /// answered its enabling (seed 101,429's remedy is for an enabling left unanswered). Not an exclusion of its own: the site gone
     /// back is then counted under GoneBackLeftKey, and what the isolated instance holds under the ledger's exclusion of an instance
@@ -875,6 +882,8 @@ public static partial class Oracle
             // exporter having adopted nothing or been refused by the pruned-history check.
             coverage.Count(PrunedLeftBesideUnadoptedKey, world.PrunedLeftBesideUnadopted);
             world.PrunedLeftBesideUnadopted = 0;
+            coverage.Count(PrunedAtTheCurrentNotTheNewestKey, world.PrunedAtTheCurrentNotTheNewest);
+            world.PrunedAtTheCurrentNotTheNewest = 0;
             coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
             world.IsolatedLeftBesideAnOlderPeer = 0;
 
@@ -1703,6 +1712,18 @@ public static partial class Oracle
                 {
                     var newest = world.Site(name)!;
                     var other = world.Site(name == "A" ? "B" : "A")!;
+
+                    // Seeds 103,300 and 103,347: where the newest-numbered instance is fenced as retired, the site's live instance is
+                    // its newest that answers and is not fenced (as SeedExporter chooses), and that is the one whose pruned history
+                    // counts. Only then; otherwise the newest, as before.
+                    var current = await CurrentWhereNewestIsFenced(world, newest);
+                    if (current != newest && (await world.Observe.Report(current)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
+                        && !(await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory))
+                    {
+                        world.PrunedAtTheCurrentNotTheNewest++;
+                        newest = current;
+                    }
+
                     if ((await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
                         && await world.IsRunning(other))
                     {
@@ -1947,6 +1968,28 @@ public static partial class Oracle
         /// fenced because its incarnation is retired; failing one, the newest instance of the other site, as before the
         /// ruling. The counterpart for a seed of what F7 and F-2 ruled for a replay.
         /// </summary>
+        /// <summary>
+        /// Seeds 103,300 and 103,347: where the newest instance of a site is fenced as retired, the newest of its instances that
+        /// answers and is not; otherwise the newest itself.
+        /// </summary>
+        private static async Task<SiteRef> CurrentWhereNewestIsFenced(WorldRun world, SiteRef newest)
+        {
+            if ((await world.Observe.Replication(newest)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+            {
+                return newest;
+            }
+
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name && s != newest).OrderByDescending(s => s.Instance))
+            {
+                if (await Answers(world, candidate) && (await world.Observe.Replication(candidate)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    return candidate;
+                }
+            }
+
+            return newest;
+        }
+
         private static async Task<SiteRef> SeedExporter(WorldRun world, SiteRef newest)
         {
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name).OrderByDescending(s => s.Instance))

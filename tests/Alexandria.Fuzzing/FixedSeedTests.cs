@@ -3096,6 +3096,22 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(173),
         ]) { Unregistered = true }),
 
+        // Seeds 103,347 (reduced) and 103,300 (K-4, I-7): B deregisters A and prunes its log; B is restored twice from one backup,
+        // the second restore left beside the first. At the convergence point the newest-numbered instance, B#3, is fenced as
+        // retired, and B#2, the instance that answers and is not fenced, meets pruned history. The convergence point seeds B as it
+        // seeds a site whose newest instance meets it; before the correction it looked at B#3 alone and left B#2 unseeded, and the
+        // sites differed after settling.
+        ("s103347-pruned-history-at-the-current-not-the-newest", new History(103347UL, true,
+        [
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(9, "B", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(23, "B", "b23"),
+            new RestoreBackupStep(35, "b23", true, true, true, true, null),
+            new RestoreBackupStep(40, "b23", true, true, false, true, null),
+            new ConvergeStep(65),
+        ])),
+
         // Decision 104 (2), C-144, seed 102,547 reduced (an unregistered world): A is put back beside its restored instance, so
         // A#1 runs on, fenced, and holds no row of B (B's creation was pruned before A#1 could pull it). B#2 is backed up and
         // writes a page that only A#1 pulls (the link to A#2 down); B is restored from that backup degraded (B#3), fence 2 of
@@ -3702,6 +3718,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (171, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "pull Completed: ; marks A 3, A 9, B 3"),
                 (172, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "restore Open; marks A 3, A 9, B 3"),
                 (173, Fuzzing.Facts.All(Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Instances()), "no alert; A Stopped, A#2 Stopped, A#3 Open, B Stopped, B#2 Stopped, B#3 Open")],
+        },
+        ["s103347-pruned-history-at-the-current-not-the-newest"] = new(7, 0)
+        {
+            Counters = [Oracle.PrunedAtTheCurrentNotTheNewestKey],
         },
         ["s102547-parted-above-the-fence-at-an-older-instance"] = new(18, 0)
         {
