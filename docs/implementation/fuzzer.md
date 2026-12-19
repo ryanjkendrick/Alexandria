@@ -1360,6 +1360,33 @@ K4-K4 now removes only the two calls. The method stays because the gone-back ans
 
 ### P1A-0, the open seeds of the hosted surveys
 
+**Seed 102,143: D-10's excuse was too narrow (the harness's own); corrected.** Reduced from 57 to 18 steps:
+
+- B creates a project, is backed up, and writes a label. A is seeded from B, and the seed's cursor of B's stream names the
+  label.
+- B is put back and writes on under the same incarnation, so the project's creation now survives only in A#2's seeded state.
+  That state holds no row of it.
+- A#2 sets the project's policy. At the first convergence point A is restored again (A#4) and B is seeded from it, and A#2 is
+  retired. A#4 is backed up and restored as A#5. B#2 and A#5 receive the policy and buffer it for the project.
+
+A#5 is the restore left replaying, in product and model alike. That is decision 102 (3)'s shape: lost history, which D-10
+reports. Twenty-five hours later both sides show LostHistory naming A at A#5. The excuse missed it for two reasons:
+
+- It matched a dependency by identifier alone. A project's policy has the project's identifier, and A#2 holds the policy's own
+  change applied, so the excuse took that row for a holder of the project.
+- It counted a stream whose mark is 0 and which has no cursor (B's first stream) as one the mark still needs.
+
+It now matches by kind and identifier, and a stream counts only where the mark is above what has been applied. The history is
+kept as `s102143-restore-held-by-a-project-only-a-seed-held` (19 steps: the 18 and the 25 hours). It has the excuse's counter,
+and a fact at step 139: replaying, LostHistory naming A. The ceilings rise: the excuse's from 1 to 2, and `Excluded ledger: a
+change held only at an instance that no exchange reaches at rest` from 3 to 5 (the two changes A#5 writes as it adopts). Seed
+102,143 replays clean and compared to the end (`1 histories in 39 s; 1 clean, 1 compared to the end`).
+
+It is not the same cause as seed 102,571. There, nothing waits in a buffer. Both have a peer put back after the other site
+was seeded from it, but in 102,143 the restore waits for a lost dependency, which D-10 reports. In 102,571 it waits for a
+stream that the only answering instance will not serve, and nothing reports it. F-9's excuse (`ReplayHeldForCounter`) counts
+a mark of 0 the same way; no history needs it, and it is left as it is.
+
 **Seed 102,163, after the product's correction.** The reduced history (6 steps) is kept as
 `s102163-refusal-moved-to-the-registered-row`. A holds no row for B; B deregisters A; A's pull is refused as deregistered,
 kept on A's state (fact at step 79: DeregisteredByPeer); B registers A again; A is backed up and restored rejoining, and
