@@ -212,6 +212,57 @@ public sealed class DecisionOneHundredFourModelTests
         (await w.Report(b2)).AssertNoActiveAlert(AlertKind.StreamParted);
     }
 
+    // I-10, I-3, decision 104 (2): the alert is for a stream whose incarnation the older instance does not know. Here A#1 holds B's row and knows B's first incarnation
+    // as current when it asks: B#2 is restored, A#2 reports to it first, and only then does A#1 pull, its request showing more of B's first stream than B#2's fence.
+    // Nothing is raised: A#1 learns in that exchange that the incarnation is retired and raises its fence, and at the next B#2 merges the fence and takes the two.
+    [RuleFact("I-10", "I-3", "I-2")]
+    public async Task An_older_instance_that_knows_the_incarnation_as_current_and_shows_more_than_the_fence_raises_nothing_and_is_taken_from_at_the_next_exchange()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var restoredA = await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, ReplaceInstance = false });
+        AssertSetup(restoredA.Step == RestoreStep.Open, "A#2 to open beside A");
+        var a2 = restoredA.Instance;
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        var streamB = await w.CurrentStream(w.B);
+        var backup = await w.TakeBackup(w.B);
+        var held = (await w.Log(w.B)).Changes.Where(c => c.Ref.Coordinates.Stream == streamB).Select(c => c.Ref.Coordinates.Sequence).Max();
+        await w.Cut(a2, w.B);
+        var written = new List<EntityRef>();
+        for (var i = 1; i <= 2; i++)
+        {
+            written.Add((await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, $"later{i}", $"Later {i}"))).Value);
+        }
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        var olderHolds = (await w.Replication(w.A)).CursorOf(streamB)?.Received;
+        AssertSetup(olderHolds > held, "A#1 alone to have received what B wrote after the backup");
+        await w.Cut(w.A, w.B);
+        var restoredB = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restoredB.Step == RestoreStep.OpenDegraded, "B#2 to open degraded, A being out of reach");
+        var b2 = restoredB.Instance;
+        AssertSetup((await w.Replication(b2)).IncarnationOf(streamB.Incarnation)?.Fence == held, "B#2 to hold B's first stream retired at the backup's head");
+
+        await w.Heal(a2, b2);
+        (await w.Handshake(b2, a2)).AssertExchange(ExchangeResult.Completed);
+        await w.Heal(w.A, b2);
+        AssertSetup((await w.Replication(w.A)).IncarnationOf(streamB.Incarnation)?.Fence is null, "A#1 still to know B's first incarnation as current when it asks");
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+
+        (await w.Report(b2)).AssertNoActiveAlert(AlertKind.StreamParted);
+        Assert.Equal(olderHolds, (await w.Replication(w.A)).IncarnationOf(streamB.Incarnation)?.Fence);
+
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+
+        var r = await w.Replication(b2);
+        Assert.Equal(olderHolds, r.IncarnationOf(streamB.Incarnation)?.Fence);
+        Assert.Equal(olderHolds, r.CursorOf(streamB)?.Received);
+        var projects = (await w.Registers(b2)).Projects;
+        Assert.All(written, p => Assert.True(projects.ContainsKey(p.Id), "I-3: B#2 takes from the older instance what lies within the fence it raised."));
+        (await w.Report(b2)).AssertNoActiveAlert(AlertKind.StreamParted);
+    }
+
     // I-10: not raised where the older instance holds nothing above the fence. B#2 is restored beside B; both instances of B receive three projects of A's; A is
     // restored, rejoining, from a backup taken before them, and stops before its replay, holding A's first stream retired with a fence at least as high as what B holds.
     // B#2 reports in a handshake; A#2's pull from the older B (which cannot pull from a restore in maintenance) takes nothing of A's first stream while A#2 lacks what
