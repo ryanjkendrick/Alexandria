@@ -127,6 +127,8 @@ public static class Floors
         // Seeds 103,300 and 103,347: a site seeded where its current instance, not its newest-numbered, met pruned history; held by
         // s103347-pruned-history-at-the-current-not-the-newest.
         [Oracle.PrunedAtTheCurrentNotTheNewestKey] = 1,
+        // Seed 103,091: a site with no current instance restored again; held by s103091-restored-again-without-a-current-instance.
+        [Oracle.RestoredAgainWithoutCurrentKey] = 1,
         [Oracle.WaitingForThePeersCurrentKey] = 1,
         // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
         // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an

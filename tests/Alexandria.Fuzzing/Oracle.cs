@@ -334,6 +334,12 @@ public static partial class Oracle
     public const string PrunedAtTheCurrentNotTheNewestKey = "Convergence K-4: a site seeded where its current instance, not its newest-numbered, met pruned history";
 
     /// <summary>
+    /// Seed 103,091 (the ruling on it; I-6, I-8): a site with no running instance that is not fenced as retired, whose current
+    /// incarnation is a stopped instance's, restored again at a convergence point.
+    /// </summary>
+    public const string RestoredAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance restored again";
+
+    /// <summary>
     /// Seed 100,290: an isolated newest instance beside a peer gone back not restored again, because an older instance of the peer
     /// answered its enabling (seed 101,429's remedy is for an enabling left unanswered). Not an exclusion of its own: the site gone
     /// back is then counted under GoneBackLeftKey, and what the isolated instance holds under the ledger's exclusion of an instance
@@ -884,6 +890,8 @@ public static partial class Oracle
             world.PrunedLeftBesideUnadopted = 0;
             coverage.Count(PrunedAtTheCurrentNotTheNewestKey, world.PrunedAtTheCurrentNotTheNewest);
             world.PrunedAtTheCurrentNotTheNewest = 0;
+            coverage.Count(RestoredAgainWithoutCurrentKey, world.RestoredAgainWithoutCurrent);
+            world.RestoredAgainWithoutCurrent = 0;
             coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
             world.IsolatedLeftBesideAnOlderPeer = 0;
 
@@ -1891,9 +1899,53 @@ public static partial class Oracle
                 return restored;
             }
 
+            // Seed 103,091 (the ruling on it; I-6, I-8): a site left with no running instance that is not fenced as retired,
+            // whose current incarnation is a stopped instance's, has no current instance at all; "the remedy is another restore"
+            // (I-6). Restored again from the backup its newest instance was restored from, as RestoreAgainBesideGoneBack does,
+            // rejoining, opening degraded where its peer is out of reach.
+            async Task<bool> RestoreAgainWithoutCurrent()
+            {
+                var restored = false;
+                foreach (var name in new[] { "A", "B" })
+                {
+                    var instances = world.Sim.Sites.Where(s => s.Name == name).ToList();
+                    var states = new List<(SiteRef Site, ReplicationState State)>();
+                    foreach (var instance in instances)
+                    {
+                        states.Add((instance, await world.Observe.Replication(instance)));
+                    }
+
+                    var running = states.Where(s => s.State.Mode != SiteMode.Stopped).ToList();
+                    if (running.Count == 0 || running.Any(s => s.State.ReadOnly is not ReadOnlyReason.IncarnationRetired))
+                    {
+                        continue;
+                    }
+
+                    var own = running[0].State.Site;
+                    if (running[0].State.Incarnations.FirstOrDefault(i => i.Site == own && i.IsCurrent) is not { } current
+                        || !states.Any(s => s.State.Mode == SiteMode.Stopped && s.State.CurrentIncarnation == current.Incarnation))
+                    {
+                        continue;
+                    }
+
+                    if (instances.OrderByDescending(s => s.Instance).Select(world.RestoredBy).FirstOrDefault(r => r is not null) is not { } restore)
+                    {
+                        continue;
+                    }
+
+                    await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
+                    await RegisterPeers(world, Do);
+                    world.RestoredAgainWithoutCurrent++;
+                    restored = true;
+                }
+
+                return restored;
+            }
+
             await Do(new Settle());
             await SeedWherePruned();
             await RestoreAgainBesideGoneBack();
+            await RestoreAgainWithoutCurrent();
             await ReplaceGoneBack();
 
             // Until nothing changes, at most three rounds: the skew deferred anywhere accepted (T-6, which may
@@ -1938,6 +1990,7 @@ public static partial class Oracle
                 await Do(new Settle());
                 acted |= await SeedWherePruned();
                 acted |= await RestoreAgainBesideGoneBack();
+                acted |= await RestoreAgainWithoutCurrent();
                 acted |= await ReplaceGoneBack();
                 if (!acted)
                 {

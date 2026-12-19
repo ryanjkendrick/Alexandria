@@ -3096,6 +3096,29 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(173),
         ]) { Unregistered = true }),
 
+        // Seed 103,091 reduced (the ruling on it; I-6, I-8): A#2 goes back after B received its label; B#3 adopts #34 and is left
+        // replaying beside it, and the convergence point restores B again degraded (B#4, #39), which loses the contest to #34 on
+        // the word of A's first instance, while #34's instance is stopped. B has no current instance: restored again, the restore
+        // stops at pruned history (the seed A#3 holds none of B's earlier streams) and is seeded from A#3; B's seed then reports
+        // to A#3 as B's current incarnation, and A#3 takes A#2's two adoption changes (A/#20, 1 and 2) at the fence.
+        ("s103091-restored-again-without-a-current-instance", new History(103091UL, true,
+        [
+            new ExportSeedStep(28, "A", "e28"),
+            new ConvergeStep(69),
+            new TakeBackupStep(74, "A", "b74"),
+            new RestoreBackupStep(78, "b74", true, false, false, false, null),
+            new SettleStep(102, 20),
+            new TakeBackupStep(104, "A", "b104"),
+            new CreateLabelStep(105, "A", "l105", "after 105"),
+            new PullStep(108, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(110, "b104"),
+            new PullStep(113, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new SeedSiteStep(117, "e28", "B", true, null),
+            new TakeBackupStep(122, "B", "b122"),
+            new RestoreBackupStep(131, "b122", true, true, true, false, null),
+            new ConvergeStep(135),
+        ])),
+
         // Seeds 103,347 (reduced) and 103,300 (K-4, I-7): B deregisters A and prunes its log; B is restored twice from one backup,
         // the second restore left beside the first. At the convergence point the newest-numbered instance, B#3, is fenced as
         // retired, and B#2, the instance that answers and is not fenced, meets pruned history. The convergence point seeds B as it
@@ -3718,6 +3741,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (171, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "pull Completed: ; marks A 3, A 9, B 3"),
                 (172, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "restore Open; marks A 3, A 9, B 3"),
                 (173, Fuzzing.Facts.All(Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Instances()), "no alert; A Stopped, A#2 Stopped, A#3 Open, B Stopped, B#2 Stopped, B#3 Open")],
+        },
+        ["s103091-restored-again-without-a-current-instance"] = new(14, 0)
+        {
+            Counters = [Oracle.RestoredAgainWithoutCurrentKey],
         },
         ["s103347-pruned-history-at-the-current-not-the-newest"] = new(7, 0)
         {

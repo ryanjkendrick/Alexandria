@@ -180,6 +180,12 @@ public sealed class WorldRun : IAsyncDisposable
     public int PrunedAtTheCurrentNotTheNewest { get; set; }
 
     /// <summary>
+    /// Seed 103,091: how many times a convergence point restored again a site with no running instance not fenced as retired,
+    /// whose current incarnation is a stopped instance's; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int RestoredAgainWithoutCurrent { get; set; }
+
+    /// <summary>
     /// Seed 100,290: how many times a convergence point left an isolated newest instance as it was, beside a peer gone back, because
     /// an older instance of the peer answered its enabling; the oracle counts and clears it after each convergence point.
     /// </summary>
