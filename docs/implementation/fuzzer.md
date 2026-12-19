@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 142 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 150 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 142 fixed histories first without any fault (they must find nothing), then each of the 118 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 150 fixed histories first without any fault (they must find nothing), then each of the 119 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -317,7 +317,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 121 patches, and `faults.txt` lists the 118 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, and seven for going back and registering again, I17 to I20 and K7 to K9, with I21 kept and not run, under "P1A-0", and two after decision 97, I22 and I23, under "P1A-0, after decision 97"; the later ones under the P1A-0 sections that follow, the last K11 to K13 under "P1A-0, after decisions 101 and 102"): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 122 patches, and `faults.txt` lists the 119 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, and seven for going back and registering again, I17 to I20 and K7 to K9, with I21 kept and not run, under "P1A-0", and two after decision 97, I22 and I23, under "P1A-0, after decision 97"; the later ones under the P1A-0 sections that follow, K11 to K13 under "P1A-0, after decisions 101 and 102", and K14 under "P1A-0, the open seeds of the hosted surveys"): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -1357,6 +1357,55 @@ K4-K4 now removes only the two calls. The method stays because the gone-back ans
   - I-10's comparison of identifiers ("nothing is concluded where either side has no identifier to give") is where I
     stopped.
 - **Seeds 102,143 (57 steps) and 102,547 (not reduced):** not looked at again.
+
+### P1A-0, the open seeds of the hosted surveys
+
+**Seed 102,163, after the product's correction.** The reduced history (6 steps) is kept as
+`s102163-refusal-moved-to-the-registered-row`. A holds no row for B; B deregisters A; A's pull is refused as deregistered,
+kept on A's state (fact at step 79: DeregisteredByPeer); B registers A again; A is backed up and restored rejoining, and
+registers B as it adopts (fact at step 89: peers B Enabled); at the convergence point A#2 opens with no alert (fact at step
+118). Seeded fault K14-K4 is the product's correction taken out (`git diff 3980f0d 3980f0d^ -- src`). Applied to a scratch copy,
+built there, and run with `ProductAgainstModel` on this history alone, it is found at step 118 (`Report differs at
+Report.Alerts`: the product keeps DeregisteredByPeer at A#2, the model shows none). The whole fixed set was not run with it.
+
+**K-4, the product engineer's open case.** The case was a site that holds its peer as deregistered and is then refused as
+deregistered by that peer, so that the refusal lands on that row and registering the peer again replaces the row without its
+fence. Through the contract's steps the refusal cannot reach such a row, in the product or in the model:
+
+- a site that holds its peer deregistered does not call it (a pull is `Unreachable`), and a restore or seed load asks nothing
+  of a peer its loaded rows hold deregistered (K-4);
+- a site already fenced by the refusal refuses the deregistration and the registration as read-only (`DeregisteredByPeer`).
+
+`k4-fenced-site-neither-deregisters-nor-registers-its-peer` (11 steps) holds both, as facts at steps 6, 7 and 10. The
+generator draws every step involved, but no order of them reaches the row. A race of a deregistration against an exchange in
+flight could reach it, and the generator draws no such race.
+
+**Seed 102,571: a restore left replaying with no notice to anyone; the rules do not say.** The history has 13 steps:
+
+- A writes a page (A/#1, 8 and 9). B is seeded from A, and the seed's cursor of A/#1 at 9 carries the identifier of that change.
+- A is put back to before the page and writes on under the same incarnation: a label and a page at A/#1, 8 to 10. No
+  exchange happens meanwhile, so nobody finds that A has gone back.
+- B is backed up and restored rejoining (B#3, replaying). A is backed up and restored rejoining. B#3 is in maintenance, so it
+  is out of reach, and A#2 opens degraded on the operator's acknowledgement (I-6).
+
+At the convergence point B#3 replays from A#2, A's current incarnation, which reports A/#1 to 10. B#3 asks from 9 and names
+its change there. A#2 holds another change at 9, so the request is for a stream of A#2's own site that A#2 does not write
+under. A#2 holds no row of site B, because A never received anything from B. So A#2 knows no incarnation of B (I-5), and
+cannot hear B#3 as the peer's current incarnation (I-10, decision 97). It concludes nothing, and serves nothing of A/#1. The
+product answers with an empty batch (`ResponderGoneBack`, rolled back). The model answers `HoldsAnother`, which the puller
+ignores for a stream of another site. A#2 cannot get B's row either, since B#3 serves nothing while it replays.
+
+So B#3 stays at its replay for good, and neither site shows an alert. This is not D-10's shape (decision 102 (3)): nothing
+waits in a buffer, and no bound ever reports it. The oracle must not excuse it under that name. Serving A/#1 10 would be
+wrong, because it would join two histories of one stream. The rules say nothing of the puller here. I-10 judges only the
+streams of a site's own site, and I-7 lets a mark fall only where the peer reports less.
+
+**Question for a ruling.** In the restore, the peer's current incarnation, as B#3 knows it, holds another change of the
+peer's own stream at a sequence B#3 has received. Should that count as evidence that the peer has gone back? If so, the
+restore would treat the peer as out of reach (I-10: "to a restore, a peer that has gone back is one it cannot reach") and raise
+an alert that names the peer and the stream, so that the operator restores again degraded and seeds A from it. The other way
+is to accept the wait and add a notice for it. Either way, the responder would have to tell the puller that it holds another
+change: the model already does, and the product does not.
 
 ## Round twenty-one
 
