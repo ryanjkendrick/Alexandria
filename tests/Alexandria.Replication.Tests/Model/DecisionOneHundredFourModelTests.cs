@@ -23,7 +23,6 @@ public sealed class DecisionOneHundredFourModelTests
     [RuleFact("I-7", "I-10")]
     public async Task The_mark_does_not_move_when_an_older_instance_of_the_peer_says_it_holds_another_change()
     {
-        WaitFor("C-143"); // The product keeps the mark whoever says so; the last part of the test needs the fall.
         await using var w = await SpecWorld.TwoSites();
         var h = await SeededThenPeerPutBackAndBothRestored(w);
         var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(h.RestoredA)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
@@ -47,7 +46,6 @@ public sealed class DecisionOneHundredFourModelTests
     [RuleFact("I-7", "I-10")]
     public async Task The_mark_falls_to_what_the_restore_has_received_and_not_below_it()
     {
-        WaitFor("C-143"); // The product keeps the mark.
         await using var w = await SpecWorld.TwoSites();
         var h = await RestoreReceivedPastItsLoadedRows(w, receivedPastTheMark: false);
 
@@ -80,7 +78,6 @@ public sealed class DecisionOneHundredFourModelTests
     [RuleFact("I-7", "I-10")]
     public async Task A_running_site_told_that_the_peer_holds_another_change_of_its_own_stream_concludes_nothing_of_itself()
     {
-        WaitFor("C-143"); // B#3 opens only once its mark falls, which the product does not do.
         await using var w = await SpecWorld.TwoSites();
         var h = await SeededThenPeerPutBackAndBothRestored(w);
         (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
@@ -108,7 +105,6 @@ public sealed class DecisionOneHundredFourModelTests
     [RuleFact("I-10")]
     public async Task The_alert_is_not_raised_before_the_peers_current_incarnation_has_reported_since_the_load()
     {
-        WaitFor("C-144"); // The product raises no such alert, and the last part of the test needs it.
         await using var w = await SpecWorld.TwoSites();
         var h = await OnlyAnOlderInstanceReceivedWhatWasWrittenAfterABackup(w);
         await w.Heal(h.OlderA, h.RestoredB);
@@ -143,7 +139,6 @@ public sealed class DecisionOneHundredFourModelTests
     [InlineData(false)]
     public async Task The_alert_is_raised_from_either_side_alone_names_the_first_sequence_above_the_fence_and_admits_nothing_above_it(bool restoredAsks)
     {
-        WaitFor("C-144"); // The product raises no such alert.
         await using var w = await SpecWorld.TwoSites();
         var h = await OnlyAnOlderInstanceReceivedWhatWasWrittenAfterABackup(w);
         await w.Heal(h.CurrentA, h.RestoredB);
@@ -331,7 +326,6 @@ public sealed class DecisionOneHundredFourModelTests
         Assert.Null(atOlder.IncarnationOf(h.StreamB2.Incarnation));
         Assert.Equal(h.OlderHolds, atOlder.CursorOf(h.StreamB2)?.Received);
 
-        WaitFor("C-144"); // The product raises no such alert, so the report is not seen there.
         await w.Heal(h.CurrentA, h.RestoredB);
         (await w.Pull(h.RestoredB, h.CurrentA)).AssertExchange(ExchangeResult.Completed);
         await w.Heal(h.OlderA, h.RestoredB);
@@ -399,15 +393,6 @@ public sealed class DecisionOneHundredFourModelTests
         AssertSetup(restoredA.Step == RestoreStep.OpenDegraded, "A#2 to open degraded, B#3 being out of reach");
         AssertSetup(!(await w.Replication(restoredA.Instance)).Incarnations.Any(k => k.Site == siteB), "A#2 to know no incarnation of B");
         return new ReceivedHistory(restoredA.Instance, b3, streamA, loaded, received);
-    }
-
-    /// <summary>A test the product does not pass as it stands waits, with its case on the pending list, until the product's change to decision 104.</summary>
-    private static void WaitFor(string caseId)
-    {
-        if (PendingSkip.ForCurrent(caseId, "1A") is { } pending)
-        {
-            Assert.Skip(pending);
-        }
     }
 
     private static void AssertSetup(bool holds, string what) =>
