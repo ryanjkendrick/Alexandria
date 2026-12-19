@@ -4,6 +4,7 @@ using Alexandria.Core.Retention;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Derived;
+using Alexandria.Replication.Protocol;
 
 namespace Alexandria.Replication.Sites;
 
@@ -566,5 +567,30 @@ public sealed partial class SiteService
         }
 
         return [.. known.OrderBy(i => i.Stream)];
+    }
+
+    /// <summary>
+    /// I-10, I-5 (decision 104): how far this site has received every stream it holds changes of whose
+    /// incarnation it does not know, as of a site whose row it does not hold yet, with the identifier
+    /// kept with the cursor. A report of how far a side has received gives these beside the
+    /// incarnations it knows; what a site shows of the incarnations it knows does not.
+    /// </summary>
+    private static async Task<IReadOnlyList<ReceivedStream>> UnknownStreams(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        var known = new HashSet<OriginStream>();
+        foreach (var row in await reader.Sites(cancellationToken))
+        {
+            known.Add(new OriginStream(row.Id, row.CurrentIncarnation));
+            known.UnionWith(row.RetiredIncarnations.Keys.Select(i => new OriginStream(row.Id, i)));
+        }
+
+        var own = (await reader.Counter(cancellationToken))?.Stream;
+        return
+        [
+            .. (await reader.Cursors(cancellationToken))
+                .Where(c => c.ReceivedSequence > Sequence.Zero && c.Stream != own && !known.Contains(c.Stream))
+                .OrderBy(c => c.Stream)
+                .Select(c => new ReceivedStream(c.Stream, c.ReceivedSequence) { HeadChangeId = c.ReceivedChangeId }),
+        ];
     }
 }

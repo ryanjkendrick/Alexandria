@@ -314,6 +314,52 @@ internal static class GoneBackCheck
     }
 
     /// <summary>
+    /// I-10, I-2 (decision 104): what an older instance of the peer alone has received of a retired
+    /// stream of this site and cannot offer. Where the sender, known to be an older instance, reports
+    /// that it has received more of a stream whose incarnation it does not know (I-5) than the fence
+    /// this site holds of it once the exchange is merged, the alert of a parted stream names the peer,
+    /// the stream and the first sequence above the fence; nothing above the fence is admitted, as
+    /// ever. Not before the peer's current incarnation has reported since the load, since the fence
+    /// may still rise with that report; a showing made before it is not kept. An older instance that
+    /// knows the incarnation reports it among the incarnations it knows, retired with the fence it
+    /// raised to what it has received (I-3), which the merge takes, and is not read here.
+    /// </summary>
+    public static async Task RecordAboveFence(
+        ISiteWriter writer, SiteId self, SiteId peer, Verdict verdict, IReadOnlyList<ReceivedStream> unknown, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(verdict);
+        ArgumentNullException.ThrowIfNull(unknown);
+        if (!verdict.FromOlder || !unknown.Any(u => u.Stream.Site == self))
+        {
+            return;
+        }
+
+        await writer.Flush(cancellationToken);
+        if (await writer.State(cancellationToken) is not { } state
+            || !await ReportCounts(writer, state, self, cancellationToken)
+            || (await writer.Sites(cancellationToken)).FirstOrDefault(s => s.Id == self) is not { } own)
+        {
+            return;
+        }
+
+        var next = state;
+        foreach (var report in unknown.Where(u => u.Stream.Site == self))
+        {
+            if (own.RetiredIncarnations.TryGetValue(report.Stream.Incarnation, out var fence) && report.Head > fence)
+            {
+                next = Parted(next, peer, report.Stream, new Sequence(fence.Value + 1));
+            }
+        }
+
+        if (next != state)
+        {
+            await writer.Put(next, cancellationToken);
+            await writer.Flush(cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Stops this instance for good (I-10): its state says it has gone back, and names the peer that
     /// showed it. Nothing else is changed.
     /// </summary>

@@ -165,6 +165,7 @@ public sealed partial class SiteService
                     [.. (await reader.Cursors(cancellationToken)).Select(c => new StreamPosition(c.Stream, c.AppliedWatermark))])
                 {
                     Reporter = writesUnder,
+                    UnknownStreams = await UnknownStreams(reader, cancellationToken),
                 },
             cancellationToken);
         if (request is null)
@@ -195,6 +196,9 @@ public sealed partial class SiteService
     /// gone back, where the stream is the one it writes under or the responder is the peer's current
     /// incarnation as this site knows it. An older instance of the peer that says so shows nothing:
     /// this site goes on, takes nothing of the stream from it, and the exchange completes (decision 97).
+    /// A responder that says so of a stream of its own site has concluded nothing of itself; where it is
+    /// the peer's current incarnation, a restore's mark of that stream falls to what the restore has
+    /// received (I-7, decision 104).
     /// </summary>
     public async Task<PullResult> PullChanges(
         SiteId peer,
@@ -228,10 +232,17 @@ public sealed partial class SiteService
             case ChangesAnswer { HoldsAnother: true } held when stream.Site == _environment.Site:
                 return PullResult.Of(await _transactions.Run(new PullerGoneBack(peer, stream, after, held.Reporter), cancellationToken));
             case ChangesAnswer answer:
+                if (answer.HoldsAnother && stream.Site == peer)
+                {
+                    // I-7, I-10 (decision 104): what the peer's current incarnation reports of its own
+                    // stream is of another history than this site holds; a restore's mark of it falls.
+                    await _transactions.Run(new MarkFallsToReceived(peer, stream, answer.Reporter), cancellationToken);
+                }
+
                 List<ChangeEnvelope> changes;
                 try
                 {
-                    changes = [.. answer.Changes.Select(c => c.ToEnvelope())];
+                    changes = answer.HoldsAnother ? [] : [.. answer.Changes.Select(c => c.ToEnvelope())];
                 }
                 catch (ArgumentException)
                 {
@@ -414,6 +425,44 @@ public sealed partial class SiteService
             await GoneBackCheck.Stop(writer, peer, cancellationToken);
             await PullerHandshake.EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
             return TransactionEnd<ExchangeOutcome>.Committed(ExchangeOutcome.GoneBack, null);
+        }
+    }
+
+    /// <summary>
+    /// I-7 (decision 104): the peer's current incarnation, as this site knows it, said that it holds
+    /// another change than this site named, of a stream of the peer's own site. What it reports of the
+    /// stream is of another history than this site holds, and no exchange with it can bring what would
+    /// follow this site's own rows: the peer's part of a restore's mark of that stream is nothing, and
+    /// the mark falls to what the restore itself has received, never below it, and never rising. Only
+    /// a restore or a seed in its replay whose mark is taken; a pending mark falls at the next request
+    /// after it is taken. An older instance's word, or one that names no sender, moves nothing, and a
+    /// running site concludes nothing of the peer here (I-10 finds it once the peer knows this site).
+    /// </summary>
+    private sealed class MarkFallsToReceived(SiteId peer, OriginStream stream, IncarnationId? responder) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            if (counter?.Incarnation is null
+                || await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, MarkPending: false } state
+                || TakesNoPart(state)
+                || !state.HighWaterMark.TryGetValue(stream, out var asked)
+                || !await GoneBackCheck.FromPeersCurrent(writer, peer, responder, [], cancellationToken))
+            {
+                return TransactionEnd<bool>.RolledBack(false);
+            }
+
+            var received = (await writer.Cursor(stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+            if (received >= asked)
+            {
+                return TransactionEnd<bool>.RolledBack(false);
+            }
+
+            var mark = state.HighWaterMark.ToDictionary();
+            mark[stream] = received;
+            await writer.Put(state with { HighWaterMark = new ValueMap<OriginStream, Sequence>(mark) }, cancellationToken);
+            return TransactionEnd<bool>.Committed(true, null);
         }
     }
 
@@ -623,6 +672,10 @@ public sealed partial class SiteService
             var context = new ApplyContext(writer, site.Corroborate(counter, now, answer.WallClock), cancellationToken);
             var pullerFenced = await IncarnationMerge.Merge(context, environment.Site, answer.Incarnations);
             await writer.Flush(cancellationToken);
+
+            // I-10 (decision 104): what an older instance of the peer alone has received above the
+            // fence this site now holds, of a stream whose incarnation that instance does not know.
+            await GoneBackCheck.RecordAboveFence(writer, environment.Site, peer, verdict, answer.UnknownStreams, cancellationToken);
 
             // K-4 (decisions 95 and 96): the peer's answer, its rule versions accepted and the time
             // corroborated by it, registers the peer this site's restore has yet to register, where
@@ -999,6 +1052,7 @@ public sealed partial class SiteService
         {
             Responder = _environment.Site,
             Reporter = (await reader.Counter(cancellationToken))?.Incarnation,
+            UnknownStreams = await UnknownStreams(reader, cancellationToken),
         };
     }
 
@@ -1016,8 +1070,9 @@ public sealed partial class SiteService
     /// nothing of it and says so; of the stream it writes under, or asked from beyond what it has
     /// written of that stream, it has gone back itself, which is judged again under the exclusion, and
     /// stops before it serves anything. Of another stream of its own site the same holds where the
-    /// puller is the peer's current incarnation as this site knows it; an older instance of the peer
-    /// shows nothing, and is served nothing of that stream (decision 97).
+    /// puller is the peer's current incarnation as this site knows it; any other puller shows nothing,
+    /// and is told that this site holds another change there and served nothing of that stream
+    /// (decisions 97 and 104).
     /// </summary>
     private async Task<ReplicationMessage> Serve(SiteId caller, ChangesRequest request, CancellationToken cancellationToken)
     {
@@ -1074,9 +1129,12 @@ public sealed partial class SiteService
     /// again under the exclusion, against the head read here, this site has gone back where the stream
     /// is the one it writes under or the puller is the peer's current incarnation: it stops for good
     /// before it serves anything, and answers only that it serves no one, which tells the puller
-    /// nothing. Where the puller is an older instance of the peer, the stream has parted, and the alert
-    /// names it (decision 98). Otherwise, the row having been pruned meanwhile or the puller naming
-    /// itself as no one, nothing is concluded; in every case but the first nothing is served.
+    /// nothing. Otherwise it concludes nothing of itself, since it does not know the puller as the
+    /// peer's current incarnation (it holds no row of the puller's site, knows the puller as an older
+    /// instance, or the request names none), and answers that it holds another change there, serving
+    /// nothing of the stream (decision 104); where the puller is an older instance of the peer, the
+    /// stream has also parted, and the alert names it (decision 98). Where the row has been pruned
+    /// meanwhile nothing is concluded and the answer is empty; in every case nothing is served.
     /// </summary>
     private sealed class ResponderGoneBack(SiteService site, SiteId caller, ChangesRequest request) : ISiteTransaction<ReplicationMessage>
     {
@@ -1097,12 +1155,15 @@ public sealed partial class SiteService
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now, RefusalReason.NotServing), null);
             }
 
-            // I-10 (decision 98): an older instance of the peer that asks from another change than this
-            // site holds there has shown that the stream has parted: the alert names it, at the
-            // sequence asked from, and nothing of the stream is served.
-            var answer = new ChangesAnswer(now, request.Stream, []) { Reporter = counter?.Incarnation };
-            if (counter?.Incarnation is not null && await writer.State(cancellationToken) is { } state
-                && await GoneBackCheck.Differs(writer, counter, request.Stream, request.After, request.AfterChangeId, cancellationToken)
+            // I-10 (decision 104): concluding nothing of itself, this site serves nothing of the stream
+            // and says that it holds another change there, as it does of a stream of the puller's site.
+            // Decision 98: an older instance of the peer that asks from another change than this site
+            // holds there has shown that the stream has parted, and the alert names it, at the sequence
+            // asked from.
+            var differs = counter?.Incarnation is not null
+                && await GoneBackCheck.Differs(writer, counter, request.Stream, request.After, request.AfterChangeId, cancellationToken);
+            var answer = new ChangesAnswer(now, request.Stream, []) { HoldsAnother = differs, Reporter = counter?.Incarnation };
+            if (differs && await writer.State(cancellationToken) is { } state
                 && await GoneBackCheck.FromPeersOlder(writer, caller, request.Reporter, [], cancellationToken))
             {
                 var parted = GoneBackCheck.Parted(state, caller, request.Stream, request.After);
@@ -1191,6 +1252,9 @@ public sealed partial class SiteService
             var context = new ApplyContext(writer, site.Corroborate(counter, now, request.WallClock), cancellationToken);
             var fenced = await IncarnationMerge.Merge(context, environment.Site, request.Incarnations);
             await writer.Flush(cancellationToken);
+
+            // I-10 (decision 104): the same of the caller's request, whichever side asked.
+            await GoneBackCheck.RecordAboveFence(writer, environment.Site, caller, verdict!, request.UnknownStreams, cancellationToken);
             if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
             {
                 await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);
@@ -1207,6 +1271,7 @@ public sealed partial class SiteService
             {
                 Fenced = fenced,
                 Reporter = counter.Incarnation,
+                UnknownStreams = await UnknownStreams(writer, cancellationToken),
             };
             return TransactionEnd<ReplicationMessage>.Committed(answer, context.Counter);
         }

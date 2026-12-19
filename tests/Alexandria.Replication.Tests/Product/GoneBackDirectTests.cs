@@ -383,7 +383,8 @@ public sealed class GoneBackDirectTests
     // I-10 (decision 97), the responder's side: a restored instance asked for its own retired stream,
     // with no handshake, from a position where it holds another change than the request names, has
     // gone back where the puller is the peer's current incarnation; asked so by any other, or by a
-    // request that names no sender, it goes on and serves nothing of that stream.
+    // request that names no sender, it goes on, serves nothing of that stream and says that it holds
+    // another change there (decision 104).
     [Theory]
     [InlineData(Sender.Older, false)]
     [InlineData(Sender.None, false)]
@@ -416,7 +417,7 @@ public sealed class GoneBackDirectTests
         {
             var changes = Assert.IsType<ChangesAnswer>(answer);
             Assert.Empty(changes.Changes);
-            Assert.False(changes.HoldsAnother);
+            Assert.True(changes.HoldsAnother); // Decision 104: it says so, concluding nothing of itself.
         }
 
         Assert.Equal(stops, await GoneBack(b2));

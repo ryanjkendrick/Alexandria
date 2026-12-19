@@ -79,6 +79,22 @@ public sealed record IncarnationsAnswer(DateTimeOffset WallClock, IReadOnlyList<
     /// a stream.
     /// </summary>
     public IncarnationId? Reporter { get; init; }
+
+    /// <summary>How far the responder has received each stream whose incarnation it does not know (I-10, decision 104).</summary>
+    public IReadOnlyList<ReceivedStream> UnknownStreams { get; init; } = [];
+}
+
+/// <summary>
+/// How far a side has received a stream whose incarnation it does not know, as a site that holds no
+/// row of the stream's site knows none of its incarnations (I-5): a report of how far a side has
+/// received gives every stream it holds changes of (I-10, decision 104). It is kept apart from the
+/// incarnations reported, so that nothing that reads those reads it: only the alert of a stream an
+/// older instance of the peer alone has received does.
+/// </summary>
+public sealed record ReceivedStream(OriginStream Stream, Sequence Head)
+{
+    /// <summary>The identifier of the change received at <see cref="Head"/>, where one was kept (I-10).</summary>
+    public ChangeId? HeadChangeId { get; init; }
 }
 
 /// <summary>
@@ -170,6 +186,9 @@ public sealed record PullRequest(
     /// incarnation, and its report is neither kept nor counted.
     /// </summary>
     public IncarnationId? Reporter { get; init; }
+
+    /// <summary>How far the puller has received each stream whose incarnation it does not know (I-10, decision 104).</summary>
+    public IReadOnlyList<ReceivedStream> UnknownStreams { get; init; } = [];
 }
 
 /// <summary>
@@ -194,6 +213,9 @@ public sealed record PullAnswer(
     /// (X-3). An answer without it, from a build before it was added, is credited to none.
     /// </summary>
     public IncarnationId? Reporter { get; init; }
+
+    /// <summary>How far the responder has received each stream whose incarnation it does not know (I-10, decision 104).</summary>
+    public IReadOnlyList<ReceivedStream> UnknownStreams { get; init; } = [];
 }
 
 /// <summary>A batch: the next changes of one stream after <see cref="After"/>, none above <see cref="Through"/>, at most <see cref="Limit"/>.</summary>
@@ -221,7 +243,9 @@ public sealed record ChangesAnswer(DateTimeOffset WallClock, OriginStream Stream
 {
     /// <summary>
     /// The responder holds another change than the one the request named where it asks from, of a
-    /// stream of the puller's site, and serves nothing of it (I-10).
+    /// stream of the puller's site, or of its own site where it concludes nothing of itself because it
+    /// does not know the puller as the peer's current incarnation, and serves nothing of it (I-10,
+    /// decision 104).
     /// </summary>
     public bool HoldsAnother { get; init; }
 
