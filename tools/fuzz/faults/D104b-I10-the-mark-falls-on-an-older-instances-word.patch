@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index d26224f..b773bca 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -448,7 +448,7 @@ public sealed partial class SiteService
+                 || await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, MarkPending: false } state
+                 || TakesNoPart(state)
+                 || !state.HighWaterMark.TryGetValue(stream, out var asked)
+-                || !await GoneBackCheck.FromPeersCurrent(writer, peer, responder, [], cancellationToken))
++                || !await GoneBackCheck.FromPeersCurrent(writer, peer, responder, [], cancellationToken) && responder is null) // Seeded fault D104b: the mark falls on an older instance's word too.
+             {
+                 return TransactionEnd<bool>.RolledBack(false);
+             }

@@ -57,6 +57,14 @@ public sealed class Ledger
     public const string PartedAndReported = "Ledger parted from an older instance, reported by StreamParted";
 
     /// <summary>
+    /// Decision 104 (2), C-144 (seed 102,547): a change of a retired stream of the alerting instance's own site, above the fence that
+    /// instance holds, held only by an older instance of the other site that does not know the change's incarnation (so it can
+    /// neither learn the incarnation retired nor raise its fence, I-3, I-5), where the alerting instance raised StreamParted naming
+    /// exactly the first sequence above its fence. It is reported, not owed.
+    /// </summary>
+    public const string AboveTheFenceAtAnOlderInstanceReported = "Ledger above the fence at an older instance that does not know its incarnation, reported by StreamParted (decision 104)";
+
+    /// <summary>
     /// Decision 100 (I-10, seed 100,403): a change its writer committed before it was put back, above the state it was put back to,
     /// held only by an older instance of the other site, where the writer raised GoneBack: that alert is also the notice that what
     /// it wrote before may be held by an older instance of the peer alone. Not where the peer's current incarnation holds it.
@@ -507,6 +515,9 @@ public sealed class Ledger
                 case Gone.Parted:
                     coverage.Count(PartedAndReported);
                     break;
+                case Gone.AboveTheFenceAtAnOlderInstance:
+                    coverage.Count(AboveTheFenceAtAnOlderInstanceReported);
+                    break;
                 case Gone.BeforeGoingBack:
                     coverage.Count(BeforeGoingBackReported);
                     break;
@@ -563,6 +574,9 @@ public sealed class Ledger
         /// <summary>Held only by an older instance of the other site from which the stream has parted, as an alert reports.</summary>
         Parted,
 
+        /// <summary>Above the fence, held only by an older instance that does not know its incarnation, as StreamParted reports (decision 104).</summary>
+        AboveTheFenceAtAnOlderInstance,
+
         /// <summary>Written before going back, above the state put back to, held only by an older instance, as GoneBack reports.</summary>
         BeforeGoingBack,
 
@@ -614,6 +628,7 @@ public sealed class Ledger
         var pruned = new List<SiteRef>();
         var cannotServe = new List<SiteRef>();
         var partedFrom = new List<SiteRef>();
+        var aboveTheFence = new List<SiteRef>();
         var heldBeforeGoingBack = new List<SiteRef>();
         var notAsked = new List<SiteRef>();
         var retiredUnregistered = new List<SiteRef>();
@@ -638,6 +653,12 @@ public sealed class Ledger
             // whichever of the two the writer wrote before or after going back. Only where an alert says so: the instance told
             // raises StreamParted, which names the stream and the lowest sequence it was told of, and what only the older instance
             // holds is carried over by hand. Without the alert the change stays owed, and not receiving it is a finding.
+            if (other.Name != noted.Writer.Name && !newest.Contains(other) && AboveTheFenceAsReported(parted, o, at))
+            {
+                aboveTheFence.Add(other);
+                continue;
+            }
+
             if (other.Name != noted.Writer.Name && !newest.Contains(other) && PartedAsReported(parted, held, at))
             {
                 partedFrom.Add(other);
@@ -702,6 +723,11 @@ public sealed class Ledger
         if (partedFrom.Count > 0)
         {
             return new Missed(Gone.Parted, partedFrom);
+        }
+
+        if (aboveTheFence.Count > 0)
+        {
+            return new Missed(Gone.AboveTheFenceAtAnOlderInstance, aboveTheFence);
         }
 
         if (heldBeforeGoingBack.Count > 0)
@@ -836,6 +862,24 @@ public sealed class Ledger
     /// change's up to the alert's, <paramref name="older"/> holds a noted change the alerting instance does not hold: the older
     /// instance's divergence begins at or below the change, and the alert names the first sequence it was told of (decision 98).
     /// </summary>
+    /// <summary>
+    /// Decision 104 (2): whether the change is of a retired stream of the site of the instance that raised StreamParted for it, above
+    /// the fence that instance holds, the alert names exactly the first sequence above that fence, and the older instance that holds
+    /// the change does not know its incarnation.
+    /// </summary>
+    private bool AboveTheFenceAsReported(Dictionary<OriginStream, (long Sequence, SiteRef At)> parted, Seen older, Coordinates at)
+    {
+        if (!parted.TryGetValue(at.Stream, out var alert) || !_seen.TryGetValue(alert.At, out var alerting)
+            || alerting.Replication.Site != at.Origin
+            || older.Replication.Incarnations.Any(i => i.Site == at.Origin && i.Incarnation == at.Incarnation))
+        {
+            return false;
+        }
+
+        return alerting.Replication.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is { Fence: { } fence }
+            && fence < at.Sequence && alert.Sequence == fence.Value + 1;
+    }
+
     private bool PartedAsReported(Dictionary<OriginStream, (long Sequence, SiteRef At)> parted, Holding older, Coordinates at)
     {
         if (!parted.TryGetValue(at.Stream, out var alert))

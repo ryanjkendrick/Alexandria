@@ -1,8 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
-index dd70d1e..0a9af19 100644
+index 669343d..f687ebe 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
-@@ -533,9 +533,10 @@ public sealed partial class SiteService
+@@ -559,9 +559,10 @@ public sealed partial class SiteService
                  });
              }
  
@@ -15,12 +15,12 @@ index dd70d1e..0a9af19 100644
              }
          }
 diff --git a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
-index ace2bae..5956b6d 100644
+index 483f93d..4a86f03 100644
 --- a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
 +++ b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
-@@ -168,10 +168,11 @@ internal sealed partial class SiteLogic
-     /// <summary>
+@@ -169,10 +169,11 @@ internal sealed partial class SiteLogic
      /// What this site knows of incarnations, with the heads it holds. I-10: every head is given with the identifier of the change received there, kept with the cursor.
+     /// This is what the site shows of the incarnations it knows (I-5: a site that holds no row of a site knows no incarnation of it).
      /// </summary>
 +    // Seeded fault L1: an instance retired gives its own fence one below what it wrote.
      public List<IncarnationEntry> Entries() =>
@@ -30,4 +30,4 @@ index ace2bae..5956b6d 100644
 +        .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, Store.Incarnation == e.Key && e.Value.Fence.Value > 0 ? new Sequence(e.Value.Fence.Value - 1) : e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)), Id = ReceivedId(new OriginStream(e.Value.Site, e.Key)) }),
      ];
  
-     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
+     /// <summary>

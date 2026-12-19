@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+index 669343d..ae0e693 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+@@ -588,7 +588,7 @@ public sealed partial class SiteService
+         return
+         [
+             .. (await reader.Cursors(cancellationToken))
+-                .Where(c => c.ReceivedSequence > Sequence.Zero && c.Stream != own && !known.Contains(c.Stream))
++                .Where(c => c.ReceivedSequence > Sequence.Zero && c.Stream != own) // Seeded fault D104d: streams whose incarnation the site knows are reported too.
+                 .OrderBy(c => c.Stream)
+                 .Select(c => new ReceivedStream(c.Stream, c.ReceivedSequence) { HeadChangeId = c.ReceivedChangeId }),
+         ];
