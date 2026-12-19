@@ -167,12 +167,23 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// What this site knows of incarnations, with the heads it holds. I-10: every head is given with the identifier of the change received there, kept with the cursor.
+    /// I-7, I-10 (decision 104): a stream this site has received of, whose incarnation it knows neither as current nor as retired (it holds no row of that stream's site,
+    /// I-5), is reported too, with its head and identifier and no word of its incarnation: a responder serves every stream it holds, whoever its origin, and whatever
+    /// reports how far a side has received a stream gives that. Such an entry is merged into nothing (<see cref="Learn"/>).
     /// </summary>
     public List<IncarnationEntry> Entries() =>
     [
         .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)), Id = ReceivedId(new OriginStream(e.Key, e.Value.Incarnation)) }),
         .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)), Id = ReceivedId(new OriginStream(e.Value.Site, e.Key)) }),
+        .. Streams()
+            .Where(s => s.Site != Site && !Store.Retired.ContainsKey(s.Incarnation) && !(Store.CurrentIncarnations.TryGetValue(s.Site, out var current) && current.Incarnation == s.Incarnation))
+            .Where(s => Received(s) > Sequence.Zero)
+            .OrderBy(s => s.Site, IdentifierOrder.Sites).ThenBy(s => s.Incarnation, IdentifierOrder.Incarnations)
+            .Select(s => new IncarnationEntry(s.Site, s.Incarnation, false, null, null, Received(s)) { Low = ServedFrom(s), Id = ReceivedId(s) }),
     ];
+
+    /// <summary>I-7, I-10 (decision 104): an entry that reports a head and says nothing of its incarnation, from a site that knows it neither as current nor as retired.</summary>
+    public static bool SaysNothingOfItsIncarnation(IncarnationEntry entry) => !entry.IsCurrent && entry.Fence is null;
 
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
     private Sequence ServedFrom(OriginStream stream)
@@ -212,7 +223,7 @@ internal sealed partial class SiteLogic
         // stored candidate of I-5 is that row, which arrives as its site's own first change, and a site that holds no row yet for a site knows no incarnation of it. What an
         // exchange says of a site whose row is not held waits, and is merged when the row arrives.
         var withRows = Rows().SiteRows.Keys.ToHashSet();
-        var all = entries.ToList();
+        var all = entries.Where(e => !SaysNothingOfItsIncarnation(e)).ToList(); // decision 104: a head with no word of its incarnation is merged into nothing.
         foreach (var waiting in all.Where(e => e.Site != Site && !withRows.Contains(e.Site)))
         {
             Store.PendingIncarnations.RemoveAll(p => p.Incarnation == waiting.Incarnation);
@@ -398,7 +409,8 @@ internal sealed partial class SiteLogic
     /// I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds. I-10: the request names the change the puller holds
     /// where it asks from. Of a stream of this responder's own site that is a report like any other, judged before anything is served: one that shows the responder has
     /// gone back is answered as out of exchange, and the host stops the responder (this is a read); of a stream this responder does not write under that is so only where
-    /// the puller is the peer's current incarnation as this site knows it, and otherwise it serves nothing of that stream and says so, and goes on (decision 97). Of a
+    /// the puller is the peer's current incarnation as this site knows it, and otherwise it serves nothing of that stream and says so, and goes on (decision 97): so it
+    /// does where it holds no row of the puller's site, or knows the puller as an older instance, or the request names no incarnation (decision 104). Of a
     /// stream of the puller's site, a responder that holds another change there serves nothing of it and says so.
     /// </summary>
     private JsonObject Serve(SiteId caller, JsonObject request)

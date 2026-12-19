@@ -94,9 +94,56 @@ internal sealed partial class SiteLogic
             return;
         }
 
-        foreach (var entry in reported.Where(e => inExchange && KnownAsOlder(peer, by, reported) && !WritesUnder(e.Stream) && Differs(e.Stream, e.Head, e.Id)))
+        var older = inExchange && KnownAsOlder(peer, by, reported);
+        foreach (var entry in reported.Where(e => older && !WritesUnder(e.Stream) && Differs(e.Stream, e.Head, e.Id)))
         {
             NoteParted(peer, entry.Stream, entry.Head);
+        }
+
+        // I-10 (decision 104, seed 102547): the same alert where an older instance shows, on either side of an exchange, that it has received more of such a stream than
+        // the peer's current incarnation last reported and than this instance has received. The instance takes none of that from it (the next paragraph of I-10, and
+        // the fence, I-2), and what is not merged is reported: the alert names the first sequence the instance lacks. It is not raised before the peer's current
+        // incarnation has reported since the load, whose report may still show that it holds those changes too.
+        if (older && ReportOfThePeersCurrentOnceMerged(peer, reported) is { } report)
+        {
+            foreach (var entry in reported.Where(e => e.Site == Site && !WritesUnder(e.Stream)))
+            {
+                var last = report.TryGetValue(entry.Stream, out var head) ? head : Sequence.Zero;
+                var received = Received(entry.Stream);
+                if (entry.Head > last && entry.Head > received)
+                {
+                    NoteParted(peer, entry.Stream, new Sequence(received.Value + 1));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// I-10 (decisions 99 and 104): the report of <paramref name="peer"/>'s current incarnation that counts as an exchange with an older instance is judged: one given
+    /// since the load, by the incarnation that is still the peer's current one once <paramref name="reported"/> is merged; null otherwise.
+    /// </summary>
+    private Dictionary<OriginStream, Sequence>? ReportOfThePeersCurrentOnceMerged(SiteId peer, IReadOnlyCollection<IncarnationEntry> reported) =>
+        ReportOfThePeersCurrent is { } report && Store.CurrentPeerReportBy is { } from && from.Peer == peer && IsCurrentOnceMerged(peer, from.By, reported)
+            ? report
+            : null;
+
+    /// <summary>
+    /// I-7, I-10 (decision 104, seed 102571): the peer's current incarnation answered a request of this site's for <paramref name="stream"/>, a stream of the peer's own
+    /// site, that it holds another change at the sequence asked from. The peer's part of the mark of that stream is nothing: what it reports is of another history, no
+    /// exchange with it can bring what would follow this site's own rows, and the mark is what this site itself has received. It never falls below that, and the fall
+    /// never raises it: where the site has received as much as the mark asks for, the mark stays. Only a restore or seed in its replay holds a mark; a mark still
+    /// pending is taken later, from the answer to a completion's call, and falls with the next such answer.
+    /// </summary>
+    public bool MarkFallsToReceived(OriginStream stream) =>
+        Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && !Store.HwmUnknown && (Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
+        && Store.HighWaterMark.TryGetValue(stream, out var mark) && Received(stream) < mark;
+
+    /// <summary>I-7 (decision 104): lets the mark of <paramref name="stream"/> fall to what this site has received of it, as <see cref="MarkFallsToReceived"/> says.</summary>
+    public void LetMarkFallToReceived(OriginStream stream)
+    {
+        if (MarkFallsToReceived(stream))
+        {
+            Store.HighWaterMark[stream] = Received(stream);
         }
     }
 
