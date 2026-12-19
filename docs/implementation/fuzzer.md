@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 154 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 155 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 154 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 155 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1615,6 +1615,49 @@ fence (I-8), and I-10 asks that an older instance be "stopped, or cut off, befor
 history cover a dependency held only by a running older instance of the peer that the replay is never pointed at, so that the
 excuse should count only the instances the replay can reach? Or should the convergence point point the replay at that instance?
 Left failing.
+
+**After the rulings on 103,091 and 103,109.**
+
+*103,091: corrected.* The ruling: a site with no running instance that is not fenced as retired, whose current incarnation is a
+stopped instance's, has no current instance, and "the remedy is another restore" (I-6, I-8). The convergence point now restores
+such a site again, from the backup its newest instance was restored from, rejoining and opening degraded where the peer is out
+of reach. It counts `Convergence I-6: a site with no current instance restored again` (floor 1), and the fixed history
+`s103091-restored-again-without-a-current-instance` (the 14-step reduction) holds it. The restore itself does not come out
+current: B#5 stops at the pruned-history check, because A#3, a seed, holds none of B's earlier streams. The existing seeding of
+a site at pruned history then seeds B from A#3 (B#6), and B#6 opens as B's current incarnation. Once it has reported, A#3 takes
+A/#20 1 and 2 at the fence, and the ledger finding goes. The full seed replays clean and compared to the end (`160 steps, 137
+performed, 23 skipped`).
+
+*103,109: turned away by K-1; not changed.* The ruling has the convergence point pull, for a replay, from every running instance
+of the peer, fenced older ones included. Tried: B#3's pull from A (instance 1) completes, but it brings nothing. A (instance 1)
+holds A/#1 only from 10 (`log siteA/#1 10..11`), because its own log pruning at step 29 removed 9, the embedding space, after B
+had received it. B#3 asks from 9. K-1: a site "serves a stream only from where it holds it without a gap ... a request from
+below its lowest row is answered with nothing". So the page and its first revision (A/#1 10 and 11) cannot reach B#3 from A's
+first instance. The only other holders of 9 are B's instances, all stopped (B is put back and goes back). The pull was not kept,
+since nothing reaches it. The shortest steps are the 17-step reduction above. B#3's mark of A/#1 is 8, so the pruned-history
+check stops nothing (I-7: "It stops only for what its replay still needs"), and B/#3 4 waits for good. D-10's excuse counts A's
+first instance as a holder of the page (`ReplayHeldForLostDependency` reads its log rows), although that instance cannot serve
+it across its gap.
+
+The ledger's stub finding of the full seed stands after the change (`a change held in another form where its purge is not held`,
+at A#4, on a conversation and a message). Reduced by the ledger alone to 18 steps, it has the same shape:
+
+- B writes a conversation and a message, and A expunges them after a settle.
+- A is restored from b4, from before the purge, with its first instance left running.
+- B is put back and goes back.
+- A#3 holds the conversation and message as stubs. The purge that made them stubs is held only by A's first instance, past the
+  same pruned gap, and by B's stopped instances.
+
+The ledger's `PurgeIsLost` counts A's first instance as holding the purge, so it does not name it lost. Both findings are the
+fuzzer's reading of a holder that K-1 keeps from serving. In the product and the model alike, nothing can serve A/#1 past 9 to
+anyone who lacks 9. The question: is a change held only by an instance that can serve it to no one across a gap it pruned lost
+(D-10's lost history, and lost for the ledger), so that both should count a holder only where it can serve from the asker's
+cursor? Left failing until ruled.
+
+*Cost.* The whole fixed set without and with the two changes (Release, survey mode): every history that was there performs and
+skips the same steps and is compared to the end. Every coverage count that differs (`Alert PrunedHistory` 50 to 53, `D-7
+Applied` 3,183 to 3,240, and others) differs by exactly the counts of the two new histories run alone. No existing fixed history
+changed. 103,300 and 103,347 replay clean and compared to the end, as before.
 
 ## Round twenty-one
 
