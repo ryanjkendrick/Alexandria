@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index d26224f..7a79464 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -236,7 +236,7 @@ public sealed partial class SiteService
+                 {
+                     // I-7, I-10 (decision 104): what the peer's current incarnation reports of its own
+                     // stream is of another history than this site holds; a restore's mark of it falls.
+-                    await _transactions.Run(new MarkFallsToReceived(peer, stream, answer.Reporter), cancellationToken);
++                    _ = new MarkFallsToReceived(peer, stream, answer.Reporter); // Seeded fault D104a: the restore's mark does not fall.
+                 }
+ 
+                 List<ChangeEnvelope> changes;

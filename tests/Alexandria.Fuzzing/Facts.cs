@@ -223,6 +223,53 @@ public static class Facts
                 .Order(StringComparer.Ordinal));
     };
 
+    /// <summary>
+    /// The site's high-water mark, each stream as the site that writes it (A or B) and the mark, in ordinal order (incarnation
+    /// identifiers left out). Decision 104 (1), C-143: a restore told by the peer's current incarnation that it holds another
+    /// change lets its mark of that stream fall to what it has received.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Marks(string site) => async (world, _) =>
+    {
+        var names = await SiteNames(world);
+        var state = await world.Observe.Replication(world.Site(site)!);
+        return state.HighWaterMark.Count == 0 ? "no mark"
+            : "marks " + string.Join(", ", state.HighWaterMark
+                .Select(m => $"{names.GetValueOrDefault(m.Key.Site, "another")} {m.Value.Value}").Order(StringComparer.Ordinal));
+    };
+
+    /// <summary>
+    /// The site's StreamParted alerts, each as the site whose stream it names, how far past the fence the site holds of that
+    /// stream its sequence is, and the site it names. Decision 104 (2), C-144: the alert names the first sequence above the fence.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Parted(string site) => async (world, _) =>
+    {
+        var names = await SiteNames(world);
+        var state = await world.Observe.Replication(world.Site(site)!);
+        var report = await world.Observe.Report(world.Site(site)!);
+        var parted = report.Alerts.Where(a => a.Kind == AlertKind.StreamParted && a.Position is not null).Select(a =>
+        {
+            var position = a.Position!.Value;
+            var fence = state.Incarnations.FirstOrDefault(i => i.Site == position.Stream.Site && i.Incarnation == position.Stream.Incarnation)?.Fence;
+            var where = fence is { } f ? $"fence+{position.Sequence.Value - f.Value}" : $"at {position.Sequence.Value} with no fence";
+            return $"stream of {names.GetValueOrDefault(position.Stream.Site, "another")} {where} naming {(a.Origin is { } o ? names.GetValueOrDefault(o, "another") : "none")}";
+        }).Order(StringComparer.Ordinal).ToList();
+        return parted.Count == 0 ? "no stream parted" : "parted " + string.Join(", ", parted);
+    };
+
+    private static async Task<Dictionary<SiteId, string>> SiteNames(WorldRun world)
+    {
+        var names = new Dictionary<SiteId, string>();
+        foreach (var name in new[] { "A", "B" })
+        {
+            if (world.Site(name) is { } instance)
+            {
+                names[(await world.Observe.Replication(instance)).Site] = name;
+            }
+        }
+
+        return names;
+    }
+
     /// <summary>The site's running time (K-2) as its clocks show it. Round eighteen, part seven.</summary>
     public static Func<WorldRun, StepResult, Task<string>> RunningTime(string site) => async (world, _) =>
     {

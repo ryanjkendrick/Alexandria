@@ -121,6 +121,9 @@ public static class Floors
         // gone back has no floor: only seed 100,356 reaches it, outside the fixed set.
         ["Alert StreamParted"] = 1,
         [Ledger.PartedAndReported] = 1,
+        // Decision 104 (2), C-144: what an older instance that does not know the incarnation alone holds above the fence, reported by
+        // StreamParted at the first sequence above it; held by s102547-parted-above-the-fence-at-an-older-instance.
+        [Ledger.AboveTheFenceAtAnOlderInstanceReported] = 1,
         [Oracle.WaitingForThePeersCurrentKey] = 1,
         // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
         // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an
