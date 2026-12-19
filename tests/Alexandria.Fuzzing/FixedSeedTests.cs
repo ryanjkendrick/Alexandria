@@ -3064,6 +3064,65 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(11),
         ])),
+
+        // Decision 104 (1), C-143, seed 102,571 reduced (an unregistered world): A writes a page, B is seeded from A (the seed's
+        // cursor of A's stream names the page's last change), and A is put back to before the page and writes other changes
+        // under the same incarnation. B is restored rejoining and left replaying; A is restored and opens degraded (B in
+        // maintenance). A#2 holds no row of B, so it cannot know B#3 as B's current incarnation: asked from the seed's change,
+        // it serves nothing and says it holds another. B#3's mark of A's stream falls to what B#3 has received, the
+        // restore completes and opens, and at the convergence point A#2, holding B's row, finds it has gone back and is rebuilt
+        // from a seed of B. A registers B (167, so that B#3 may pull); B#3's first completion takes the mark A#2 reports, 10 of
+        // A's earlier stream (170); the next pull is told A#2 holds another change there, and the mark falls to the 9 B#3 has
+        // received (171), so the completion opens B#3 (172). Seeded faults D104a to D104c.
+        ("s102571-mark-falls-on-the-peer-holding-another", new History(102571UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(12, "A", "b12"),
+            new CreatePageStep(13, "A", "g13", "r13", "p2", null, "put back 13"),
+            new ExportSeedStep(14, "A", "e14"),
+            new SeedSiteStep(15, "e14", "B", false, null),
+            new PutBackStep(16, "b12"),
+            new CreateLabelStep(17, "A", "l17", "after 17"),
+            new CreatePageStep(18, "A", "g18", "r18", "p2", null, "put back 18"),
+            new TakeBackupStep(49, "B", "b49"),
+            new RestoreBackupStep(50, "b49", true, false, true, false, null),
+            new TakeBackupStep(129, "A", "b129"),
+            new RestoreBackupStep(133, "b129", true, false, true, true, null),
+            new ConfigurePeerStep(167, "A", "B", PeerAction.Register),
+            new PullStep(169, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(170, "B"),
+            new PullStep(171, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(172, "B"),
+            new ConvergeStep(173),
+        ]) { Unregistered = true }),
+
+        // Decision 104 (2), C-144, seed 102,547 reduced (an unregistered world): A is put back beside its restored instance, so
+        // A#1 runs on, fenced, and holds no row of B (B's creation was pruned before A#1 could pull it). B#2 is backed up and
+        // writes a page that only A#1 pulls (the link to A#2 down); B is restored from that backup degraded (B#3), fence 2 of
+        // B#2's stream. A#1 cannot learn the incarnation retired (I-5), so its fence never rises; once A's current incarnation
+        // has reported, B#3 raises StreamParted naming A, B#2's stream and the first sequence above the fence, and admits
+        // nothing above it. The two changes are named reported, not owed.
+        ("s102547-parted-above-the-fence-at-an-older-instance", new History(102547UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(29, "A", "b29"),
+            new RestoreBackupStep(36, "b29", true, true, true, true, null),
+            new EnableReplicationStep(64, "A", false),
+            new PullStep(65, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(67, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(71, "B", SiteJob.ChangeLogPruning),
+            new PutBackStep(77, "b29"),
+            new ConvergeStep(78),
+            new TakeBackupStep(79, "B", "b79"),
+            new RestoreBackupStep(84, "b79", true, true, true, true, null),
+            new CompleteRestoreStep(86, "B"),
+            new LinkStep(128, "A", "B", false),
+            new TakeBackupStep(141, "B", "b141"),
+            new CreatePageStep(143, "B", "g143", "r143", "p2", null, "after the backup 143"),
+            new SettleStep(144, 20),
+            new RestoreBackupStep(145, "b141", true, false, true, true, null),
+            new ConvergeStep(165),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3633,6 +3692,22 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.ReplayHeldForLostDependencyKey],
             Facts = [(139, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Maintenance, restore Replaying, high-water mark of 5 streams; alerts LostHistory naming A")],
+        },
+        ["s102571-mark-falls-on-the-peer-holding-another"] = new(18, 0)
+        {
+            Facts = [(133, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Marks("B")), "mode Maintenance, restore Replaying, high-water mark of 0 streams; no mark"),
+                (167, Fuzzing.Facts.Outcome("A"), "committed: PeerChanged"),
+                (169, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; no mark"),
+                (170, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "restore Replaying; marks A 10, A 3, B 3"),
+                (171, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "pull Completed: ; marks A 3, A 9, B 3"),
+                (172, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "restore Open; marks A 3, A 9, B 3"),
+                (173, Fuzzing.Facts.All(Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Instances()), "no alert; A Stopped, A#2 Stopped, A#3 Open, B Stopped, B#2 Stopped, B#3 Open")],
+        },
+        ["s102547-parted-above-the-fence-at-an-older-instance"] = new(18, 0)
+        {
+            Counters = [Ledger.AboveTheFenceAtAnOlderInstanceReported],
+            Facts = [(145, Fuzzing.Facts.Parted("B"), "no stream parted"),
+                (165, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Parted("B")), "mode OpenDegraded, restore OpenDegraded, high-water mark of 4 streams; parted stream of B fence+1 naming A")],
         },
         ["k4-fenced-site-neither-deregisters-nor-registers-its-peer"] = new(11, 0)
         {
