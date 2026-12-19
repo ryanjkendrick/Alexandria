@@ -109,7 +109,8 @@ internal sealed partial class SiteLogic
         // reported since the load, since the fence may still rise with that report; a showing made before it is not kept.
         if (older && ReportOfThePeersCurrentOnceMerged(peer, reported) is not null)
         {
-            foreach (var entry in report.Where(e => e.Site == Site && !WritesUnder(e.Stream)))
+            // Only of a stream whose incarnation the older instance does not know: one that knows it learns in this exchange that it is retired and raises its own fence.
+            foreach (var entry in report.Where(e => SaysNothingOfItsIncarnation(e) && e.Site == Site && !WritesUnder(e.Stream)))
             {
                 if (FenceOnceMerged(entry.Stream, reported) is { } fence && entry.Head > fence)
                 {
