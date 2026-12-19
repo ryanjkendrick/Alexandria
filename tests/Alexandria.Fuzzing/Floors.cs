@@ -129,6 +129,10 @@ public static class Floors
         [Oracle.PrunedAtTheCurrentNotTheNewestKey] = 1,
         // Seed 103,091: a site with no current instance restored again; held by s103091-restored-again-without-a-current-instance.
         [Oracle.RestoredAgainWithoutCurrentKey] = 1,
+        // Seed 103,109 (K-1): a restore held by a dependency held only past a gap, and a stub whose purge is held only past a gap;
+        // held by s103109-restore-held-by-a-dependency-past-a-gap and s103109-stub-whose-purge-is-past-a-gap.
+        [Oracle.DependencyHeldOnlyPastAGapKey] = 1,
+        [Ledger.StubWhosePurgeIsHeldOnlyPastAGap] = 1,
         [Oracle.WaitingForThePeersCurrentKey] = 1,
         // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
         // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an
@@ -229,9 +233,10 @@ public static class Floors
     {
         ["Excluded F63: two restores would wait on each other"] = 2,
         // Decision 102 (3): the three changes s101109-restore-held-by-lost-history's restore writes as it adopts, held only by it
-        // while D-10 leaves it replaying (ceiling 0 before it), and the two of s102143-restore-held-by-a-project-only-a-seed-held.
-        [Ledger.HeldWhereNothingAnswers] = 5,
-        [Oracle.ReplayHeldForLostDependencyKey] = 2,
+        // while D-10 leaves it replaying (ceiling 0 before it), the two of s102143-restore-held-by-a-project-only-a-seed-held, and
+        // the three of s103109-restore-held-by-a-dependency-past-a-gap.
+        [Ledger.HeldWhereNothingAnswers] = 8,
+        [Oracle.ReplayHeldForLostDependencyKey] = 3,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
         // Seed 100,290: s100290-isolated-beside-an-older-peer-instance leaves B gone back beside A's isolated newest, which an older

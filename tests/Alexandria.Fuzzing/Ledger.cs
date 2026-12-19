@@ -41,6 +41,12 @@ public sealed class Ledger
     /// <summary>A change held as a stub whose purge is a noted change the ledger names lost (above a fence, or lost with its instance).</summary>
     public const string StubWhosePurgeIsLost = "Ledger a stub whose purge is lost";
 
+    /// <summary>
+    /// Seed 103,109 (the ruling on it; K-1, I-10, D-10): a change held as a stub whose purge only instances that cannot between them
+    /// serve its stream without a gap from just above the judged instance's cursor still hold: lost to that instance.
+    /// </summary>
+    public const string StubWhosePurgeIsHeldOnlyPastAGap = "Ledger a stub whose purge is held only past a gap";
+
     /// <summary>A message held redacted or blanked where no purge is held, and a noted purge is one the ledger names lost.</summary>
     public const string RedactedWhosePurgeIsLost = "Ledger a message in another form whose purge is lost";
 
@@ -451,6 +457,14 @@ public sealed class Ledger
                     // Held in another form: a stub of X-2 or X-5 where an entity of its scope is purged here, or a message's
                     // redacted or blanked form (X-5, X-7) where a purge is held here.
                     var held = row.Form == StoredForm.Stub ? c.PurgeScope.Entities.Any(e => purged.ContainsKey(e.Id)) : purged.Count > 0;
+                    if (!held && row.Form == StoredForm.Stub && PurgeIsLost(c, site, seen, holding, newest, pastAGap: true)
+                        && !PurgeIsLost(c, site, seen, holding, newest))
+                    {
+                        // Seed 103,109 (K-1): the purge's only holders cannot serve it across a gap they pruned.
+                        coverage.Count(StubWhosePurgeIsHeldOnlyPastAGap);
+                        continue;
+                    }
+
                     if (!held && row.Form == StoredForm.Stub && PurgeIsLost(c, site, seen, holding, newest))
                     {
                         // The purge that made it a stub was committed, this instance never had it and nobody can give it: the
@@ -848,20 +862,52 @@ public sealed class Ledger
         seen.Replication.Buffer.Any(b => _noted.TryGetValue(b.Change.Id, out var purge) && purge.Envelope.Operation == OperationKind.Purge
             && stub.PurgeScope.Entities.Any(e => e.Id == purge.Envelope.EntityId));
 
-    private bool PurgeIsLost(ChangeEnvelope stub, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, bool anyEntity = false) =>
+    /// <remarks>
+    /// With <paramref name="pastAGap"/> (seed 103,109, the ruling on it; K-1): also a purge that instances still taking part in
+    /// exchanges hold, where they cannot between them serve its stream without a gap from just above the instance judged's cursor
+    /// up to the purge (<see cref="ServableBetween"/>): a site "serves a stream only from where it holds it without a gap".
+    /// </remarks>
+    private bool PurgeIsLost(ChangeEnvelope stub, SiteRef site, Seen seen, Holding holding, HashSet<SiteRef> newest, bool anyEntity = false, bool pastAGap = false) =>
         _noted.Values.Any(p => p.Envelope.Operation == OperationKind.Purge
             && (anyEntity || stub.PurgeScope.Entities.Any(e => e.Id == p.Envelope.EntityId))
             && !holding.Has.Contains(p.Envelope.Id)
             && (p.Envelope.Coordinates.Stream == new OriginStream(seen.Replication.Site, seen.Replication.CurrentIncarnation)
                 || !seen.Replication.Cursors.TryGetValue(p.Envelope.Coordinates.Stream, out var cursor)
                 || cursor.Received < p.Envelope.Coordinates.Sequence)
-            && Classify(p, site, seen, holding, newest, []).Kind is Gone.AboveAFence or Gone.Lost or Gone.LostAtOrBelowAFence);
+            && (Classify(p, site, seen, holding, newest, []).Kind is Gone.AboveAFence or Gone.Lost or Gone.LostAtOrBelowAFence
+                || (pastAGap && !ServableBetween(site, seen, p.Envelope.Coordinates))));
 
     /// <summary>
-    /// Whether an alert StreamParted names the change's stream at or below its sequence, or above it where, at every sequence from the
-    /// change's up to the alert's, <paramref name="older"/> holds a noted change the alerting instance does not hold: the older
-    /// instance's divergence begins at or below the change, and the alert names the first sequence it was told of (decision 98).
+    /// Seed 103,109 (the ruling on it; K-1): whether instances other than <paramref name="asker"/> that still take part in
+    /// exchanges (neither stopped nor gone back) between them hold a row of the change's stream at every sequence from just above
+    /// what the asker has received of it up to the change: what a site serves only from where it holds a stream without a gap. One
+    /// instance alone is the simple case; a second may bridge another's gap.
     /// </summary>
+    private bool ServableBetween(SiteRef asker, Seen seen, Coordinates at)
+    {
+        var from = (seen.Replication.Cursors.TryGetValue(at.Stream, out var cursor) ? cursor.Received.Value : 0) + 1;
+        var held = new HashSet<long>();
+        foreach (var (instance, other) in _seen)
+        {
+            if (instance == asker || other.Log is null || other.Replication.Mode is SiteMode.Stopped or SiteMode.GoneBack)
+            {
+                continue;
+            }
+
+            held.UnionWith(other.Log.Changes.Where(r => r.Envelope.Coordinates.Stream == at.Stream).Select(r => r.Envelope.Coordinates.Sequence.Value));
+        }
+
+        for (var sequence = from; sequence <= at.Sequence.Value; sequence++)
+        {
+            if (!held.Contains(sequence))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Decision 104 (2): whether the change is of a retired stream of the site of the instance that raised StreamParted for it, above
     /// the fence that instance holds, the alert names exactly the first sequence above that fence, and the older instance that holds
@@ -880,6 +926,11 @@ public sealed class Ledger
             && fence < at.Sequence && alert.Sequence == fence.Value + 1;
     }
 
+    /// <summary>
+    /// Whether an alert StreamParted names the change's stream at or below its sequence, or above it where, at every sequence from the
+    /// change's up to the alert's, <paramref name="older"/> holds a noted change the alerting instance does not hold: the older
+    /// instance's divergence begins at or below the change, and the alert names the first sequence it was told of (decision 98).
+    /// </summary>
     private bool PartedAsReported(Dictionary<OriginStream, (long Sequence, SiteRef At)> parted, Holding older, Coordinates at)
     {
         if (!parted.TryGetValue(at.Stream, out var alert))

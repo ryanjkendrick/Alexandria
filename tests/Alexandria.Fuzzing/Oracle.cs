@@ -340,6 +340,12 @@ public static partial class Oracle
     public const string RestoredAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance restored again";
 
     /// <summary>
+    /// Seed 103,109 (the ruling on it; K-1, I-10, D-10): a restore left replaying for a dependency whose only holders cannot
+    /// between them serve its stream without a gap from just above the restore's cursor; counted beside the excuse's own key.
+    /// </summary>
+    public const string DependencyHeldOnlyPastAGapKey = "Convergence D-10: a restore held by a dependency held only past a gap";
+
+    /// <summary>
     /// Seed 100,290: an isolated newest instance beside a peer gone back not restored again, because an older instance of the peer
     /// answered its enabling (seed 101,429's remedy is for an enabling left unanswered). Not an exclusion of its own: the site gone
     /// back is then counted under GoneBackLeftKey, and what the isolated instance holds under the ledger's exclusion of an instance
@@ -3700,6 +3706,9 @@ public static partial class Oracle
                         coverage.Count(ReplayHeldForLostDependencyKey);
                     }
 
+                    coverage.Count(DependencyHeldOnlyPastAGapKey, replayHeldForLost ? world.DependencyHeldOnlyPastAGap : 0);
+                    world.DependencyHeldOnlyPastAGap = 0;
+
                     if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && !replayHeldForCounter && !replayHeldForLost && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
@@ -3846,6 +3855,11 @@ public static partial class Oracle
                 return false;
             }
 
+            // Seed 103,109 (the ruling on it; K-1): a holder counts only where the instances that still take part in exchanges
+            // (neither stopped nor gone back) can between them serve the holder's row's stream without a gap from just above what
+            // this restore has received of it: a site "serves a stream only from where it holds it without a gap".
+            var logs = new List<ChangeLogState>();
+            var holders = new List<(ReplicationState State, ChangeLogState Log)>();
             foreach (var instance in world.Sim.Sites)
             {
                 var held = await world.Observe.Replication(instance);
@@ -3854,9 +3868,54 @@ public static partial class Oracle
                     continue;
                 }
 
+                var instanceLog = await world.Observe.Log(instance);
+                holders.Add((held, instanceLog));
+                if (instance != site && held.Mode != SiteMode.GoneBack)
+                {
+                    logs.Add(instanceLog);
+                }
+            }
+
+            var pastAGap = false;
+            foreach (var (held, heldLog) in holders)
+            {
                 var waiting = held.Buffer.Select(b => b.Change.Id).ToHashSet();
-                if ((await world.Observe.Log(instance)).Changes.Any(r => waitsFor.Contains(new EntityRef(r.Envelope.EntityType, r.Envelope.EntityId)) && !waiting.Contains(r.Envelope.Id)
+                foreach (var r in heldLog.Changes.Where(r => waitsFor.Contains(new EntityRef(r.Envelope.EntityType, r.Envelope.EntityId)) && !waiting.Contains(r.Envelope.Id)
                     && r.Disposition is not { Kind: DispositionKind.Rejected }))
+                {
+                    if (ServableBetween(logs, state, r.Envelope.Coordinates))
+                    {
+                        return false;
+                    }
+
+                    pastAGap = true;
+                }
+            }
+
+            if (pastAGap)
+            {
+                world.DependencyHeldOnlyPastAGap++;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Seed 103,109 (K-1): whether the instances whose logs are given hold, between them, a row of the change's stream at every
+        /// sequence from just above what the restore has received of it up to the change.
+        /// </summary>
+        private static bool ServableBetween(List<ChangeLogState> logs, ReplicationState state, Coordinates at)
+        {
+            if (at.Stream == new OriginStream(state.Site, state.CurrentIncarnation))
+            {
+                return true;
+            }
+
+            var from = (state.Cursors.TryGetValue(at.Stream, out var cursor) ? cursor.Received.Value : 0) + 1;
+            var held = logs.SelectMany(l => l.Changes).Where(r => r.Envelope.Coordinates.Stream == at.Stream).Select(r => r.Envelope.Coordinates.Sequence.Value).ToHashSet();
+            for (var sequence = from; sequence <= at.Sequence.Value; sequence++)
+            {
+                if (!held.Contains(sequence))
                 {
                     return false;
                 }
