@@ -3000,6 +3000,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ExpungeStep(57, "B", ["g49"]),
             new ConvergeStep(58),
         ]) { Unregistered = true }),
+
+        // Seed 102,163 (K-4, the product's correction): A holds no row for B; B deregisters A, and A's pull is refused as
+        // deregistered, kept on A's state since there is no row to hold it; B registers A again; A is backed up and restored
+        // rejoining, and registers B while it adopts. The refusal moves to the new row, so the next completed exchange with B's
+        // current incarnation ends it: at the convergence point A#2 opens and shows no alert. Before the correction the refusal
+        // stayed on the state, where nothing could end it, and A#2 kept the alert and its fence (seeded fault K14-K4).
+        ("s102163-refusal-moved-to-the-registered-row", new History(102163UL, true,
+        [
+            new ConfigurePeerStep(78, "B", "A", PeerAction.Deregister),
+            new PullStep(79, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConfigurePeerStep(81, "B", "A", PeerAction.Register),
+            new TakeBackupStep(84, "A", "b84"),
+            new RestoreBackupStep(89, "b84", true, true, true, false, null),
+            new ConvergeStep(118),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3559,6 +3574,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(55, Fuzzing.Facts.Clock("A"), "corroborated 00:01:30, read-only ClockJumped"),
                 (58, Fuzzing.Facts.Clock("A"), "corroborated 00:00:00, read-only no")],
+        },
+        ["s102163-refusal-moved-to-the-registered-row"] = new(6, 0)
+        {
+            Facts = [(79, Fuzzing.Facts.AlertsNaming("A"), "alerts DeregisteredByPeer naming none"), (89, Fuzzing.Facts.Peers("A"), "peers B Enabled"),
+                (118, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Open, restore Open, high-water mark of 2 streams; no alert")],
         },
         ["s102521-redacted-where-the-purge-is-lost"] = new(10, 0)
         {
