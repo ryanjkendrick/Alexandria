@@ -458,7 +458,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
 
         return (new PeerAnswer(
-            [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
+            SiteLogic.Known(((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))), // decision 104: a restore reads the answer as before (the alert is raised only in an exchange).
             new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero),
             PeerSite(peer.Peer))
         { By = SiteLogic.ReadBy(json) }, false);

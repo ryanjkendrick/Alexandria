@@ -262,6 +262,34 @@ public sealed class DecisionOneHundredFourModelTests
         (await w.Report(a2)).AssertNoActiveAlert(AlertKind.StreamParted);
     }
 
+    // ---- The report and the observed state ----------------------------------------------------------
+
+    // I-5, decision 104: a site that has received changes of a stream whose incarnation it does not know shows no incarnation of that stream's site in its observed
+    // state, since it holds no row of that site; only its exchange report gives the stream's head. C-144's history: A#1 holds B#2's stream past what the backup held,
+    // and no row of site B. The report itself is not seen through the contract; it is seen in what B#3 draws from it alone: once A#2 has reported, A#1 asks B#3, and
+    // B#3 raises the alert of B#2's stream from A#1's request, which is all that tells it how far A#1 has received. A#1 still shows no incarnation of B.
+    [RuleFact("I-5", "I-10")]
+    public async Task A_site_shows_no_incarnation_of_a_site_whose_row_it_does_not_hold_while_its_report_gives_the_head_of_a_stream_of_that_site()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var h = await OnlyAnOlderInstanceReceivedWhatWasWrittenAfterABackup(w);
+        var siteB = (await w.Replication(h.RestoredB)).Site;
+
+        var atOlder = await w.Replication(h.OlderA);
+        Assert.DoesNotContain(atOlder.Incarnations, i => i.Site == siteB);
+        Assert.Null(atOlder.IncarnationOf(h.StreamB2.Incarnation));
+        Assert.Equal(h.OlderHolds, atOlder.CursorOf(h.StreamB2)?.Received);
+
+        WaitFor("C-144"); // The product raises no such alert, so the report is not seen there.
+        await w.Heal(h.CurrentA, h.RestoredB);
+        (await w.Pull(h.RestoredB, h.CurrentA)).AssertExchange(ExchangeResult.Completed);
+        await w.Heal(h.OlderA, h.RestoredB);
+        await ExchangeWithOlder(w, h, restoredAsks: false);
+
+        await AssertParted(w, h, new Sequence(h.Received.Value + 1));
+        Assert.DoesNotContain((await w.Replication(h.OlderA)).Incarnations, i => i.Site == siteB);
+    }
+
     // ---- Setups ------------------------------------------------------------------------------------
 
     /// <summary>What <see cref="RestoreReceivedPastItsLoadedRows"/> leaves.</summary>

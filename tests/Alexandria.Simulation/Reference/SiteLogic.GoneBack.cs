@@ -84,8 +84,10 @@ internal sealed partial class SiteLogic
     /// From an instance this site knows to be an older one, a stream of this site that the instance does not write under, reported in an exchange with another change
     /// than the one it holds there, has parted, and the instance goes on: that is noted for the alert. From an instance of a site whose row it does not hold, nothing.
     /// </summary>
-    public void NoteReport(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> reported, bool inExchange = true)
+    public void NoteReport(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> report, bool inExchange = true)
     {
+        // Decision 104: the streams whose incarnation the peer does not know are read by the alert for what an older instance holds above the fence, and by nothing else.
+        var reported = Known(report);
         Store.LastReportByOlder = KnownAsOlder(peer, by, reported);
         if (IsCurrentOnceMerged(peer, by, reported))
         {
@@ -107,7 +109,7 @@ internal sealed partial class SiteLogic
         // reported since the load, since the fence may still rise with that report; a showing made before it is not kept.
         if (older && ReportOfThePeersCurrentOnceMerged(peer, reported) is not null)
         {
-            foreach (var entry in reported.Where(e => e.Site == Site && !WritesUnder(e.Stream)))
+            foreach (var entry in report.Where(e => e.Site == Site && !WritesUnder(e.Stream)))
             {
                 if (FenceOnceMerged(entry.Stream, reported) is { } fence && entry.Head > fence)
                 {

@@ -167,14 +167,22 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// What this site knows of incarnations, with the heads it holds. I-10: every head is given with the identifier of the change received there, kept with the cursor.
-    /// I-7, I-10 (decision 104): a stream this site has received of, whose incarnation it knows neither as current nor as retired (it holds no row of that stream's site,
-    /// I-5), is reported too, with its head and identifier and no word of its incarnation: a responder serves every stream it holds, whoever its origin, and whatever
-    /// reports how far a side has received a stream gives that. Such an entry is merged into nothing (<see cref="Learn"/>).
+    /// This is what the site shows of the incarnations it knows (I-5: a site that holds no row of a site knows no incarnation of it).
     /// </summary>
     public List<IncarnationEntry> Entries() =>
     [
         .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)), Id = ReceivedId(new OriginStream(e.Key, e.Value.Incarnation)) }),
         .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)), Id = ReceivedId(new OriginStream(e.Value.Site, e.Key)) }),
+    ];
+
+    /// <summary>
+    /// What an exchange reports of how far this site has received (the request's and the answer's report of streams, heads and identifiers): <see cref="Entries"/>, and
+    /// (decision 104) every other stream this site has received of, whose incarnation it knows neither as current nor as retired (it holds no row of that stream's site,
+    /// I-5), with its head and identifier and no word of its incarnation. The observed state does not show such a stream as a known incarnation.
+    /// </summary>
+    public List<IncarnationEntry> ReportEntries() =>
+    [
+        .. Entries(),
         .. Streams()
             .Where(s => s.Site != Site && !Store.Retired.ContainsKey(s.Incarnation) && !(Store.CurrentIncarnations.TryGetValue(s.Site, out var current) && current.Incarnation == s.Incarnation))
             .Where(s => Received(s) > Sequence.Zero)
@@ -184,6 +192,12 @@ internal sealed partial class SiteLogic
 
     /// <summary>I-7, I-10 (decision 104): an entry that reports a head and says nothing of its incarnation, from a site that knows it neither as current nor as retired.</summary>
     public static bool SaysNothingOfItsIncarnation(IncarnationEntry entry) => !entry.IsCurrent && entry.Fence is null;
+
+    /// <summary>
+    /// Decision 104: the entries of a report that say something of their incarnation. Everything a site does with a peer's report reads these alone, as before the
+    /// decision; only the alert for what an older instance holds above the fence (<see cref="NoteReport"/>) reads the streams whose incarnation the peer does not know.
+    /// </summary>
+    public static List<IncarnationEntry> Known(IEnumerable<IncarnationEntry> report) => [.. report.Where(e => !SaysNothingOfItsIncarnation(e))];
 
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
     private Sequence ServedFrom(OriginStream stream)
@@ -223,7 +237,7 @@ internal sealed partial class SiteLogic
         // stored candidate of I-5 is that row, which arrives as its site's own first change, and a site that holds no row yet for a site knows no incarnation of it. What an
         // exchange says of a site whose row is not held waits, and is merged when the row arrives.
         var withRows = Rows().SiteRows.Keys.ToHashSet();
-        var all = entries.Where(e => !SaysNothingOfItsIncarnation(e)).ToList(); // decision 104: a head with no word of its incarnation is merged into nothing.
+        var all = Known(entries); // decision 104: a head with no word of its incarnation is merged into nothing.
         foreach (var waiting in all.Where(e => e.Site != Site && !withRows.Contains(e.Site)))
         {
             Store.PendingIncarnations.RemoveAll(p => p.Incarnation == waiting.Incarnation);
@@ -280,7 +294,7 @@ internal sealed partial class SiteLogic
             ["Rules"] = RulesJson(),
             ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture), // K-1: a report is credited to the incarnation the reporting instance writes under.
             ["Acks"] = Payload.WriteMap(Streams().Select(s => KeyValuePair.Create(s, Applied(s, buffered)))),
-            ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
+            ["Incs"] = new JsonArray([.. ReportEntries().Select(e => (JsonNode?)e.ToJson())]),
         };
     }
 
@@ -339,7 +353,8 @@ internal sealed partial class SiteLogic
             // that it has gone back is judged before it serves anything and before it merges anything else of the request, its rule version included: it stops, and
             // tells the puller nothing. Of a stream of this site that it does not write under, only the peer's current incarnation is heard, as this site knows that
             // incarnation once the request is merged (decision 97); told of one by an older instance, it goes on, and serves it nothing of that stream.
-            var reported = ((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
+            var report = ((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
+            var reported = Known(report); // decision 104: read as before; the streams whose incarnation the puller does not know feed the alert alone.
             if (ShowsGoneBack(caller, ReadBy(request), reported))
             {
                 StopGoneBack(caller);
@@ -364,7 +379,7 @@ internal sealed partial class SiteLogic
 
             peer.BelowMinimum = false;
             var fromOlder = KnownAsOlder(caller, ReadBy(request), reported); // judged as this site will know the peer once the request is merged.
-            NoteReport(caller, ReadBy(request), reported); // I-10 (decision 98): a report counts whichever side of an exchange it came from.
+            NoteReport(caller, ReadBy(request), report); // I-10 (decision 98): a report counts whichever side of an exchange it came from.
             fenced = Learn(reported);
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
 
@@ -401,7 +416,7 @@ internal sealed partial class SiteLogic
             ["Rules"] = RulesJson(),
             ["Fenced"] = fenced,
             ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture),
-            ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
+            ["Incs"] = new JsonArray([.. ReportEntries().Select(e => (JsonNode?)e.ToJson())]),
         };
     }
 
@@ -473,7 +488,7 @@ internal sealed partial class SiteLogic
         // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back. Of a stream of
         // its site that it does not write under, only the peer's current incarnation is heard, as this site knows it once the answer is merged (decision 97); told of one by
         // an older instance, it goes on, and that instance serves it nothing of the stream, which it asks for from where it holds it.
-        if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), [.. ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))]))
+        if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), Known(((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)))))
         {
             // K-4 (decision 102, seed 101373): an answer of another kind ends the alert of the refusal as deregistered and lifts nothing, the answer that shows the site
             // that it has gone back included.
@@ -524,9 +539,10 @@ internal sealed partial class SiteLogic
             return new PullHandshake(ExchangeResult.RefusedRuleVersion);
         }
 
-        var entries = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
+        var report = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
+        var entries = Known(report); // decision 104: read as before; the streams whose incarnation the responder does not know feed the alert alone.
         var fromOlder = KnownAsOlder(peerSite, ReadBy(answer), entries); // I-10 (decision 98): judged as this site will know the peer once the answer is merged.
-        NoteReport(peerSite, ReadBy(answer), entries);
+        NoteReport(peerSite, ReadBy(answer), report);
         var pullerFenced = Learn(entries);
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
 
