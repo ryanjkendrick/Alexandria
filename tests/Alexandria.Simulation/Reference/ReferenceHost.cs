@@ -282,6 +282,17 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
                 });
             }
 
+            if (fetch.Stream.Site == peerSite && Observe(l => l.IsCurrentOnceMerged(peerSite, SiteLogic.ReadBy(another), []) && l.MarkFallsToReceived(fetch.Stream)))
+            {
+                // I-7, I-10 (decision 104): told so by the peer's current incarnation of a stream of the peer's own site, a restore lets its mark of that stream fall to
+                // what it has received itself. Told so by an older instance of the peer, the mark does not move; a running site holds no mark, and concludes nothing.
+                await Transact(l =>
+                {
+                    l.LetMarkFallToReceived(fetch.Stream);
+                    return 0;
+                });
+            }
+
             return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
@@ -447,7 +458,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
 
         return (new PeerAnswer(
-            [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
+            SiteLogic.Known(((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))), // decision 104: a restore reads the answer as before (the alert is raised only in an exchange).
             new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero),
             PeerSite(peer.Peer))
         { By = SiteLogic.ReadBy(json) }, false);
