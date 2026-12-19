@@ -476,12 +476,14 @@ The alert stands for good, since nothing the site can see ends it; dismissing it
 The same alert is raised for what an older instance of the peer alone has received and cannot
 offer. A report of how far a side has received gives every stream it holds changes of, whether or
 not it knows the stream's incarnation (I-5). Where an older instance of the peer so shows, on either
-side of an exchange, that it has received more of a retired stream of the instance's own site than
-the fence the instance holds once that exchange is merged, the instance admits nothing above the
-fence (I-2) and reports it: the alert names the first sequence above the fence. An older instance
-that knows the incarnation as retired raises its own fence to what it has received and reports it
-(I-3), so that nothing is left above and the instance takes it as before; one that holds no row of
-the site can never learn that (I-5). The alert is not raised before the peer's current incarnation
+side of an exchange, that it has received more of a retired stream of the instance's own site, whose
+incarnation it does not know, than the fence the instance holds once that exchange is merged, the
+instance admits nothing above the fence (I-2) and reports it: the alert names the first sequence
+above the fence. An older instance that knows the incarnation raises its own fence to what it has
+received when it learns that the incarnation is retired, in that exchange if not before, and
+reports it (I-3), so that nothing is left above and the instance takes it as before: of such a
+stream nothing is reported, though the exchange that tells it shows more than the fence. One that
+holds no row of the site can never learn that (I-5). The alert is not raised before the peer's current incarnation
 has reported since the load, since the fence may still rise with that report. A showing made before
 it is not kept: the next exchange with the older instance makes it again.
 Of two changes at one sequence nothing is concluded where either side has no identifier to give or
