@@ -10,11 +10,13 @@ namespace Alexandria.Replication.Tests.Spec.P1A_0;
 // puller as the peer's current incarnation, serves nothing of the stream and says that it holds another
 // change there. A restore told so by the peer's current incarnation, of a stream of the peer's own site,
 // lets its mark of that stream fall to what it has received itself, and opens; the peer is then found to
-// have gone back once it holds the restored site's row. (2) An instance that an older instance of its
-// peer shows, on either side of an exchange, to have received more of a stream of the instance's own
-// site, which it does not write under, than the peer's current incarnation last reported and than the
-// instance has received, raises the alert of a parted stream, naming the peer, the stream and the first
-// sequence it lacks, once the peer's current incarnation has reported since the load. It takes none of it.
+// have gone back once it holds the restored site's row. (2) A report of how far a side has received
+// gives every stream it holds changes of, whether or not it knows the stream's incarnation. An instance
+// that an older instance of its peer shows, on either side of an exchange, to have received more of a
+// retired stream of the instance's own site than the fence the instance holds once that exchange is
+// merged, admits nothing above the fence (I-2) and raises the alert of a parted stream, naming the peer,
+// the stream and the first sequence above the fence, once the peer's current incarnation has reported
+// since the load.
 // Cases: C-143 and C-144. The tests write projects and pages; a key names what it stands for.
 public sealed class ConcludesNothingTests
 {
@@ -94,8 +96,9 @@ public sealed class ConcludesNothingTests
     // that holds no row of site B, alone received two changes B#2 wrote after a backup; B#3 is restored
     // from that backup and opens degraded; A#2 is A's current instance. An exchange of B#3 with A#1 before
     // A#2 has reported raises nothing. A#2 reports; at the next exchange with A#1, whichever side asks,
-    // B#3 raises the alert of a parted stream, which names A, B#2's stream and the first sequence B#3
-    // lacks. B#3 takes none of the two changes, and the alert stands after more exchanges and a restart.
+    // B#3 raises the alert of a parted stream, which names A, B#2's stream and the first sequence above
+    // the fence B#3 holds, which is where the backup held the stream. B#3 takes none of the two changes,
+    // and the alert stands after more exchanges and a restart.
     [CaseTheory("C-144", "I-10", "I-5", "I-2", Phase = "1A")]
     [InlineData(true)]
     [InlineData(false)]
@@ -103,7 +106,7 @@ public sealed class ConcludesNothingTests
     {
         await using var w = await SpecWorld.TwoSites();
         var h = await OnlyAnOlderInstanceReceivedWhatWasWrittenAfterABackup(w);
-        var lacks = new Sequence(h.Received.Value + 1);
+        var aboveTheFence = new Sequence(h.Received.Value + 1); // B#3's fence of B#2's stream is what the backup held.
 
         await w.Heal(h.OlderA, h.RestoredB);
         await ExchangeWithOlder(w, h, restoredAsks);
@@ -113,13 +116,13 @@ public sealed class ConcludesNothingTests
         (await w.Pull(h.RestoredB, h.CurrentA)).AssertExchange(ExchangeResult.Completed);
         await ExchangeWithOlder(w, h, restoredAsks);
 
-        await AssertParted(w, h, lacks);
+        await AssertParted(w, h, aboveTheFence);
         await AssertTookNone(w, h);
 
         await ExchangeWithOlder(w, h, !restoredAsks);
         await w.StopInstance(h.RestoredB);
         await w.StartInstance(h.RestoredB);
-        await AssertParted(w, h, lacks);
+        await AssertParted(w, h, aboveTheFence);
         await AssertTookNone(w, h);
     }
 

@@ -100,22 +100,37 @@ internal sealed partial class SiteLogic
             NoteParted(peer, entry.Stream, entry.Head);
         }
 
-        // I-10 (decision 104, seed 102547): the same alert where an older instance shows, on either side of an exchange, that it has received more of such a stream than
-        // the peer's current incarnation last reported and than this instance has received. The instance takes none of that from it (the next paragraph of I-10, and
-        // the fence, I-2), and what is not merged is reported: the alert names the first sequence the instance lacks. It is not raised before the peer's current
-        // incarnation has reported since the load, whose report may still show that it holds those changes too.
-        if (older && ReportOfThePeersCurrentOnceMerged(peer, reported) is { } report)
+        // I-10 (decision 104, seed 102547): the same alert for what an older instance alone has received and cannot offer: where it shows, on either side of an
+        // exchange, that it has received more of a retired stream of this site than the fence this instance holds once that exchange is merged. Nothing above the fence
+        // is admitted (I-2), and the alert names the first sequence above it. An older instance that knows the incarnation as retired reports its own raised fence
+        // (I-3), which this merge takes, so nothing is left above and the changes are taken as before. It is not raised before the peer's current incarnation has
+        // reported since the load, since the fence may still rise with that report; a showing made before it is not kept.
+        if (older && ReportOfThePeersCurrentOnceMerged(peer, reported) is not null)
         {
             foreach (var entry in reported.Where(e => e.Site == Site && !WritesUnder(e.Stream)))
             {
-                var last = report.TryGetValue(entry.Stream, out var head) ? head : Sequence.Zero;
-                var received = Received(entry.Stream);
-                if (entry.Head > last && entry.Head > received)
+                if (FenceOnceMerged(entry.Stream, reported) is { } fence && entry.Head > fence)
                 {
-                    NoteParted(peer, entry.Stream, new Sequence(received.Value + 1));
+                    NoteParted(peer, entry.Stream, new Sequence(fence.Value + 1));
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// I-3, I-5 (decision 104): the fence this site holds for <paramref name="stream"/> once <paramref name="reported"/> is merged, as <see cref="Learn"/> merges it: the
+    /// maximum of the fence held, every fence the report gives for that incarnation, and what this site has received of it; null where the stream is retired neither here
+    /// nor in the report.
+    /// </summary>
+    private Sequence? FenceOnceMerged(OriginStream stream, IReadOnlyCollection<IncarnationEntry> reported)
+    {
+        var fences = reported.Where(e => e.Stream == stream && e.Fence is not null).Select(e => e.Fence!.Value.Value).ToList();
+        if (Store.Retired.TryGetValue(stream.Incarnation, out var held))
+        {
+            fences.Add(held.Fence.Value);
+        }
+
+        return fences.Count == 0 ? null : new Sequence(Math.Max(fences.Max(), Received(stream).Value));
     }
 
     /// <summary>

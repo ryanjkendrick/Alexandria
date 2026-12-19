@@ -8,8 +8,9 @@ namespace Alexandria.Replication.Tests.Model;
 
 // The model's tests of decision 104, at the edges C-143's and C-144's tests do not reach. (1), I-7, I-10, seed 102571: only the peer's current incarnation lets a restore's
 // mark fall; the mark falls to what the restore has received, never below it, and is never raised; a running site concludes nothing of itself. (2), I-10, seed 102547: the
-// alert is not raised before the peer's current incarnation has reported since the load, nor where the older instance holds no more than that incarnation reported; it is
-// raised whichever side of the exchange the older instance is on, names the first sequence lacked, and nothing of the surplus is admitted. They run against whichever
+// alert is drawn at the fence the instance holds once the exchange is merged. It is not raised before the peer's current incarnation has reported since the load, a showing
+// before that not being kept; nor where the older instance holds nothing above the fence, also where it reports the fence it raised itself and the instance takes what it
+// holds as before; it is raised whichever side of the exchange the older instance is on, names the first sequence above the fence, and nothing above it is admitted. They run against whichever
 // implementation the run selects; those the product does not pass as it stands wait with C-143 or C-144 on the pending list, each with its reason.
 public sealed class DecisionOneHundredFourModelTests
 {
@@ -100,9 +101,10 @@ public sealed class DecisionOneHundredFourModelTests
 
     // ---- (2) --------------------------------------------------------------------------------------
 
-    // I-10: "It is not raised before the peer's current incarnation has reported since the load". C-144's history: exchanges with A#1 both ways before A#2 has reported
-    // raise nothing. A#2 reports to B#3, and B#3 is backed up and restored again as B#4, A out of reach: A#2's report to B#3 does not count for B#4, and exchanges with A#1
-    // raise nothing until A#2 has reported to B#4.
+    // I-10: "The alert is not raised before the peer's current incarnation has reported since the load ... A showing made before it is not kept: the next exchange with the
+    // older instance makes it again." C-144's history, A#1's head above B#3's fence: exchanges with A#1 both ways before A#2 has reported raise nothing. A#2 reports to B#3,
+    // and B#3 is backed up and restored again as B#4, A out of reach: A#2's report to B#3 does not count for B#4, and exchanges with A#1 raise nothing until A#2 has
+    // reported to B#4; the next exchange with A#1 after that raises it.
     [RuleFact("I-10")]
     public async Task The_alert_is_not_raised_before_the_peers_current_incarnation_has_reported_since_the_load()
     {
@@ -134,12 +136,12 @@ public sealed class DecisionOneHundredFourModelTests
     }
 
     // I-10: raised whichever side of an exchange the older instance is on, from what that side alone says: B#3 never pulls from A#1, or A#1 never pulls from B#3. It names
-    // the first sequence B#3 lacks, one past what it has received: not the older instance's head, nor one past what the peer's current incarnation reported. Nothing of the
-    // older instance's surplus is admitted, by either exchange.
+    // the first sequence above the fence B#3 holds of B#2's stream: not the older instance's head, nor one past what the peer's current incarnation reported. Nothing above
+    // the fence is admitted, by either exchange (I-2).
     [RuleTheory("I-10", "I-2")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task The_alert_is_raised_from_either_side_alone_names_the_first_sequence_lacked_and_admits_nothing(bool restoredAsks)
+    public async Task The_alert_is_raised_from_either_side_alone_names_the_first_sequence_above_the_fence_and_admits_nothing_above_it(bool restoredAsks)
     {
         WaitFor("C-144"); // The product raises no such alert.
         await using var w = await SpecWorld.TwoSites();
@@ -151,20 +153,71 @@ public sealed class DecisionOneHundredFourModelTests
         await ExchangeWithOlder(w, h, restoredAsks);
         await ExchangeWithOlder(w, h, restoredAsks);
 
-        var lacks = new Sequence(h.Received.Value + 1);
-        Assert.NotEqual(h.OlderHolds, lacks);
-        Assert.NotEqual(new Sequence(((await w.Replication(h.RestoredB)).PeerOf(h.SiteA)?.ReportedHeads.TryGetValue(h.StreamB2, out var reported) == true ? reported.Value : 0) + 1), lacks);
-        await AssertParted(w, h, lacks);
+        var fence = Assert.IsType<KnownIncarnation>((await w.Replication(h.RestoredB)).IncarnationOf(h.StreamB2.Incarnation)).Fence;
+        Assert.NotNull(fence);
+        var aboveTheFence = new Sequence(fence.Value.Value + 1);
+        Assert.NotEqual(h.OlderHolds, aboveTheFence);
+        Assert.NotEqual(new Sequence(((await w.Replication(h.RestoredB)).PeerOf(h.SiteA)?.ReportedHeads.TryGetValue(h.StreamB2, out var reported) == true ? reported.Value : 0) + 1), aboveTheFence);
+        await AssertParted(w, h, aboveTheFence);
         await AssertTookNone(w, h);
     }
 
-    // I-10: not raised where the older instance holds no more of the stream than the peer's current incarnation last reported, though more than the instance has
-    // received: there the instance asks the older instance for nothing while it lacks what that report shows, and takes it from the current incarnation, as before
-    // (decision 98). B#2 is restored beside B; both instances of B receive three projects of A's; A is restored, rejoining, from a backup taken before them, and stops
-    // before its replay. B#2 reports in a handshake; A#2's pull from the older B (which cannot pull from a restore in maintenance) takes nothing of A's first stream and
-    // raises nothing; A#2 then takes the three from B#2 and opens, and exchanges with the older B, both ways, still raise nothing.
-    [RuleFact("I-10")]
-    public async Task The_alert_is_not_raised_where_the_older_instance_holds_no_more_than_the_peers_current_incarnation_reported()
+    // I-10, I-3, the smallest case of decision 104 (2): "An older instance that knows the incarnation as retired raises its own fence to what it has received and reports
+    // it (I-3), so that nothing is left above and the instance takes it as before." A#2 is restored beside A, so that A#1 is an older instance of A that holds B's row. B
+    // is backed up, writes two projects that A#1 alone receives, and is restored from the backup as B#2, out of reach, opening degraded with B's first stream retired at
+    // the backup's head. A#1 learns from B#2 that B's first incarnation is retired and raises its fence to what it has received. A#2 reports to B#2; B#2 then pulls from
+    // A#1, merges A#1's fence, which leaves nothing above it, asks A#1 for the two projects and admits them; no alert is raised.
+    [RuleFact("I-10", "I-3", "I-2")]
+    public async Task An_older_instance_that_reports_the_fence_it_raised_is_taken_from_as_before_and_raises_nothing()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var restoredA = await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, ReplaceInstance = false });
+        AssertSetup(restoredA.Step == RestoreStep.Open, "A#2 to open beside A");
+        var a2 = restoredA.Instance;
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        var streamB = await w.CurrentStream(w.B);
+        var backup = await w.TakeBackup(w.B);
+        var held = (await w.Log(w.B)).Changes.Where(c => c.Ref.Coordinates.Stream == streamB).Select(c => c.Ref.Coordinates.Sequence).Max();
+        await w.Cut(a2, w.B);
+        var written = new List<EntityRef>();
+        for (var i = 1; i <= 2; i++)
+        {
+            written.Add((await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, $"offered{i}", $"Offered {i}"))).Value);
+        }
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        var olderHolds = (await w.Replication(w.A)).CursorOf(streamB)?.Received;
+        AssertSetup(olderHolds > held, "A#1 alone to have received what B wrote after the backup");
+        await w.Cut(w.A, w.B);
+        var restoredB = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restoredB.Step == RestoreStep.OpenDegraded, "B#2 to open degraded, A being out of reach");
+        var b2 = restoredB.Instance;
+        AssertSetup((await w.Replication(b2)).IncarnationOf(streamB.Incarnation)?.Fence == held, "B#2 to hold B's first stream retired at the backup's head");
+
+        await w.Heal(w.A, b2);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Replication(w.A)).IncarnationOf(streamB.Incarnation)?.Fence == olderHolds, "A#1 to raise its fence of B's first stream to what it has received");
+        await w.Heal(a2, b2);
+        (await w.Handshake(b2, a2)).AssertExchange(ExchangeResult.Completed);
+
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+
+        var r = await w.Replication(b2);
+        Assert.Equal(olderHolds, r.IncarnationOf(streamB.Incarnation)?.Fence);
+        Assert.Equal(olderHolds, r.CursorOf(streamB)?.Received);
+        var projects = (await w.Registers(b2)).Projects;
+        Assert.All(written, p => Assert.True(projects.ContainsKey(p.Id), "I-3: B#2 takes from the older instance what lies within the fence it reported."));
+        (await w.Report(b2)).AssertNoActiveAlert(AlertKind.StreamParted);
+    }
+
+    // I-10: not raised where the older instance holds nothing above the fence. B#2 is restored beside B; both instances of B receive three projects of A's; A is
+    // restored, rejoining, from a backup taken before them, and stops before its replay, holding A's first stream retired with a fence at least as high as what B holds.
+    // B#2 reports in a handshake; A#2's pull from the older B (which cannot pull from a restore in maintenance) takes nothing of A's first stream while A#2 lacks what
+    // B#2 reported (decision 98), and raises nothing; A#2 then takes the three from B#2 and opens, and exchanges with the older B, both ways, still raise nothing.
+    [RuleFact("I-10", "I-2")]
+    public async Task The_alert_is_not_raised_where_the_older_instance_holds_nothing_above_the_fence()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
@@ -188,6 +241,7 @@ public sealed class DecisionOneHundredFourModelTests
         var restored = await w.Restore(new RestoreBackup(before) { Rejoin = true, StopBeforeReplay = true });
         AssertSetup(restored.Step == RestoreStep.Adopted, "A#2 to stop before its replay");
         var a2 = restored.Instance;
+        AssertSetup((await w.Replication(a2)).IncarnationOf(streamA.Incarnation)?.Fence >= head, "A#2 to hold A's first stream retired with a fence at or above what both instances of B hold");
         (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
         var received = (await w.Replication(a2)).CursorOf(streamA)?.Received;
         AssertSetup(received < head, "A#2 to have received less of A's first stream than B#2 reported");
