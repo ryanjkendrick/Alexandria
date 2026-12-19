@@ -3702,7 +3702,8 @@ public static partial class Oracle
         /// Decision 102 (3), D-10: the newest instance of its site, in maintenance and replaying; every stream its mark still needs
         /// it has received to the mark; on each, the first change it has not applied is buffered for missing dependencies, and every
         /// change up to the mark it has not applied is so buffered or held applied; and no running instance of either site holds a
-        /// change of any entity those buffered changes wait for, other than one itself waiting in that instance's buffer (a
+        /// change of any entity those buffered changes wait for, by kind and identifier (seed 102,143: a project's policy has the
+        /// project's identifier), other than one itself waiting in that instance's buffer (a
         /// dependency on a change that waits so is lost with it). Then nothing in reach can bring the mark: no wider.
         /// </summary>
         private static async Task<bool> ReplayHeldForLostDependency(WorldRun world, SiteRef site, ReplicationState state)
@@ -3714,7 +3715,7 @@ public static partial class Oracle
 
             var buffered = state.Buffer.Where(b => b.Reason is BufferReason.MissingDependencies).ToDictionary(b => b.Change.Coordinates);
             var needed = state.HighWaterMark
-                .Where(m => !state.Cursors.TryGetValue(m.Key, out var cursor) || cursor.Applied.Value < m.Value.Value)
+                .Where(m => (state.Cursors.TryGetValue(m.Key, out var cursor) ? cursor.Applied.Value : 0) < m.Value.Value) // a mark of 0 needs nothing (seed 102,143)
                 .ToList();
             if (needed.Count == 0)
             {
@@ -3722,7 +3723,7 @@ public static partial class Oracle
             }
 
             var log = (await world.Observe.Log(site)).Changes.ToDictionary(r => r.Envelope.Coordinates);
-            var waitsFor = new HashSet<EntityId>();
+            var waitsFor = new HashSet<EntityRef>();
             foreach (var (stream, mark) in needed)
             {
                 if (!state.Cursors.TryGetValue(stream, out var cursor) || cursor.Received.Value < mark.Value)
@@ -3735,7 +3736,7 @@ public static partial class Oracle
                     var at = new Coordinates(stream.Site, stream.Incarnation, new Sequence(sequence));
                     if (buffered.TryGetValue(at, out var entry))
                     {
-                        waitsFor.UnionWith(entry.MissingDependencies.Select(d => d.Id));
+                        waitsFor.UnionWith(entry.MissingDependencies);
                     }
                     else if (sequence == cursor.Applied.Value + 1 || !log.ContainsKey(at) || state.Buffer.Any(b => b.Change.Coordinates == at))
                     {
@@ -3758,7 +3759,7 @@ public static partial class Oracle
                 }
 
                 var waiting = held.Buffer.Select(b => b.Change.Id).ToHashSet();
-                if ((await world.Observe.Log(instance)).Changes.Any(r => waitsFor.Contains(r.Envelope.EntityId) && !waiting.Contains(r.Envelope.Id)
+                if ((await world.Observe.Log(instance)).Changes.Any(r => waitsFor.Contains(new EntityRef(r.Envelope.EntityType, r.Envelope.EntityId)) && !waiting.Contains(r.Envelope.Id)
                     && r.Disposition is not { Kind: DispositionKind.Rejected }))
                 {
                     return false;

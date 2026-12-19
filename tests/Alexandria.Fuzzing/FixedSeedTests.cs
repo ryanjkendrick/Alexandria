@@ -3016,6 +3016,36 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(118),
         ]) { Unregistered = true }),
 
+        // Decision 102 (3), D-10, seed 102,143 reduced (an unregistered world): B creates a project and is backed up, labels it,
+        // and A is seeded from B, the seed's cursor of B's stream naming the label; B is put back and writes on under the same
+        // incarnation, so the project's creation survives only in A#2's seeded state, which holds no row of it. A#2 sets the
+        // project's policy. At the convergence point A#2 is retired and a seed from it, then A's restore, replay the policy and
+        // buffer it for the project, which no running instance holds a change of: lost history, the restore left replaying
+        // (excused, counted). The policy has the project's identifier, and A#2 holds the policy's own change: the excuse matches a
+        // dependency by kind and identifier. Past D-10's bound on every clock (139), the restore reports it.
+        ("s102143-restore-held-by-a-project-only-a-seed-held", new History(102143UL, true,
+        [
+            new TakeBackupStep(24, "A", "b24"),
+            new CreateProjectStep(48, "B", "p48", "web"),
+            new TakeBackupStep(49, "B", "b49"),
+            new CreateLabelStep(50, "B", "l50", "after 50"),
+            new ExportSeedStep(51, "B", "e51"),
+            new SeedSiteStep(52, "e51", "A", true, null),
+            new CompleteRestoreStep(54, "A"),
+            new PutBackStep(68, "b49"),
+            new ClockChangeStep(69, "B", "Suspend", 3600L, false, 0L),
+            new SetProjectPolicyStep(72, "A", "p48", null, null),
+            new ClockChangeStep(73, null, "Elapse", 300L, false, 0L),
+            new ConfigurePeerStep(76, "B", "A", PeerAction.Deregister),
+            new RegisterPeerStep(81, "B", "A", "None"),
+            new RestoreBackupStep(87, "b24", true, false, false, true, null),
+            new ConvergeStep(88),
+            new TakeBackupStep(129, "A", "b129"),
+            new RestoreBackupStep(134, "b129", true, true, true, false, null),
+            new ConvergeStep(138),
+            new ClockChangeStep(139, null, "Elapse", 90000L, false, 0L),
+        ]) { Unregistered = true }),
+
         // K-4, the product engineer's open case after seed 102,163: can a refusal as deregistered land on a row that holds the
         // peer deregistered, which registering again would replace without its fence? Not through the contract's steps: a site
         // fenced by the refusal refuses both the deregistration and the registration as read-only (steps 6 and 7), and a site
@@ -3598,6 +3628,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(79, Fuzzing.Facts.AlertsNaming("A"), "alerts DeregisteredByPeer naming none"), (89, Fuzzing.Facts.Peers("A"), "peers B Enabled"),
                 (118, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Open, restore Open, high-water mark of 2 streams; no alert")],
+        },
+        ["s102143-restore-held-by-a-project-only-a-seed-held"] = new(19, 0)
+        {
+            Counters = [Oracle.ReplayHeldForLostDependencyKey],
+            Facts = [(139, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Maintenance, restore Replaying, high-water mark of 5 streams; alerts LostHistory naming A")],
         },
         ["k4-fenced-site-neither-deregisters-nor-registers-its-peer"] = new(11, 0)
         {
