@@ -3015,6 +3015,25 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(89, "b84", true, true, true, false, null),
             new ConvergeStep(118),
         ]) { Unregistered = true }),
+
+        // K-4, the product engineer's open case after seed 102,163: can a refusal as deregistered land on a row that holds the
+        // peer deregistered, which registering again would replace without its fence? Not through the contract's steps: a site
+        // fenced by the refusal refuses both the deregistration and the registration as read-only (steps 6 and 7), and a site
+        // that holds its peer deregistered does not call it (step 10's pull is unreachable), so it is never refused by it.
+        ("k4-fenced-site-neither-deregisters-nor-registers-its-peer", new History(7101UL, false,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Deregister),
+            new PullStep(5, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(7, "A", "B", "None"),
+            new ConvergeStep(8),
+            new ConfigurePeerStep(9, "A", "B", PeerAction.Deregister),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(11),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -3579,6 +3598,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(79, Fuzzing.Facts.AlertsNaming("A"), "alerts DeregisteredByPeer naming none"), (89, Fuzzing.Facts.Peers("A"), "peers B Enabled"),
                 (118, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Open, restore Open, high-water mark of 2 streams; no alert")],
+        },
+        ["k4-fenced-site-neither-deregisters-nor-registers-its-peer"] = new(11, 0)
+        {
+            Facts = [(6, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/DeregisteredByPeer, nothing logged"),
+                (7, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/DeregisteredByPeer, nothing logged"), (10, Fuzzing.Facts.Outcome("A"), "pull Unreachable: ")],
         },
         ["s102521-redacted-where-the-purge-is-lost"] = new(10, 0)
         {
