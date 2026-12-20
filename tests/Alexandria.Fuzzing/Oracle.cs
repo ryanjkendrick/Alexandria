@@ -340,6 +340,12 @@ public static partial class Oracle
     public const string RestoredAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance restored again";
 
     /// <summary>
+    /// Seed 100,246 (ruling F-8): a site with no current instance not restored again, its peer's newest instance being a restore
+    /// left replaying that ruling F-8 leaves as it is.
+    /// </summary>
+    public const string LeftToRetiredPeerHolderGoneKey = "Convergence F-8: a site with no current instance not restored again beside a restore F-8 leaves replaying";
+
+    /// <summary>
     /// Seed 103,109 (the ruling on it; K-1, I-10, D-10): a restore left replaying for a dependency whose only holders cannot
     /// between them serve its stream without a gap from just above the restore's cursor; counted beside the excuse's own key.
     /// </summary>
@@ -898,6 +904,8 @@ public static partial class Oracle
             world.PrunedAtTheCurrentNotTheNewest = 0;
             coverage.Count(RestoredAgainWithoutCurrentKey, world.RestoredAgainWithoutCurrent);
             world.RestoredAgainWithoutCurrent = 0;
+            coverage.Count(LeftToRetiredPeerHolderGoneKey, world.LeftToRetiredPeerHolderGone);
+            world.LeftToRetiredPeerHolderGone = 0;
             coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
             world.IsolatedLeftBesideAnOlderPeer = 0;
 
@@ -1936,6 +1944,17 @@ public static partial class Oracle
 
                     if (instances.OrderByDescending(s => s.Instance).Select(world.RestoredBy).FirstOrDefault(r => r is not null) is not { } restore)
                     {
+                        continue;
+                    }
+
+                    // Seed 100,246: where the peer's newest instance is a restore left replaying that ruling F-8 leaves as
+                    // it is (this site's newest instance retired, the incarnation it holds as this site's current no running
+                    // instance's), another restore of this site is retired in the same way; the state is left to F-8.
+                    var peer = world.Site(name == "A" ? "B" : "A");
+                    if (peer is not null && await world.IsRunning(peer)
+                        && await RetiredPeerHolderGone(world, peer, await world.Observe.Replication(peer)))
+                    {
+                        world.LeftToRetiredPeerHolderGone++;
                         continue;
                     }
 

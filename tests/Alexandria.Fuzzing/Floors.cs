@@ -129,6 +129,9 @@ public static class Floors
         [Oracle.PrunedAtTheCurrentNotTheNewestKey] = 1,
         // Seed 103,091: a site with no current instance restored again; held by s103091-restored-again-without-a-current-instance.
         [Oracle.RestoredAgainWithoutCurrentKey] = 1,
+        // Seeds 100,246 and 101,245 (ruling F-8): a site with no current instance not restored again beside a restore F-8 leaves
+        // replaying; held by s100246-no-current-instance-left-to-f8 and s101245-no-current-instance-left-to-f8-skew.
+        [Oracle.LeftToRetiredPeerHolderGoneKey] = 1,
         // Seed 103,109 (K-1): a restore held by a dependency held only past a gap, and a stub whose purge is held only past a gap;
         // held by s103109-restore-held-by-a-dependency-past-a-gap and s103109-stub-whose-purge-is-past-a-gap.
         [Oracle.DependencyHeldOnlyPastAGapKey] = 1,
@@ -234,8 +237,9 @@ public static class Floors
         ["Excluded F63: two restores would wait on each other"] = 2,
         // Decision 102 (3): the three changes s101109-restore-held-by-lost-history's restore writes as it adopts, held only by it
         // while D-10 leaves it replaying (ceiling 0 before it), the two of s102143-restore-held-by-a-project-only-a-seed-held, and
-        // the three of s103109-restore-held-by-a-dependency-past-a-gap.
-        [Ledger.HeldWhereNothingAnswers] = 8,
+        // the three of s103109-restore-held-by-a-dependency-past-a-gap; and the seven that s100246-no-current-instance-left-to-f8
+        // and its -skew sibling leave, under ruling F-8, at instances no exchange reaches.
+        [Ledger.HeldWhereNothingAnswers] = 15,
         [Oracle.ReplayHeldForLostDependencyKey] = 3,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
@@ -283,8 +287,9 @@ public static class Floors
         [Oracle.ForgedDeletes] = 0,
 
         // Round eighteen, part twelve (ruling F-8, seed 1970): a restore left replaying beside its peer's retired newest
-        // instance, the peer's current incarnation held by no running instance; ceiling 0 until a fixed item meets it.
-        [Oracle.RetiredPeerHolderGoneKey] = 0,
+        // instance, the peer's current incarnation held by no running instance; ceiling 0 until a fixed item met it. Seeds
+        // 100,246 and 101,245: met once by each of s100246-no-current-instance-left-to-f8 and its -skew sibling.
+        [Oracle.RetiredPeerHolderGoneKey] = 2,
 
         // Round eighteen, part thirteen (ruling F-9, seed 2631): a restore left replaying whose mark needs only what it holds
         // for skew, its acceptance of the skew refused because the logical counter cannot stamp and its wall clock not moved

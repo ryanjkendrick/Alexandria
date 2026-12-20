@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 158 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 160 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 158 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 160 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1687,6 +1687,49 @@ skipped`), and so does the reduction. It is kept, without its two skipped steps,
 skips the same steps and is compared to the end. Every coverage count that differs (`Alert PrunedHistory` 50 to 53, `D-7
 Applied` 3,183 to 3,240, and others) differs by exactly the counts of the two new histories run alone. No existing fixed history
 changed. 103,300 and 103,347 replay clean and compared to the end, as before.
+
+**The hosted ranges at 4accc55: seeds 100,246 and 101,245.** 102,001+600 and 103,001+600 ran 600 clean and 600 compared to
+the end, and every seeded fault that runs was found within budget. 100,001+600 and 101,001+600 each ran 599 clean, with all
+600 compared to the end. Both ranges were clean at 2db67fc. Both findings reproduce locally. Both come from the convergence
+step that restores again a site with no current instance (e05b4ee, for 103,091): they are clean at d2a1890, and they fail at
+e05b4ee and after.
+
+- *100,246*: `[invariant] step 125: a restore left replaying` (A#4), product and model.
+- *101,245*: `[invariant] step 136: Product buffered at rest for ClockSkew`, five times.
+
+*The cause: the fuzzer's own (I-6; ruling F-8).* Each site is restored, and both restores are left replaying. At the
+convergence point B is restored again beside A's restore, as before. The new instance is fenced as retired at once, because
+A#4 holds as B's current incarnation the incarnation of B#2, which is now stopped. That is ruling F-8's state, and before
+e05b4ee it was left as it is and excused (`Excluded F-8: a restore left replaying beside its peer's retired newest instance,
+the peer's current incarnation held by no running instance`). The new step reads the same state as "a site with no current
+instance" and restores B again in every round. Each new instance is retired in the same way, so the step's remedy cannot
+work there. In 100,246 it restored B four times and left A#4 replaying. In 101,245 it restored B three times and left B's
+change buffered for skew at A's newest instance. Neither outcome is excused.
+
+*The correction.* The step no longer restores again a site whose peer's newest instance is in the state ruling F-8 leaves as
+it is: the peer is a restore left replaying, this site's newest instance is retired, and the incarnation the peer holds as
+this site's current belongs to no running instance (the excuse's own test, `RetiredPeerHolderGone`). The state is counted as
+`Convergence F-8: a site with no current instance not restored again beside a restore F-8 leaves replaying` (floor 1) and
+left to F-8, as the procedure before e05b4ee left it. 103,091 still restores again and replays clean (its peer was not in
+F-8's state).
+
+*Fixed histories.* Two reductions are kept: `s100246-no-current-instance-left-to-f8` (25 steps) and
+`s101245-no-current-instance-left-to-f8-skew` (22 steps, 2 skipped). Two ceilings rise: `Excluded F-8` from 0 to 2 (one from
+each history), and `Excluded ledger: a change held only at an instance that no exchange reaches at rest` from 8 to 15 (the
+seven changes the two histories leave at instances no exchange reaches). Both full seeds replay clean and compared to the end
+(`143 steps, 128 performed, 15 skipped`; `158 steps, 142 performed, 16 skipped`). So do 103,091, 103,109, 103,213, 103,300
+and 103,347, with their counts unchanged.
+
+*Cost.* The whole fixed set: 177 histories, all clean and compared to the end. Every history that was there performs and
+skips the same steps. Every coverage count that differs differs by exactly the counts of the two new histories run alone.
+
+**The fixed set's budget, today.** The budget of 300 s alone (the target 270 s) applies to the suite's `FixedSeedTests`:
+the core seeds and the fixed histories, run in two lanes. The extended seeds run only in the faults script, which has no
+budget of its own. The last measure, 507 s for 334 tests at develop's head on a quiet machine, breaks that budget. The
+histories have grown past it since round eighteen, and what V8 left open ("a budget that counts them") is still unruled. A ruling is proposed, and nothing has been changed for it: first more lanes (the machine has 16 logical
+processors; four lanes, measured alone), then, if still over, the V8 criteria applied to the histories. Under those criteria
+a history that is no seeded fault's first finder, and whose floors are held elsewhere, moves to the extended run on the hosted
+runners.
 
 ## Round twenty-one
 

@@ -186,6 +186,12 @@ public sealed class WorldRun : IAsyncDisposable
     public int RestoredAgainWithoutCurrent { get; set; }
 
     /// <summary>
+    /// Seed 100,246: how many times a convergence point left a site with no current instance as it was, its peer's newest
+    /// instance being a restore left replaying that ruling F-8 leaves as it is; counted and cleared after each convergence point.
+    /// </summary>
+    public int LeftToRetiredPeerHolderGone { get; set; }
+
+    /// <summary>
     /// Seed 103,109: how many times D-10's excuse held a restore for a dependency whose only holders cannot serve it across a gap;
     /// the oracle counts and clears it where the excuse is counted.
     /// </summary>
