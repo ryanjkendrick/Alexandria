@@ -304,12 +304,13 @@ internal sealed partial class SiteLogic
     /// <summary>D-10: notes when each buffered change began to wait for a missing dependency; time waiting as unknown, for skew or as a set under step 9 does not count.</summary>
     public void NoteWaiting()
     {
-        var waiting = Buffered().Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build)).ToHashSet();
+        var waiting = Buffered().Where(WaitsForADependency).ToHashSet();
         foreach (var record in Store.Records)
         {
             if (!waiting.Contains(record))
             {
                 (record.WaitingSince, record.WaitingSinceAt) = (null, null);
+                record.ReportedAtOpening = false; // decision 106: what was reported at an opening is that wait; one that begins later has the bound of D-10.
             }
             else if (record.WaitingSince is null)
             {

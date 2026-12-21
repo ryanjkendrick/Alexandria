@@ -272,6 +272,9 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>D-10: the wall-clock time at <see cref="WaitingSince"/>; a buffered change shows the two as the time its bound runs from.</summary>
     public DateTimeOffset? WaitingSinceAt { get; set; }
 
+    /// <summary>D-10, I-7 (decision 106): a seed opened over this change, and reports it as lost history from then, without waiting for the bound, while it goes on waiting for the dependency.</summary>
+    public bool ReportedAtOpening { get; set; }
+
     /// <summary>K-2, D-10, decision 56 (144): when, in running time, a received change was applied: what a decision ages from its application ages from this.</summary>
     public RunningTime? AppliedRunTime { get; set; }
 
@@ -294,6 +297,7 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,
         WaitingSinceAt = WaitingSinceAt,
+        ReportedAtOpening = ReportedAtOpening,
         AppliedRunTime = AppliedRunTime,
     };
 }
@@ -513,6 +517,15 @@ internal sealed class ReferenceStore
     /// <summary>I-10 (decision 99): the peer and the incarnation of it that gave <see cref="CurrentPeerReport"/>, which counts while that incarnation is the peer's current one.</summary>
     public (SiteId Peer, IncarnationId By)? CurrentPeerReportBy { get; set; }
 
+    /// <summary>
+    /// I-7, I-10 (decision 106): the changes that the same report, of the same incarnation as <see cref="CurrentPeerReport"/>, named as held in the buffer for a missing
+    /// dependency, of whatever stream. A seed may open over them.
+    /// </summary>
+    public HashSet<(OriginStream Stream, Sequence Sequence, ChangeId Id)> CurrentPeerWaiting { get; set; } = [];
+
+    /// <summary>I-7 (decision 106): the exporter, where this instance was loaded from a seed; null at a restore from a backup, a backup of a seeded instance included.</summary>
+    public SiteId? SeededFrom { get; set; }
+
     /// <summary>I-10 (decision 98): the instance is a restore that rejoins, or an enabling after an isolated restore, which opens only after such a report.</summary>
     public bool Rejoins { get; set; }
 
@@ -721,6 +734,8 @@ internal sealed class ReferenceStore
         PeerToRegister = PeerToRegister,
         CurrentPeerReport = CurrentPeerReport is null ? null : new(CurrentPeerReport),
         CurrentPeerReportBy = CurrentPeerReportBy,
+        CurrentPeerWaiting = [.. CurrentPeerWaiting],
+        SeededFrom = SeededFrom,
         Rejoins = Rejoins,
         LastReportByOlder = LastReportByOlder,
         Parted = new(Parted),
@@ -818,6 +833,8 @@ internal sealed class ReferenceStore
         PeerToRegister = other.PeerToRegister;
         CurrentPeerReport = other.CurrentPeerReport;
         CurrentPeerReportBy = other.CurrentPeerReportBy;
+        CurrentPeerWaiting = other.CurrentPeerWaiting;
+        SeededFrom = other.SeededFrom;
         Rejoins = other.Rejoins;
         LastReportByOlder = other.LastReportByOlder;
         Parted = other.Parted;

@@ -191,6 +191,9 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// </remarks>
     public bool HoldsWatermark(ChangeRecord record) => !record.Awaiting || Recomputation.IsUnknown(record, Build);
 
+    /// <summary>D-10: of a buffered change: it waits for a missing dependency, not for skew (T-4), as unknown (D-9) or under step 9 of D-4.</summary>
+    public bool WaitsForADependency(ChangeRecord buffered) => !buffered.Deferred && !buffered.Awaiting && !Recomputation.IsUnknown(buffered, Build);
+
     /// <summary>Every stream this site keeps a cursor for, and the one it writes.</summary>
     public IEnumerable<OriginStream> Streams() => Store.Cursors.Keys;
 

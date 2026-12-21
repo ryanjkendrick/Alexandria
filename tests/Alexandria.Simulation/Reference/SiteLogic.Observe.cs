@@ -394,8 +394,9 @@ internal sealed partial class SiteLogic
         }
 
         var lost = buffered
-            .Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build) && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound)
-            .Where(r => !WaitsFor(r).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m))) // D-10: reported with the purge it waits for.
+            .Where(r => WaitsForADependency(r)
+                && (r.ReportedAtOpening || RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound)) // D-10 (decision 106): a seed reports what it opened over at once.
+            .Where(r => !WaitsForAPurgedInTheBuffer(r, buffered)) // D-10: reported with the purge it waits for.
             .ToList();
         if (lost.Count != 0)
         {

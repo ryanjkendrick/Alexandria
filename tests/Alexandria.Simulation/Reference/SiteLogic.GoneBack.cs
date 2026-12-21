@@ -93,6 +93,7 @@ internal sealed partial class SiteLogic
         {
             Store.CurrentPeerReport = reported.Where(e => e.Site == Site).ToDictionary(e => e.Stream, e => e.Head);
             Store.CurrentPeerReportBy = (peer, by!.Value);
+            Store.CurrentPeerWaiting = [.. report.SelectMany(e => e.Waiting.Select(w => (e.Stream, w.Sequence, w.Id)))]; // I-7 (decision 106): of whatever stream.
             return;
         }
 
