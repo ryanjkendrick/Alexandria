@@ -238,7 +238,7 @@ public sealed class SeedOverWaitingChangeTests
 
     /// <summary>What <see cref="PeerWaitsForWhatNoInstanceServes"/> leaves: the page that is missing, B's update of it that waits, and the last change B's first instance wrote.</summary>
     internal sealed record WaitingHistory(
-        SiteRef Peer, SiteId SiteB, OriginStream StreamB, EntityRef Missing, ChangeRef Waiting, ChangeRef Last, BackupRef BackupB, SeedRef? Seed);
+        SiteRef Peer, SiteId SiteB, OriginStream StreamB, EntityRef Missing, ChangeRef Waiting, ChangeRef Last, BackupRef BackupA, BackupRef BackupB, SeedRef? Seed);
 
     /// <summary>
     /// The peer of site B holds in its buffer a change of B's first stream that waits for a page no running instance holds. A is backed up, and so is B; A then writes a
@@ -288,7 +288,7 @@ public sealed class SeedOverWaitingChangeTests
         AssertSetup(atA.CursorOf(streamB)?.Received == last.Coordinates.Sequence, "A#2 to have received all that B#1 wrote");
         AssertSetup(atA.CursorOf(streamB)?.Applied.Value == waiting.Coordinates.Sequence.Value - 1, "A#2's applied watermark to be held below the update");
         AssertSetup(!(await w.Registers(a2)).Pages.ContainsKey(missing.Id), "A#2 not to hold the page");
-        return new WaitingHistory(a2, siteB, streamB, missing, waiting, last, backupB, seed);
+        return new WaitingHistory(a2, siteB, streamB, missing, waiting, last, backupA, backupB, seed);
     }
 
     /// <summary>B is seeded from its peer, stopped before its replay, and pulls everything; its mark of its own first stream is what the peer has received.</summary>

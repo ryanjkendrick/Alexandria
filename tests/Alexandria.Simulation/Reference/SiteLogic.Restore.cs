@@ -379,6 +379,11 @@ internal sealed partial class SiteLogic
         Store.PeerToRegister = null;
         Store.CurrentPeerReport = null; // I-10 (decision 98): what the peer's current incarnation reported counts from the load on.
         Store.SeededFrom = null; // I-7 (decision 106): a restore is no seed, whatever the instance its backup was taken of was.
+        foreach (var record in Store.Records)
+        {
+            record.ReportedAtOpening = false; // D-10 (decision 106): the report at the opening is that seed's; a restore "is reported as any other site is", at the bound.
+        }
+
         Store.Rejoins = restore.Rejoin;
         Store.LastReportByOlder = false;
 

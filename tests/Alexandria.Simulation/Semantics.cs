@@ -394,7 +394,12 @@
 //    the load treats the exporter as a peer it cannot reach, and the instance opens fenced as
 //    deregistered until it is registered again and an exchange completes (K-4).
 // 5. **Open.** `CompleteRestore`, or the action itself without `StopBeforeReplay`: open once the
-//    high-water mark is reached and nothing below it is buffered; otherwise `Replaying`.
+//    high-water mark is reached and nothing below it is buffered; otherwise `Replaying`. A seed
+//    also opens, `Open` and not degraded, where it has received every stream to its mark and all it
+//    holds in the buffer at or below a mark are changes that wait for a missing dependency there and
+//    that the exporter's current incarnation names as waiting so too (I-7, D-10, I-10, decision
+//    106): `HighWaterMark`, `Cursors` and `Buffer` stay as they are, and `Report(x)` shows those
+//    changes as `LostHistory` from then. What a side names as waiting is not observed by itself.
 //
 // A restore that finds its loaded rows have gone back (I-10), from the answer to the read-only
 // incarnation call or in its replay, stops where it stands and does not open: it reports

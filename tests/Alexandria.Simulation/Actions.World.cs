@@ -457,7 +457,8 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 
 /// <summary>
 /// Ends a restore or seed stopped before its replay: checks that the cursors reached the high-water
-/// mark and nothing below it is buffered, and opens the instance; otherwise reports
+/// mark and nothing below it is buffered (or, at a seed, only what its exporter holds waiting for a
+/// missing dependency too: I-7, decision 106), and opens the instance; otherwise reports
 /// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance. An instance that learned
 /// during its replay that its incarnation is retired does not open: it reports
 /// <see cref="RestoreStep.Replaying"/> with the refusal read-only, incarnation retired, and

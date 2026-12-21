@@ -282,7 +282,9 @@ public enum RestoreStep
     /// <summary>
     /// Replaying: the high-water mark is not yet reached, or something below it is buffered; or
     /// the instance learned during its replay that its incarnation is retired, and the report
-    /// carries the refusal read-only, incarnation retired (I-8).
+    /// carries the refusal read-only, incarnation retired (I-8). A seed short of a mark only by changes
+    /// that its exporter's current incarnation holds waiting for a missing dependency too is not left
+    /// here: it opens (I-7, D-10, decision 106).
     /// </summary>
     Replaying,
 
