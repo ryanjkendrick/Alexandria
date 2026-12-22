@@ -222,7 +222,8 @@ public static partial class Oracle
     /// Decision 102 (3), D-10 (seeds 101,109 and 101,467): a restore left replaying whose mark is unreached only because of changes
     /// buffered for missing dependencies that no running instance of either site holds (as a change of that entity not itself
     /// waiting in that instance's buffer), so that no instance in reach can serve them. D-10: "A restore that such a change keeps
-    /// short of its mark does not open: it is reported as any other site is, and is seeded."
+    /// short of its mark does not open: it is reported as any other site is, and is seeded." Decision 106: a restore from a backup;
+    /// a seed only where the condition it opens on does not hold (SeedMustOpen), so a seed wrongly kept closed is reported.
     /// </summary>
     public const string ReplayHeldForLostDependencyKey = "Excluded D-10: a restore left replaying whose mark needs only changes buffered for dependencies no running instance holds (decision 102)";
 
@@ -344,6 +345,12 @@ public static partial class Oracle
     /// left replaying that ruling F-8 leaves as it is.
     /// </summary>
     public const string LeftToRetiredPeerHolderGoneKey = "Convergence F-8: a site with no current instance not restored again beside a restore F-8 leaves replaying";
+
+    /// <summary>
+    /// Decision 106 (I-7, C-145): the newest instance of a site, made by a seed and open at a convergence point short of a mark,
+    /// every change at or below a mark that it holds in the buffer waiting for a missing dependency.
+    /// </summary>
+    public const string SeedOpenOverWaitingKey = "Convergence I-7: a seed open short of a mark, over changes that wait for a missing dependency";
 
     /// <summary>
     /// Seed 103,109 (the ruling on it; K-1, I-10, D-10): a restore left replaying for a dependency whose only holders cannot
@@ -3672,6 +3679,12 @@ public static partial class Oracle
                 // at once wait on each other, since a restore completes on its peer's answer (I-6) and a
                 // replaying instance answers nobody (decision 57, finding 137: a known limit of both
                 // implementations, carried to the gate report with its remedy).
+                if (state.Mode == SiteMode.Open && world.Site(site.Name) == site && world.MadeBySeed(site)
+                    && WaitingAtOrBelowAMark(state) is { Count: > 0 } over && over.All(b => b.Reason is BufferReason.MissingDependencies))
+                {
+                    coverage.Count(SeedOpenOverWaitingKey);
+                }
+
                 if (state.Mode == SiteMode.Maintenance && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
                 {
                     var stuck = state.RestoreStep;
@@ -3911,12 +3924,54 @@ public static partial class Oracle
                 }
             }
 
+            // Decision 106 (I-7, D-10): a seed in this state opens, so one still replaying is excused only where it may not open.
+            if (world.MadeBySeed(site) && await SeedMustOpen(world, state, log))
+            {
+                return false;
+            }
+
             if (pastAGap)
             {
                 world.DependencyHeldOnlyPastAGap++;
             }
 
             return true;
+        }
+
+        /// <summary>What an instance holds in its buffer at or below a mark; an embedding set waiting for its generation holds no watermark (D-5, I-7).</summary>
+        private static List<BufferEntry> WaitingAtOrBelowAMark(ReplicationState state) =>
+            [.. state.Buffer.Where(b => b.Reason is not BufferReason.AwaitingGeneration
+                && state.HighWaterMark.TryGetValue(b.Change.Coordinates.Stream, out var mark) && b.Change.Coordinates.Sequence.Value <= mark.Value)];
+
+        /// <summary>
+        /// Decision 106 (I-7): the condition on which a seed opens short of a mark, for a seed that has received every stream to its
+        /// mark (the caller checks): every change at or below a mark that it holds in the buffer waits for a missing dependency, for
+        /// no entity a buffered purge names, and is one the exporter's current incarnation, as the seed knows it, holds waiting for a
+        /// missing dependency too. The exporter's word is read from its buffer at rest: its last report to the seed is not observed.
+        /// </summary>
+        private static async Task<bool> SeedMustOpen(WorldRun world, ReplicationState state, Dictionary<Coordinates, StoredChange> log)
+        {
+            if (state.Incarnations.FirstOrDefault(i => i.Site != state.Site && i.IsCurrent) is not { } exporter)
+            {
+                return false;
+            }
+
+            var named = new HashSet<ChangeId>();
+            foreach (var instance in world.Sim.Sites)
+            {
+                var held = await world.Observe.Replication(instance);
+                if (held.Site == exporter.Site && held.CurrentIncarnation == exporter.Incarnation)
+                {
+                    named.UnionWith(held.Buffer.Where(b => b.Reason is BufferReason.MissingDependencies).Select(b => b.Change.Id));
+                }
+            }
+
+            var purges = state.Buffer
+                .Where(b => b.Reason is BufferReason.UnknownOperation or BufferReason.ClockSkew && b.Type.Operation == OperationKind.Purge)
+                .Select(b => log.GetValueOrDefault(b.Change.Coordinates)?.Envelope.EntityId)
+                .ToHashSet();
+            return WaitingAtOrBelowAMark(state).All(b => b.Reason is BufferReason.MissingDependencies && named.Contains(b.Change.Id)
+                && !b.MissingDependencies.Any(m => purges.Contains(m.Id)));
         }
 
         /// <summary>

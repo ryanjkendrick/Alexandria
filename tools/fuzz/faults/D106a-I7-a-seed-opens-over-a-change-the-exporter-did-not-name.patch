@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 49be4dc..c280ae3 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1048,8 +1048,7 @@ public sealed partial class SiteService
+                 .ToList();
+             return over.All(b =>
+                     b.Reason == BufferReason.MissingDependencies
+-                    && !b.MissingDependencies.Any(m => purges.Contains(m.Id))
+-                    && named.Contains(new WaitingChange(b.Coordinates, b.ChangeId)))
++                    && !b.MissingDependencies.Any(m => purges.Contains(m.Id)))
+                 ? [.. over.Select(b => b.ChangeId)]
+                 : [];
+         }

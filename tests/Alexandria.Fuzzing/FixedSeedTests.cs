@@ -3181,6 +3181,146 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(180),
         ])),
 
+        // Seed 101,109 reduced, as it was found (decision 106, C-145): A#2 is put back where the history above restores A, goes back,
+        // and is replaced by a seed from B (A#3). A#3 replays the page from B and buffers it for the project no running instance
+        // holds a change of, as B does; until decision 106 it was left replaying. Now it opens (55) and reports the page as lost
+        // history at once, B not; past D-10's bound (56) B reports it too, and both keep it in the buffer.
+        ("s101109-seed-opens-over-lost-history", new History(101109UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new PullStep(5, "A", "B", "RandomOrder", [], 0, 125L, 1, false, null),
+            new ClockChangeStep(23, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(28, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(40, "A", "b40"),
+            new RestoreBackupStep(45, "b40", true, true, true, false, null),
+            new CompleteRestoreStep(47, "A"),
+            new TakeBackupStep(49, "A", "b49"),
+            new CreatePageStep(50, "A", "g50", "r50", "p2", null, "put back 50"),
+            new PullStep(52, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(53, "b49"),
+            new ConvergeStep(55),
+            new ClockChangeStep(56, null, "Elapse", 90000L, false, 0L),
+        ]) { Unregistered = true }),
+
+        // Seed 103,109 reduced, as it was found (decision 106, C-145): B, put back, goes back, and is seeded from A#3 at the
+        // convergence point; both come to hold B's revision waiting for a page held only past a gap. The second seed of B from A#3
+        // pulls the revision again and was left replaying; now it opens and reports it at once, A#3 past the bound (181).
+        ("s103109-seed-opens-over-a-dependency-past-a-gap", new History(103109UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateEmbeddingSpaceStep(9, "A", "s9", ModelBackend.Builtin, "model-0", 8),
+            new SettleStep(23, 20),
+            new ClockChangeStep(24, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(28, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
+            new CreatePageStep(62, "A", "g62", "r62", "p2", null, "shape 62"),
+            new SettleStep(64, 20),
+            new AddRevisionStep(68, "B", "r68", "g62", "r62", [], false, "kept 68"),
+            new RestoreBackupStep(83, "b4", true, false, false, true, null),
+            new TakeBackupStep(97, "B", "b97"),
+            new CreateLabelStep(98, "B", "l98", "after 98"),
+            new SettleStep(100, 20),
+            new PutBackStep(101, "b97"),
+            new ConvergeStep(180),
+            new ClockChangeStep(181, null, "Elapse", 90000L, false, 0L),
+        ])),
+
+        // Decision 106, C-145, C-146 and C-147: A writes a page that B alone receives, and is restored from before it (A#2, degraded,
+        // B out of reach). B updates the page and writes a project; A#2 buffers the update for the page. B is stopped and seeded
+        // from A#2 (B#2). Completed before its replay (15), and again when it has received the update and not yet the project its
+        // mark asks for (17), it stays in replay; with the stream received to its mark it opens (19), not degraded, and reports the
+        // update as lost history at once, A#2 not yet. B's first instance then runs again: A#2 applies the page from it and then
+        // the update, and B#2 the same from A#2; nothing waits and no report is left.
+        ("d106-seed-opens-and-the-dependency-arrives", new History(106001UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost with the first instance"),
+            new PullStep(5, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new LinkStep(6, "A", "B", false),
+            new RestoreBackupStep(7, "b3", true, false, true, true, null),
+            new UpdatePageStep(8, "B", "g4", "waits", null, null),
+            new CreateProjectStep(9, "B", "p9", "after"),
+            new LinkStep(10, "A", "B", true),
+            new PullStep(11, "A", "B", "Through", ["c9.0"], 0, 0L, null, false, null),
+            new StopInstanceStep(12, "B"),
+            new ExportSeedStep(13, "A", "e13"),
+            new SeedSiteStep(14, "e13", "B", true, null),
+            new CompleteRestoreStep(15, "B"),
+            new PullStep(16, "B", "A", "Through", ["c8.0"], 0, 0L, null, false, null),
+            new CompleteRestoreStep(17, "B"),
+            new PullStep(18, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(19, "B"),
+            new PullStep(20, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new StartInstanceStep(21, "B#1"),
+            new PullStep(22, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(23, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(24),
+        ])),
+
+        // Decision 106, C-147: as above, but B's second change is another update of the page, written with its clock two hours ahead.
+        // A#2 holds the first update for the page and the second for skew, and so names the first alone. At B#2, whose clock is as
+        // B's was, both wait for the page. It stays in replay (17) and reports nothing. The convergence point accepts the skew at
+        // A#2, where the second update then waits for the page too: A#2 names both, and B#2 opens (18).
+        ("d106-seed-held-by-a-change-its-exporter-does-not-name", new History(106002UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost with the first instance"),
+            new PullStep(5, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new LinkStep(6, "A", "B", false),
+            new RestoreBackupStep(7, "b3", true, false, true, true, null),
+            new UpdatePageStep(8, "B", "g4", "waits", null, null),
+            new ClockChangeStep(9, "B", "Elapse", 7200L, false, 0L),
+            new UpdatePageStep(10, "B", "g4", "waits too", null, null),
+            new LinkStep(11, "A", "B", true),
+            new PullStep(12, "A", "B", "Through", ["c10.0"], 0, 0L, null, false, null),
+            new StopInstanceStep(13, "B"),
+            new ExportSeedStep(14, "A", "e14"),
+            new SeedSiteStep(15, "e14", "B", true, null),
+            new PullStep(16, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(17, "B"),
+            new ConvergeStep(18),
+        ])),
+
+        // Decision 106, C-147 (I-10): A has two restored instances. A#2, its clock two hours ahead as B's is, holds both of B's updates
+        // for the lost page; A#3, restored from A#2's backup with its clock right, holds the first for the page and the second for
+        // skew. B is seeded from A#3 (B#2), whose current incarnation names the first alone. A#2 then answers B#2 and names both, but
+        // is an older instance and its word does not count: B#2 stays in replay (25) until A#3 names both (26).
+        ("d106-older-instance-of-the-exporter-names-the-change", new History(106003UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "lost with the first instance"),
+            new PullStep(5, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new LinkStep(6, "A", "B", false),
+            new RestoreBackupStep(7, "b3", true, false, true, true, null),
+            new TakeBackupStep(8, "A", "b8"),
+            new UpdatePageStep(9, "B", "g4", "waits", null, null),
+            new ClockChangeStep(10, null, "Elapse", 7200L, false, 0L),
+            new UpdatePageStep(11, "B", "g4", "waits too", null, null),
+            new LinkStep(12, "A#2", "B", true),
+            new PullStep(13, "A#2", "B", "Through", ["c11.0"], 0, 0L, null, false, null),
+            new LinkStep(14, "A#2", "B", false),
+            new RestoreBackupStep(15, "b8", true, false, false, true, -7200L),
+            new LinkStep(16, "A#3", "B", true),
+            new PullStep(17, "A#3", "B", "Through", ["c11.0"], 0, 0L, null, false, null),
+            new StopInstanceStep(18, "B"),
+            new ExportSeedStep(19, "A", "e19"),
+            new SeedSiteStep(20, "e19", "B", true, null),
+            new PullStep(21, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(22, "B"),
+            new LinkStep(23, "A#2", "B", true),
+            new PullStep(24, "B", "A#2", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(25, "B"),
+            new ConvergeStep(26),
+        ])),
+
         // Seed 100,246 reduced (ruling F-8; I-6): A is restored and put back; B is backed up and restored, its replay from A
         // partial; A is backed up and restored again, both restores left replaying. At the convergence point B is restored again
         // beside A#4 (RestoreAgainBesideGoneBack); the new instance is fenced as retired at once, since A#4 holds as B's current
@@ -3899,6 +4039,50 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["s103213-enable-adopting-afresh-keeps-the-name"] = new(12, 0)
         {
             Facts = [(157, Fuzzing.Facts.AlertsNaming("A#2"), "alerts HlcAheadOfWallClock naming B")],
+        },
+        ["s101109-seed-opens-over-lost-history"] = new(13, 0)
+        {
+            Counters = [Oracle.SeedOpenOverWaitingKey],
+            Facts = [(55, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode Open, restore Open, high-water mark of 3 streams; alerts LostHistory naming A; buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; mode Open, restore Open, high-water mark of 1 streams; no alert; buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies"),
+                (56, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode Open, restore Open, high-water mark of 3 streams; alerts LostHistory naming A; buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; mode Open, restore Open, high-water mark of 1 streams; alerts LostHistory naming A; buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies")],
+        },
+        ["s103109-seed-opens-over-a-dependency-past-a-gap"] = new(18, 0)
+        {
+            Counters = [Oracle.SeedOpenOverWaitingKey],
+            Facts = [(180, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; no alert; buffer PageRevision.AddRevision MissingDependencies; mode Open, restore Open, high-water mark of 6 streams; alerts LostHistory naming B, PrunedHistory naming A; buffer PageRevision.AddRevision MissingDependencies"),
+                (181, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; alerts LostHistory naming B; buffer PageRevision.AddRevision MissingDependencies; mode Open, restore Open, high-water mark of 6 streams; alerts LostHistory naming B, PrunedHistory naming A; buffer PageRevision.AddRevision MissingDependencies")],
+        },
+        ["d106-seed-opens-and-the-dependency-arrives"] = new(24, 0)
+        {
+            Facts = [(15, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; no alert; buffer Page.Update MissingDependencies; mode Maintenance, restore Replaying, high-water mark of 3 streams; no alert; buffer empty"),
+                (17, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; no alert; buffer Page.Update MissingDependencies; mode Maintenance, restore Replaying, high-water mark of 3 streams; no alert; buffer Page.Update MissingDependencies"),
+                (19, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; no alert; buffer Page.Update MissingDependencies; mode Open, restore Open, high-water mark of 3 streams; alerts LostHistory naming B; buffer Page.Update MissingDependencies"),
+                (23, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; no alert; buffer empty; mode Open, restore Open, high-water mark of 3 streams; no alert; buffer empty")],
+        },
+        ["d106-seed-held-by-a-change-its-exporter-does-not-name"] = new(18, 0)
+        {
+            Counters = [Oracle.SeedOpenOverWaitingKey],
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; alerts ClockSkewDeferred naming B; buffer Page.Update MissingDependencies, Page.Update ClockSkew; mode Maintenance, restore Replaying, high-water mark of 3 streams; no alert; buffer Page.Update MissingDependencies, Page.Update MissingDependencies"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; alerts HlcAheadOfWallClock naming B, SkewAccepted naming B; buffer Page.Update MissingDependencies, Page.Update MissingDependencies; mode Open, restore Open, high-water mark of 3 streams; alerts HlcAheadOfWallClock naming B, LostHistory naming B; buffer Page.Update MissingDependencies, Page.Update MissingDependencies")],
+        },
+        ["d106-older-instance-of-the-exporter-names-the-change"] = new(26, 0)
+        {
+            Counters = [Oracle.SeedOpenOverWaitingKey],
+            Facts = [(24, Fuzzing.Facts.Outcome("B"), "pull Completed: "),
+                (25, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; alerts ClockSkewDeferred naming B; buffer Page.Update MissingDependencies, Page.Update ClockSkew; mode Maintenance, restore Replaying, high-water mark of 4 streams; no alert; buffer Page.Update MissingDependencies, Page.Update MissingDependencies"),
+                (26, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Buffer("B")),
+                    "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; alerts HlcAheadOfWallClock naming B, SkewAccepted naming B; buffer Page.Update MissingDependencies, Page.Update MissingDependencies; mode Open, restore Open, high-water mark of 4 streams; alerts HlcAheadOfWallClock naming B, LostHistory naming B; buffer Page.Update MissingDependencies, Page.Update MissingDependencies")],
         },
         ["s100246-no-current-instance-left-to-f8"] = new(25, 0)
         {

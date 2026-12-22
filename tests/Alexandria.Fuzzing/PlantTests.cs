@@ -1534,6 +1534,41 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Decision 106 (I-7, C-145): a seed kept closed over changes its exporter holds waiting too is a finding in the world it
+    /// happens in, whatever the other world does: the model's A#3, which opened so, shown still replaying.
+    /// </summary>
+    [Fact]
+    public Task A_seed_left_replaying_over_changes_its_exporter_holds_waiting_too_is_reported() =>
+        AssertReported(SeedOpensOverLostHistory(), new Plant { Armed = true, Replication = (site, state) => KeptClosed(site, state) },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>Decision 106, no wider (C-147): the same seed, its exporter shown holding the changes for skew, may not open and is excused.</summary>
+    [Fact]
+    public async Task A_seed_left_replaying_over_a_change_its_exporter_holds_for_skew_is_excused()
+    {
+        var report = await Run(SeedOpensOverLostHistory(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site.Name == "B" ? state with
+            {
+                Buffer = new ValueList<BufferEntry>([.. state.Buffer.Select(b => b with { Reason = BufferReason.ClockSkew })]),
+            } : KeptClosed(site, state),
+        });
+        Assert.DoesNotContain(report.Findings, f => f.Signature.StartsWith("Model a restore left replaying", StringComparison.Ordinal));
+
+        // The model's own counts are not in the report: that the check ran over the planted model is shown by what it says of B.
+        Assert.Contains(report.Findings, f => f.Signature.StartsWith("Model buffered at rest for ClockSkew", StringComparison.Ordinal));
+    }
+
+    private static History SeedOpensOverLostHistory() =>
+        FixedSeedRuns.Histories.Single(h => h.Name == "s101109-seed-opens-over-lost-history").History;
+
+    private static ReplicationState KeptClosed(SiteRef site, ReplicationState state) =>
+        site == new SiteRef("A", 3) && state.Mode == SiteMode.Open && state.Buffer.Count > 0
+            ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying, ReadOnly = ReadOnlyReason.Maintenance }
+            : state;
+
+    /// <summary>
     /// Ruling F-9, no wider: the model's B#2 shown with a mark one above what it has received of a stream, which no buffer
     /// holds, is still reported.
     /// </summary>

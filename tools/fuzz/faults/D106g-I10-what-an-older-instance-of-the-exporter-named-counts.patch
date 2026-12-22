@@ -1,0 +1,31 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index c526698..1bae95d 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -277,6 +277,8 @@ internal static class GoneBackCheck
+         ArgumentNullException.ThrowIfNull(verdict);
+         ArgumentNullException.ThrowIfNull(reported);
+         ArgumentNullException.ThrowIfNull(unknown);
++        var waiting = reported.SelectMany(r => r.Waiting.Select(w => At(r.Stream, w)))
++            .Concat(unknown.SelectMany(u => u.Waiting.Select(w => At(u.Stream, w))));
+         if (verdict.FromCurrent)
+         {
+             var heads = new Dictionary<OriginStream, Sequence>();
+@@ -285,8 +287,6 @@ internal static class GoneBackCheck
+                 heads[report.Stream] = heads.TryGetValue(report.Stream, out var known) && known > report.Head ? known : report.Head;
+             }
+ 
+-            var waiting = reported.SelectMany(r => r.Waiting.Select(w => At(r.Stream, w)))
+-                .Concat(unknown.SelectMany(u => u.Waiting.Select(w => At(u.Stream, w))));
+             return state with
+             {
+                 PeerReportedBy = sender,
+@@ -296,7 +296,7 @@ internal static class GoneBackCheck
+             };
+         }
+ 
+-        return verdict.FromOlder ? state with { OlderPeerAnswered = true } : state;
++        return verdict.FromOlder ? state with { OlderPeerAnswered = true, PeerReportedWaiting = new ValueList<WaitingChange>(waiting.OrderBy(w => w.Coordinates)) } : state;
+ 
+         static WaitingChange At(OriginStream stream, NamedChange named) =>
+             new(new Coordinates(stream.Site, stream.Incarnation, named.Sequence), named.Id);

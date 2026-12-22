@@ -135,6 +135,9 @@ public static class Floors
         // Seed 103,109 (K-1): a restore held by a dependency held only past a gap, and a stub whose purge is held only past a gap;
         // held by s103109-restore-held-by-a-dependency-past-a-gap and s103109-stub-whose-purge-is-past-a-gap.
         [Oracle.DependencyHeldOnlyPastAGapKey] = 1,
+        // Decision 106 (I-7): a seed open short of a mark over changes that wait for a missing dependency at its exporter too; held by
+        // s101109-seed-opens-over-lost-history, s103109-seed-opens-over-a-dependency-past-a-gap and two of the d106 histories.
+        [Oracle.SeedOpenOverWaitingKey] = 4,
         [Ledger.StubWhosePurgeIsHeldOnlyPastAGap] = 1,
         [Oracle.WaitingForThePeersCurrentKey] = 1,
         // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
