@@ -363,9 +363,10 @@ mark: what lies between the peer's head and a fence was never reported before it
 so that a stream the peer holds further than the loaded rows is pulled from the cursor before the
 site opens. A mark is reached when the stream's applied watermark (D-5) reaches it. A seed opens
 short of a mark in one case. It has received every stream to its mark; and every change at or below
-a mark that it holds in the buffer waits for a missing dependency, for no entity that a buffered
-purge names (D-10), and is one that the exporter's current incarnation says it holds in the buffer
-for a missing dependency as well (I-10). No seed from that exporter brings what such a change waits
+a mark that it holds in the buffer, an embedding set waiting under step 9 of D-4 apart, which holds
+no watermark (D-5), waits for a missing dependency, for no entity that a buffered purge names
+(D-10), and is one that the exporter's current incarnation said, in the report the marks were taken
+from or a later one, that it holds in the buffer for a missing dependency as well (I-10). No seed from that exporter brings what such a change waits
 for, and waiting would keep the site closed for nothing. The seed then opens, and not degraded: its
 marks and watermarks stay as they are, and the changes stay in the buffer. One change at or below a
 mark that waits for anything else (clock skew, an unknown version, a purge that itself waits), or
