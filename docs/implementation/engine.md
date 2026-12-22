@@ -519,11 +519,11 @@ deregistered too asks nothing, so meets no refusal and opens unfenced.
 bound: a change buffered for a missing dependency (a delete waiting for a head among them) past the
 bound is `LostHistory` with what it misses, or `WaitingForUnknownPurge` with the purge where a purge
 buffered as unknown names what it misses, or joins the `ClockSkewDeferred` alert of a purge deferred
-for skew that names it (the review of P0-16, F4); one a seed opened over (`OpenedOver`,
-decision 106) is `LostHistory` before the bound too, while no purge in the buffer names what it
-misses, and with such a purge is reported at the bound as any other; a stub of which no entity of its
-scope is purged here, past the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge naming
-one of those entities that waits as unknown or for skew. A message held redacted that no expunge here
+for skew that names it (the review of P0-16, F4); one a seed opened over (`OpenedOver`, decision
+106) is `LostHistory` before the bound too, while no purge in the buffer names what it misses, and
+with such a purge is reported at the bound as any other; a stub of which no entity of its scope is
+purged here, past the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge
+naming one of those entities that waits as unknown or for skew. A message held redacted that no expunge here
 accounts for is `RedactionWithoutExpunge`, measured from its receipt: from when it was applied here
 redacted, not from its change's storing, since a change that waited in the buffer for skew or as
 unknown was not held meanwhile (decision 57, the fuzzer's 154), or, for one a seed carried, from the
