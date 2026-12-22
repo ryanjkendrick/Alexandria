@@ -361,7 +361,18 @@ the loaded rows hold and the head the peer reports. A fence bounds what is admit
 mark: what lies between the peer's head and a fence was never reported before its instance was lost
 (I-8), and a mark set there could never be reached. Fence and mark are kept apart from the cursor,
 so that a stream the peer holds further than the loaded rows is pulled from the cursor before the
-site opens. A responder serves every stream it holds, whoever its origin: that is what makes a
+site opens. A mark is reached when the stream's applied watermark (D-5) reaches it. A seed opens
+short of a mark in one case. It has received every stream to its mark; and every change at or below
+a mark that it holds in the buffer, an embedding set waiting under step 9 of D-4 apart, which holds
+no watermark (D-5), waits for a missing dependency, for no entity that a buffered purge names
+(D-10), and is one that the exporter's current incarnation said, in the report the marks were taken
+from or a later one, that it holds in the buffer for a missing dependency as well (I-10). No seed from that exporter brings what such a change waits
+for, and waiting would keep the site closed for nothing. The seed then opens, and not degraded: its
+marks and watermarks stay as they are, and the changes stay in the buffer. One change at or below a
+mark that waits for anything else (clock skew, an unknown version, a purge that itself waits), or
+that the exporter does not name, keeps the seed in replay. A restore that is not a seed never opens
+so: it is reported and seeded (D-10). A responder serves every stream it holds, whoever its origin:
+that is what makes a
 site's own retired streams reachable. A puller takes the streams a responder reports in ascending
 order of site identifier, then of incarnation identifier, each to its extent, and a restore's replay
 takes them in the same order: what a change finds when it joins depends on the order, so the order
@@ -446,7 +457,9 @@ changes than those it gave them to first. Its peer shows it. Whatever reports ho
 received a stream (either side of an exchange, the answer to the read-only incarnation call) gives
 with that sequence the identifier of the change received there. The identifier is kept with the
 cursor, since the change may since have been pruned, and a seed gives it with each starting cursor
-where the exporter holds it. A request for the changes of a stream likewise names the change the
+where the exporter holds it. Such a report names as well the changes of that stream that the side
+holds in the buffer for a missing dependency, each by its sequence and its identifier (I-7). A
+request for the changes of a stream likewise names the change the
 puller holds at the sequence it asks from.
 
 An instance compares what it is told of every stream of its own site with its own log. It **has
@@ -935,7 +948,13 @@ and every identifier they wait for. The bound is measured in the site's running 
 change was buffered, so a clock that jumps does not turn every buffered change into lost history.
 With purged entities settled by X-2 and D-2, the only cause left is lost history, and the outcome is
 to reseed the lagging site. A restore that such a change keeps short of its mark does not open: it
-is reported as any other site is, and is seeded. A change buffered as unknown (D-9) or for clock
+is reported as any other site is, and is seeded. A seed is the exception where its exporter waits
+as it does: a seed that has received every stream to its mark, and that only such changes keep short
+of one, opens where the exporter's current incarnation holds each of them waiting too (I-7). A
+reseed is then no remedy at either site. The seed reports those changes when it opens, without
+waiting for the bound, and the exporter reports them at the bound as it does any other. Both keep
+them in the buffer, and each applies them if what they wait for arrives; until then what is lost is
+carried over by hand (I-10). A change buffered as unknown (D-9) or for clock
 skew (T-4) is reported as that, with its own remedy, and never as lost history; and the time it
 spent so buffered does not count towards the bound if it then waits on for a missing dependency: the
 bound runs from when it began to wait for that. That is the only time taken again: a change that
@@ -1795,3 +1814,7 @@ named after the rules it exercises.
 | C-142 | A site restored from a backup that holds its peer deregistered, which writes, prunes what it wrote by age, registers the peer again, and learns from it that it is retired; the peer, which received none of it, raises the alert of pruned history, and the alert stands while the peer needs any of it | K-1, I-7, I-8, K-4 | 1A |
 | C-143 | A site seeded from its peer, the peer then put back to before the seed and writing on under the same incarnation, and both restored, the peer's new instance holding no row of the site; asked by the site's restore for its own earlier stream, the peer's instance says that it holds another change there, the restore's mark of that stream falls to what the restore has received and it opens, and the peer's instance, once it holds the site's row, finds that it has gone back and stops | I-7, I-10 | 1A |
 | C-144 | An older instance of the peer, which holds no row of the site, alone received what an instance of the site wrote after a backup; the site, restored from that backup, admits none of it above its fence, and once the peer's current incarnation has reported raises the alert of a parted stream, which names the peer, the stream and the first sequence above the fence | I-10, I-5, I-2 | 1A |
+| C-145 | A site seeded from a peer that holds in the buffer, for a missing dependency that no instance can serve, a change of the site's own earlier stream; in replay the seed receives that stream to its mark and buffers the change as the peer does, and the peer's current incarnation names the change among those it holds waiting; the seed opens, not degraded, with its mark and its watermark as they were, and reports the change as lost history at once; the peer reports it at the bound, and both keep it in the buffer | I-7, D-10, I-10 | 1A |
+| C-146 | After C-145 an instance that holds the missing dependency without a gap is reached; each site applies the dependency and then the change that waited, and the two agree | D-10, D-5, I-7 | 1A |
+| C-147 | A seed kept short of a mark by a change that its exporter does not name as waiting, or that waits at the seed for clock skew or as unknown, or a seed that has not yet received a stream to its mark; it stays in replay | I-7, D-10 | 1A |
+| C-148 | A restore from a backup that rejoins, kept short of its mark by a change its peer holds waiting for the same missing dependency; it does not open and is reported, and the seed that follows opens | I-7, D-10, I-6 | 1A |
