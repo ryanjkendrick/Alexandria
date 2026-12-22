@@ -153,20 +153,27 @@ public sealed partial class SiteService
         ArgumentNullException.ThrowIfNull(link);
         // K-4: unlike a peer under I-8, a peer this site deregistered is pulled from no more.
         var request = await _store.Read(
-            async reader => await reader.Counter(cancellationToken) is not { Incarnation: { } writesUnder }
-                || TakesNoPart(await reader.State(cancellationToken))
-                || (await reader.Peers(cancellationToken)).Any(p => p.Site == peer && !p.IsPeer)
-                ? null
-                : new PullRequest(
+            async reader =>
+            {
+                if (await reader.Counter(cancellationToken) is not { Incarnation: { } writesUnder }
+                    || TakesNoPart(await reader.State(cancellationToken))
+                    || (await reader.Peers(cancellationToken)).Any(p => p.Site == peer && !p.IsPeer))
+                {
+                    return null;
+                }
+
+                var received = await ReceivedHere(reader, cancellationToken);
+                return new PullRequest(
                     _environment.WallClock.GetUtcNow(),
                     ReplicationProtocol.Version,
                     RulesStated.Of(_build.Rules),
-                    [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)],
+                    received.Incarnations,
                     [.. (await reader.Cursors(cancellationToken)).Select(c => new StreamPosition(c.Stream, c.AppliedWatermark))])
                 {
                     Reporter = writesUnder,
-                    UnknownStreams = await UnknownStreams(reader, cancellationToken),
-                },
+                    UnknownStreams = received.Unknown,
+                };
+            },
             cancellationToken);
         if (request is null)
         {
@@ -535,8 +542,30 @@ public sealed partial class SiteService
         return verdict.Corroborated is not null ? counter.Accepted(now) : null;
     }
 
-    private static ReportedIncarnation Reported(IncarnationReport i) =>
-        new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest, HeadChangeId = i.HeadChangeId };
+    /// <summary>
+    /// How far this site has received each stream, as a message of its own reports it (I-7, I-10): the
+    /// incarnations it knows, and apart from them the streams whose incarnation it does not know, each
+    /// with the changes of it that wait in the buffer here for a missing dependency. An embedding set
+    /// that waits for its generation is not named: it waits for that, and holds no watermark (D-5).
+    /// </summary>
+    private static async Task<(IReadOnlyList<ReportedIncarnation> Incarnations, IReadOnlyList<ReceivedStream> Unknown)> ReceivedHere(
+        ISiteReader reader, CancellationToken cancellationToken)
+    {
+        var waiting = (await reader.Buffer(cancellationToken))
+            .Where(b => b.Reason == BufferReason.MissingDependencies)
+            .ToLookup(b => b.Stream, b => new NamedChange(b.Sequence, b.ChangeId));
+        return (
+            [
+                .. (await KnownIncarnations(reader, cancellationToken)).Select(i =>
+                    new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence)
+                    {
+                        Lowest = i.Lowest,
+                        HeadChangeId = i.HeadChangeId,
+                        Waiting = [.. waiting[i.Stream]],
+                    }),
+            ],
+            [.. (await UnknownStreams(reader, cancellationToken)).Select(u => u with { Waiting = [.. waiting[u.Stream]] })]);
+    }
 
     /// <summary>
     /// Whether a peer's report, in its pull request or its answer, is kept: it is credited to the
@@ -664,7 +693,7 @@ public sealed partial class SiteService
             // as it compared, is kept with whose it is; an older instance's answer leaves the peer out
             // of reach; and what an older one shows of a stream of this site raises the alert that it
             // has parted.
-            await GoneBackCheck.Record(writer, environment.Site, peer, answer.Reporter, verdict, answer.Incarnations, cancellationToken);
+            await GoneBackCheck.Record(writer, environment.Site, peer, answer.Reporter, verdict, answer.Incarnations, answer.UnknownStreams, cancellationToken);
 
             // The responder's incarnations and fences are merged before anything is selected or
             // admitted (I-3, I-5); a merge that retires this instance's own incarnation fences it
@@ -1046,13 +1075,14 @@ public sealed partial class SiteService
             return new RefusedAnswer(_environment.WallClock.GetUtcNow(), refused);
         }
 
+        var received = await ReceivedHere(reader, cancellationToken);
         return new IncarnationsAnswer(
             _environment.WallClock.GetUtcNow(),
-            [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)])
+            received.Incarnations)
         {
             Responder = _environment.Site,
             Reporter = (await reader.Counter(cancellationToken))?.Incarnation,
-            UnknownStreams = await UnknownStreams(reader, cancellationToken),
+            UnknownStreams = received.Unknown,
         };
     }
 
@@ -1247,7 +1277,7 @@ public sealed partial class SiteService
             // I-10, I-6 (decision 98): the caller's report is heard as the puller's answer is, whichever
             // side asked: kept where the caller is the peer's current incarnation, and an alert raised
             // for each stream of this site an older instance shows has parted.
-            await GoneBackCheck.Record(writer, environment.Site, caller, request.Reporter, verdict!, request.Incarnations, cancellationToken);
+            await GoneBackCheck.Record(writer, environment.Site, caller, request.Reporter, verdict!, request.Incarnations, request.UnknownStreams, cancellationToken);
 
             var context = new ApplyContext(writer, site.Corroborate(counter, now, request.WallClock), cancellationToken);
             var fenced = await IncarnationMerge.Merge(context, environment.Site, request.Incarnations);
@@ -1263,15 +1293,16 @@ public sealed partial class SiteService
             // K-1 (decision 102): the same of the caller's request, whichever side asked.
             await KeepWhereOlderInstanceServesFrom(writer, caller, request.Reporter, request.Incarnations, cancellationToken);
 
+            var received = await ReceivedHere(writer, cancellationToken);
             var answer = new PullAnswer(
                 now.WallClock,
                 ReplicationProtocol.Version,
                 rules,
-                [.. (await KnownIncarnations(writer, cancellationToken)).Select(Reported)])
+                received.Incarnations)
             {
                 Fenced = fenced,
                 Reporter = counter.Incarnation,
-                UnknownStreams = await UnknownStreams(writer, cancellationToken),
+                UnknownStreams = received.Unknown,
             };
             return TransactionEnd<ReplicationMessage>.Committed(answer, context.Counter);
         }

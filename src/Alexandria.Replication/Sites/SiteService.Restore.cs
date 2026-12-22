@@ -192,6 +192,7 @@ public sealed partial class SiteService
                     {
                         Responder = incarnations.Responder,
                         Reporter = incarnations.Reporter,
+                        UnknownStreams = incarnations.UnknownStreams,
                     },
                     false),
                 RefusedAnswer { Reason: RefusalReason.Deregistered } => (null, true),
@@ -285,6 +286,9 @@ public sealed partial class SiteService
 
         /// <summary>The incarnation the answering instance writes under, as its answer names it (I-10, decision 97).</summary>
         public IncarnationId? Reporter { get; init; }
+
+        /// <summary>How far the answering side has received each stream whose incarnation it does not know (I-10, decision 104).</summary>
+        public IReadOnlyList<ReceivedStream> UnknownStreams { get; init; } = [];
     }
 
     /// <summary>
@@ -317,7 +321,10 @@ public sealed partial class SiteService
             // I-10, I-6 (decision 98): the answer of the peer's current incarnation is a report that
             // counts for the opening and for what an older instance may be asked; an older one's
             // leaves the peer out of reach. The incarnation call raises no alert of a parted stream.
-            state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, reported);
+            // The marks are taken from this answer, so what a report before it named as waiting no longer
+            // counts (I-7, decision 106).
+            state = GoneBackCheck.Heard(
+                state with { PeerReportedWaiting = ValueList<WaitingChange>.Empty }, self, call.Reporter, verdict, reported, call.UnknownStreams);
         }
 
         // Step 3 for a restore that rejoins, before it writes anything: a peer that cannot serve a
@@ -805,7 +812,7 @@ public sealed partial class SiteService
                 }
 
                 // Decision 98: the answer heard as at a restore's adoption.
-                state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, reported);
+                state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, reported, call.UnknownStreams);
             }
 
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
@@ -896,7 +903,7 @@ public sealed partial class SiteService
             }
 
             // Decision 98: the answer heard as at a restore's adoption.
-            state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations);
+            state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations, call.UnknownStreams);
 
             if ((await Unservable(writer, counter, site._environment.Site, call, stream, cancellationToken)).Count != 0)
             {
@@ -991,10 +998,13 @@ public sealed partial class SiteService
                 var heard = state.Loaded == LoadKind.Seed
                     || NoPeerLeft(await writer.Peers(cancellationToken))
                     || await GoneBackCheck.ReportCounts(writer, state, site._environment.Site, cancellationToken);
-                var applied = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
-                var reached = state.HighWaterMark.All(m => applied.GetValueOrDefault(m.Key, Sequence.Zero) >= m.Value);
+                var cursors = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream);
+                var reached = state.HighWaterMark.All(m => (cursors.GetValueOrDefault(m.Key)?.AppliedWatermark ?? Sequence.Zero) >= m.Value);
+                var over = reached ? [] : await WaitingAtTheExporterToo(writer, state, cursors, cancellationToken);
                 next = reached && heard
                     ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open }
+                    : over.Count != 0
+                    ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open, OpenedOver = new ValueList<ChangeId>(over) }
                     : !heard && state.OlderPeerAnswered && state.OpenDegradedIfUnreachable
                     ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open }
                     : state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
@@ -1005,6 +1015,43 @@ public sealed partial class SiteService
                 ? await OwnRowAgain(site, writer, counter, cancellationToken)
                 : null;
             return TransactionEnd<RestoreProgress>.Committed(Progress(next, counter), stored);
+        }
+
+        /// <summary>
+        /// I-7, D-10 (decision 106): the changes a seed opens over, short of a mark, or none where it does
+        /// not open so. It has received every stream to its mark, and every change at or below a mark that
+        /// it holds in the buffer waits for a missing dependency, for no entity a buffered purge names,
+        /// and is one the exporter's current incarnation named as waiting for a missing dependency
+        /// there. An embedding set that waits for its generation holds no watermark (D-5), and is no part
+        /// of this.
+        /// </summary>
+        private static async Task<IReadOnlyList<ChangeId>> WaitingAtTheExporterToo(
+            ISiteReader reader, SiteStateRow state, Dictionary<OriginStream, ReplicationCursorRow> cursors, CancellationToken cancellationToken)
+        {
+            if (state.Loaded != LoadKind.Seed
+                || state.HighWaterMark.Any(m => (cursors.GetValueOrDefault(m.Key)?.ReceivedSequence ?? Sequence.Zero) < m.Value))
+            {
+                return [];
+            }
+
+            var named = await GoneBackCheck.NamedWaitingBy(reader, state, state.Exporter, cancellationToken);
+            if (named.Count == 0)
+            {
+                return [];
+            }
+
+            var buffer = await BufferOf(reader, cancellationToken);
+            var purges = (await LostHistory.WaitingPurges(reader, buffer, cancellationToken)).Select(p => p.Entity).ToHashSet();
+            var over = buffer
+                .Select(b => b.Entry)
+                .Where(b => b.Reason != BufferReason.AwaitingGeneration && b.Sequence <= state.HighWaterMark.GetValueOrDefault(b.Stream, Sequence.Zero))
+                .ToList();
+            return over.All(b =>
+                    b.Reason == BufferReason.MissingDependencies
+                    && !b.MissingDependencies.Any(m => purges.Contains(m.Id))
+                    && named.Contains(new WaitingChange(b.Coordinates, b.ChangeId)))
+                ? [.. over.Select(b => b.ChangeId)]
+                : [];
         }
     }
 

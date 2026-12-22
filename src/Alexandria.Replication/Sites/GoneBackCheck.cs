@@ -244,15 +244,39 @@ internal static class GoneBackCheck
     }
 
     /// <summary>
+    /// I-7 (decision 106): the changes the current incarnation of <paramref name="exporter"/>, as this
+    /// site knows it, last named as waiting for a missing dependency there; none where the kept report
+    /// is another's, so that a newer incarnation of the exporter has to name them itself.
+    /// </summary>
+    public static async Task<IReadOnlySet<WaitingChange>> NamedWaitingBy(ISiteReader reader, SiteStateRow state, SiteId? exporter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(state);
+        return state.PeerReportedBy is { } by
+            && (await reader.Sites(cancellationToken)).Any(s => s.Id == exporter && s.CurrentIncarnation == by && !s.RetiredIncarnations.ContainsKey(by))
+            ? state.PeerReportedWaiting.ToHashSet()
+            : new HashSet<WaitingChange>();
+    }
+
+    /// <summary>
     /// The state with what a message of the peer was found to be (decision 98): a report of the peer's
     /// current incarnation is kept, with whose it is, and the peer is in reach again; an answer of an
-    /// instance known to be older leaves the peer out of reach until the current one reports.
+    /// instance known to be older leaves the peer out of reach until the current one reports. With
+    /// the report are kept the changes it names as waiting for a missing dependency at the peer, of
+    /// every stream it tells of, those of an incarnation the peer does not know included (decision 106).
     /// </summary>
-    public static SiteStateRow Heard(SiteStateRow state, SiteId self, IncarnationId? sender, Verdict verdict, IReadOnlyList<ReportedIncarnation> reported)
+    public static SiteStateRow Heard(
+        SiteStateRow state,
+        SiteId self,
+        IncarnationId? sender,
+        Verdict verdict,
+        IReadOnlyList<ReportedIncarnation> reported,
+        IReadOnlyList<ReceivedStream> unknown)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(verdict);
         ArgumentNullException.ThrowIfNull(reported);
+        ArgumentNullException.ThrowIfNull(unknown);
         if (verdict.FromCurrent)
         {
             var heads = new Dictionary<OriginStream, Sequence>();
@@ -261,10 +285,21 @@ internal static class GoneBackCheck
                 heads[report.Stream] = heads.TryGetValue(report.Stream, out var known) && known > report.Head ? known : report.Head;
             }
 
-            return state with { PeerReportedBy = sender, PeerReportedHeads = new ValueMap<OriginStream, Sequence>(heads), OlderPeerAnswered = false };
+            var waiting = reported.SelectMany(r => r.Waiting.Select(w => At(r.Stream, w)))
+                .Concat(unknown.SelectMany(u => u.Waiting.Select(w => At(u.Stream, w))));
+            return state with
+            {
+                PeerReportedBy = sender,
+                PeerReportedHeads = new ValueMap<OriginStream, Sequence>(heads),
+                PeerReportedWaiting = new ValueList<WaitingChange>(waiting.OrderBy(w => w.Coordinates)),
+                OlderPeerAnswered = false,
+            };
         }
 
         return verdict.FromOlder ? state with { OlderPeerAnswered = true } : state;
+
+        static WaitingChange At(OriginStream stream, NamedChange named) =>
+            new(new Coordinates(stream.Site, stream.Incarnation, named.Sequence), named.Id);
     }
 
     /// <summary>
@@ -291,7 +326,15 @@ internal static class GoneBackCheck
     /// <see cref="Heard"/>, and every stream an older instance told of as parted. Flushed, so that
     /// what the exchange reads of the state later sees it.
     /// </summary>
-    public static async Task Record(ISiteWriter writer, SiteId self, SiteId peer, IncarnationId? sender, Verdict verdict, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+    public static async Task Record(
+        ISiteWriter writer,
+        SiteId self,
+        SiteId peer,
+        IncarnationId? sender,
+        Verdict verdict,
+        IReadOnlyList<ReportedIncarnation> reported,
+        IReadOnlyList<ReceivedStream> unknown,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(verdict);
@@ -300,7 +343,7 @@ internal static class GoneBackCheck
             return;
         }
 
-        var next = Heard(state, self, sender, verdict, reported);
+        var next = Heard(state, self, sender, verdict, reported, unknown);
         foreach (var (stream, at) in verdict.Parted)
         {
             next = Parted(next, peer, stream, at);
