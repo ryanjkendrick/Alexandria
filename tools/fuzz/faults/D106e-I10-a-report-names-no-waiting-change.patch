@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 7c31527..f2bb413 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -552,7 +552,7 @@ public sealed partial class SiteService
+         ISiteReader reader, CancellationToken cancellationToken)
+     {
+         var waiting = (await reader.Buffer(cancellationToken))
+-            .Where(b => b.Reason == BufferReason.MissingDependencies)
++            .Where(b => false)
+             .ToLookup(b => b.Stream, b => new NamedChange(b.Sequence, b.ChangeId));
+         return (
+             [

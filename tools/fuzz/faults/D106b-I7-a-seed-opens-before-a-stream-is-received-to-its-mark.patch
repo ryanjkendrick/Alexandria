@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 49be4dc..36c7f3b 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1028,8 +1028,7 @@ public sealed partial class SiteService
+         private static async Task<IReadOnlyList<ChangeId>> WaitingAtTheExporterToo(
+             ISiteReader reader, SiteStateRow state, Dictionary<OriginStream, ReplicationCursorRow> cursors, CancellationToken cancellationToken)
+         {
+-            if (state.Loaded != LoadKind.Seed
+-                || state.HighWaterMark.Any(m => (cursors.GetValueOrDefault(m.Key)?.ReceivedSequence ?? Sequence.Zero) < m.Value))
++            if (state.Loaded != LoadKind.Seed || cursors.Count == 0)
+             {
+                 return [];
+             }

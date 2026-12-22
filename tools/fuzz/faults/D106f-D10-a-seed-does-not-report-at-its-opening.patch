@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 49be4dc..f966df4 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1004,7 +1004,7 @@ public sealed partial class SiteService
+                 next = reached && heard
+                     ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open }
+                     : over.Count != 0
+-                    ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open, OpenedOver = new ValueList<ChangeId>(over) }
++                    ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open }
+                     : !heard && state.OlderPeerAnswered && state.OpenDegradedIfUnreachable
+                     ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open }
+                     : state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };

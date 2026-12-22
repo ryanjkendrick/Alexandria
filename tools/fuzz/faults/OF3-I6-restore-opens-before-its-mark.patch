@@ -1,13 +1,13 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 25175dc..a2d8e12 100644
+index 49be4dc..25a1c62 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -988,7 +988,7 @@ public sealed partial class SiteService
+@@ -999,7 +999,7 @@ public sealed partial class SiteService
                      || NoPeerLeft(await writer.Peers(cancellationToken))
                      || await GoneBackCheck.ReportCounts(writer, state, site._environment.Site, cancellationToken);
-                 var applied = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
--                var reached = state.HighWaterMark.All(m => applied.GetValueOrDefault(m.Key, Sequence.Zero) >= m.Value);
-+                var reached = state.HighWaterMark.All(m => applied.GetValueOrDefault(m.Key, Sequence.Zero) >= m.Value) || state.HighWaterMark.Count > 0;
+                 var cursors = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream);
+-                var reached = state.HighWaterMark.All(m => (cursors.GetValueOrDefault(m.Key)?.AppliedWatermark ?? Sequence.Zero) >= m.Value);
++                var reached = state.HighWaterMark.All(m => (cursors.GetValueOrDefault(m.Key)?.AppliedWatermark ?? Sequence.Zero) >= m.Value) || state.HighWaterMark.Count > 0;
+                 var over = reached ? [] : await WaitingAtTheExporterToo(writer, state, cursors, cancellationToken);
                  next = reached && heard
                      ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open }
-                     : !heard && state.OlderPeerAnswered && state.OpenDegradedIfUnreachable

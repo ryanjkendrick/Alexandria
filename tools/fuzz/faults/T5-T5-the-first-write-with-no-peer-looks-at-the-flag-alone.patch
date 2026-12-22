@@ -38,10 +38,10 @@ index b92d18a..98a8360 100644
          {
              return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index ce932cc..3b149e2 100644
+index 7c31527..64e99b0 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -441,7 +441,7 @@ public sealed partial class SiteService
+@@ -539,7 +539,7 @@ public sealed partial class SiteService
      private SiteCounter? AcceptedOnAgreeingPeerClock(SiteCounter counter, ClockNow now)
      {
          var verdict = ClockGuard.Judge(counter.Evidence, now, _environment.SkewBound, () => false, hasPeer: true, () => true);
@@ -49,12 +49,12 @@ index ce932cc..3b149e2 100644
 +        return verdict.Corroborated is not null and not CorroborationSource.WithinBound ? counter.Accepted(now) : null; // Seeded fault M86: left to the write
      }
  
-     private static ReportedIncarnation Reported(IncarnationReport i) =>
+     /// <summary>
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 4ee8b3d..7a6ce70 100644
+index 49be4dc..1084848 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -992,7 +992,7 @@ public sealed partial class SiteService
+@@ -1094,7 +1094,7 @@ public sealed partial class SiteService
          }
  
          var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));

@@ -1,0 +1,27 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index c526698..3f2586f 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -253,7 +253,7 @@ internal static class GoneBackCheck
+         ArgumentNullException.ThrowIfNull(reader);
+         ArgumentNullException.ThrowIfNull(state);
+         return state.PeerReportedBy is { } by
+-            && (await reader.Sites(cancellationToken)).Any(s => s.Id == exporter && s.CurrentIncarnation == by && !s.RetiredIncarnations.ContainsKey(by))
++            && (await reader.Sites(cancellationToken)).Any(s => (exporter is null || s.Id == exporter) && s.CurrentIncarnation == by && !s.RetiredIncarnations.ContainsKey(by))
+             ? state.PeerReportedWaiting.ToHashSet()
+             : new HashSet<WaitingChange>();
+     }
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 49be4dc..978fa0f 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1028,8 +1028,7 @@ public sealed partial class SiteService
+         private static async Task<IReadOnlyList<ChangeId>> WaitingAtTheExporterToo(
+             ISiteReader reader, SiteStateRow state, Dictionary<OriginStream, ReplicationCursorRow> cursors, CancellationToken cancellationToken)
+         {
+-            if (state.Loaded != LoadKind.Seed
+-                || state.HighWaterMark.Any(m => (cursors.GetValueOrDefault(m.Key)?.ReceivedSequence ?? Sequence.Zero) < m.Value))
++            if (state.HighWaterMark.Any(m => (cursors.GetValueOrDefault(m.Key)?.ReceivedSequence ?? Sequence.Zero) < m.Value))
+             {
+                 return [];
+             }
