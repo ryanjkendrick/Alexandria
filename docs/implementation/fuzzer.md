@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 160 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 165 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 160 fixed histories first without any fault (they must find nothing), then each of the 122 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 165 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -317,7 +317,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 126 patches, and `faults.txt` lists the 122 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, and seven for going back and registering again, I17 to I20 and K7 to K9, with I21 kept and not run, under "P1A-0", and two after decision 97, I22 and I23, under "P1A-0, after decision 97"; the later ones under the P1A-0 sections that follow, K11 to K13 under "P1A-0, after decisions 101 and 102", K14 under "P1A-0, the open seeds of the hosted surveys", and D104a, D104c and D104d, with D104b kept and not run, under "P1A-0, decision 104"): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 133 patches, and `faults.txt` lists the 129 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, and seven for going back and registering again, I17 to I20 and K7 to K9, with I21 kept and not run, under "P1A-0", and two after decision 97, I22 and I23, under "P1A-0, after decision 97"; the later ones under the P1A-0 sections that follow, K11 to K13 under "P1A-0, after decisions 101 and 102", K14 under "P1A-0, the open seeds of the hosted surveys", and D104a, D104c and D104d, with D104b kept and not run, under "P1A-0, decision 104", and D106a to D106g under "Decision 106, part two"): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -1766,6 +1766,85 @@ opening; the seeded faults of decision 106; the hosted ranges. Four patches of `
 product's change and need remaking: `D3-D10-a-wait-on-a-skew-deferred-purge-reported-as-unknown`,
 `I25-I10-a-restore-opens-without-a-report-of-the-current-incarnation`, `OF3-I6-restore-opens-before-its-mark` and
 `T5-T5-the-first-write-with-no-peer-looks-at-the-flag-alone`.
+
+### Decision 106, part two
+
+The product now follows the rule, and the fuzzer holds both sides to it.
+
+*D-10's excuse.* `ReplayHeldForLostDependency` still excuses a restore from a backup. An instance made by a seed is excused only
+where the rule leaves it replaying (`SeedMustOpen`). It is a finding ("a restore left replaying"), whatever the other side does,
+where it has received every stream to its mark and every change it holds waiting at or below a mark, embedding sets that wait
+for their generation apart:
+
+- waits for a missing dependency,
+- waits for no entity named by a purge held as unknown or for skew, and
+- is held, waiting for a missing dependency too, by the instance whose incarnation the seed knows as the exporter's current one.
+
+The simulation does not show what a report named, so the last point is read from the exporter's buffer at rest. Two plant tests
+hold it: a seed shown kept closed is reported, and the same seed is excused once its exporter is shown holding the changes for
+skew.
+
+*The convergence point.* It seeds a site for pruned history and for a site gone back, not as D-10's remedy, and no step of it
+existed only because such a seed stayed in replay. Nothing was removed. It now counts, at rest, the newest instance of a site
+made by a seed and open short of a mark over changes that all wait for a missing dependency: `Convergence I-7: a seed open short
+of a mark, over changes that wait for a missing dependency`.
+
+*Fixed histories.* Five are new, 165 in all:
+
+| History | Steps | What it holds |
+|---|---|---|
+| `s101109-seed-opens-over-lost-history` | 13 | the old form of `s101109-restore-held-by-lost-history`: the seed opens (55) and reports at once; the exporter reports past its bound (56); both keep the changes in the buffer (C-145) |
+| `s103109-seed-opens-over-a-dependency-past-a-gap` | 18 | the old form of `s103109-restore-held-by-a-dependency-past-a-gap`, with a day more at its end: the same, for a page held only past a gap (180, 181) |
+| `d106-seed-opens-and-the-dependency-arrives` | 24 | the seed stays in replay before it has received a stream to its mark (15, 17), opens once it has (19), and after the first instance of B runs again both sites apply the page and then the update, and no report is left (23) (C-146) |
+| `d106-seed-held-by-a-change-its-exporter-does-not-name` | 18 | the exporter holds one of the two changes for skew, so the seed stays in replay (17) until the skew is accepted and the exporter names both (18) (C-147) |
+| `d106-older-instance-of-the-exporter-names-the-change` | 26 | an older instance of the exporter names both changes to the seed, which stays in replay (25) until the current one does (26) |
+
+*Floors and ceilings.* The new count has a floor of 4, one for each of the five but the third. No other floor and no ceiling
+changed.
+
+*Seeds in full.* 100,246, 101,245, 103,091, 103,213, 103,300 and 103,347 are clean and compared to the end. 103,109 is not.
+
+*103,109: product and model agree; ruling needed.* With the new rule it runs `149 performed, 29 skipped`, and the ledger reports
+at step 180, five times, "a committed change not received while an instance that answers holds it": B/#52 9 to 13, not held at
+B#11. At the end:
+
+- A#6 is a restore from a backup, held in replay by a lost dependency (C-148). It is A's current instance, answers nobody, and
+  has received B/#52 to 16, applied to 8. B/#52 9 waits in its buffer.
+- B is seeded from A#6 by the convergence point, each time it meets pruned history at A's older instance; the last seed is B#11.
+  A seed carries what its exporter has applied, so B#11 starts at 8. No current instance of A answers it, so its mark is what it
+  holds, 8, and it opens there. It knows B/#52 retired with a fence of 16.
+- B#11 cannot get B/#52 9 to 16. A#6 is unreachable to it, and A (instance 1) turns it away for pruned history: that instance has
+  pruned A/#1 to 16, and B#11 holds it to 8. A further pull from either, after step 180, brings nothing.
+- B#11 reports only the pruned history. A day later A#6 reports B/#52 9 as lost history. D-10's remedy for A#6 is a seed from B#11,
+  which would drop what A#6 has received above 8, the changes not lost among them.
+
+The ledger counts A (instance 1) as able to serve the change, because it judges the stream asked for alone. On that point the
+finding is the ledger's: by its own names the change is held where nothing answers, at A#6. The state under it is a question of
+the rule: may a seed open with less than its exporter has received, where the exporter does not answer because it is itself held
+in replay? Left as it is, not in the fixed set; neither the ledger nor the convergence point was changed for it.
+
+*Seeded faults.* The four patches that no longer applied were remade, each the same fault, and seven are new. All eleven were run
+through the script over `fixed` with product against model, and each was found by the finding its line names, within its budget
+(the baseline: 182 runs, clean, 1,030 s, with another run beside it):
+
+| Fault | Found by | Seconds |
+|---|---|---|
+| D3-D10 | `m47` | 371 |
+| I25-I10 | `x7` | 264 |
+| OF3-I6 | seed 148 | 23 |
+| T5-T5 | `n61` | 305 |
+| D106a: a seed opens over a change the exporter did not name | `d106-seed-held-by-a-change-its-exporter-does-not-name`, step 17 | 481 |
+| D106b: a seed opens before a stream is received to its mark | `d106-seed-opens-and-the-dependency-arrives`, step 17 | 473 |
+| D106c: a restore from a backup opens so | `s101109-restore-held-by-lost-history`, step 55 | 434 |
+| D106d: a report names a change deferred for skew | `d106-seed-held-by-a-change-its-exporter-does-not-name`, step 17 | 478 |
+| D106e: a report names no waiting change | `s101109-seed-opens-over-lost-history`, step 55 | 472 |
+| D106f: a seed does not report at its opening | `s101109-seed-opens-over-lost-history`, step 55 | 474 |
+| D106g: what an older instance of the exporter named counts | `d106-older-instance-of-the-exporter-names-the-change`, step 25 | 490 |
+
+All 133 patches apply over this tree, and 129 are run. The other 122 lines were not run again here.
+
+*Runs.* The suite passes 489: the 477 before, two for each of the five histories, and the two plant tests. The fixed set, now 182
+runs, is clean and compared to the end; no history that was there before changed a step or a count.
 
 ## Round twenty-one
 
