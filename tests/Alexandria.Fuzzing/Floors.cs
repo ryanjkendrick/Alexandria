@@ -237,9 +237,10 @@ public static class Floors
         ["Excluded F63: two restores would wait on each other"] = 2,
         // Decision 102 (3): the three changes s101109-restore-held-by-lost-history's restore writes as it adopts, held only by it
         // while D-10 leaves it replaying (ceiling 0 before it), the two of s102143-restore-held-by-a-project-only-a-seed-held, and
-        // the three of s103109-restore-held-by-a-dependency-past-a-gap; and the seven that s100246-no-current-instance-left-to-f8
-        // and its -skew sibling leave, under ruling F-8, at instances no exchange reaches.
-        [Ledger.HeldWhereNothingAnswers] = 15,
+        // the two of s103109-restore-held-by-a-dependency-past-a-gap (three before decision 106, when a seed was held there); and
+        // the seven that s100246-no-current-instance-left-to-f8 and its -skew sibling leave, under ruling F-8, at instances no
+        // exchange reaches.
+        [Ledger.HeldWhereNothingAnswers] = 14,
         [Oracle.ReplayHeldForLostDependencyKey] = 3,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 

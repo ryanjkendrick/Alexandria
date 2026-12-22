@@ -1678,6 +1678,7 @@ An open point, stated and not solved: after D-10's report the remedy is a seed. 
 while it waits in its own buffer for the page. A seed of B from A#3 carries A#3's cursor of B/#3 (received 5, applied 3), and
 the replay pulls B/#3 4 again from A#3. In the trace, every seed of B from A#3 (B#2, B#3) buffers it again, waiting for the
 page, in product and model alike, and so every such seed is left replaying again.
+Decision 106 settles it (see "Decision 106, part one").
 
 *103,213, after the model's correction.* The full seed replays clean and compared to the end (`151 steps, 142 performed, 9
 skipped`), and so does the reduction. It is kept, without its two skipped steps, as `s103213-enable-adopting-afresh-keeps-the-name`
@@ -1730,6 +1731,41 @@ histories have grown past it since round eighteen, and what V8 left open ("a bud
 processors; four lanes, measured alone), then, if still over, the V8 criteria applied to the histories. Under those criteria
 a history that is no seeded fault's first finder, and whose floors are held elsewhere, moves to the extended run on the hosted
 runners.
+
+### Decision 106, part one
+
+Decision 106 settles the open point under seed 103,109: a seed kept short of a mark only by changes its exporter holds waiting
+too now opens (I-7, D-10); a restore from a backup does not (C-148). The model came first, so until the product follows, the two
+differ by design at such a seed. The fixed set must pass with the old product and with the new one, and so rests on no such seed.
+
+*What broke.* With the new model and the old product, 175 of the 177 fixed runs were clean. The two that differed each ended
+with a seed left replaying: `s101109-restore-held-by-lost-history` (step 55) and
+`s103109-restore-held-by-a-dependency-past-a-gap` (step 180). Two plant tests built on the first failed with it. With both
+sides new, all 177 were clean, but those two seeds opened, so what the two histories were built to reach was no longer reached.
+
+*What replaced it.* Both keep their names, their counters and what they hold, on a restore that rejoins:
+
+- `s101109-...` (still 13 steps): A is backed up before it writes the project, and is restored from that backup where it was put
+  back before. A#3 replays the page from B and waits for the project. Its fact at step 56 is unchanged. The plant tests are
+  unchanged and pass.
+- `s103109-...` (17 steps to 24): what the convergence point did (A restored again, B seeded from it) is now done by steps. B#2
+  is backed up before it buffers the revision; B#3, restored from that backup, is held past the same gap, while A#3 holds the
+  revision waiting too, which is C-148's state. A new fact holds B replaying at step 180.
+
+*Ceilings.* `Excluded ledger: a change held only at an instance that no exchange reaches at rest` falls from 15 to 14, since the
+second history now leaves two such changes, not three. No other floor or ceiling changed, and neither did the oracle.
+
+*Runs.* The fixed set, 177 runs, is clean and compared to the end with either product, with every coverage count the same in the
+two. The suite passes 477 with either. No other history changed: every count that differs from the last record is accounted
+for by the two histories run alone, before and after.
+
+*Left for part two, once the product has merged:* fixed histories in which the seed opens (the two histories as they were run
+clean with both sides new, and can come back under names of their own); D-10's excuse narrowed to restores from a backup, since
+it still excuses a seed left replaying, which the rule now opens; seed 103,109 in full; the convergence point's use of the new
+opening; the seeded faults of decision 106; the hosted ranges. Four patches of `tools/fuzz/faults` do not apply over the
+product's change and need remaking: `D3-D10-a-wait-on-a-skew-deferred-purge-reported-as-unknown`,
+`I25-I10-a-restore-opens-without-a-report-of-the-current-incarnation`, `OF3-I6-restore-opens-before-its-mark` and
+`T5-T5-the-first-write-with-no-peer-looks-at-the-flag-alone`.
 
 ## Round twenty-one
 

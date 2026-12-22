@@ -2869,13 +2869,15 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(11),
         ])),
         // Decision 102 (3), D-10, seed 101,109 reduced (an unregistered world): A writes a project B never receives (B's pulls are
-        // refused), and 91 days on prunes it (no registered peer). A is restored in place (A#2), backed up, writes a page in the
-        // project, which B pulls and buffers for the missing project, and is put back. At the convergence point A#2 has gone back and
-        // is replaced; A's next restore replays the page from B and buffers it for the same project, which no running instance
-        // holds: lost history, the restore left replaying (excused, counted). Past D-10's bound on every clock (56), the restore
-        // reports it.
+        // refused), and 91 days on prunes it (no registered peer). A is restored in place (A#2) and writes a page in the project, which
+        // B pulls and buffers for the missing project. A is then restored, rejoining, from a backup older than the project (1): A#3
+        // replays the page from B and buffers it for the same project, which no running instance holds: lost history, the restore
+        // left replaying (excused, counted). Past D-10's bound on every clock (56), the restore reports it. Decision 106 (C-148): a
+        // restore from a backup does not open over a change its peer holds waiting too. Until decision 106 A#2 was put back instead
+        // and the instance left replaying was a seed, which now opens.
         ("s101109-restore-held-by-lost-history", new History(101109UL, true,
         [
+            new TakeBackupStep(1, "A", "b1"),
             new CreateProjectStep(2, "A", "p2", "ops"),
             new PullStep(5, "A", "B", "RandomOrder", [], 0, 125L, 1, false, null),
             new ClockChangeStep(23, null, "Elapse", 7862400L, false, 0L),
@@ -2883,10 +2885,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new TakeBackupStep(40, "A", "b40"),
             new RestoreBackupStep(45, "b40", true, true, true, false, null),
             new CompleteRestoreStep(47, "A"),
-            new TakeBackupStep(49, "A", "b49"),
-            new CreatePageStep(50, "A", "g50", "r50", "p2", null, "put back 50"),
+            new CreatePageStep(50, "A", "g50", "r50", "p2", null, "written 50"),
             new PullStep(52, "B", "A", "Everything", [], 0, 0L, null, false, null),
-            new PutBackStep(53, "b49"),
+            new RestoreBackupStep(53, "b1", true, true, true, false, null),
             new ConvergeStep(55),
             new ClockChangeStep(56, null, "Elapse", 90000L, false, 0L),
         ]) { Unregistered = true }),
@@ -3121,9 +3122,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         // Seed 103,109 reduced (the ruling on it; K-1, I-10, D-10): A pruned its log after B received A/#1 9 (an embedding space),
         // then wrote a page (A/#1 10 and 11), which B revised; A is restored from before them with its first instance left
-        // running, and B is put back and goes back. B, seeded from A#3, holds B's revision waiting for the page. A's first instance
-        // holds the page but only past the gap at 9, and B's instances that hold 9 are stopped: nothing can serve it, so it is
-        // lost history (D-10), and the excuse holds the restore.
+        // running, and B is put back and goes back. A is restored again (A#3) and B seeded from it (B#2), backed up before the
+        // settle at which both buffer B's revision for the page. B#3, restored from that backup and rejoining, buffers it too. A's
+        // first instance holds the page but only past the gap at 9, and B's instances that hold 9 are stopped: nothing can serve
+        // it, so it is lost history (D-10), and the excuse holds the restore. Decision 106 (C-148): A#3 holds the revision waiting
+        // too, and a restore from a backup does not open over it. Until decision 106 the instance held was a second seed of B from
+        // A#3 at the convergence point, which now opens.
         ("s103109-restore-held-by-a-dependency-past-a-gap", new History(103109UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
@@ -3142,6 +3146,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreateLabelStep(98, "B", "l98", "after 98"),
             new SettleStep(100, 20),
             new PutBackStep(101, "b97"),
+            new SettleStep(102, 20),
+            new RestoreBackupStep(103, "b4", true, false, true, true, null),
+            new ExportSeedStep(104, "A", "e104"),
+            new SeedSiteStep(105, "e104", "B", false, null),
+            new TakeBackupStep(106, "B", "b106"),
+            new SettleStep(107, 20),
+            new RestoreBackupStep(108, "b106", true, true, true, false, null),
             new ConvergeStep(180),
         ])),
 
@@ -3876,9 +3887,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (172, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Marks("B")), "restore Open; marks A 3, A 9, B 3"),
                 (173, Fuzzing.Facts.All(Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Instances()), "no alert; A Stopped, A#2 Stopped, A#3 Open, B Stopped, B#2 Stopped, B#3 Open")],
         },
-        ["s103109-restore-held-by-a-dependency-past-a-gap"] = new(17, 0)
+        ["s103109-restore-held-by-a-dependency-past-a-gap"] = new(24, 0)
         {
             Counters = [Oracle.ReplayHeldForLostDependencyKey, Oracle.DependencyHeldOnlyPastAGapKey],
+            Facts = [(180, Fuzzing.Facts.Restore("B"), "mode Maintenance, restore Replaying, high-water mark of 4 streams")],
         },
         ["s103109-stub-whose-purge-is-past-a-gap"] = new(18, 0)
         {
