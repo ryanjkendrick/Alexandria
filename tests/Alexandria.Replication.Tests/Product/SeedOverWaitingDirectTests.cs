@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
+using Alexandria.Replication.Changes;
 using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
 
@@ -242,6 +243,47 @@ public sealed class SeedOverWaitingDirectTests
         Assert.Equal([pair.Waiting.Change], await ReportedLost(seed.Site));
     }
 
+    // D-10: opened over the change, the seed reports it as lost history at once while no buffered purge
+    // names what it waits for. Once a purge that does is itself buffered, as unknown or for skew, the
+    // change is no lost history: nothing is owed of it, the purge having its own alert, until the bound
+    // has passed since the change began to wait, and then it is reported with that purge.
+    [Theory]
+    [InlineData(BufferReason.UnknownOperation, SiteAlertKind.BufferedUnknown, SiteAlertKind.WaitingForUnknownPurge)]
+    [InlineData(BufferReason.ClockSkew, SiteAlertKind.ClockSkewDeferred, SiteAlertKind.ClockSkewDeferred)]
+    public async Task A_buffered_purge_that_names_what_the_change_waits_for_takes_it_from_the_lost_history_to_its_own_report_at_the_bound(
+        BufferReason reason, SiteAlertKind ofThePurge, SiteAlertKind withThePurge)
+    {
+        await using var pair = await WaitingAtTheExporter();
+        await using var seed = await Replayed(pair);
+        AssertSetup((await seed.Site.CompleteRestore(Cancel)).Mode == ServiceMode.Open, "the seed to open");
+        var began = (await Entry(seed, pair))!.BufferedRunTime;
+        seed.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal([pair.Waiting.Change], await ReportedLost(seed.Site));
+
+        var purge = await PurgeOfLost(pair.A, reason);
+        var received = Assert.Single((await seed.Site.ReceiveOutOfStream(purge, Cancel)).Received);
+        AssertSetup(received.Buffered == reason, $"the purge to be buffered as {reason}");
+
+        async Task AssertNothingOwed()
+        {
+            var alerts = (await seed.Site.ObserveReport(Cancel)).Alerts;
+            Assert.Contains(alerts, x => x.Kind == ofThePurge && x.Changes.Any(c => c.Id == purge.Id));
+            Assert.DoesNotContain(alerts, x => x.Changes.Any(c => c.Id == pair.Waiting.Change));
+        }
+
+        await AssertNothingOwed();
+        seed.Clock.Advance(TimeSpan.FromHours(23));
+        AssertSetup((await Entry(seed, pair))!.BufferedRunTime == began, "the change to have waited since the replay");
+        await AssertNothingOwed();
+
+        seed.Clock.Advance(TimeSpan.FromTicks(1));
+        var atTheBound = (await seed.Site.ObserveReport(Cancel)).Alerts.Where(x => x.Changes.Any(c => c.Id == pair.Waiting.Change)).ToList();
+        var alert = Assert.Single(atTheBound);
+        Assert.Equal(withThePurge, alert.Kind);
+        Assert.Contains(alert.Changes, c => c.Id == purge.Id);
+        Assert.Empty(await ReportedLost(seed.Site));
+    }
+
     /// <summary>
     /// A and B exchange; B's first instance writes three projects, the second of which reaches A naming
     /// <see cref="Lost"/> among what it depends on, so that A holds it in the buffer, serves it so to
@@ -310,6 +352,32 @@ public sealed class SeedOverWaitingDirectTests
             IncarnationsAnswer call => call with { Incarnations = Without(call.Incarnations) },
             _ => message,
         };
+    }
+
+    /// <summary>
+    /// A purge of <see cref="Lost"/> on A's stream, beyond any sequence A reaches, that the seed holds in
+    /// the buffer: of a removal version its build does not know, or two days ahead of its clock.
+    /// </summary>
+    private static async Task<ChangeEnvelope> PurgeOfLost(DirectSite a, BufferReason reason)
+    {
+        var stream = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        var at = a.Clock.GetUtcNow() + (reason == BufferReason.ClockSkew ? TimeSpan.FromDays(2) : TimeSpan.Zero);
+        return new ChangeEnvelope(
+            new ChangeId(Guid.Parse("01900000-0000-7000-8000-000000106e01")),
+            new Coordinates(stream.Site, stream.Incarnation, new Sequence((1L << 62) + 1)),
+            new Hlc(at.ToUnixTimeMilliseconds(), 0, stream.Site, stream.Incarnation),
+            at,
+            Lost.Kind,
+            Lost.Id,
+            PurgeScope.Empty,
+            OperationKind.Purge,
+            CoreJson.Serialize(new PurgePayload(PurgeReason.Retention, null)),
+            ValueSet<EntityRef>.Empty,
+            null,
+            ValueSet<ContentHash>.Empty,
+            isStub: false,
+            removalVersion: new RemovalVersion(reason == BufferReason.UnknownOperation ? 2 : 1),
+            purgeRoot: Lost);
     }
 
     private static Task Hold(DirectSite site, ChangeId change, OriginStream stream, Sequence at, BufferReason reason) =>

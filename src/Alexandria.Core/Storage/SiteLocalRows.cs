@@ -356,7 +356,8 @@ public sealed record SiteStateRow
 
     /// <summary>
     /// I-7, D-10 (decision 106): the changes this seed opened over, held in the buffer for a missing
-    /// dependency at or below a mark, which it reports as lost history without waiting for the bound.
+    /// dependency at or below a mark, which it reports as lost history without waiting for the bound,
+    /// while no buffered purge names what they wait for.
     /// One that comes to wait for anything else is taken out, so that a wait it begins afterwards is
     /// a new one. A restore of a backup starts without.
     /// </summary>
