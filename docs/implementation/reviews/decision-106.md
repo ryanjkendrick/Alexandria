@@ -131,12 +131,15 @@ is ruled on:
 | 104,509 | the sites differ after settling in their audit events, and a change stays buffered for clock skew at rest |
 
 The rate is 10 in 600, against 5 and 8 in the two fresh ranges before it, and five of the ten are disagreements between product
-and model, where the range before had none. Whether decision 106 brought them is not known. The same range was started at
-`93cc572`, the last commit before this work, to compare.
+and model, where the range before had none.
+
+**Decision 106 brought none of them.** The same range was run at `93cc572`, the last commit before this work: 590 of 600
+clean, 595 compared to the end, and the same ten seeds, each with the same findings at the same steps. They are defects that
+were there before, found because the range is new, and are taken up as ordinary defects alongside phase 1A.
 
 ## Open
 
-- **The ten seeds of the fresh range**, above.
+- **The ten seeds of the fresh range**, above: there before this work, not replayed locally, not ruled on.
 - **Every report reads the buffer.** Each report of how far a site has received reads the whole table of buffered changes
   once, the answer to a pull among them, to name what waits. Not measured.
 - **The size of a report is not bounded.** It names every change that waits for a missing dependency.
