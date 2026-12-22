@@ -95,7 +95,13 @@ public sealed record ReceivedStream(OriginStream Stream, Sequence Head)
 {
     /// <summary>The identifier of the change received at <see cref="Head"/>, where one was kept (I-10).</summary>
     public ChangeId? HeadChangeId { get; init; }
+
+    /// <summary>The changes of the stream the side holds in its buffer for a missing dependency (I-10, decision 106).</summary>
+    public IReadOnlyList<NamedChange> Waiting { get; init; } = [];
 }
+
+/// <summary>A change of the stream a report is of, by its sequence and its identifier.</summary>
+public sealed record NamedChange(Sequence Sequence, ChangeId Id);
 
 /// <summary>
 /// One incarnation as a side of an exchange reports it: current with its adoption HLC, or retired
@@ -115,6 +121,13 @@ public sealed record ReportedIncarnation(SiteId Site, IncarnationId Incarnation,
     /// whatever became of it (I-10). None where it kept none, which is no evidence.
     /// </summary>
     public ChangeId? HeadChangeId { get; init; }
+
+    /// <summary>
+    /// The changes of the stream the reporting side holds in its buffer for a missing dependency, in
+    /// the order of their sequences (I-10, decision 106). Empty also in a report of a build that names
+    /// none, which leaves a seed short of its mark in replay (I-7).
+    /// </summary>
+    public IReadOnlyList<NamedChange> Waiting { get; init; } = [];
 
     [JsonIgnore]
     public OriginStream Stream => new(Site, Incarnation);

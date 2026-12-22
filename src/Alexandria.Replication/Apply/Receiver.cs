@@ -480,6 +480,15 @@ internal sealed class Receiver
             if (reason != entry.Reason)
             {
                 _touched.Add(change.Coordinates.Stream);
+
+                // D-10 (decision 106): a change a seed opened over that stops waiting for a missing
+                // dependency, and later waits for one again, begins a new wait, reported at the bound.
+                if (entry.Reason == BufferReason.MissingDependencies
+                    && await Data.State(Cancel) is { } state && state.OpenedOver.Contains(entry.ChangeId))
+                {
+                    await Data.Put(state with { OpenedOver = new ValueList<ChangeId>(state.OpenedOver.Where(c => c != entry.ChangeId)) }, Cancel);
+                    await Data.Flush(Cancel);
+                }
             }
 
             return null;

@@ -147,7 +147,7 @@ public sealed partial class SiteService
 
                 // D-10, after the alerts of the purges waiting in the buffer, which a stub or a
                 // redaction those purges account for is reported in.
-                await LostHistory.Report(reader, buffer, RunTimeOf(counter), _environment.LostHistoryBound, alerts, cancellationToken);
+                await LostHistory.Report(reader, buffer, state?.OpenedOver ?? ValueList<ChangeId>.Empty, RunTimeOf(counter), _environment.LostHistoryBound, alerts, cancellationToken);
 
                 // K-1: a row kept for an embedding set waiting under step 9 of D-4, which no other
                 // report covers.

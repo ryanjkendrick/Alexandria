@@ -145,6 +145,22 @@ report, a request from another change or the answer "holds another", adds it to
 seed starts without. An isolated restore pointed at a peer its rows hold no row for keeps it as
 `PeerToRegister` from its load, as a rejoining restore does, and registers it only when enabled.
 
+Since decision 106 a report of how far a side has received a stream names with it the changes of the
+stream that side holds in the buffer for a missing dependency, each by its sequence and identifier
+(`Waiting`, on `ReportedIncarnation` and on `ReceivedStream`; I-10). `SiteState` keeps what the peer's
+current incarnation last named (`PeerReportedWaiting`) with the report above, and only as long as that:
+the next report replaces it, one of a build that names nothing included, and an answer an adoption takes
+its marks from ends what an earlier one named. It is kept so that the open check, a transaction of its
+own that asks the peer nothing, can judge a seed after a restart too: a seed opens short of a mark where
+it has received every stream to its mark and every change at or below a mark it holds in the buffer waits
+for a missing dependency, for no entity a buffered purge names, and was named so by its exporter's
+current incarnation (I-7; `OpenCheckTransaction.WaitingAtTheExporterToo`). An embedding set waiting for
+its generation is no part of this. The changes a seed opens over are kept as `OpenedOver`, since the
+buffer does not show which they are: `Report` gives them as lost history at once, and other waiting
+changes at the bound (D-10). A change that comes to wait for anything else is taken out, so that a later
+wait for a dependency is a new one, and a restore of a backup starts with none, since it is no seed. The
+direct tests are in `SeedOverWaitingDirectTests`.
+
 The high-water mark of a stream is the highest sequence some holder in reach has received: what the
 loaded rows hold and the head the peer reports; a fence bounds admission and never the mark (lead's
 ruling). Step 3, the pruned-history check, is built for what phase 0 has: every report of an
@@ -503,9 +519,11 @@ deregistered too asks nothing, so meets no refusal and opens unfenced.
 bound: a change buffered for a missing dependency (a delete waiting for a head among them) past the
 bound is `LostHistory` with what it misses, or `WaitingForUnknownPurge` with the purge where a purge
 buffered as unknown names what it misses, or joins the `ClockSkewDeferred` alert of a purge deferred
-for skew that names it (the review of P0-16, F4); a stub of which no entity of its scope is purged
-here, past the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge naming
-one of those entities that waits as unknown or for skew. A message held redacted that no expunge here
+for skew that names it (the review of P0-16, F4); one a seed opened over (`OpenedOver`, decision
+106) is `LostHistory` before the bound too, while no purge in the buffer names what it misses, and
+with such a purge is reported at the bound as any other; a stub of which no entity of its scope is
+purged here, past the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge
+naming one of those entities that waits as unknown or for skew. A message held redacted that no expunge here
 accounts for is `RedactionWithoutExpunge`, measured from its receipt: from when it was applied here
 redacted, not from its change's storing, since a change that waited in the buffer for skew or as
 unknown was not held meanwhile (decision 57, the fuzzer's 154), or, for one a seed carried, from the

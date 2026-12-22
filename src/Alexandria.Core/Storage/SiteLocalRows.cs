@@ -347,6 +347,23 @@ public sealed record SiteStateRow
     public ValueMap<OriginStream, Sequence> PeerReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>
+    /// I-10, I-7 (decision 106): the changes that report named as held in the peer's buffer for a
+    /// missing dependency, of every stream it told of; empty where its build names none. Like the
+    /// heads, they count only while the incarnation that gave the report is still the peer's current
+    /// one, and a newer report replaces them. A seed opens over a change its exporter named so.
+    /// </summary>
+    public ValueList<WaitingChange> PeerReportedWaiting { get; init; } = ValueList<WaitingChange>.Empty;
+
+    /// <summary>
+    /// I-7, D-10 (decision 106): the changes this seed opened over, held in the buffer for a missing
+    /// dependency at or below a mark, which it reports as lost history without waiting for the bound,
+    /// while no buffered purge names what they wait for.
+    /// One that comes to wait for anything else is taken out, so that a wait it begins afterwards is
+    /// a new one. A restore of a backup starts without.
+    /// </summary>
+    public ValueList<ChangeId> OpenedOver { get; init; } = ValueList<ChangeId>.Empty;
+
+    /// <summary>
     /// I-6, I-10 (decision 98): since the load, an instance answered that this site knew to be an older
     /// one of its peer, and the peer's current incarnation has not reported: the peer is out of reach,
     /// and a restore that rejoins opens degraded on the operator's acknowledgement, or waits.
@@ -529,6 +546,9 @@ public sealed record ReplicationPeerRow
 /// other changes of, from somewhere at or below <paramref name="Sequence"/> on, the lowest it told of.
 /// </summary>
 public sealed record PartedStream(SiteId Peer, OriginStream Stream, Sequence Sequence);
+
+/// <summary>A change a peer named as held in its buffer for a missing dependency (I-10, decision 106).</summary>
+public sealed record WaitingChange(Coordinates Coordinates, ChangeId Change);
 
 /// <summary>
 /// One incarnation as a peer reported it: current with its adoption HLC, or retired with its fence

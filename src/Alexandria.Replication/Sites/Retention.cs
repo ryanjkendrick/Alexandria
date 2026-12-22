@@ -302,26 +302,48 @@ internal static class LostHistory
         return payload.IsRedacted && !Redaction.DrawsOnAny(payload.PromptSources, e => expunged.Contains(e.Id));
     }
 
-    /// <summary>The alerts of D-10, added to <paramref name="alerts"/>, whose alerts of buffered purges it may extend.</summary>
-    public static async Task Report(
-        ISiteReader reader, IReadOnlyList<BufferedObservation> buffer, RunningTime now, TimeSpan bound, List<SiteAlert> alerts, CancellationToken cancellationToken)
+    /// <summary>The purges that wait in the buffer, as unknown (D-9) or for skew (T-4), by the entity each names.</summary>
+    public static async Task<IReadOnlyList<(EntityId Entity, BufferedObservation Purge)>> WaitingPurges(
+        ISiteReader reader, IReadOnlyList<BufferedObservation> buffer, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(buffer);
+        var waiting = new List<(EntityId Entity, BufferedObservation Purge)>();
+        foreach (var entry in buffer.Where(b => b.Type.Operation == OperationKind.Purge && b.Entry.Reason is BufferReason.UnknownOperation or BufferReason.ClockSkew))
+        {
+            if (await reader.ChangeById(entry.Entry.ChangeId, cancellationToken) is { } purge)
+            {
+                waiting.Add((purge.EntityId, entry));
+            }
+        }
+
+        return waiting;
+    }
+
+    /// <summary>
+    /// The alerts of D-10, added to <paramref name="alerts"/>, whose alerts of buffered purges it may
+    /// extend. The changes of <paramref name="openedOver"/>, which a seed opened over (I-7, decision
+    /// 106), are reported as lost history without waiting for the bound, while no buffered purge names
+    /// what they wait for.
+    /// </summary>
+    public static async Task Report(
+        ISiteReader reader,
+        IReadOnlyList<BufferedObservation> buffer,
+        IReadOnlyCollection<ChangeId> openedOver,
+        RunningTime now,
+        TimeSpan bound,
+        List<SiteAlert> alerts,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentNullException.ThrowIfNull(openedOver);
         ArgumentNullException.ThrowIfNull(alerts);
         var purgeRows = await reader.All<PurgedEntityRow>(cancellationToken);
         var purged = purgeRows.Select(p => p.EntityId).ToHashSet();
         var expunged = purgeRows.Where(p => p.Expunged).Select(p => p.EntityId).ToHashSet();
 
-        // The purges that wait in the buffer, as unknown (D-9) or for skew (T-4), by the entity each names.
-        var waitingPurges = new List<(EntityId Entity, BufferedObservation Purge)>();
-        foreach (var entry in buffer.Where(b => b.Type.Operation == OperationKind.Purge && b.Entry.Reason is BufferReason.UnknownOperation or BufferReason.ClockSkew))
-        {
-            if (await reader.ChangeById(entry.Entry.ChangeId, cancellationToken) is { } purge)
-            {
-                waitingPurges.Add((purge.EntityId, entry));
-            }
-        }
+        var waitingPurges = await WaitingPurges(reader, buffer, cancellationToken);
 
         bool Past(RunningTime since) => now - since > bound;
         static ChangeKey Key(BufferedObservation b) => new(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc);
@@ -333,9 +355,19 @@ internal static class LostHistory
         var skewedPurges = waitingPurges.Where(p => p.Purge.Entry.Reason == BufferReason.ClockSkew).ToList();
         var waitingForUnknown = new ByOrigin();
         var lost = new ByOrigin();
-        foreach (var waiting in buffer.Where(b => b.Entry.Reason == BufferReason.MissingDependencies && Past(b.Entry.BufferedRunTime)))
+        foreach (var waiting in buffer.Where(b => b.Entry.Reason == BufferReason.MissingDependencies))
         {
+            // Only a report of lost history comes before the bound, of a change a seed opened over: one
+            // that waits for an entity a buffered purge names is no lost history, and is reported with
+            // that purge once the bound has passed since it began to wait, as any other is (D-10; the
+            // lead's ruling on decision 106).
             var missing = waiting.Entry.MissingDependencies;
+            var lostAtOnce = openedOver.Contains(waiting.Entry.ChangeId) && !waitingPurges.Any(p => missing.Any(m => m.Id == p.Entity));
+            if (!lostAtOnce && !Past(waiting.Entry.BufferedRunTime))
+            {
+                continue;
+            }
+
             var unknownPurges = waitingPurges
                 .Where(p => p.Purge.Entry.Reason == BufferReason.UnknownOperation && missing.Any(m => m.Id == p.Entity))
                 .Select(p => p.Purge)
