@@ -61,3 +61,12 @@
 # Decisions 98 to 100 (C-137 to C-141, and C-131 and C-132 as decision 100 has them) pass in the product's pull
 # request after the model's.
 # Decision 102 (C-142) passes in the product's pull request after the model's.
+# Decision 106: C-145 to C-148. The model passes them; the product does not yet: a seed kept short of a
+# mark by a change its exporter holds waiting too stays in replay (I-7, D-10), and a report of how far a
+# side has received names no waiting changes (I-10). The tests of C-147 in which the seed stays in replay
+# pass at the product already; the one in which it opens in the end does not. They pass in the product's
+# pull request for decision 106.
+C-145 1A
+C-146 1A
+C-147 1A
+C-148 1A

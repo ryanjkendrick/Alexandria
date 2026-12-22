@@ -282,6 +282,8 @@ public enum AlertKind
     /// D-10: a change buffered for a missing dependency beyond the bound. One alert for each origin of the waiting changes,
     /// naming that origin in <see cref="Alert.Origin"/>; its <see cref="Alert.Subjects"/> are the missing identifiers those
     /// changes wait for, all of them, and its <see cref="Alert.Changes"/> the waiting changes (decision 56, finding 141).
+    /// A seed that opened over such changes, its exporter holding each waiting too, reports them from its opening, without
+    /// waiting for the bound (decision 106).
     /// </summary>
     LostHistory,
 

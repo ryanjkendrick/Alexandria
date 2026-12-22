@@ -16,6 +16,9 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
     /// <summary>I-10: the identifier of the change the reporting site received at <see cref="Head"/>, kept with its cursor; null where it can give none.</summary>
     public ChangeId? Id { get; init; }
 
+    /// <summary>I-10, I-7 (decision 106): the changes of the stream that the reporting site holds in the buffer for a missing dependency, each by its sequence and its identifier.</summary>
+    public IReadOnlyList<(Sequence Sequence, ChangeId Id)> Waiting { get; init; } = [];
+
     public OriginStream Stream => new(Site, Incarnation);
 
     public JsonObject ToJson()
@@ -43,6 +46,11 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
             json["Id"] = id.Value.ToString("D", CultureInfo.InvariantCulture);
         }
 
+        if (Waiting.Count != 0)
+        {
+            json["Waits"] = new JsonArray([.. Waiting.Select(w => (JsonNode?)new JsonObject { ["Seq"] = w.Sequence.Value, ["Id"] = w.Id.Value.ToString("D", CultureInfo.InvariantCulture) })]);
+        }
+
         return json;
     }
 
@@ -56,6 +64,7 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
     {
         Low = node["Low"] is { } low ? new Sequence((long)low) : new Sequence(1),
         Id = node["Id"] is { } id ? new ChangeId(Guid.Parse((string)id!)) : null,
+        Waiting = node["Waits"] is JsonArray waits ? [.. waits.Select(w => (new Sequence((long)w!["Seq"]!), new ChangeId(Guid.Parse((string)w["Id"]!))))] : [],
     };
 }
 
@@ -178,9 +187,23 @@ internal sealed partial class SiteLogic
     /// <summary>
     /// What an exchange reports of how far this site has received (the request's and the answer's report of streams, heads and identifiers): <see cref="Entries"/>, and
     /// (decision 104) every other stream this site has received of, whose incarnation it knows neither as current nor as retired (it holds no row of that stream's site,
-    /// I-5), with its head and identifier and no word of its incarnation. The observed state does not show such a stream as a known incarnation.
+    /// I-5), with its head and identifier and no word of its incarnation. The observed state does not show such a stream as a known incarnation. Decision 106: each names
+    /// as well the changes of its stream that this site holds in the buffer for a missing dependency, whatever else D-10 says of what they wait for (a buffer reason stays
+    /// the missing dependency beside a purge that waits); a forged change is no part of what is reported.
     /// </summary>
-    public List<IncarnationEntry> ReportEntries() =>
+    public List<IncarnationEntry> ReportEntries()
+    {
+        var waiting = Buffered().Where(r => !r.Forged && WaitsForADependency(r)).ToLookup(r => r.Stream);
+        return
+        [
+            .. StreamsReported().Select(e => e with
+            {
+                Waiting = [.. waiting[e.Stream].OrderBy(r => r.Envelope.Coordinates.Sequence).Select(r => (r.Envelope.Coordinates.Sequence, r.Envelope.Id))],
+            }),
+        ];
+    }
+
+    private List<IncarnationEntry> StreamsReported() =>
     [
         .. Entries(),
         .. Streams()

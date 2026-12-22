@@ -346,6 +346,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.Mode = SiteMode.Maintenance;
+        Store.SeededFrom = seed.Exporter; // I-7 (decision 106).
         NoteReport(peer); // I-10 (decision 98).
         if (refusedAsDeregistered)
         {
@@ -377,6 +378,12 @@ internal sealed partial class SiteLogic
         Store.GoneBackFrom = null; // I-10: the instance the backup was taken of may have stopped for it; this one is judged afresh.
         Store.PeerToRegister = null;
         Store.CurrentPeerReport = null; // I-10 (decision 98): what the peer's current incarnation reported counts from the load on.
+        Store.SeededFrom = null; // I-7 (decision 106): a restore is no seed, whatever the instance its backup was taken of was.
+        foreach (var record in Store.Records)
+        {
+            record.ReportedAtOpening = false; // D-10 (decision 106): the report at the opening is that seed's; a restore "is reported as any other site is", at the bound.
+        }
+
         Store.Rejoins = restore.Rejoin;
         Store.LastReportByOlder = false;
 
@@ -911,8 +918,17 @@ internal sealed partial class SiteLogic
                 return Report(RestoreStep.PrunedHistory);
             }
 
-            Store.RestoreStep = RestoreStep.Replaying;
-            return Report(RestoreStep.Replaying);
+            if (WaitingAtTheExporterToo(buffered) is not { } opensOver)
+            {
+                Store.RestoreStep = RestoreStep.Replaying;
+                return Report(RestoreStep.Replaying);
+            }
+
+            // I-7, D-10 (decision 106): the seed opens at once, not degraded: its marks and watermarks stay, the changes stay in the buffer, and it reports them from now.
+            foreach (var record in opensOver)
+            {
+                record.ReportedAtOpening = true;
+            }
         }
 
         if (AwaitsThePeersCurrentIncarnation)
@@ -926,6 +942,32 @@ internal sealed partial class SiteLogic
         Store.RestoreStep = RestoreStep.Open;
         return Report(RestoreStep.Open);
     }
+
+    /// <summary>
+    /// I-7, D-10, I-10 (decision 106): the changes a seed opens over, short of a mark: the instance is a seed that has received every stream to its mark, and every change
+    /// at or below a mark that it holds in the buffer, an embedding set waiting for its generation apart, waits for a missing dependency, for no entity that a buffered purge names, and is among those the exporter's current
+    /// incarnation named, in its last report since the load, as held in its buffer for a missing dependency too. Null where the seed stays in replay: a mark not received,
+    /// or one change that waits for anything else or that the exporter does not name. A restore that is not a seed never opens so.
+    /// </summary>
+    private List<ChangeRecord>? WaitingAtTheExporterToo(List<ChangeRecord> buffered)
+    {
+        if (Store.SeededFrom is not { } exporter || ReportOfThePeersCurrent is null || Store.CurrentPeerReportBy?.Peer != exporter
+            || Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value))
+        {
+            return null;
+        }
+
+        // An embedding set waiting for its generation (step 9 of D-4) holds no watermark (D-5) and is no part of the test.
+        var held = buffered.Where(r => !r.Awaiting && Store.HighWaterMark.TryGetValue(r.Stream, out var mark) && r.Envelope.Coordinates.Sequence <= mark).ToList();
+        return held.All(r => WaitsForADependency(r) && !WaitsForAPurgedInTheBuffer(r, buffered)
+            && Store.CurrentPeerWaiting.Contains((r.Stream, r.Envelope.Coordinates.Sequence, r.Envelope.Id)))
+            ? held
+            : null;
+    }
+
+    /// <summary>D-10: a change that waits for an entity named by a purge that itself waits in the buffer: the purge settles it once it applies (D-2).</summary>
+    private bool WaitsForAPurgedInTheBuffer(ChangeRecord record, List<ChangeRecord> buffered) =>
+        WaitsFor(record).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m));
 
     /// <summary>
     /// I-6, I-10 (decision 98): a restore that rejoins, or an enabling, opens only after the peer's current incarnation has reported to it since its load, unless it
