@@ -294,6 +294,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>The restore that made this instance, if a restore made it.</summary>
     public RestoreBackup? RestoredBy(SiteRef site) => _restoredBy.GetValueOrDefault(site);
 
+    /// <summary>Decision 106 (I-7): whether a seed made this instance, not a restore from a backup.</summary>
+    public bool MadeBySeed(SiteRef site) => _madeBySeed.Contains(site);
+
     // ---- Steps ------------------------------------------------------------------------------------
 
     /// <summary>Performs one step (a race or a convergence is the oracle's) and records its symbols.</summary>
@@ -425,6 +428,7 @@ public sealed class WorldRun : IAsyncDisposable
     private readonly Dictionary<BackupRef, SiteRef> _backupOf = [];
     private readonly Dictionary<SeedRef, SiteRef> _seedOf = [];
     private readonly Dictionary<SiteRef, RestoreBackup> _restoredBy = [];
+    private readonly HashSet<SiteRef> _madeBySeed = [];
 
     /// <summary>
     /// P1A-0 (I-10): where each instance came from. A put back marks its instance; a restored or seeded instance comes from the
@@ -449,6 +453,11 @@ public sealed class WorldRun : IAsyncDisposable
                 break;
             case SeedSite seeded when result is RestoreReport report && _seedOf.TryGetValue(seeded.Seed, out var exporter):
                 _from.TryAdd(report.Instance, exporter);
+                if (report.Instance != seeded.Rebuild)
+                {
+                    _madeBySeed.Add(report.Instance);
+                }
+
                 break;
         }
     }
