@@ -98,6 +98,13 @@ public sealed class Ledger
     /// </summary>
     public const string OlderInstancePrunedReported = "Ledger pruned by an older instance of its own stream, held by nobody else, reported by PrunedHistory (decision 102)";
 
+    /// <summary>
+    /// Seed 103,109 under decision 106 (the lead's ruling; I-7, K-1): a change that instances which answer hold and could serve by its
+    /// own stream, every one of which turns the instance judged away for what it has pruned of another stream that instance needs,
+    /// where the instance judged shows the alert of pruned history naming their site. It is reported, not owed.
+    /// </summary>
+    public const string TurnedAwayReported = "Ledger held only where the instance judged is turned away for pruned history, reported by PrunedHistory";
+
     private readonly WorldRun _world;
     private readonly Dictionary<ChangeId, Noted> _noted = [];
     private readonly Dictionary<Coordinates, List<ChangeId>> _at = [];
@@ -549,6 +556,9 @@ public sealed class Ledger
                     // alert of pruned history naming the peer, and it stands while the site needs any of it.
                     Find("a committed change an older instance pruned of its own stream, not received, and no alert of pruned history names its site", $"{Describe(c)}, committed by {noted.Writer}");
                     break;
+                case Gone.TurnedAwayReported:
+                    coverage.Count(TurnedAwayReported);
+                    break;
                 case Gone.AboveAFence:
                     coverage.Count(AboveAFence);
                     break;
@@ -602,6 +612,9 @@ public sealed class Ledger
 
         /// <summary>The same with no alert of pruned history naming the writer's site at the instance judged: a finding.</summary>
         OlderPrunedUnreported,
+
+        /// <summary>Held where it could be served from, by instances that turn the instance judged away for pruned history, as PrunedHistory reports.</summary>
+        TurnedAwayReported,
 
         /// <summary>Held only by older instances of the other site that the newest may not ask (I-10), as the writer's GoneBack reports.</summary>
         NotAsked,
@@ -716,7 +729,7 @@ public sealed class Ledger
 
         if (answering.Count > 0)
         {
-            return new Missed(Gone.Answering, answering);
+            return new Missed(pruned.Count == 0 && NobodyServes(site, seen, answering, newest, prunedNamed) ? Gone.TurnedAwayReported : Gone.Answering, answering);
         }
 
         if (pruned.Count > 0)
@@ -770,6 +783,45 @@ public sealed class Ledger
         }
 
         return new Missed(Gone.Lost, []);
+    }
+
+    /// <summary>
+    /// Seed 103,109 under decision 106 (the lead's ruling; I-7, K-1): whether no holder that answers would serve the instance judged. At
+    /// least one is of the other site, and every instance of the other site that answers, holder or not, turns the instance judged
+    /// away for pruned history (<see cref="TurnsAway"/>), with the alert naming that site shown there. A holder of the judged
+    /// instance's own site exchanges with no instance of that site: what it holds comes only through those same instances.
+    /// </summary>
+    private bool NobodyServes(SiteRef site, Seen judged, List<SiteRef> holders, HashSet<SiteRef> newest, IReadOnlySet<SiteId>? prunedNamed) =>
+        prunedNamed is not null
+        && holders.Any(h => h.Name != site.Name)
+        && _seen.Where(kv => kv.Key.Name != site.Name && kv.Value.Replication.Mode is SiteMode.Open or SiteMode.OpenDegraded)
+            .All(kv => prunedNamed.Contains(kv.Value.Replication.Site) && TurnsAway(kv.Value, newest.Contains(kv.Key), judged.Replication));
+
+    /// <summary>
+    /// I-7, K-1: whether an instance has pruned what the instance judged needs of any stream: it holds the stream further than the
+    /// instance judged has received it, its lowest row is above the next one needed, and that next one is at or below the fence the
+    /// instance judged knows, if any (nothing above it is needed). Never the judged instance's current stream. What an older instance
+    /// has pruned of a stream of the judged instance's own site is not counted: it may not be asked for that (I-10, decision 100).
+    /// </summary>
+    private static bool TurnsAway(Seen holder, bool isNewest, ReplicationState judged)
+    {
+        foreach (var rows in holder.Log?.Changes.GroupBy(r => r.Envelope.Coordinates.Stream) ?? [])
+        {
+            var stream = rows.Key;
+            if (stream == new OriginStream(judged.Site, judged.CurrentIncarnation) || (stream.Site == judged.Site && !isNewest))
+            {
+                continue;
+            }
+
+            var next = (judged.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received.Value : 0) + 1;
+            var fence = judged.Incarnations.FirstOrDefault(i => i.Site == stream.Site && i.Incarnation == stream.Incarnation)?.Fence;
+            if (rows.Min(r => r.Envelope.Coordinates.Sequence.Value) > next && (fence is null || next <= fence.Value.Value))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

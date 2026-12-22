@@ -30,8 +30,15 @@ public sealed class LedgerTests(ITestOutputHelper output)
         /// <summary>Hidden rows leave the received cursor where it is.</summary>
         public bool KeepCursor { get; init; }
 
+        /// <summary>The site an alert of pruned history shown at <see cref="At"/> names.</summary>
+        public SiteId? PrunedAt { get; set; }
+
         public ISimulation Wrap(Implementation implementation, ISimulation inner) => new PlantedWorld(inner)
         {
+            Report = (site, report) => site != At || PrunedAt is not { } named ? report : report with
+            {
+                Alerts = new ValueList<Alert>([.. report.Alerts, new Alert(AlertKind.PrunedHistory, true) { Origin = named }]),
+            },
             Log = (site, log) => site != At ? log : new ChangeLogState(new ValueList<StoredChange>(
                 log.Changes.Where(c => !Hidden.Contains(c.Envelope.Coordinates))
                     .Select(c => ShownAsStubs.Contains(c.Envelope.Coordinates) ? new StoredChange(c.Envelope, StoredForm.Stub, c.StoredAt, c.StoredRunTime) { Disposition = c.Disposition } : c)
@@ -393,6 +400,69 @@ public sealed class LedgerTests(ITestOutputHelper output)
             Assert.Equal(0, coverage[Ledger.HeldWhereNoneCanServe]);
         }
     }
+
+    /// <summary>
+    /// Seed 103,109 under decision 106 (I-7, K-1): what an older instance of B holds without a gap, while it has pruned what A needs of
+    /// another stream and so turns A away, is not owed where A shows PrunedHistory naming B.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_only_where_the_asker_is_turned_away_for_pruned_history_is_counted_apart()
+    {
+        var (findings, coverage) = await TurnedAway(alert: true);
+        Assert.Empty(findings);
+        Assert.True(coverage[Ledger.TurnedAwayReported] > 0, "the change was not counted as held only where A is turned away");
+    }
+
+    /// <summary>The same with no alert at A: A lacks the change with no notice, a finding as before.</summary>
+    [Fact]
+    public async Task A_change_held_only_where_the_asker_is_turned_away_is_found_without_the_alert_of_pruned_history()
+    {
+        var (findings, coverage) = await TurnedAway(alert: false);
+        Objects(findings, "a committed change not received while an instance that answers holds it");
+        Assert.Equal(0, coverage[Ledger.TurnedAwayReported]);
+    }
+
+    /// <summary>
+    /// B#1 writes two pages and is replaced by B#2, restored from a backup taken after them; B#2 writes one more, and B#3, restored
+    /// beside it and stopped before its replay, leaves B#2 the only instance of B that answers. A is shown without B#1's last two
+    /// rows and without the page of B#2; B#2 is shown without the first of B#1's two, as if pruned, and with all of its own stream.
+    /// </summary>
+    private async Task<(List<Finding> Findings, Coverage Coverage)> TurnedAway(bool alert)
+    {
+        var peer = new Lie { At = A };
+        var holder = new Lie { At = new SiteRef("B", 2), KeepCursor = true };
+        await using var world = await World(peer, holder);
+        await Settle(world);
+        var project = await Project(world);
+        await Settle(world);
+        var first = await world.Observe.Replication(B);
+        await Page(world, B, project, "one");
+        await Page(world, B, project, "two");
+
+        // The plants are set before A receives anything, since the ledger notes what an instance shows it holds.
+        var old = await RowsOf(world, B, first);
+        peer.Hidden.UnionWith(old.TakeLast(2));
+        holder.Hidden.UnionWith(old.SkipLast(1));
+        await Settle(world);
+        var backup = (BackupRef)(await world.Perform(new TakeBackup(B)))!;
+        await world.Perform(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = true });
+        await Settle(world);
+        var second = new SiteRef("B", 2);
+        var older = await world.Observe.Replication(second);
+        Assert.Equal(SiteMode.Open, older.Mode);
+        var written = await Page(world, second, project, "three");
+        peer.Hidden.UnionWith((await RowsOf(world, second, older)).TakeLast(written.Count));
+        await Settle(world);
+        await world.Perform(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, StopBeforeReplay = true });
+        await Settle(world);
+        peer.PrunedAt = alert ? first.Site : null;
+        return await Judge(world);
+    }
+
+    /// <summary>The rows an instance shows of the stream it wrote under at <paramref name="then"/>, in order.</summary>
+    private static async Task<List<Coordinates>> RowsOf(WorldRun world, SiteRef site, ReplicationState then) =>
+        [.. (await world.Observe.Log(site)).Changes.Select(c => c.Envelope.Coordinates)
+            .Where(c => c.Stream == new OriginStream(then.Site, then.CurrentIncarnation)).OrderBy(c => c.Sequence)];
 
     /// <summary>
     /// Seed 100,372: a change held as a stub whose purge was committed and never reached the peer, which the ledger names lost with
