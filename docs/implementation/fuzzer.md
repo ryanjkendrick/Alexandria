@@ -1802,7 +1802,8 @@ of a mark, over changes that wait for a missing dependency`.
 *Floors and ceilings.* The new count has a floor of 4, one for each of the five but the third. No other floor and no ceiling
 changed.
 
-*Seeds in full.* 100,246, 101,245, 103,091, 103,213, 103,300 and 103,347 are clean and compared to the end. 103,109 is not.
+*Seeds in full.* 100,246, 101,245, 103,091, 103,213, 103,300 and 103,347 are clean and compared to the end, and so is 103,109 after
+the rulings below.
 
 *103,109: product and model agree; ruled.* With the new rule it runs `149 performed, 29 skipped`, and the ledger reported at
 step 180 "a committed change not received while an instance that answers holds it": B/#52 9 to 13, not
@@ -1823,22 +1824,20 @@ The lead's ruling: product and model are right to open B#11 at 8. I-6 has a seed
 seeded from the other, is recorded apart, as a case of the open item on giving up changes that wait for lost history.
 
 The ledger counted A (instance 1) as able to serve the changes, because it judged their own stream alone. By the ruling it now
-judges the whole exchange. A change held where it could be served is counted as `Ledger held only where the instance judged is
+judges the whole exchange. A change held by an instance that answers is counted as `Ledger held only where the instance judged is
 turned away for pruned history, reported by PrunedHistory`, and is no finding, where all of this holds:
 
-- an instance of the other site that answers holds it,
+- at least one instance of the other site answers, whether or not it holds the change,
 - every instance of the other site that answers has pruned what the instance judged needs of some stream (at or below any fence it
   knows; what an older instance has pruned of a stream of the judged instance's own site is not counted), and
 - the instance judged shows the alert of pruned history naming that site.
 
-A holder of the judged instance's own site does not alter this: it exchanges only with those same instances. The name has no floor,
-since nothing in the fixed set reaches it. Two ledger tests hold it, with the alert and without.
+A holder of the judged instance's own site does not alter this, and may be the only holder: it exchanges only with those same
+instances. The name has no floor, since nothing in the fixed set reaches it. Three ledger tests hold it: with the alert, without
+it, and with an older instance of the judged instance's own site as the only holder, both ways.
 
-*What is left of 103,109.* B/#52 9 to 15 are now counted so (the first run stopped listing at five findings). One finding is left
-in each world: B/#52 16, a label, "held by B#6". B#2 wrote it before it was put back, and wrote another change at 16 after. A
-(instance 1) holds the label too, but under the name that B#2's GoneBack reports, so the only holder that counts as answering is
-B#6, an older instance of B's own site. No holder of the other site is left to turn B#11 away, so the bounds above do not reach it.
-Left as it is, for a ruling.
+The seed now replays clean and compared to the end. B/#52 9 to 16 are counted so. The label at 16 is the one held by an instance of
+B's own site alone (B#6): A (instance 1) holds it too, but under the name that B#2's GoneBack reports.
 
 *Seeded faults.* The four patches that no longer applied were remade, each the same fault, and seven are new. All eleven were run
 through the script over `fixed` with product against model, and each was found by the finding its line names, within its budget
@@ -1860,7 +1859,7 @@ through the script over `fixed` with product against model, and each was found b
 
 All 133 patches apply over this tree, and 129 are run. The other 122 lines were not run again here.
 
-*Runs.* The suite passes 491: the 477 before, two for each of the five histories, the two plant tests and the two ledger tests. The fixed set, now 182
+*Runs.* The suite passes 492: the 477 before, two for each of the five histories, the two plant tests and the three ledger tests. The fixed set, now 182
 runs, is clean and compared to the end; no history that was there before changed a step or a count.
 
 ## Round twenty-one

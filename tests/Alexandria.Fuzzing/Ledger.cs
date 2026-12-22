@@ -99,9 +99,9 @@ public sealed class Ledger
     public const string OlderInstancePrunedReported = "Ledger pruned by an older instance of its own stream, held by nobody else, reported by PrunedHistory (decision 102)";
 
     /// <summary>
-    /// Seed 103,109 under decision 106 (the lead's ruling; I-7, K-1): a change that instances which answer hold and could serve by its
-    /// own stream, every one of which turns the instance judged away for what it has pruned of another stream that instance needs,
-    /// where the instance judged shows the alert of pruned history naming their site. It is reported, not owed.
+    /// Seed 103,109 under decision 106 (the lead's ruling; I-7, K-1): a change that instances which answer hold, where every
+    /// instance of the other site that answers turns the instance judged away for what it has pruned of a stream that instance needs,
+    /// and the instance judged shows the alert of pruned history naming that site. It is reported, not owed.
     /// </summary>
     public const string TurnedAwayReported = "Ledger held only where the instance judged is turned away for pruned history, reported by PrunedHistory";
 
@@ -729,7 +729,7 @@ public sealed class Ledger
 
         if (answering.Count > 0)
         {
-            return new Missed(pruned.Count == 0 && NobodyServes(site, seen, answering, newest, prunedNamed) ? Gone.TurnedAwayReported : Gone.Answering, answering);
+            return new Missed(pruned.Count == 0 && NobodyServes(site, seen, newest, prunedNamed) ? Gone.TurnedAwayReported : Gone.Answering, answering);
         }
 
         if (pruned.Count > 0)
@@ -787,15 +787,16 @@ public sealed class Ledger
 
     /// <summary>
     /// Seed 103,109 under decision 106 (the lead's ruling; I-7, K-1): whether no holder that answers would serve the instance judged. At
-    /// least one is of the other site, and every instance of the other site that answers, holder or not, turns the instance judged
-    /// away for pruned history (<see cref="TurnsAway"/>), with the alert naming that site shown there. A holder of the judged
-    /// instance's own site exchanges with no instance of that site: what it holds comes only through those same instances.
+    /// least one instance of the other site answers, and every one that does, holder or not, turns the instance judged away for
+    /// pruned history (<see cref="TurnsAway"/>), with the alert naming that site shown there. A holder of the judged instance's own
+    /// site exchanges with no instance of that site: what it holds comes only through those same instances, so it may be the only one.
     /// </summary>
-    private bool NobodyServes(SiteRef site, Seen judged, List<SiteRef> holders, HashSet<SiteRef> newest, IReadOnlySet<SiteId>? prunedNamed) =>
-        prunedNamed is not null
-        && holders.Any(h => h.Name != site.Name)
-        && _seen.Where(kv => kv.Key.Name != site.Name && kv.Value.Replication.Mode is SiteMode.Open or SiteMode.OpenDegraded)
-            .All(kv => prunedNamed.Contains(kv.Value.Replication.Site) && TurnsAway(kv.Value, newest.Contains(kv.Key), judged.Replication));
+    private bool NobodyServes(SiteRef site, Seen judged, HashSet<SiteRef> newest, IReadOnlySet<SiteId>? prunedNamed)
+    {
+        var others = _seen.Where(kv => kv.Key.Name != site.Name && kv.Value.Replication.Mode is SiteMode.Open or SiteMode.OpenDegraded).ToList();
+        return prunedNamed is not null && others.Count > 0
+            && others.All(kv => prunedNamed.Contains(kv.Value.Replication.Site) && TurnsAway(kv.Value, newest.Contains(kv.Key), judged.Replication));
+    }
 
     /// <summary>
     /// I-7, K-1: whether an instance has pruned what the instance judged needs of any stream: it holds the stream further than the

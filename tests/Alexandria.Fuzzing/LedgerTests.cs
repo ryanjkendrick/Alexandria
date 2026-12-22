@@ -423,6 +423,53 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The same where the only holder that answers is an older instance of the judged instance's own site, which never exchanges with
+    /// it. A writes two pages that B#1 receives; B#2, restored beside B#1 from before them, is shown without their last two rows. A is
+    /// shown with only the last row of its stream, as if it had pruned the rest, and is the only instance of A that answers (A#2 is
+    /// stopped before its replay), so B#2 is turned away. Excluded with the alert at B#2 naming A; without it, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_only_by_an_older_instance_of_the_askers_own_site_is_counted_apart_only_where_PrunedHistory_reports_it()
+    {
+        foreach (var alert in new[] { true, false })
+        {
+            var asker = new Lie { At = new SiteRef("B", 2) };
+            var turnsAway = new Lie { At = new SiteRef("A", 1), KeepCursor = true };
+            await using var world = await World(asker, turnsAway);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var first = await world.Observe.Replication(A);
+            var backupA = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+            var backupB = (BackupRef)(await world.Perform(new TakeBackup(B)))!;
+            await Page(world, A, project, "one");
+            await Page(world, A, project, "two");
+            var rows = await RowsOf(world, A, first);
+            await Settle(world);
+            asker.Hidden.UnionWith(rows.TakeLast(2));
+            await world.Perform(new RestoreBackup(backupB) { Rejoin = true, ReplaceInstance = false });
+            await Settle(world);
+            Assert.Equal(SiteMode.Open, (await world.Observe.Replication(new SiteRef("B", 2))).Mode);
+            turnsAway.Hidden.UnionWith(rows.SkipLast(1));
+            await world.Perform(new RestoreBackup(backupA) { Rejoin = true, ReplaceInstance = false, StopBeforeReplay = true });
+            await Settle(world);
+            asker.PrunedAt = alert ? first.Site : null;
+            var (findings, coverage) = await Judge(world);
+            output.WriteLine($"alert shown: {alert}");
+            if (alert)
+            {
+                Assert.Empty(findings);
+                Assert.True(coverage[Ledger.TurnedAwayReported] > 0, "the change was not counted as held only where B is turned away");
+                continue;
+            }
+
+            Assert.Contains(findings, f => f.Signature == "Model: a committed change not received while an instance that answers holds it"
+                && f.Detail.EndsWith("held by B", StringComparison.Ordinal));
+            Assert.Equal(0, coverage[Ledger.TurnedAwayReported]);
+        }
+    }
+
+    /// <summary>
     /// B#1 writes two pages and is replaced by B#2, restored from a backup taken after them; B#2 writes one more, and B#3, restored
     /// beside it and stopped before its replay, leaves B#2 the only instance of B that answers. A is shown without B#1's last two
     /// rows and without the page of B#2; B#2 is shown without the first of B#1's two, as if pruned, and with all of its own stream.
