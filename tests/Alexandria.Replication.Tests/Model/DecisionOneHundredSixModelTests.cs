@@ -20,7 +20,6 @@ public sealed class DecisionOneHundredSixModelTests
     [RuleFact("I-7", "D-10")]
     public async Task A_seed_opens_over_a_waiting_change_of_the_exporters_own_earlier_stream()
     {
-        WaitFor("C-145"); // The product does not open the seed.
         await using var w = await SpecWorld.TwoSites();
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p", "P"))).Value;
         await w.Settle();
@@ -115,7 +114,6 @@ public sealed class DecisionOneHundredSixModelTests
     [RuleFact("I-7", "D-10")]
     public async Task A_change_above_the_mark_neither_keeps_the_seed_in_replay_nor_is_reported_at_its_opening()
     {
-        WaitFor("C-145"); // The product does not open the seed.
         await using var w = await SpecWorld.TwoSites();
         var h = await PeerWaitsForWhatNoInstanceServes(w);
         var b2 = (await w.SeedFrom(h.Peer, w.B, stop: true)).Instance;
@@ -140,7 +138,6 @@ public sealed class DecisionOneHundredSixModelTests
     [RuleFact("I-7", "D-10")]
     public async Task A_restore_from_a_backup_of_a_seed_that_opened_over_the_change_does_not_open()
     {
-        WaitFor("C-148"); // The product does not open the seed the backup is taken of.
         await using var w = await SpecWorld.TwoSites();
         var h = await PeerWaitsForWhatNoInstanceServes(w);
         var seeded = await w.SeedFrom(h.Peer, w.B);
@@ -155,15 +152,6 @@ public sealed class DecisionOneHundredSixModelTests
         await w.Elapse(PastTheBound);
         AssertLostHistory(await w.Report(restored.Instance), h);
         await AssertStaysInReplay(w, restored.Instance);
-    }
-
-    /// <summary>Skips the test while the case is on the pending list: the product does not yet do what it needs.</summary>
-    private static void WaitFor(string caseId)
-    {
-        if (PendingSkip.ForCurrent(caseId, "1A") is { } pending)
-        {
-            Assert.Skip(pending);
-        }
     }
 
     private static void AssertSetup(bool holds, string what) =>
