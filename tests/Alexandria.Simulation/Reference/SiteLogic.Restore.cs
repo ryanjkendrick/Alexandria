@@ -945,7 +945,7 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// I-7, D-10, I-10 (decision 106): the changes a seed opens over, short of a mark: the instance is a seed that has received every stream to its mark, and every change
-    /// at or below a mark that it holds in the buffer waits for a missing dependency, for no entity that a buffered purge names, and is among those the exporter's current
+    /// at or below a mark that it holds in the buffer, an embedding set waiting for its generation apart, waits for a missing dependency, for no entity that a buffered purge names, and is among those the exporter's current
     /// incarnation named, in its last report since the load, as held in its buffer for a missing dependency too. Null where the seed stays in replay: a mark not received,
     /// or one change that waits for anything else or that the exporter does not name. A restore that is not a seed never opens so.
     /// </summary>
@@ -957,7 +957,8 @@ internal sealed partial class SiteLogic
             return null;
         }
 
-        var held = buffered.Where(r => Store.HighWaterMark.TryGetValue(r.Stream, out var mark) && r.Envelope.Coordinates.Sequence <= mark).ToList();
+        // An embedding set waiting for its generation (step 9 of D-4) holds no watermark (D-5) and is no part of the test.
+        var held = buffered.Where(r => !r.Awaiting && Store.HighWaterMark.TryGetValue(r.Stream, out var mark) && r.Envelope.Coordinates.Sequence <= mark).ToList();
         return held.All(r => WaitsForADependency(r) && !WaitsForAPurgedInTheBuffer(r, buffered)
             && Store.CurrentPeerWaiting.Contains((r.Stream, r.Envelope.Coordinates.Sequence, r.Envelope.Id)))
             ? held
