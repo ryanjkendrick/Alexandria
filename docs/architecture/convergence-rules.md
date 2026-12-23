@@ -730,6 +730,19 @@ versions, so that this alert can stand, and nothing else of what it reports: wha
 says beyond its versions is not read. A request from an old instance of the peer is refused the same
 and records none (K-2).
 
+**P-10. Sign-in name.** Inputs: the `SignInName` registers of every local credential, enabled or not.
+A name is made of 1 to 64 ASCII letters, digits, dots, hyphens and underscores, and a write of a name
+with any other character, or of another length, is refused as invalid. Names are compared in their
+lower-case form, which is the form stored. A name belongs to the credential whose register holds it
+with the lowest HLC, ties by lowest principal id. Nobody can sign in by a name to a credential that
+holds it and that it does not belong to. Administrators are told of every such credential until it or
+the one the name belongs to is renamed, or gives the name up. It is not given another name in the
+meantime, as a project is given another key (P-3), because its owner would not know it. A disabled
+credential keeps its name. A local write of a name that another credential held at the site already
+holds is refused as invalid, whichever of them the name belongs to; a replicated one is applied (D-8).
+A local write of the name a credential already holds writes nothing, since a higher HLC could lose it
+the name. To whom a name belongs is computed when it is read and is stored nowhere.
+
 ## Dependencies and apply
 
 **D-1. A change waits for what it needs.** Every change lists the entities it requires to exist
@@ -1146,23 +1159,24 @@ coordinates. The `Purge` change **carries those fields itself**. Applying it red
 the stub if the revision is there and creates the stub if it is not, so a site that receives the
 purge before the revision (a restored site replaying streams in another order) ends with the same
 graph as one that received them the other way round; the revision's own `AddRevision`, arriving
-later, is the no-op of X-2. The revision's text, summary, author, file name, blob reference and
-derived data are removed as in X-5, and the stub that replaces its `AddRevision` payload keeps the
-same fields as the stub row. The stub keeps the graph connected, so P-4 treats the revision as
-transparent and P-5 still finds its ancestors. A stub row exists only while its page or document is
-not purged: the purge of a revision whose page is already purged adds the revision to the purge set
-(X-1) and creates no stub row, and is recorded as applied, since the revision was not yet in the
-set; the page's purge removes stub rows with the rest (X-5), so a page purge and the purge of one of
-its revisions leave the same rows in either order. The purge of a revision, version or attachment
-whose row has gone with its page or document, and whose changes have since been pruned (K-1), is
-built from what the site recorded when it removed the row: the entity it belonged to and, for a
-revision or version, the stub fields, which are the revision's own and so equal at every site that
-kept them. A site that holds neither the row, nor its purge row, nor a change that wrote it, nor a
-record of its removal, refuses the expunge as of something it never held; the other site's purge
-reaches it. The purge row of an attachment does not name its page, as a revision's names what it
-belonged to, so a site that holds of an attachment only its purge row, as one seeded after the
-purge, refuses another expunge of it in the same way. An attachment has a purge row of its own only
-by an expunge (X-3), so the flag of X-7 is already set there and nothing is lost. A stub row is a replicated row, and travels in a seed as the purge set does.
+later, is the no-op of X-2. The revision's text and summary, a version's comment, the author, the
+file name, the blob reference and the derived data are removed as in X-5, and the stub that replaces
+its `AddRevision` payload keeps the same fields as the stub row. The stub keeps the graph connected,
+so P-4 treats the revision as transparent and P-5 still finds its ancestors. A stub row exists only
+while its page or document is not purged: the purge of a revision whose page is already purged adds
+the revision to the purge set (X-1) and creates no stub row, and is recorded as applied, since the
+revision was not yet in the set; the page's purge removes stub rows with the rest (X-5), so a page
+purge and the purge of one of its revisions leave the same rows in either order. The purge of a
+revision, version or attachment whose row has gone with its page or document, and whose changes have
+since been pruned (K-1), is built from what the site recorded when it removed the row: the entity it
+belonged to and, for a revision or version, the stub fields, which are the revision's own and so
+equal at every site that kept them. A site that holds neither the row, nor its purge row, nor a
+change that wrote it, nor a record of its removal, refuses the expunge as of something it never
+held; the other site's purge reaches it. The purge row of an attachment does not name its page, as a
+revision's names what it belonged to, so a site that holds of an attachment only its purge row, as
+one seeded after the purge, refuses another expunge of it in the same way. An attachment has a purge
+row of its own only by an expunge (X-3), so the flag of X-7 is already set there and nothing is
+lost. A stub row is a replicated row, and travels in a seed as the purge set does.
 
 **X-7. Expunge is a purge issued at once.** A System Administrator, which is any principal holding
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
@@ -1299,7 +1313,9 @@ chunks it carries, whatever the generation's rank and whatever the state of its 
 is superseded stores none (D-7); only collection removes them (G-6), so a site that has applied a
 publication holds its chunks at step 6 of D-4. With equal output hashes the same publication wins:
 the recorded publisher and coordinates follow it, and change only when the later publication is the
-winner (D-7, N-3).
+winner (D-7, N-3). The output hash covers everything a chunk holds that the generation's identifier
+does not already fix: its text, its heading trail and its location, chunk by chunk in ordinal order.
+A chunk's token count follows from its text and the configuration (G-1, G-2) and is not covered.
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -1489,7 +1505,7 @@ event (K-3): the jobs that remove wait until it has opened. A restoring site gai
 removing before it opens, and what it would decide on is what its loaded rows record.
 
 **K-2. Destructive ages must pass on two clocks.** For any decision that removes data (X-3, K-1,
-K-3, G-6), the minimum age must have passed on both of these:
+K-3, K-5, G-6), the minimum age must have passed on both of these:
 
 - **Wall clock:** the deciding site's wall clock minus the **latest** of the origin's wall-clock
   `CreatedAt`, the deciding site's own `StoredAt` for the record, and the physical component of the
@@ -1533,8 +1549,9 @@ users had to see a deletion and undo it, and they see it only once it is applied
 waited in the buffer ages from when it left it. A change row is stored when it is received and is
 aged from then for pruning; it is kept while it waits in the buffer, whatever its age (K-1). Where
 the record is a site-local event with no change behind it (a generation that stopped being active,
-G-6), both clocks start at the site's own record of the event. Rows that arrived in a seed count as
-stored at the import. This is the one use of the HLC in an age, and only as a bound (T-7).
+G-6; a blob condemned, a pin written or a backup started, K-5), both clocks start at the site's own
+record of the event. Rows that arrived in a seed count as stored at the import. This is the one use
+of the HLC in an age, and only as a bound (T-7).
 
 **K-3. The only removals of replicated rows.** A replicated row leaves a site in exactly these ways:
 (a) a purge (X); (b) retention of **activity** audit events, which are immutable, read by no
@@ -1627,7 +1644,12 @@ stands for good, is the notice, and the peer it refuses raises its own.
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
 (D-6), or while a pin holds it. **No blob is deleted, with or without the grace period, while a
 backup stands between taking its snapshot and publishing its pins**: the grace period used to cover
-that interval, and an expunge sweeps without it (X-7). The final decision to delete a blob is
+that interval, and an expunge sweeps without it (X-7). A backup comes to stand there by a write
+committed before its snapshot, and leaves only by a write: the one that publishes its pins, or one
+that gives the backup up. No lapse of time ends it by itself. A backup that has been given up
+publishes no pins and never becomes complete, however late it resumes. The grace period of a
+condemned blob has passed, and a pin has expired, only when both clocks of K-2 say so, measured from
+this site's own record of the condemnation or of the pin. The final decision to delete a blob is
 serialised with every pin and every new reference to it, so the bytes are present whenever a row or
 a pin says so. The `Blob` row is site-local and is written when the bytes are stored and verified
 (R-7).
@@ -1818,3 +1840,5 @@ named after the rules it exercises.
 | C-146 | After C-145 an instance that holds the missing dependency without a gap is reached; each site applies the dependency and then the change that waited, and the two agree | D-10, D-5, I-7 | 1A |
 | C-147 | A seed kept short of a mark by a change that its exporter does not name as waiting, or that waits at the seed for clock skew or as unknown, or a seed that has not yet received a stream to its mark; it stays in replay | I-7, D-10 | 1A |
 | C-148 | A restore from a backup that rejoins, kept short of its mark by a change its peer holds waiting for the same missing dependency; it does not open and is reported, and the seed that follows opens | I-7, D-10, I-6 | 1A |
+| C-149 | Two sites, while apart, give one sign-in name each to a local account of its own; in both orders of the HLCs and of delivery both rows stand at both sites and the name belongs at both to the account whose register holds it with the lower HLC, whether or not that account is disabled; the other cannot be signed in to by it and is reported at both; once either account is renamed, each is signed in to by its own name at both | P-10, R-2, D-8 | 1A |
+| C-150 | A backup that stops just after its snapshot, and an expunge of a document the snapshot references. While only the wall clock is put past the grace period, the backup still stands and nothing is swept. Once its lease has run out and the grace period has passed on both clocks, the collector gives the backup up and sweeps the blob; the backup, resumed, is refused when it would publish its pins, is recorded as failed and leaves no pin | K-5, K-2, X-7 | 1A |
