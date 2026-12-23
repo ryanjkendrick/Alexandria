@@ -190,6 +190,16 @@ internal sealed partial class SiteLogic
     public bool MayAskAnOlderInstance(OriginStream stream) =>
         ReportOfThePeersCurrent is { } report && Received(stream) >= (report.TryGetValue(stream, out var head) ? head : Sequence.Zero);
 
+    /// <summary>
+    /// I-10 (decision 98): whether this instance, as it stands now, asks <paramref name="by"/>, an instance of <paramref name="peer"/>, for nothing of
+    /// <paramref name="stream"/> and admits nothing of it from that instance: a stream of its own site that it does not write under, from an instance it knows to be an
+    /// older one of the peer, while <see cref="MayAskAnOlderInstance"/> does not hold. What the site knows of the peer can change while a pull is under way: the pull
+    /// itself may bring the peer's row, and with it what the handshake said of the peer's incarnations (I-5). So it is judged at each request of an exchange and in each
+    /// transaction that admits what came, and not at the handshake alone.
+    /// </summary>
+    public bool TakesNothingFrom(SiteId peer, IncarnationId? by, OriginStream stream) =>
+        stream.Site == Site && !WritesUnder(stream) && KnownAsOlder(peer, by, []) && !MayAskAnOlderInstance(stream);
+
     /// <summary>I-10 (decision 99): the report kept, while the incarnation that gave it is still the peer's current one: a newer one has to report for itself.</summary>
     private Dictionary<OriginStream, Sequence>? ReportOfThePeersCurrent =>
         Store.CurrentPeerReportBy is { } from && Store.CurrentIncarnations.TryGetValue(from.Peer, out var current) && current.Incarnation == from.By

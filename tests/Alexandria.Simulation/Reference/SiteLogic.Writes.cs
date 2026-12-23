@@ -894,7 +894,9 @@ internal sealed partial class SiteLogic
                     return new WriteOutcome<PeerResult>(default, new Refusal(RefusalKind.Unacknowledged) { PurgedEntities = purged }, ValueList<ChangeRef>.Empty);
                 }
 
-                Store.Peers[peer] = new PeerRecord();
+                // K-1, K-4 (decision 102): the registration starts the record anew but for one thing: that an older instance of the peer pruned what this site needs "stays
+                // with the peer's row when the peer is deregistered and registered again", and the alert of pruned history with it while the need lasts.
+                Store.Peers[peer] = new PeerRecord { PrunedByOlder = registered?.PrunedByOlder ?? [] };
                 if (Store.PeerToRegister == peer)
                 {
                     Store.PeerToRegister = null; // K-4 (decision 95): a peer that never answers is registered by an operator.

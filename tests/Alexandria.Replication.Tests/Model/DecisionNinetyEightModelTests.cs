@@ -98,6 +98,49 @@ public sealed class DecisionNinetyEightModelTests
         Assert.False((await w.Registers(report.Instance)).Projects.ContainsKey(later.Id), "I-10: nothing more of the exchange in which the instance went back is applied.");
     }
 
+    // I-10: an instance "admits nothing from" an older instance of the peer, of a stream of its own site that it does not write under, "until the peer's current incarnation
+    // has reported to it since its load"; such a report counts "where the site, as it makes the comparison, knows the instance that gave it as the peer's current
+    // incarnation, and so holds the peer's row (I-5)". A#1 holds no row of B when it pulls from B#1, so at the handshake it knows B#1 as neither older nor current. B's
+    // stream comes first, B's identifier being the lower, and brings the row, with what the handshake said of B's incarnations (I-5): B#2 is current and B#1 an older
+    // instance. From then on A#1 takes nothing of A#2's stream from B#1, in the same pull; it takes it from B#2, which reports for itself. The pull is run whole, by the
+    // puller's own loop, and in batches of one change.
+    [RuleTheory("I-10", "I-5")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_pull_that_brings_the_peers_row_takes_nothing_more_from_the_instance_the_row_shows_to_be_an_older_one(bool oneByOne)
+    {
+        await using var w = await ModelWorld(WorldSpec.TwoSites with
+        {
+            Sites = new ValueList<SiteSpec>([new SiteSpec("A") { Id = SpecWorld.HighSiteId }, new SiteSpec("B") { Id = SpecWorld.LowSiteId }]),
+            RegisterPeers = false,
+        });
+        var siteB = (await w.Replication(w.B)).Site;
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, ReplaceInstance = false })).Instance;
+        await w.Pull(a2, w.B);
+        await w.Act(new CompleteRestore(a2));
+        await w.Pull(w.B, a2);
+        var b2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false })).Instance;
+        await w.Pull(b2, a2);
+        await w.Act(new CompleteRestore(b2));
+        await w.Pull(a2, b2);
+        await w.Pull(w.B, a2);
+        var streamA2 = await w.CurrentStream(a2);
+        var second = (await w.Replication(b2)).CurrentIncarnation;
+        AssertSetup((await w.Replication(w.B)).CursorOf(streamA2)?.Received > Sequence.Zero, "B#1 to hold changes of A#2");
+        AssertSetup(!(await w.Registers(w.A)).SiteRows.ContainsKey(siteB), "A#1 to hold no row of B");
+
+        var pull = await w.Pull(w.A, w.B, new PullSelection.Everything(), p => oneByOne ? p with { BatchSize = 1 } : p);
+
+        pull.AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Replication(w.A)).Incarnations.Any(i => i.Incarnation == second && i.IsCurrent), "A#1 to learn B#2 as B's current incarnation in the pull");
+        Assert.DoesNotContain(pull.Delivered, d => d.Change.Coordinates.Stream == streamA2);
+        Assert.DoesNotContain((await w.Log(w.A)).Changes, c => c.Envelope.Coordinates.Stream == streamA2);
+
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.Contains((await w.Log(w.A)).Changes, c => c.Envelope.Coordinates.Stream == streamA2);
+    }
+
     private static async Task<SiteRef> RestoreBBeside(SpecWorld w)
     {
         var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false });
