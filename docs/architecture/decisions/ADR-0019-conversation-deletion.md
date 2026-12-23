@@ -176,12 +176,12 @@ dashboard, for this site's backups and exports; the peer's are on the peer's.
 
 ### What is closed by configuration or by rule
 
-- **SQLite's files.** SQLite runs with secure delete on, set on every connection because the
-  setting is per connection, so freed content in its tables is overwritten, and the full-text index
-  is created with its own secure-delete option, which the pragma does not cover. A purge is
-  followed by a checkpoint that truncates the write-ahead log, retried while a reader blocks it,
-  with the log's size limit set to zero. Truncation releases the log's blocks to the file system;
-  it does not overwrite them.
+- **SQLite's files.** SQLite runs with secure delete on, set on every connection because the setting
+  is per connection, so freed content in its tables is overwritten, and the full-text index is
+  created with its own secure-delete option, which the pragma does not cover. A purge is followed by
+  a checkpoint that truncates the write-ahead log, retried while a reader or another process blocks
+  it, with the log's size limit set to zero. Truncation releases the log's blocks to the file
+  system; it does not overwrite them.
 - **The engine's cache.** The host starts the engine with no on-disk prompt cache or slot save
   path, and with its in-memory cache of earlier prompts turned off. The cache would only pay with
   conversation affinity, which is deferred.

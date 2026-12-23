@@ -21,17 +21,53 @@ made from it with different lifecycles:
 | **Derivation generation** (chunks for search and retrieval) | The worker at the **origin site** of the revision or version | Replicated, immutable, identified by its inputs | `DerivationGeneration`, `Chunk` tables |
 | **Rendered view** (reading-view HTML and extracted images for block-rendered formats) | A **site-local render job** at whichever site needs to display the document: on first view (cache miss), on arrival by replication, after a restore or seed | Site-local cache, regenerated on demand, evicted by size and age | `<data-root>/cache/rendered/`, tracked by `RenderedArtifact` |
 
-Rendered views are deliberately not replicated and not backed up: they are large, derived, and
-every site has the extractor needed to rebuild them. Block ids are derived from the **source
-structure** (the paragraph identifier or paragraph path in a DOCX, the paragraph ordinal in an RTF,
-page and text-item ordinal in a PDF, heading path and block ordinal in Markdown), not from the
-extractor's output, so they are the same whichever extractor version or platform produced the view
-and whichever produced the chunks. A `Citation.Location` made at one site therefore resolves in a
-view rendered at another site on a newer build, and survives an upgrade that evicts and regenerates
-the local cache. The id scheme carries its own `LocationSchemeVersion`, changes rarely, and when a
-citation and a view disagree on it the viewer falls back to a `QuotedText` search; that fallback is
-part of the browser test suite. The rendered cache is kept **outside the blob pool** so the blob
-garbage collector, which derives liveness from replicated rows, never sees or deletes it.
+Rendered views are deliberately not replicated and not backed up: they are large, derived, and every
+site has the extractor needed to rebuild them. Block ids are derived from the **source structure**
+(the paragraph identifier or paragraph path in a DOCX, the paragraph ordinal in an RTF or a plain
+text, page and text-item ordinal in a PDF, the ordinals of the headings and of the block in
+Markdown), not from the extractor's output, so they are the same whichever extractor version or
+platform produced the view and whichever produced the chunks. A `Citation.Location` made at one site
+therefore resolves in a view rendered at another site on a newer build, and survives an upgrade that
+evicts and regenerates the local cache. The id scheme carries its own `LocationSchemeVersion`,
+changes rarely, and when a citation and a view disagree on it the viewer falls back to a
+`QuotedText` search; that fallback is part of the browser test suite. The rendered cache is kept
+**outside the blob pool** so the blob garbage collector, which derives liveness from replicated
+rows, never sees or deletes it.
+
+### Block identifiers and offsets
+
+A location names a block and an offset in that block's text. What follows is location scheme 1, and it
+is the same on every platform, because it uses ordinals and nothing that depends on a culture.
+
+| Format | Block | Block id |
+|--------|-------|----------|
+| Plain text | A paragraph: an unbroken run of lines each of which holds something other than spaces and tabs. Its text is those lines, joined by a line feed | Its ordinal in the file, from 1: `12` |
+| Markdown | A leaf of the document, in document order: a heading, paragraph, code block, table cell or image reference | The ordinals of the headings it stands under, from the outermost, joined by dots; a slash; and its ordinal under the last of them, from 1. `2.1/4` is the fourth block under the first heading inside the second. A heading is block 0 of itself, `2.1/0`, and what precedes the first heading has nothing before the slash, `/3` |
+| PDF | A text item | Its ordinal in the extractor's content order on its page, from 1; the page stands beside it in the location |
+
+- **A block is a leaf, also when it is empty.** A container (a list, a list item, a quotation, a table) is
+  none, whatever it holds: its leaves are counted in their place. What stands inside a leaf belongs to it
+  and is not counted again, so an image within a paragraph is part of that paragraph. Raw HTML is read as
+  the text it is, as the renderer reads it.
+- **A heading stands inside** the nearest heading before it of a higher rank, and is counted among those
+  that stand directly inside the same one, whatever ranks were skipped between. A heading inside a
+  quotation or a list item opens no path: it is a block like any other where it stands.
+- **How a text file is read.** A byte order mark decides the encoding, and without one it is UTF-8. A
+  carriage return with a line feed, a carriage return alone and a line feed alone each end a line, and
+  nothing else does.
+- **What makes a PDF's text item** is the one part of scheme 1 that is not settled here. Which operators
+  make an item is fixed with the extractor, by tests on both platforms and against the viewer, before any
+  generation of a PDF is published.
+- **No id holds a word of the source.** A citation keeps its location when its source is purged and its
+  quoted text is blanked (rule X-5), so a path made of the headings' words would keep them. The words are
+  in the chunk's heading trail, which goes with the chunk.
+- **An offset counts UTF-16 code units**, from 0, in the block's **extracted text**: for Markdown the text
+  without its marks, not the source. In the extracted text a line ends with a line feed, however the
+  file ends it, a byte order mark is not part of it, and what is not valid Unicode has been replaced by
+  U+FFFD, and so has U+0000, which is valid Unicode and which PostgreSQL stores in no text. No chunk
+  starts or ends inside a surrogate pair. The text of a chunk can therefore always be stored on both
+  databases, and its output hash can always be taken.
+- **A chunk's end** is always given in its last block, and never as the start of the block after it.
 
 ## Ingestion pipeline
 
@@ -72,7 +108,7 @@ flowchart LR
    or the key ring), writes the extractor's name and the format hint in a small file beside it,
    gives the child an explicit
    minimal environment block, inherits nothing but the stdout and stderr pipes, and reads the
-   `ExtractedDocument` (an ordered list of blocks: heading, paragraph, list item, table cell, code,
+   `ExtractedDocument` (an ordered list of blocks: heading, paragraph, table cell, code block,
    image reference, each with a source-structure block id and a location) from a bounded output
    file in the same directory after the child exits. The sandbox denies **all** network access
    including loopback, and makes the scratch directory the only writable path and, with the runtime
@@ -83,16 +119,17 @@ flowchart LR
    `memory.max` together with `DOTNET_GCHeapHardLimit` in the child; `RLIMIT_AS` is **not** used
    because the .NET garbage collector reserves a large virtual range at start-up and a realistic
    address-space limit stops the child from starting. On breach the parent kills the child and
-   quarantines the version (`Failed: resource limit`). **If the sandbox cannot be established, the
-   worker refuses to extract**: at start-up it runs an adversarial self-test fixture that tries to
-   read the secrets file, read another blob, write outside the scratch directory and connect to the
-   loopback replication port, and disables extraction with a dashboard alert if the sandbox cannot
-   be built or any attempt succeeds; ingestion then stops at "readable". .NET cannot cap memory per
-   task or abort a thread inside a process, so the child is the only way a hostile file can be
-   contained; it holds for the SQLite all-in-one deployment as much as for PostgreSQL. ZIP
-   containers are opened with entry-count and decompression-ratio limits; all XML parsing uses
-   `DtdProcessing.Prohibit` and a null resolver. Format is determined from magic bytes first and
-   the file extension second. The same child process is used by the render job at any site.
+   quarantines the source (`IngestionState`), which only a newer extractor tries again. **If the
+   sandbox cannot be established, the worker refuses to extract**: at start-up it runs an
+   adversarial self-test fixture that tries to read the secrets file, read another blob, write
+   outside the scratch directory and connect to the loopback replication port, and disables
+   extraction with a dashboard alert if the sandbox cannot be built or any attempt succeeds;
+   ingestion then stops at "readable". .NET cannot cap memory per task or abort a thread inside a
+   process, so the child is the only way a hostile file can be contained; it holds for the SQLite
+   all-in-one deployment as much as for PostgreSQL. ZIP containers are opened with entry-count and
+   decompression-ratio limits; all XML parsing uses `DtdProcessing.Prohibit` and a null resolver.
+   Format is determined from magic bytes first and the file extension second. The same child process
+   is used by the render job at any site.
 4. **Chunk and publish.** Blocks are grouped into chunks according to the **chunking
    configuration**: an immutable, content-addressed `ChunkingConfiguration` row (tokenizer
    identity, target length of roughly 400 to 600 tokens, token cap, overlap) named by a replicated
@@ -105,11 +142,11 @@ flowchart LR
    embedding stage handles any input that still exceeds the model's context **deterministically**
    under the space's declared truncation rule, so that two sites embed the same text. Code and
    non-Latin text tokenise less efficiently than prose, which is why the margin exists. Each chunk
-   keeps its heading trail. The chunks are inserted first; then, under the counter lock, the
-   generation row, the full-text entries' visibility, one `PublishGeneration` change and one
-   `IndexChange` event are committed in the same transaction (see the allocation rule in the
-   replication document). The source is now **lexically searchable**. This stage never waits for the
-   inference pool.
+   keeps its heading trail, and where it starts and ends in the source. The chunks are inserted
+   first; then, under the counter lock, the generation row, the full-text entries' visibility, one
+   `PublishGeneration` change and one `IndexChange` event are committed in the same transaction (see
+   the allocation rule in the replication document). The source is now **lexically searchable**.
+   This stage never waits for the inference pool.
 5. **Embed.** An `EmbedJob` batches the generation's chunks to the pool's embedding instances at
    the bulk priority class, into the site's **active** embedding space (and into a warming space if
    one is being backfilled), and stores vectors keyed by `EmbeddingSpaceId`. The project's model
@@ -131,8 +168,9 @@ flowchart LR
    or phase 1), the job simply stays queued and the source remains lexically searchable. The
    source is **semantically searchable** in a space once that event has been consumed.
 
-`IngestionState` tracks readable, viewable, lexical and semantic states independently and the UI
-shows them.
+The readable, viewable, lexical and semantic states are independent, and the UI shows them. The first
+two are read from the blob and from the rendered view; `IngestionState` records the outcome of the
+extraction and whether the source is indexed ([data-model.md](data-model.md)).
 
 ### What a user sees after an edit
 
@@ -161,17 +199,18 @@ distinguishable generations rather than one identity with two contents. (A monot
 number in the identity was the earlier design; both sites could raise it to the same value with
 different settings.)
 
-Each generation also records an **output hash** over its chunk texts and locations. Two sites that
-derive the same generation should produce identical rows, and the second `PublishGeneration` then
-changes nothing but, when it is the winner under G-3, the recorded publisher and coordinates
-(D-7). If the hashes differ the sites must still converge, so one publication wins by rule
-G-3: the losing site replaces its chunks, discards the embeddings it derived from the losing text
-and re-embeds, and an alert names the source so the platform-dependent extraction (text
-normalisation, for instance) is fixed rather than hidden. An embedding set carries the output hash
-of the text it embedded and is judged by rule D-4. That rule is what stops a set the losing site
-published before it learned it had lost from being kept against the winner's chunks, and what
-makes a restoring site that replays the peer's stream ahead of its own buffer the peer's vectors
-of the winning text instead of discarding them as a mismatch.
+Each generation also records an **output hash** over its chunks' texts, heading trails and
+locations, which are what a platform or a build can make differ (G-3); the data model gives the
+bytes that are hashed. Two sites that derive the same generation should produce identical rows, and
+the second `PublishGeneration` then changes nothing but, when it is the winner under G-3, the
+recorded publisher and coordinates (D-7). If the hashes differ the sites must still converge, so one
+publication wins by rule G-3: the losing site replaces its chunks, discards the embeddings it
+derived from the losing text and re-embeds, and an alert names the source so the platform-dependent
+extraction (text normalisation, for instance) is fixed rather than hidden. An embedding set carries
+the output hash of the text it embedded and is judged by rule D-4. That rule is what stops a set the
+losing site published before it learned it had lost from being kept against the winner's chunks, and
+what makes a restoring site that replays the peer's stream ahead of its own buffer the peer's
+vectors of the winning text instead of discarding them as a mismatch.
 
 During a rolling upgrade, two sites can hold two generations for one revision; both are kept.
 Activation has two parts:
