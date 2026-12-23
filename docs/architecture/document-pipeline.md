@@ -69,7 +69,8 @@ flowchart LR
    each file, on both database providers, inside an **operating-system sandbox** whose contract is
    [ADR-0015](decisions/ADR-0015-extraction-sandbox.md). The parent copies the input into a
    per-job scratch directory (the child never sees the blob store, the database, the secrets file
-   or the key ring), passes the format hint on the command line, gives the child an explicit
+   or the key ring), writes the extractor's name and the format hint in a small file beside it,
+   gives the child an explicit
    minimal environment block, inherits nothing but the stdout and stderr pipes, and reads the
    `ExtractedDocument` (an ordered list of blocks: heading, paragraph, list item, table cell, code,
    image reference, each with a source-structure block id and a location) from a bounded output
