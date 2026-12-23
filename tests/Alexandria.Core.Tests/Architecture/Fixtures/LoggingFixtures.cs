@@ -42,3 +42,23 @@ public static class DeclaresAnEventElsewhere
 {
     public static object Run() => new ProductEvent(1, "Elsewhere", EventSeverity.Error, "Lost.");
 }
+
+public static class AssertsWithAMessage
+{
+    public static void Run(string title) => Trace.Assert(title.Length > 0, title);
+}
+
+public static class EndsTheProcessWithAMessage
+{
+    public static void Run(string title) => Environment.FailFast(title);
+}
+
+public static class BuildsAnEventFromATitleEvents
+{
+    public static object PageLost(string title) => new ProductEvent(1, "PageLost", EventSeverity.Error, $"Page {title} lost.");
+}
+
+public static class BuildsARouteFromATitleEvents
+{
+    public static object Of(string title) => new RecordedRoute(title + "/{capability}");
+}
