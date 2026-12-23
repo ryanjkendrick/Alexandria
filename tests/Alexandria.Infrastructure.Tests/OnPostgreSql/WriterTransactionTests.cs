@@ -1,8 +1,12 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Infrastructure.Logging;
 using Alexandria.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using static Alexandria.Infrastructure.Tests.AllocatorKit;
 
@@ -213,7 +217,12 @@ public sealed class WriterTransactionTests
     {
         await using var database = await StoreDatabase.OpenPostgreSql();
         var begun = new BegunCounter();
-        await using var store = new EfSiteStore(database.Settings with { Interceptors = [.. database.Settings.Interceptors, begun] });
+        using var logged = new CapturedLog();
+        await using var store = new EfSiteStore(database.Settings with
+        {
+            Interceptors = [.. database.Settings.Interceptors, begun],
+            Log = new LoggerProductLog(logged.Factory),
+        });
         await store.CreateSchema(Cancel);
         await store.Transactions.Run(new Initialise(), Cancel);
         await using var other = new NpgsqlConnection(database.Settings.ConnectionString);
@@ -230,8 +239,19 @@ public sealed class WriterTransactionTests
         await Within(otherTakesTheCounter);
         await holding.RollbackAsync(Cancel);
 
-        Assert.Equal(PostgresErrorCodes.DeadlockDetected, Assert.IsType<PostgresException>(error.GetBaseException()).SqlState);
+        var server = Assert.IsType<PostgresException>(error.GetBaseException());
+        Assert.Equal(PostgresErrorCodes.DeadlockDetected, server.SqlState);
         Assert.Equal(1, begun.Count);
+
+        // One event, with the reason and the types of the failure, and nothing the server said of it.
+        var (id, message, exception) = Assert.Single(logged.Entries);
+        Assert.Equal(InfrastructureEvents.WriterRolledBack.Id, id);
+        Assert.Contains("(Deadlock; ", message, StringComparison.Ordinal);
+        Assert.Contains(typeof(PostgresException).FullName!, message, StringComparison.Ordinal);
+        Assert.Null(exception);
+        Assert.DoesNotContain(server.MessageText, message, StringComparison.Ordinal);
+        Assert.NotNull(server.Detail);
+        Assert.DoesNotContain(server.Detail, message, StringComparison.Ordinal);
         var (changes, projects, counter) = await Stored(store);
         Assert.Empty(changes);
         Assert.Empty(projects);
@@ -269,6 +289,30 @@ public sealed class WriterTransactionTests
     {
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         await command.ExecuteNonQueryAsync(Cancel);
+    }
+
+    /// <summary>Keeps what the product's log is given.</summary>
+    private sealed class CapturedLog : ILoggerProvider, ILogger
+    {
+        public CapturedLog() => Factory = LoggerFactory.Create(builder => builder.AddProvider(this));
+
+        public ILoggerFactory Factory { get; }
+
+        public ConcurrentQueue<(int Id, string Message, Exception? Exception)> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => categoryName == LoggerProductLog.Category ? this : NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Enqueue((eventId.Id, formatter(state, exception), exception));
+
+        public void Dispose()
+        {
+        }
     }
 
     /// <summary>Counts the database transactions a store begins.</summary>
