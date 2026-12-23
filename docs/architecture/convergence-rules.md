@@ -450,6 +450,11 @@ peer may already hold for a different change. The adoption itself is the first w
 incarnation: it logs the creation of the site's own `Site` row where the loaded rows hold none, as
 at the first seed of a new site, and an update of that row otherwise.
 
+At an instance that has adopted its incarnation and is not open, setting a local password or a sign-in
+name at the console, with its audit event, is accepted through the refusal of maintenance, because a
+restored site may not open before it is done. Nothing else is, but for the override of T-6, and as
+there no other refusal is lifted.
+
 **I-10. A site does not go on from a state its peer has passed.** A database put back to an
 earlier state without the restore procedure (a virtual machine reverted, a file copied back, a
 server that lost its last commits) goes on under its old incarnation and gives sequences to other
@@ -730,18 +735,26 @@ versions, so that this alert can stand, and nothing else of what it reports: wha
 says beyond its versions is not read. A request from an old instance of the peer is refused the same
 and records none (K-2).
 
-**P-10. Sign-in name.** Inputs: the `SignInName` registers of every local credential, enabled or not.
-A name is made of 1 to 64 ASCII letters, digits, dots, hyphens and underscores, and a write of a name
-with any other character, or of another length, is refused as invalid. Names are compared in their
-lower-case form, which is the form stored. A name belongs to the credential whose register holds it
-with the lowest HLC, ties by lowest principal id. Nobody can sign in by a name to a credential that
-holds it and that it does not belong to. Administrators are told of every such credential until it or
-the one the name belongs to is renamed, or gives the name up. It is not given another name in the
-meantime, as a project is given another key (P-3), because its owner would not know it. A disabled
-credential keeps its name. A local write of a name that another credential held at the site already
-holds is refused as invalid, whichever of them the name belongs to; a replicated one is applied (D-8).
-A local write of the name a credential already holds writes nothing, since a higher HLC could lose it
-the name. To whom a name belongs is computed when it is read and is stored nowhere.
+**P-10. Sign-in name.** Inputs: the `SignInName` registers of every local credential, enabled or
+not. A name is made of 1 to 64 ASCII letters, digits, dots, hyphens and underscores, and does not
+have the form of a UUID, with its hyphens or without them, so that whatever takes a name or an
+identifier never mistakes one for the other. A write of any other name is refused as invalid. Names
+are compared in their lower-case form, which is the form stored. A name belongs to the credential
+whose register holds it with the lowest HLC, ties by lowest principal id. Nobody can sign in by a
+name to a credential that holds it and that it does not belong to. Administrators are told of every
+such credential, and whether it is a break-glass one, until it or the one the name belongs to is
+renamed, or gives the name up. One that is disabled is not reported, and is again if it is enabled.
+It is not given another name in the meantime, as a project is given another key (P-3), because its
+owner would not know it. A disabled credential keeps its name. A local write of a name that another
+credential held at the site already holds is refused as invalid, whichever of them the name belongs
+to; a replicated one is applied (D-8). A local write of the name a credential already holds writes
+nothing, since a higher HLC could lose it the name. To whom a name belongs is computed when it is
+read and is stored nowhere.
+
+The credential a name belongs to may be a disabled one, so this rule can shut out every administrator
+who could rename either. Two things answer that. The console can give a local account a sign-in name by
+its principal identifier, as an ordinary write under this rule. And a restored site does not open,
+isolated or degraded, while an enabled break-glass credential holds a name that belongs to another.
 
 ## Dependencies and apply
 
@@ -1218,8 +1231,8 @@ An expunge sets `Expunged` on the entity's purge row (X-1). The following hold a
   it before the purge; it is not a change of its own;
 - any seed-export pin on the entity's blobs is released;
 - those blobs, where nothing else references them, are condemned for sweeping without the grace
-  period, once no pin holds them and no backup stands between taking its snapshot and publishing
-  its pins (K-5).
+  period, whether or not a pin holds them, and are swept once none does and no backup stands
+  between taking its snapshot and publishing its pins (K-5).
 
 So that a message or a citation can be judged after its source's rows are gone, each prompt source
 and each citation records the page or document the source belongs to.
@@ -1314,8 +1327,9 @@ is superseded stores none (D-7); only collection removes them (G-6), so a site t
 publication holds its chunks at step 6 of D-4. With equal output hashes the same publication wins:
 the recorded publisher and coordinates follow it, and change only when the later publication is the
 winner (D-7, N-3). The output hash covers everything a chunk holds that the generation's identifier
-does not already fix: its text, its heading trail and its location, chunk by chunk in ordinal order.
-A chunk's token count follows from its text and the configuration (G-1, G-2) and is not covered.
+does not already fix: its text, its heading trail and its location, chunk by chunk in ordinal order,
+in the byte encoding that the data model gives. A chunk's token count follows from its text and the
+configuration (G-1, G-2) and is not covered.
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -1515,7 +1529,11 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   is awake, from a monotonic clock that does not count suspend, and is never set from the wall
   clock. No reading a site stores exceeds the counter it stores: a transaction that stores a reading
   stores the counter at that reading, so a backup never holds a reading that its restored site has
-  yet to reach. The counter is stored with every transaction the site commits, the site-local ones
+  yet to reach. Each process that writes at a site measures from the counter it found when it
+  started, and one knows nothing of what another has run since and not stored. A transaction
+  therefore takes as its reading the greater of its process's own and the counter it reads under
+  the lock. That one reading goes into every row it writes and into the counter, which is never
+  lowered. The counter is stored with every transaction the site commits, the site-local ones
   included (recording a peer's report when a pull is served is one, and the re-projection step a
   build carries another, P-9), and when its service stops, and
   a backup holds it as last stored: time a site ran without committing anything before a backup is
@@ -1549,9 +1567,9 @@ users had to see a deletion and undo it, and they see it only once it is applied
 waited in the buffer ages from when it left it. A change row is stored when it is received and is
 aged from then for pruning; it is kept while it waits in the buffer, whatever its age (K-1). Where
 the record is a site-local event with no change behind it (a generation that stopped being active,
-G-6; a blob condemned, a pin written or a backup started, K-5), both clocks start at the site's own
-record of the event. Rows that arrived in a seed count as stored at the import. This is the one use
-of the HLC in an age, and only as a bound (T-7).
+G-6; a blob condemned, but for an expunge's, which waits for no age, X-7; a pin written or a backup
+started, K-5), both clocks start at the site's own record of the event. Rows that arrived in a seed
+count as stored at the import. This is the one use of the HLC in an age, and only as a bound (T-7).
 
 **K-3. The only removals of replicated rows.** A replicated row leaves a site in exactly these ways:
 (a) a purge (X); (b) retention of **activity** audit events, which are immutable, read by no
@@ -1594,7 +1612,11 @@ this refusal treats the peer, for the load, as one it cannot reach (I-6), and is
 refusal from the moment it opens, until it is registered again and an exchange completes. A
 restore that takes no answer from its peer keeps what its loaded rows hold of the peer's last
 answer, the fence and the alert alike, until an answer changes them: the last answer its rows hold
-is the last it has. A running site that holds no row for the peer that refuses it fences itself
+is the last it has. While that fence stands no password can be set at the console either (I-9), so
+such a site opens neither isolated nor degraded while an enabled break-glass account has to be reset
+first. It opens only by a restore that rejoins, once the peer has registered it again and the
+high-water mark is reached, which ends that requirement for every account.
+A running site that holds no row for the peer that refuses it fences itself
 and raises the alert as any site does, since what it writes reaches nobody either. The other way
 round, a restore or a seed load asks nothing of a peer that its own loaded rows hold deregistered,
 and takes no mark from its answer: what the loaded rows themselves hold of a stream is its mark
@@ -1647,12 +1669,15 @@ backup stands between taking its snapshot and publishing its pins**: the grace p
 that interval, and an expunge sweeps without it (X-7). A backup comes to stand there by a write
 committed before its snapshot, and leaves only by a write: the one that publishes its pins, or one
 that gives the backup up. No lapse of time ends it by itself. A backup that has been given up
-publishes no pins and never becomes complete, however late it resumes. The grace period of a
-condemned blob has passed, and a pin has expired, only when both clocks of K-2 say so, measured from
-this site's own record of the condemnation or of the pin. The final decision to delete a blob is
-serialised with every pin and every new reference to it, so the bytes are present whenever a row or
-a pin says so. The `Blob` row is site-local and is written when the bytes are stored and verified
-(R-7).
+publishes no pins and never becomes complete, however late it resumes. A condemnation is cleared by
+a new reference, or by the pin of an upload or of a prefetch, which announces one, and an expunge's
+mark goes with it. The pin of a backup or of a seed export holds the blob and clears nothing: when
+it goes, the blob is condemned as it was. The grace period of a condemned blob has passed, and a pin
+has expired, only when both clocks of K-2 say so, measured from this site's own record of the
+condemnation or of the pin. What an expunge condemned has no grace period to wait for (X-7). The
+final decision to delete a blob is serialised with every pin and every new reference to it, so the
+bytes are present whenever a row or a pin says so. The `Blob` row is site-local and is written when
+the bytes are stored and verified (R-7).
 
 ## Cases
 
@@ -1840,5 +1865,6 @@ named after the rules it exercises.
 | C-146 | After C-145 an instance that holds the missing dependency without a gap is reached; each site applies the dependency and then the change that waited, and the two agree | D-10, D-5, I-7 | 1A |
 | C-147 | A seed kept short of a mark by a change that its exporter does not name as waiting, or that waits at the seed for clock skew or as unknown, or a seed that has not yet received a stream to its mark; it stays in replay | I-7, D-10 | 1A |
 | C-148 | A restore from a backup that rejoins, kept short of its mark by a change its peer holds waiting for the same missing dependency; it does not open and is reported, and the seed that follows opens | I-7, D-10, I-6 | 1A |
-| C-149 | Two sites, while apart, give one sign-in name each to a local account of its own; in both orders of the HLCs and of delivery both rows stand at both sites and the name belongs at both to the account whose register holds it with the lower HLC, whether or not that account is disabled; the other cannot be signed in to by it and is reported at both; once either account is renamed, each is signed in to by its own name at both | P-10, R-2, D-8 | 1A |
-| C-150 | A backup that stops just after its snapshot, and an expunge of a document the snapshot references. While only the wall clock is put past the grace period, the backup still stands and nothing is swept. Once its lease has run out and the grace period has passed on both clocks, the collector gives the backup up and sweeps the blob; the backup, resumed, is refused when it would publish its pins, is recorded as failed and leaves no pin | K-5, K-2, X-7 | 1A |
+| C-149 | Two sites, while apart, give one sign-in name each to a local account of its own; in both orders of the HLCs and of delivery both rows stand at both sites and the name belongs at both to the account whose register holds it with the lower HLC, whether or not that account is disabled; the other cannot be signed in to by it and is reported at both, for as long as it is enabled; once either account is renamed, each is signed in to by its own name at both. Writing the name again to the account it belongs to writes nothing, and the name stays where it was | P-10, R-2, D-8 | 1A |
+| C-150 | A backup that stops just after its snapshot, and an expunge of a document the snapshot references. While only the wall clock is put past the grace period, the backup still stands and nothing is swept. Once its lease has run out and the grace period has passed on both clocks, the collector gives the backup up and sweeps the blob; the backup, resumed, is refused when it would publish its pins, is recorded as failed and leaves no pin. Where a backup has published its pins before the expunge, they hold the blob, and it is swept without the grace period once they are released | K-5, K-2, X-7 | 1A |
+| C-151 | A restore that does not rejoin, of a backup with an enabled break-glass account. Setting its password at the console is refused as not adopted before the adoption; after it, it is accepted with its audit event, under the new incarnation, while any other local write is refused as maintenance; the site then opens. Where the loaded rows hold the fence of a site its peer deregistered, the password is refused for that cause and the site does not open; a restore that rejoins, at a peer that has registered the site again, opens at its mark | I-9, K-4, T-6 | 1A |
