@@ -539,6 +539,7 @@ identifiers only, `LeaseToken` an integer that only rises, and:
 | `Status` | `Queued`, `Running`, `Succeeded`, `Failed`. A failure that may pass goes back to `Queued` with a later `RunAfter`; `Failed` is final. There is no "paused": the site's mode pauses all jobs |
 | `Error` | a code from a fixed list, never a message or a text; null where none |
 | `CreatedAt`, `FinishedAt` | times. When an attempt started is not kept: the lease says it |
+| `LeaseExpiresRunTime` | in place of DM's `LeaseExpiresAt`: the lease is counted on the running time of K-2, as a backup's is (the review's finding 4, which the lead carried to this row). A lease written under a wall clock that was far ahead would otherwise hold its job until that date |
 
 Not a column: **the limit of attempts**, a constant of each type in code. Not now: **the class and the
 principal**, which only phase 2's queue reads. An index on status and `RunAfter`. A job is queued in the
@@ -988,3 +989,11 @@ What the answers leave to a package; the number is the question's.
   C-151).
 - The pins of a seed export whose blob is absent after the load are deleted (17).
 - `account set-password` by name or identifier, and `account set-name` by identifier (2).
+- **Open, for that package's brief.** A backup whose rows hold the fence of a deregistered site opens only
+  by a restore that rejoins; nothing says whether `--reset-peers` ends the fence, and until something does,
+  such a backup restored where its peer is gone for good cannot open while an enabled break-glass account
+  needs a reset.
+- **Open, for that package's brief.** A process that runs long without committing is ahead of the counter
+  it last stored, and a second process then stores readings that are too low. Every check against a record
+  keeps this safe, and the wall clock keeps the ages; whether a running process should store the counter at
+  an interval, so that a lease can be short, is not decided.
