@@ -19,7 +19,6 @@ internal static class Subjects
     public const string DataModelHeld = "P1A-1/data-model-held";
     public const string Migrations = "P1A-1/migrations";
     public const string SqliteFile = "P1A-1/sqlite-file";
-    public const string SqliteFileHeld = "P1A-1/sqlite-file-held";
     public const string WriterQueue = "P1A-1/writer-queue";
     public const string WriterQueueHeld = "P1A-1/writer-queue-held";
     public const string Checkpoint = "P1A-1/checkpoint";
