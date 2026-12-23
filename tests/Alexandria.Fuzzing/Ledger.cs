@@ -78,6 +78,14 @@ public sealed class Ledger
     public const string BeforeGoingBackReported = "Ledger written before going back, held by an older instance, reported by GoneBack";
 
     /// <summary>
+    /// Decision 100 (3) with a holder of the writer's own site (seed 104,136, the lead's ruling on it): a change its writer committed
+    /// before it was put back, above the state it was put back to, where the only holders that answer are older instances of the
+    /// writer's own site and the instance judged has received the stream at or past its sequence (the writer gave it again), so that
+    /// it asks nobody for it. Accepted as lost only where the writer shows GoneBack, the notice; without that alert it is a finding.
+    /// </summary>
+    public const string BeforeGoingBackAtTheWritersSiteReported = "Ledger written before going back, held by an older instance of the writer's own site, reported by GoneBack";
+
+    /// <summary>
     /// I-10 (decision 98; seeds 100,382, 101,200 and 101,468): a change of a stream of its writer's site, held only by older instances
     /// of the other site, which serve it to nobody: the newest instance of their own site never exchanges with them, and the newest
     /// instance of the writer's site asks an older instance of its peer nothing of that stream while it has received as much of it as
@@ -542,6 +550,9 @@ public sealed class Ledger
                 case Gone.BeforeGoingBack:
                     coverage.Count(BeforeGoingBackReported);
                     break;
+                case Gone.BeforeGoingBackAtTheWritersSite:
+                    coverage.Count(BeforeGoingBackAtTheWritersSiteReported);
+                    break;
                 case Gone.NotAsked:
                     coverage.Count(NotAskedReportedByGoneBack);
                     break;
@@ -604,6 +615,9 @@ public sealed class Ledger
         /// <summary>Written before going back, above the state put back to, held only by an older instance, as GoneBack reports.</summary>
         BeforeGoingBack,
 
+        /// <summary>The same, where only older instances of the writer's own site answer, the instance judged past its sequence (seed 104,136).</summary>
+        BeforeGoingBackAtTheWritersSite,
+
         /// <summary>Held only by its writer, retired before it registered its peer, as SelfFenced reports (decision 101).</summary>
         RetiredUnregistered,
 
@@ -657,6 +671,7 @@ public sealed class Ledger
         var partedFrom = new List<SiteRef>();
         var aboveTheFence = new List<SiteRef>();
         var heldBeforeGoingBack = new List<SiteRef>();
+        var heldAtTheWritersSite = new List<SiteRef>();
         var notAsked = new List<SiteRef>();
         var retiredUnregistered = new List<SiteRef>();
         foreach (var (other, held) in _instances)
@@ -715,7 +730,15 @@ public sealed class Ledger
             var hasRow = o.Log?.Changes.Any(r => r.Envelope.Id == c.Id) == true;
             if (mode is SiteMode.Open or SiteMode.OpenDegraded && hasRow)
             {
-                (CanServe(o, replication, at) ? answering : cannotServe).Add(other);
+                // Seed 104,136 (the lead's ruling; decision 100 (3)): the loss of a change written before going back where the holder
+                // that answers is an older instance of the writer's own site. The instance judged has received the stream past the
+                // change's sequence, which the writer gave again after going back, so it asks nobody for it; below that sequence the
+                // older instance could still give it, and it stays owed.
+                var putBackAndReported = _lostAtPutBack.TryGetValue(c.Id, out var putBack) && putBack == noted.Writer && _goneBackAlerted.Contains(putBack);
+                var past = replication.Cursors.TryGetValue(at.Stream, out var received) && received.Received >= at.Sequence;
+                (!CanServe(o, replication, at) ? cannotServe
+                    : other.Name == noted.Writer.Name && other != noted.Writer && !newest.Contains(other) && putBackAndReported && past ? heldAtTheWritersSite
+                    : answering).Add(other);
             }
             else if (newest.Contains(other) && mode is SiteMode.Open or SiteMode.OpenDegraded)
             {
@@ -745,6 +768,11 @@ public sealed class Ledger
         if (cannotServe.Count > 0)
         {
             return new Missed(Gone.CannotServe, cannotServe);
+        }
+
+        if (heldAtTheWritersSite.Count > 0)
+        {
+            return new Missed(Gone.BeforeGoingBackAtTheWritersSite, heldAtTheWritersSite);
         }
 
         if (partedFrom.Count > 0)

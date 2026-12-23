@@ -15,7 +15,7 @@ internal static class InjectedSourceExceptions
 {
     public const string SystemProvider = "System.TimeProvider::get_System";
 
-    private static readonly string[] Hosts = ["Alexandria.Web", "Alexandria.Cli", "Alexandria.Inference"];
+    private static readonly string[] Hosts = ["Alexandria.Web", "Alexandria.Cli", "Alexandria.Inference", "Alexandria.SandboxSelfTest"];
 
     public static string FilePath =>
         Path.Combine(RepoLayout.Tests, "Alexandria.Core.Tests", "Architecture", "injected-source-exceptions.txt");

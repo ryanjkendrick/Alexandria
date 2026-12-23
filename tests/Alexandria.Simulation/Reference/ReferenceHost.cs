@@ -238,11 +238,22 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
 
         var json = Wire.Read(answer);
+        _handshakeBy = (responder.Peer, SiteLogic.ReadBy(json));
         return await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, []));
     }
 
+    /// <summary>I-10: the instance that answered the last handshake and the incarnation it named, by which each request of that exchange is judged before it is made.</summary>
+    private (SiteRef Peer, IncarnationId? By)? _handshakeBy;
+
     public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
     {
+        if (_handshakeBy is { } opened && opened.Peer == responder.Peer && Observe(l => l.TakesNothingFrom(PeerSite(responder.Peer), opened.By, fetch.Stream)))
+        {
+            // I-10 (decision 98): the handshake selected the stream, and this site has learnt since, in this pull or beside it, that the responder is an older instance of
+            // the peer: it asks it for nothing of the stream.
+            return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
+        }
+
         var request = new JsonObject
         {
             ["Kind"] = "Changes",
@@ -310,7 +321,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var fromBuffer = new List<DeliveredChange>();
         while (true)
         {
-            var outcome = await Transact(l => l.ApplyBatch(json, fetch, progress), rollsBackWhen: o => progress.Stopped || o.Result != ExchangeResult.Completed);
+            var outcome = await Transact(l => l.ApplyBatch(PeerSite(responder.Peer), json, fetch, progress), rollsBackWhen: o => progress.Stopped || o.Result != ExchangeResult.Completed);
             if (progress.Stopped || outcome.Result != ExchangeResult.Completed)
             {
                 return outcome;

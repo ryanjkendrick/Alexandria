@@ -33,13 +33,14 @@ public sealed class MarkerTests
     private static readonly (string Project, string Reason)[] Exempt =
     [
         ("Alexandria.Assistant", "no code yet"),
-        ("Alexandria.Cli", "an empty host: logs nothing"),
+        ("Alexandria.Cli", "hosts the extract entry point, which must write nothing; logs nothing"),
         ("Alexandria.Core", "declares the way to log and logs nothing; the architecture test refuses a declaration there"),
-        ("Alexandria.Documents", "no code yet"),
+        ("Alexandria.Documents", "holds the extract entry point, a child that must write nothing; logs nothing"),
         ("Alexandria.Inference", "an empty host, with no way to log yet: it does not reference Core"),
         ("Alexandria.Inference.Contracts", "no code yet"),
-        ("Alexandria.Jobs", "no code yet"),
+        ("Alexandria.Jobs", "logs nothing yet: the events of the extraction gate are owed, and its outcomes carry the facts meanwhile"),
         ("Alexandria.Replication", "logs nothing"),
+        ("Alexandria.SandboxSelfTest", "the program of the sandbox self-test: it has no product log, holds no content, and what it writes to its standard streams is what the self-test measures"),
         ("Alexandria.Web", "an empty host: logs nothing"),
     ];
 

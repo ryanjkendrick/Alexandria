@@ -7,7 +7,8 @@ namespace Alexandria.Core.Tests.Architecture;
 /// The project references the overview (section 5) allows. Dependency direction is strictly inwards:
 /// Core depends on nothing; the feature libraries depend on Core; the two hosts that compose the
 /// system depend on everything but each other and the inference host; the inference host shares only
-/// the contracts project.
+/// the contracts project. The program of the sandbox self-test depends on Core and Documents, as the
+/// extraction child it stands in for does.
 /// </summary>
 /// <remarks>
 /// Edges are read two ways, because each misses something the other sees. The project files give the
@@ -183,6 +184,9 @@ internal static class DependencyDirection
             ["Alexandria.Core"] = new HashSet<string>(),
             ["Alexandria.Inference.Contracts"] = new HashSet<string>(),
             ["Alexandria.Inference"] = new HashSet<string> { "Alexandria.Inference.Contracts" },
+
+            // It runs as the extraction child, through the entry point in Documents (ADR-0015).
+            ["Alexandria.SandboxSelfTest"] = new HashSet<string> { "Alexandria.Core", "Alexandria.Documents" },
         };
 
         foreach (var library in FeatureLibraries)
@@ -195,6 +199,9 @@ internal static class DependencyDirection
             map[composer] = new HashSet<string>(
                 ["Alexandria.Core", .. FeatureLibraries, "Alexandria.Inference.Contracts"]);
         }
+
+        // The command-line program carries the self-test's program into the installation; it uses nothing of it.
+        ((HashSet<string>)map["Alexandria.Cli"]).Add("Alexandria.SandboxSelfTest");
 
         return map;
     }

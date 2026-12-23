@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The program of the adversarial self-test of ADR-0015: it runs as the extraction child, attempts what the
+       sandbox forbids and reports what it could do. It ships in the product's directory with every installation.
+       It is a library while it has no source: production code may not arrive together with a project file. -->
+  <PropertyGroup>
+    <OutputType Condition="Exists('Program.cs')">Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Alexandria.Core\Alexandria.Core.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Documents\Alexandria.Documents.csproj" />
+  </ItemGroup>
+
+</Project>

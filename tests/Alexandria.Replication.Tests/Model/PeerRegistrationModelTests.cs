@@ -115,6 +115,47 @@ public sealed class PeerRegistrationModelTests
         Assert.Empty((await w.RunJob(a2, SiteJob.Retention)).PurgesIssued);
     }
 
+    // K-4: "Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with the audit event that any registration writes." A seed two
+    // hours old is loaded at B with its exporter out of reach and the flag off, so the adoption is refused (T-5): nothing is registered. Where B#2 then starts in a new
+    // boot, the time no better, the start attempts the adoption and is refused again (T-5), and there is still no peer row. Once the operating system reports its clock
+    // synchronised, a completion adopts: the row and its audit event are there, and no event says that a site with no peer accepted a time, which B#2 never was.
+    [RuleTheory("K-4", "T-5")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task K4_a_seed_load_whose_adoption_is_refused_registers_its_exporter_only_in_the_adoption_that_succeeds(bool restarts)
+    {
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(
+            WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]) },
+            TestContext.Current.CancellationToken));
+        var siteA = (await w.Replication(w.A)).Site;
+        var export = await w.ExportSeed(w.A);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, w.B);
+
+        var seeded = await w.Act(new SeedSite(export, w.B) { StopBeforeReplay = true });
+
+        var b2 = seeded.Instance;
+        AssertSetup(seeded.Refusal is { ReadOnlyReason: ReadOnlyReason.ClockUncorroborated } && seeded.Incarnation is null, "the adoption to be refused as uncorroborated");
+        Assert.Empty((await w.Replication(b2)).Peers);
+        if (restarts)
+        {
+            await w.Clock(b2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+            Assert.Empty((await w.Replication(b2)).Peers);
+        }
+
+        await w.Clock(b2, new ClockStep.SetOperatingSystemSynchronised(true));
+        var completed = await w.Act(new CompleteRestore(b2));
+
+        AssertSetup(completed.Step == RestoreStep.Open, $"B#2 to adopt and open: {completed.Step}");
+        await w.ActAssertCommitted(new CreateProject(b2, w.Admin, "after", "After"));
+        var peer = Assert.Single((await w.Replication(b2)).Peers);
+        Assert.Equal((siteA, PeerStatus.Enabled), (peer.Peer, peer.Status));
+        var registration = Assert.Single(await RegistrationsOf(w, b2, siteA));
+        var own = (await w.Registers(b2)).AuditEvents.Values.Where(e => e.Origin.Stream == registration.Origin.Stream).ToList();
+        Assert.Equal(own.Single(e => e.Action == AuditActions.IncarnationAdopted).Hlc, registration.Hlc);
+        Assert.DoesNotContain(own, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+    }
+
     /// <summary>The audit events of a registration of <paramref name="peer"/> that <paramref name="instance"/> wrote under its current incarnation.</summary>
     private static async Task<List<AuditEventView>> RegistrationsOf(SpecWorld w, SiteRef instance, SiteId peer)
     {

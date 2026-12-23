@@ -620,6 +620,44 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Seed 104,136 (the lead's ruling; decision 100 (3)): a change written before its writer went back, where only an older instance of
+    /// the writer's own site still answers with it, is named reported by the writer's GoneBack. With that alert hidden it is owed, a finding; and so it is
+    /// where the newest instances are shown to have received nothing of the writer's stream, so that they would still ask for it.
+    /// </summary>
+    [Fact]
+    public async Task A_change_written_before_going_back_held_only_at_the_writers_own_site_is_named_so_only_where_GoneBack_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s104136-written-before-going-back-held-at-the-writers-site").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.BeforeGoingBackAtTheWritersSiteReported] > 0, "the change was not named reported by GoneBack");
+
+        foreach (var (plant, what) in new (Func<ISimulation, PlantedWorld>, string)[]
+        {
+            (inner => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.GoneBack)]) },
+            }, "GoneBack hidden"),
+            (inner => new PlantedWorld(inner)
+            {
+                Replication = (site, state) => site != new SiteRef("A", 4) && site != new SiteRef("B", 2) ? state : state with
+                {
+                    Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.Select(kv =>
+                        KeyValuePair.Create(kv.Key, new StreamCursor(new Sequence(0), new Sequence(0))))),
+                },
+            }, "the newest instances shown to have received nothing"),
+        })
+        {
+            var planted = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger, MaxFindings = 50, Plant = (_, inner) => plant(inner) });
+            output.WriteLine($"{what}: {planted.Summary()}");
+            Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)
+                && f.Detail.Contains("held by A", StringComparison.Ordinal));
+            Assert.Equal(0, planted.Coverage[Ledger.BeforeGoingBackAtTheWritersSiteReported]);
+        }
+    }
+
+    /// <summary>
     /// I-10 (decision 98; seeds 100,382, 101,200, 101,468): a change written by an instance that went back, held only by an older
     /// instance of the other site that the newest instance of the writer's site may not ask for that stream, is named reported by
     /// the writer's GoneBack. With that alert hidden it is owed, a finding; and so it is where the newest instance of the writer's

@@ -9,6 +9,7 @@
     <Project Path="src/Alexandria.Infrastructure/Alexandria.Infrastructure.csproj" />
     <Project Path="src/Alexandria.Jobs/Alexandria.Jobs.csproj" />
     <Project Path="src/Alexandria.Replication/Alexandria.Replication.csproj" />
+    <Project Path="src/Alexandria.SandboxSelfTest/Alexandria.SandboxSelfTest.csproj" />
     <Project Path="src/Alexandria.Web/Alexandria.Web.csproj" />
   </Folder>
   <Folder Name="/tools/">
