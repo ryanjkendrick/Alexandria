@@ -106,6 +106,25 @@ public sealed class DecisionOneHundredTwoModelTests
         Assert.Equal(h.SiteB, Assert.Single((await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
     }
 
+    // K-1 and decision 102 (2): "The fact kept under (1) stays with the peer's row when the peer is deregistered and registered again". A raises the alert of pruned
+    // history for what B#2 pruned of its own stream, deregisters B, and registers it again: A still needs those changes, and nothing has served them, so the alert
+    // stands again, naming B. Both sides of the exchange that told A are run.
+    [RuleTheory("K-1", "K-4")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_alert_stands_again_once_the_peer_is_deregistered_and_registered_again(bool aPulls)
+    {
+        await using var w = await ModelWorld();
+        var h = await RetiredInstancePrunedWhatItWrote(w);
+        await TellRetired(w, h.Older, aPulls);
+        AssertSetup((await w.Report(w.A)).Alerts.Any(a => a.Kind == AlertKind.PrunedHistory && a.IsActive), "A to raise the alert of pruned history");
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+
+        Assert.Equal(h.SiteB, Assert.Single((await w.Report(w.A)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
+    }
+
     private static async Task<SpecWorld> ModelWorld(WorldSpec? spec = null) =>
         SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(
             spec ?? WorldSpec.TwoSites, TestContext.Current.CancellationToken));

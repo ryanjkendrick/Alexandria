@@ -394,7 +394,7 @@ internal sealed class PeerRecord
     /// exchange: from where it serves the stream it writes under itself, where that is above what this site then needed of the stream. The current incarnation's
     /// reports neither clear nor replace it. It raises the alert of pruned history while this site needs any of those changes (<see cref="PrunedStream.StillNeeded"/>),
     /// and does nothing else: it acknowledges nothing, holds no retention and stops nothing (I-7 reads <see cref="Pruned"/> alone). It is kept with the peer's row, so a
-    /// backup holds it and a restore keeps it; a seed and a new registration start a new row, which holds none.
+    /// backup holds it and a restore keeps it, and it stays when the peer is deregistered and registered again; a seed starts a new row, which holds none.
     /// </summary>
     public Dictionary<OriginStream, PrunedStream> PrunedByOlder { get; set; } = [];
 
