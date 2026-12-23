@@ -1,7 +1,22 @@
-# P1A-1: proposed answers to the inventory's 25 questions
+# P1A-1: answers to the inventory's 25 questions
 
-For the lead to rule on. The questions are section 5 of the inventory (`P1A-1-inventory.md`, on the
-branch `feature/p1a-1-schema`). Everything here was read, and nothing was built or run.
+The questions are section 5 of [the inventory](P1A-1-inventory.md). Everything here was read, and
+nothing was built or run.
+
+## Rulings
+
+2026-12-23, by the lead. **All 25 answers are accepted as proposed**, and so are the points under "Found
+beside the questions". They are decisions 107 to 117 of [the log](decisions.md), and the design documents
+say what is ruled here. Four points were put to the owner, with the recommended answer standing until
+answered: how long a person stays signed in (1), what the second of two people with one sign-in name
+meets (2), the migration tool before the first release (13), and the load tool (25). The order of the
+work is at the end, and what is left to later packages after it.
+
+Writing the documents changed five details, and the answers below carry them: a session's validity is
+said to be outside the access cache, so `LocalCredential` does not join its invalidation set (1); the
+version inside a location keeps its name, `LocationSchemeVersion` (3); the collector may give a backup
+up only when its lease has run out too, the backup checks its record again before it is complete, and
+K-2's list names K-5 (17).
 
 **Marks.** *Stated*: a document says it. *Follows*: one step from what a document or the code says.
 *New*: designed here; no document gives it.
@@ -86,7 +101,8 @@ it too, and a write by the console reaches no cache.
 **Whose call.** *Lead*, but for the two lifetimes: *owner*.
 
 **What changes.** DM: a row `Session`, and its name in the site-local column. IP "Resolution":
-`LocalCredential` joins the invalidation set, which omits it. Sec: a sentence for each of the
+a sentence that a session's validity is no part of the cache, and so needs no entry in its
+invalidation set. Sec: a sentence for each of the
 lifetimes, the predicate, and the audit of an unknown name. No rule, payload or hash. Unblocks T 2 and
 T 25 for this table. New tests: the predicate over each register, with the change made here and
 received; a session with no action between a disable and an enable; no plain secret in any column.
@@ -151,7 +167,7 @@ becomes: one site refuses; two sites agree on the holder.
 |---|---|---|
 | `Text` | text | yes |
 | `Heading` | list of text, the outermost heading first; empty where there is none | **yes** |
-| `Location` | one JSON value: `SchemeVersion` (integer); `Start` and `End`, each a `Page` (integer from 1, null where the format has none), a `Block` (text) and an `Offset` (integer) | **yes** |
+| `Location` | one JSON value: `LocationSchemeVersion` (integer); `Start` and `End`, each a `Page` (integer from 1, null where the format has none), a `Block` (text) and an `Offset` (integer) | **yes** |
 | `TokenCount` | integer | no |
 
 - **Start and end**, because a chunk is made of several blocks (DP stage 4), and DM's one block
@@ -535,9 +551,10 @@ manifest file, null until it is written. `Step`:
 
 **A barrier never ends by time alone.** It ends when a transaction writes `Pinned` or `Failed`. `Failed`
 is written by the backup itself, by the next backup once the lease has run out, or by the collector once
-72 hours have passed on both clocks. The transaction that writes the pins checks that the record still
-stands at `Barrier` and otherwise gives up. So a backup that slept past its barrier cannot publish pins
-for bytes that are gone. While a lease runs, a second backup is refused. **A restore** marks every
+the lease has run out and 72 hours have passed on both clocks. The transaction that writes the pins
+checks that the record still stands at `Barrier`, the one that writes `Completed` that it stands at
+`Pinned`, and otherwise the backup gives up. So a backup that slept past its barrier cannot publish pins
+for bytes that are gone, nor be recorded as complete. While a lease runs, a second backup is refused. **A restore** marks every
 unfinished record `Failed`, its own among them, since a dump always holds itself at `Barrier`.
 
 **From.** *Stated*: the barrier, expiry "as its pins would", the next run marking a failure, 72 hours
@@ -549,7 +566,7 @@ barrier is ended by a write, one hour.
 barrier as an expiry time: no write to end it, and the race of a backup that sleeps past it.
 
 **Whose call.** *Lead*. **What changes.** DM's three rows; BDR: how a barrier ends, and the lease;
-**K-5, one sentence** (both clocks; a barrier ends by a write). No payload, no hash, and no change for
+**K-5** (both clocks; a barrier ends by a write), and K-5's name in K-2's list. No payload, no hash, and no change for
 the model, which has no collector. A case for a backup that sleeps past its barrier: the next free
 number, **C-150**, phase 1A, with P1A-5 and P1A-14. T 2, T 3 and T 7 stand.
 
@@ -799,3 +816,66 @@ spike of 11.
 
 **Can wait for the package that uses them:** 5 and 6 (P1A-10), 23 and sign-in at a read-only site
 (P1A-4), the check half of 24 (P1A-5), the command-line backup of 9 (P1A-14), 25.
+
+## For later briefs
+
+What the answers leave to a package; the number is the question's.
+
+**P1A-4, accounts and sessions**
+
+- The `Session` handlers, the validity predicate at every action, and the periodic deletion of expired
+  rows (1).
+- Whether one can sign in at a site that refuses stamped writes, where the audit event cannot be
+  written (1).
+- One answer and one amount of work for every failed sign-in, and an audit event that never holds what
+  was typed (1).
+- Sign-in by the holder of a name (P-10), and the report of a credential that lost its name (2; C-149).
+- The name the first run gives the bootstrap administrator, whose credential is made with no name and an
+  empty hash (2, 23).
+- The hash's algorithm and cost: the documents' figure rises and the code's does not fall; an empty hash
+  never verifies (23).
+- The record that until phase 1B only the cost of the hash slows guessing; lockout and everything about a
+  source address are 1B's (15).
+
+**P1A-5, blobs**
+
+- In the transaction that names a blob: its row must exist and not be marked as being swept, its
+  condemnation is cleared, and otherwise the write is refused as `BlobMissing` (24; C-018, C-086, C-113,
+  C-114).
+- Expiry of pins and of the grace period on both clocks; an expunge's condemnation without it (17).
+- The collector's part in ending a barrier: the lease run out and the grace period passed (17; C-150).
+
+**P1A-9, extraction and generations**
+
+- Real headings, locations and token counts, the start and end of a chunk of several blocks, and offsets
+  in UTF-16 code units (3).
+- The same output hash on Windows and on Linux, now over headings and locations too (3).
+- The outcomes of `IngestionState`, its error codes, and when a quarantined source is tried again (18).
+- The job queued in the transaction that stores the version, with identifiers only (16).
+
+**P1A-10, search and the feed**
+
+- The full-text tables, from each provider's second script in the baseline; the index's own
+  secure-delete option on SQLite (6, 11).
+- The events of the feed, emitted at the one place where projections are stored, for local writes and
+  received ones; a Convergence reviewer reads that part (5).
+- The consumer, its cursor, the pruning, and the start without a cursor (4).
+- Building the entries again after a restore (6, 18).
+
+**P1A-11, the content host**
+
+- Opening a chunk's place from the start and end of its location, and the fall-back where the scheme
+  version differs (3).
+
+**P1A-14, backup and restore**
+
+- The steps, the lease (its length, and its renewal while an SQLite copy holds the writer), and the two
+  checks that the record still stands (17; C-150 with P1A-5, C-113).
+- A backup taken by the command-line tool on SQLite holds the file longer than the web process waits:
+  either the web process takes it, or it reads the open record and goes on waiting (9).
+- Telling the writer queue that its holder is a backup (8).
+- What step 1 sets aside: sessions, jobs, pins, unfinished backups, the feed and its cursors, and
+  `LexicallyIndexed` (1, 4, 16 to 18).
+- `RequireReset` on every local account, `KeepSiteCredentials`, and the refusal to open while an enabled
+  break-glass account needs a reset (19; C-111).
+- `account set-password` by name or identifier (2).
