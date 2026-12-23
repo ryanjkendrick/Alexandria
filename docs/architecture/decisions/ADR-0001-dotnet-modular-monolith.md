@@ -57,13 +57,15 @@ long-term support; [ADR-0017](ADR-0017-target-dotnet-11.md) records why that rea
   fresh instance identifier to `SiteCounter.WebInstanceId`, and every web process checks that the
   identifier is still its own in each write transaction it makes (under the counter lock it already
   takes), on each cycle of its `IndexChange` consumer, on each replication cycle before it sends
-  watermarks or applies a batch, and on each heartbeat cycle of the inference router, so that the
-  site-local writes that take no counter are covered as well. A process that finds another
-  identifier stops serving at once and exits. The lock connection is itself watched, with
-  keepalives and a periodic query: a process that cannot confirm that its session still holds the
-  lock stops serving and exits, without waiting for a second process to appear. The worker and the
-  CLI are not web processes and do not take the lock. One test starts a second instance, and
-  another drops the lock connection. What follows from this is accepted and stated to operators:
+  watermarks or applies a batch, and on each heartbeat cycle of the inference router, so that a
+  process that serves without writing is covered as well. Every write transaction takes the counter's
+  lock, a site-local one included, because each stores the running time (K-2); a site-local write
+  takes no sequence and no HLC. A process that finds another identifier stops serving at once and
+  exits. The lock connection is itself watched, with keepalives and a periodic query: a process that
+  cannot confirm that its session still holds the lock stops serving and exits, without waiting for
+  a second process to appear. The worker and the CLI are not web processes and do not take the lock.
+  One test starts a second instance, and another drops the lock connection. What follows from this
+  is accepted and stated to operators:
   - there is no web-tier redundancy inside a site; the second site is the redundancy, reached by
     its own address;
   - a restart or upgrade of the web service is an outage for that site's interactive users for

@@ -43,13 +43,15 @@ alexandria replication deregister  --peer <site>     # release a decommissioned 
 alexandria content restore --project <key-or-id> --before <timestamp>   # prints the resolved project id and name, then asks for confirmation
 alexandria content expunge --id <entity-id> [--id ...] --reason <text>  # replicated, audited hard deletion of entities, single revisions or conversations; by id only
 alexandria content expunge --conversations-of <principal-id> [--kind <kind>] [--active-from <date> --active-to <date>] --reason <text>
-alexandria account set-password <name>                                  # console only: reset a local password, clear a restore's reset requirement
+alexandria account set-password <name-or-id>                            # console only: reset a local password, clear a restore's reset requirement
 alexandria audit export    --before <date> --to <path>
 ```
 
 Commands that change or remove content resolve a project **by id**. A key is accepted as a
 convenience, but the command prints the id and name it resolved to and waits for confirmation,
-and `content expunge` accepts an id only.
+and `content expunge` accepts an id only. `account set-password` resolves a sign-in name as rule P-10
+says and prints the account's display name and id; an account whose name belongs to another is named by
+its id.
 
 A backup target holds many backups that share one content-addressed pool. Per-backup files live
 in their own directory so that no backup overwrites another's manifest, keys or configuration:
@@ -91,9 +93,10 @@ pins:
 
 1. **Condemn.** A collector pass marks each unreferenced, unpinned blob with `CondemnedAt` instead
    of deleting it.
-2. **Sweep.** A later pass deletes blobs whose `CondemnedAt` is older than the grace period
+2. **Sweep.** A later pass deletes blobs that were condemned longer ago than the grace period
    (default 72 hours, which must exceed the longest backup run) and that are still unreferenced
-   and unpinned.
+   and unpinned. The grace period, like the life of a pin, must have passed on both clocks of rule
+   K-2, so a wall clock that jumps ahead ends neither.
 3. **Cancel.** Any new reference, dedup hit, replication prefetch or pin clears `CondemnedAt`.
    Upload dedup and replication prefetch write a short-lived `BlobPin` in the same transaction as
    the check, so there is no window at all for those paths.
@@ -141,7 +144,16 @@ doing so (`BackupRecord.Step`) and commits, and while any backup stands between 
 its pins **no sweep deletes anything**, with or without the grace period (rule K-5). The grace
 period alone used to be the cover, but an expunge sweeps without it: a document expunged just
 after the snapshot would have had its blob removed before the pins existed, leaving the dump
-with a reference to missing bytes. A barrier left by a crashed backup expires as its pins would.
+with a reference to missing bytes.
+
+The barrier does not lapse by itself. It ends when the pins are committed or when the backup is
+marked as failed, and only these may mark it: the backup itself; the next backup run, once the lease
+the first one renews while it runs has run out; and the collector, once that lease has run out and the
+grace period has passed since the backup started, on both clocks of rule K-2. The transaction that
+writes the pins first checks that its record still stands at the barrier, and the one that completes
+the backup that it still stands at its pins; a backup that finds itself marked as failed stops there.
+So one that was paused past its barrier cannot publish pins for bytes that have been swept meanwhile,
+nor be recorded as complete without them. A backup is refused while another's lease runs.
 
 **SQLite.** The online backup API copies pages from the live database, so a hash set read before
 the copy completes could miss an upload committed during it. The backup therefore holds the
@@ -164,8 +176,8 @@ With the hashes pinned:
 4. Write the manifest, run verification, mark the backup complete, release the pool lock.
 5. Release the pins.
 
-Pins belonging to a backup that has crashed or been abandoned expire after the grace period and are
-released by the next backup run, which also marks the incomplete backup as failed.
+Pins belonging to a backup that has crashed or been abandoned are deleted by the write that marks it
+as failed, and expire after the grace period in any case.
 
 The backup **pool** has its own rule: `prune` takes the pool lock **exclusive**, and treats as live
 every hash referenced by any retained manifest **and** every hash pinned by a backup in progress
@@ -173,9 +185,9 @@ every hash referenced by any retained manifest **and** every hash pinned by a ba
 cannot have it pruned from under it.
 
 The harness interleaves dump, reference expiry, condemn, sweep, copy, dedup, prefetch, an expunge
-between a backup's snapshot and its pins, a pin taken against the final sweep decision, and backup
-failure and asserts that every backup declared complete restores with all its bytes and that no
-upload or applied change ever references missing bytes.
+between a backup's snapshot and its pins, a backup resumed after it was given up, a pin taken against
+the final sweep decision, and backup failure and asserts that every backup declared complete
+restores with all its bytes and that no upload or applied change ever references missing bytes.
 
 ## Restore state machine
 
@@ -206,40 +218,47 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    after step 2, under the new incarnation. A write made here would take the next sequence of the
    old incarnation, which the peer may already hold for a different change. **All jobs are
    paused**: retention purge, garbage collection and re-ingestion must not run against a database
-   that has gone back in time, and the restored `IngestionState` and index rows are marked stale
-   for rebuild; the rendered-view cache is empty and refills on demand. **Site-local security state
+   that has gone back in time. **What was under way at the backup is set aside:** a job that was
+   running is queued again under its next lease token, every unfinished backup is marked as failed
+   (the dump holds its own at the barrier), every pin but a seed export's is deleted, and so are the
+   index feed and its cursors. No source counts as lexically indexed any more, and the full-text
+   entries are built again from the chunks, which the backup holds; the rendered-view cache is empty
+   and refills on demand. **Site-local security state
    is reset:** every personal access token is revoked, every session is ended, every inference host
    is disabled pending re-approval, and the list of profiles offered for general chat is emptied. A
    backup is a snapshot of the past, and the past may contain a token that was revoked or a host
    that was disabled *because of* the incident the restore is recovering from; none of these tables
    replicate, so no peer can correct them. `--keep-site-credentials` skips this reset for the "lost
-   database, intact blobs" case where no revocation has happened since the backup. **Local
+   database, intact blobs" case where no revocation has happened since the backup; the choice is
+   recorded with what was loaded (`SiteState`), because the reset's audit event comes later. **Local
    passwords** are replicated registers (`LocalCredential`), so the hashes in the backup may
    predate a password change or a disable. With `--rejoin`, step 4 brings them up to date before
    the site opens. Until then, and for good in an isolated or single-site restore, which has no
-   peer to correct them, step 1 sets `RequireReset` on every local account except those flagged
-   break-glass: such an account cannot log in until an administrator resets its password or
-   `alexandria account set-password` does so at the console. Break-glass accounts cannot wait for
-   an administrator, because they are the way in when nothing else works, and cannot be left as
-   they are either: the restore may be recovering from the very incident in which one of their
-   passwords leaked and was rotated after the backup. The tool lists them, and **the site does not
-   open until `alexandria account set-password` has been run for each at the console**, which the
-   operator performing a restore already has. The command is accepted only once step 2 has adopted
-   the new incarnation, because a password is a replicated write. A password set this way is a new
-   write with a fresh HLC: it replicates when the site rejoins and, like any register, replaces an
-   older change made at the peer. The requirement is cleared when a rejoin's replay reaches its
-   high-water mark, and `--keep-site-credentials` skips it. **Peer registrations and pinned
-   thumbprints are kept**, because a pin can only narrow what the site accepts, and steps 2 to 4 of
-   a `--rejoin` restore connect to the peer before any admin screen is open, so clearing the pins
-   would either make those steps connect unpinned or make them fail. With `--rejoin` the tool
-   prints the peer's registered issuer, subject and thumbprints and requires console confirmation
-   before step 2 connects. `--reset-peers` clears the registrations for the case where a peer's
-   certificate was compromised; it is incompatible with `--rejoin`, the site opens isolated, and
-   the peer is re-registered through the admin UI before `alexandria replication enable`.
-   Revocations, host disables, peer changes and removals from the general-chat list are also
-   written as **replicated audit events**, and step 4 re-applies any such event found in the peer's
-   stream for this site, so a revocation made before the incident at this site and already
-   replicated takes effect again even with the flag.
+   peer to correct them, step 1 sets `RequireReset` on every local account: such an account cannot
+   log in until an administrator resets its password or `alexandria account set-password` does so at
+   the console. Break-glass accounts cannot wait for an administrator, because they are the way in
+   when nothing else works, and cannot be left as they are either: the restore may be recovering from
+   the very incident in which one of their passwords leaked and was rotated after the backup. The
+   tool lists them, and **the site does not open, isolated or degraded, while an enabled break-glass
+   account still requires a reset**: the operator performing the restore, who already has the
+   console, runs `alexandria account set-password` for each. The command is accepted only once step 2
+   has adopted the new incarnation, because a password is a replicated write. A password set this way
+   is a new write with a fresh HLC: it replicates when the site rejoins and, like any register,
+   replaces an older change made at the peer. A write at this site that sets a password clears the
+   requirement for that account in the same transaction, and a password that arrives by replication
+   does not; it is cleared for every account when a rejoin's replay reaches its high-water mark, and
+   `--keep-site-credentials` skips it. **Peer registrations and pinned thumbprints are kept**,
+   because a pin can only narrow what the site accepts, and steps 2 to 4 of a `--rejoin` restore
+   connect to the peer before any admin screen is open, so clearing the pins would either make those
+   steps connect unpinned or make them fail. With `--rejoin` the tool prints the peer's registered
+   issuer, subject and thumbprints and requires console confirmation before step 2 connects.
+   `--reset-peers` clears the registrations for the case where a peer's certificate was compromised;
+   it is incompatible with `--rejoin`, the site opens isolated, and the peer is re-registered
+   through the admin UI before `alexandria replication enable`. Revocations, host disables, peer
+   changes and removals from the general-chat list are also written as **replicated audit events**,
+   and step 4 re-applies any such event found in the peer's stream for this site, so a revocation
+   made before the incident at this site and already replicated takes effect again even with the
+   flag.
 2. **Allocate a fresh incarnation.** A new random incarnation identifier is generated. If the peer
    is reachable, the restore first calls its read-only `GET /replication/incarnations` (which
    records nothing about the caller), merges every `CurrentIncarnationHlc` it reports into the local

@@ -42,6 +42,24 @@ This document lists the controls built into the design.
 - Cookie sessions with `HttpOnly`, `Secure`, `SameSite=Lax`, **host-only** (no `Domain`
   attribute), sliding expiry and server-side revocation. Host-only matters because the content
   host (below) must never receive the session cookie.
+- **The cookie holds a random secret of 32 bytes** and no principal, role or time. The secret is made
+  at the sign-in, and one presented before it is never adopted. The site keeps only its hash, in the
+  `Session` row, so a backup, which holds the database and the key ring together, opens no session.
+- **A session stands** while its row exists; it has been used within the idle lifetime (8 hours by
+  default) and is younger than the absolute one (24 hours by default), both set per site; the
+  principal is not disabled and the credential is enabled; and the password and those two marks are
+  still the ones it was made under, each recognised by the HLC of the write that set it. This is
+  evaluated from the database at every action and never cached. A password changed or an account
+  disabled at either site, or at the console, therefore ends the account's sessions on their next
+  action, also when the account has been enabled again meanwhile. The session that changed its own
+  password goes on. While a password must be changed, a session permits that one action and no other.
+- **Sessions can be ended one at a time, for one principal, or for the whole site**, by deleting their
+  rows.
+- **A failed sign-in gives nothing away.** An unknown name, a wrong password, a disabled account, one
+  that a restore has blocked and one whose name belongs to another (rule P-10) get the same answer
+  after the same work, an unknown name being checked against a fixed hash of the same cost. The audit
+  event names the account where there is one, and otherwise says that the name was unknown; it never
+  holds what was typed, because people type passwords into the name field.
 - Data-protection keys are stored per site in the data root and **protected with a certificate**
   from the organisation's PKI (`ProtectKeysWithCertificate`), not with DPAPI, so that a backup of
   the key ring is usable on replacement hardware. The certificate's private key is exported and
@@ -69,8 +87,8 @@ This document lists the controls built into the design.
   and disables every inference host pending re-approval, unless the operator explicitly keeps them.
   Local passwords are replicated, so a `--rejoin` restore receives any change made since the
   backup before it opens; an isolated or single-site restore has no peer to correct it, so every
-  local account except the break-glass ones is blocked until its password is reset, and the site
-  does not open until each break-glass password has been set afresh at the console. The restore
+  local account is blocked until its password is reset, and the site does not open until that has
+  been done at the console for each break-glass account that is enabled. The restore
   may be recovering from the very incident in which one of those passwords leaked.
   Peer registrations and pinned thumbprints are kept, because a pin only tightens what the site
   accepts and a rejoin must verify the peer before any admin screen is open; a `--rejoin` restore

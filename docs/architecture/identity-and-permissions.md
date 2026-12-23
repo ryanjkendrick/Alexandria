@@ -35,9 +35,16 @@ Design points:
   Administrator, or a project group to Editor on that project). System-role mappings and directly
   held system roles are `RoleAssignment` rows; project-role mappings are `ProjectMembership` rows
   naming the group principal. Both are replicated.
-- Sessions use ASP.NET Core cookie authentication with the data-protection keys stored per site;
-  sessions are therefore site-local, and a user who switches site addresses logs in again (or is
-  signed in silently by Kerberos).
+- A local account is signed in to by its **sign-in name**, a register of its replicated credential.
+  Letters, digits, dots, hyphens and underscores only, so that a directory name, which carries `@` or
+  a backslash, is never taken for one. A site refuses a name that is taken. Where two sites gave one
+  name to two accounts while apart, the name stays with the one that has held it longer, and the
+  other account cannot be signed in to by it until an administrator renames one of them; the
+  administration pages at both sites show that it is waiting (rule P-10).
+- Sessions use ASP.NET Core cookie authentication with the data-protection keys stored per site.
+  The cookie holds a random secret and nothing else; what it stands for is a site-local `Session` row
+  ([security.md](security.md#authentication-and-sessions)). A user who switches site addresses
+  therefore logs in again (or is signed in silently by Kerberos).
 - API access for scripts uses personal access tokens scoped to a user, stored hashed, issued by
   and valid at one site.
 
@@ -122,7 +129,9 @@ is cached in memory per session and invalidated on any local or replicated chang
 `IsDisabled`), `Project` (visibility, archive, delete and restore registers) or the directory group
 cache, so a revocation, a project made private or a withdrawn administrator mapping takes effect on
 the user's next action without a new login. Every page and document action runs the project
-liveness check through the same policy, not only search.
+liveness check through the same policy, not only search. Whether the session itself still stands is
+no part of this cache: it is read from the database at every action, so that a changed password or a
+disabled account counts at once, whichever process or site wrote it.
 For API calls authenticated by a personal access token, the token's `Scopes` are intersected with
 the principal's effective role inside the same evaluation. General chat needs a scope of its
 own, which no token has unless it was issued with it. The output is `AccessibleProjectIds`
@@ -203,8 +212,8 @@ the last entry can never widen access.
 - Restoring a site from a backup revokes every personal access token and ends every session at
   that site (see the backup document), because the backup may predate a revocation. Unless the
   restore rejoins a peer, which brings the replicated passwords up to date, it also blocks every
-  local account other than the break-glass ones until its password is reset, and does not open
-  until each break-glass password has been set afresh at the console.
+  local account until its password is reset, and does not open until that has been done at the
+  console for each break-glass account that is enabled.
 
 ## Permission consistency across sites
 

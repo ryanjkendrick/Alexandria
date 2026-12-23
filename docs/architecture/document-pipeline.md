@@ -82,16 +82,17 @@ flowchart LR
    `memory.max` together with `DOTNET_GCHeapHardLimit` in the child; `RLIMIT_AS` is **not** used
    because the .NET garbage collector reserves a large virtual range at start-up and a realistic
    address-space limit stops the child from starting. On breach the parent kills the child and
-   quarantines the version (`Failed: resource limit`). **If the sandbox cannot be established, the
-   worker refuses to extract**: at start-up it runs an adversarial self-test fixture that tries to
-   read the secrets file, read another blob, write outside the scratch directory and connect to the
-   loopback replication port, and disables extraction with a dashboard alert if the sandbox cannot
-   be built or any attempt succeeds; ingestion then stops at "readable". .NET cannot cap memory per
-   task or abort a thread inside a process, so the child is the only way a hostile file can be
-   contained; it holds for the SQLite all-in-one deployment as much as for PostgreSQL. ZIP
-   containers are opened with entry-count and decompression-ratio limits; all XML parsing uses
-   `DtdProcessing.Prohibit` and a null resolver. Format is determined from magic bytes first and
-   the file extension second. The same child process is used by the render job at any site.
+   quarantines the source (`IngestionState`), which only a newer extractor tries again. **If the
+   sandbox cannot be established, the worker refuses to extract**: at start-up it runs an
+   adversarial self-test fixture that tries to read the secrets file, read another blob, write
+   outside the scratch directory and connect to the loopback replication port, and disables
+   extraction with a dashboard alert if the sandbox cannot be built or any attempt succeeds;
+   ingestion then stops at "readable". .NET cannot cap memory per task or abort a thread inside a
+   process, so the child is the only way a hostile file can be contained; it holds for the SQLite
+   all-in-one deployment as much as for PostgreSQL. ZIP containers are opened with entry-count and
+   decompression-ratio limits; all XML parsing uses `DtdProcessing.Prohibit` and a null resolver.
+   Format is determined from magic bytes first and the file extension second. The same child process
+   is used by the render job at any site.
 4. **Chunk and publish.** Blocks are grouped into chunks according to the **chunking
    configuration**: an immutable, content-addressed `ChunkingConfiguration` row (tokenizer
    identity, target length of roughly 400 to 600 tokens, token cap, overlap) named by a replicated
@@ -104,11 +105,11 @@ flowchart LR
    embedding stage handles any input that still exceeds the model's context **deterministically**
    under the space's declared truncation rule, so that two sites embed the same text. Code and
    non-Latin text tokenise less efficiently than prose, which is why the margin exists. Each chunk
-   keeps its heading trail. The chunks are inserted first; then, under the counter lock, the
-   generation row, the full-text entries' visibility, one `PublishGeneration` change and one
-   `IndexChange` event are committed in the same transaction (see the allocation rule in the
-   replication document). The source is now **lexically searchable**. This stage never waits for the
-   inference pool.
+   keeps its heading trail, and where it starts and ends in the source. The chunks are inserted
+   first; then, under the counter lock, the generation row, the full-text entries' visibility, one
+   `PublishGeneration` change and one `IndexChange` event are committed in the same transaction (see
+   the allocation rule in the replication document). The source is now **lexically searchable**.
+   This stage never waits for the inference pool.
 5. **Embed.** An `EmbedJob` batches the generation's chunks to the pool's embedding instances at
    the bulk priority class, into the site's **active** embedding space (and into a warming space if
    one is being backfilled), and stores vectors keyed by `EmbeddingSpaceId`. The project's model
@@ -130,8 +131,9 @@ flowchart LR
    or phase 1), the job simply stays queued and the source remains lexically searchable. The
    source is **semantically searchable** in a space once that event has been consumed.
 
-`IngestionState` tracks readable, viewable, lexical and semantic states independently and the UI
-shows them.
+The readable, viewable, lexical and semantic states are independent, and the UI shows them. The first
+two are read from the blob and from the rendered view; `IngestionState` records the outcome of the
+extraction and whether the source is indexed ([data-model.md](data-model.md)).
 
 ### What a user sees after an edit
 
@@ -160,7 +162,8 @@ distinguishable generations rather than one identity with two contents. (A monot
 number in the identity was the earlier design; both sites could raise it to the same value with
 different settings.)
 
-Each generation also records an **output hash** over its chunk texts and locations. Two sites that
+Each generation also records an **output hash** over its chunks' texts, heading trails and
+locations, which are what a platform or a build can make differ (G-3). Two sites that
 derive the same generation should produce identical rows, and the second `PublishGeneration` then
 changes nothing but, when it is the winner under G-3, the recorded publisher and coordinates
 (D-7). If the hashes differ the sites must still converge, so one publication wins by rule
