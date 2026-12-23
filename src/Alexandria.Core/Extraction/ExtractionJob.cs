@@ -1,0 +1,172 @@
+namespace Alexandria.Core.Extraction;
+
+/// <summary>
+/// The program that runs as the child. It is chosen by the worker when it is composed, never from
+/// anything an uploaded file says.
+/// </summary>
+/// <param name="FileName">The absolute path of the executable.</param>
+/// <param name="LeadingArguments">Arguments that come before the <c>extract</c> verb, such as the program's assembly when the executable is the runtime's host.</param>
+/// <param name="Binaries">The directory of the program's own files, which the child may read and not write.</param>
+/// <param name="Runtime">The directory of the .NET runtime, which the child may read and not write; null when it lies in <paramref name="Binaries"/>.</param>
+public sealed record ExtractionProgram(string FileName, IReadOnlyList<string> LeadingArguments, string Binaries, string? Runtime);
+
+/// <summary>
+/// The limits of one job. Each is a bound the parent enforces, not a wish. Memory and processes are not among
+/// them: they belong to the sandbox's configuration, so that what was tested is what is used.
+/// </summary>
+public sealed record ExtractionLimits
+{
+    /// <summary>How long the job may take, the start of the child included.</summary>
+    public required TimeSpan WallClock { get; init => field = value > TimeSpan.Zero ? value : throw new ArgumentOutOfRangeException(nameof(value)); }
+
+    /// <summary>The largest input that is copied in.</summary>
+    public required long InputBytes { get; init => field = Positive(value); }
+
+    /// <summary>The largest output that is read; a larger one is no output.</summary>
+    public required int OutputBytes { get; init => field = (int)Positive(value); }
+
+    /// <summary>How much is kept of each of standard output and standard error; the rest is thrown away.</summary>
+    public required int DiagnosticBytes { get; init => field = (int)Positive(value); }
+
+    /// <summary>
+    /// How much the scratch directory may hold, the input included. A child is ended when it is seen to hold
+    /// more, and returns no output if it ends by itself with more.
+    /// </summary>
+    public required long ScratchBytes { get; init => field = Positive(value); }
+
+    /// <summary>How many files and directories the scratch directory may hold.</summary>
+    public required int ScratchEntries { get; init => field = (int)Positive(value); }
+
+    private static long Positive(long value)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+        return value;
+    }
+}
+
+/// <summary>A child that has started: what the self-test needs to look for it itself, and to point one job at another.</summary>
+/// <param name="ProcessId">The child's process as this machine numbers it, whatever number the child sees.</param>
+/// <param name="ScratchDirectory">The job's scratch directory as the worker sees it.</param>
+/// <param name="Identity">
+/// Whom the child runs as, in the system's own terms and as seen from outside: on Linux the number of the user, on
+/// Windows the identifier (SID) of the container or, without one, of the user. The parent looks for itself.
+/// </param>
+public sealed record StartedChild(int ProcessId, string ScratchDirectory, string Identity);
+
+/// <summary>One job for the sandbox.</summary>
+public sealed record ExtractionJob
+{
+    public ExtractionJob(
+        Guid id,
+        SandboxConfiguration configuration,
+        ExtractionProgram program,
+        string extractor,
+        string format,
+        Stream input,
+        ExtractionLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(program);
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(limits);
+        Selection = new ExtractorSelection(extractor, format);
+        Id = id;
+        Configuration = configuration;
+        Program = program;
+        Input = input;
+        Limits = limits;
+    }
+
+    /// <summary>Identifies this run and no other; names derived from it are never used twice.</summary>
+    public Guid Id { get; }
+
+    /// <summary>
+    /// The configuration that was tested. A sandbox whose own is another now does not run the job, and says
+    /// so before it reads the input.
+    /// </summary>
+    public SandboxConfiguration Configuration { get; }
+
+    public ExtractionProgram Program { get; }
+
+    /// <summary>The extractor and the format hint, which reach the child in a file beside the input.</summary>
+    public ExtractorSelection Selection { get; }
+
+    /// <summary>The input, read once by the parent and copied into the scratch directory. The caller closes it.</summary>
+    public Stream Input { get; }
+
+    public ExtractionLimits Limits { get; }
+
+    /// <summary>
+    /// The identity to run under, from zero, where the sandbox has several; null for any that is free. Only
+    /// the self-test asks for one, and makes sure that it got it.
+    /// </summary>
+    public int? Identity { get; init; }
+
+    /// <summary>
+    /// Called once, when the child has started and before <see cref="IExtractionSandbox.RunAsync"/> returns.
+    /// An implementation must call it for every child: whoever runs a job looks afterwards whether the
+    /// process has gone, and counts what it could not see as a failure.
+    /// </summary>
+    public Action<StartedChild>? Started { get; init; }
+}
+
+/// <summary>How a job ended.</summary>
+public enum ExtractionEnd
+{
+    /// <summary>The child was not started, or was not confined and was ended before it read anything. See the reason.</summary>
+    NotRun = 0,
+
+    /// <summary>The child ended by itself with success, and its output was within the limit.</summary>
+    Completed,
+
+    /// <summary>The child ended by itself without success, or left no output that can be read.</summary>
+    Failed,
+
+    /// <summary>The parent ended the child at the wall-clock limit.</summary>
+    TimedOut,
+
+    /// <summary>The operating system or the collector stopped the child at the memory limit.</summary>
+    MemoryExceeded,
+
+    /// <summary>The scratch directory held more than its limits. None of the output is returned.</summary>
+    ScratchExceeded,
+
+    /// <summary>The input was larger than the limit, and the child was not started.</summary>
+    InputTooLarge,
+
+    /// <summary>The child wrote more output than the limit. None of it is returned.</summary>
+    OutputTooLarge,
+}
+
+/// <summary>
+/// What came out of a job. Every byte in it was written by a child that is not trusted: the sizes were
+/// limited before anything was read, and nothing has been parsed.
+/// </summary>
+public sealed record ExtractionOutcome
+{
+    public required ExtractionEnd End { get; init; }
+
+    /// <summary>For <see cref="ExtractionEnd.NotRun"/>, why; the text is the worker's own and never the child's.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>The child's exit code, where it had one. The child chose it, so it explains and proves nothing.</summary>
+    public int? ExitCode { get; init; }
+
+    /// <summary>The output file, empty unless the job is <see cref="ExtractionEnd.Completed"/>.</summary>
+    public ReadOnlyMemory<byte> Output { get; init; }
+
+    /// <summary>The start of the child's standard output. It may hold fragments of the document: never logged.</summary>
+    public ReadOnlyMemory<byte> StandardOutput { get; init; }
+
+    /// <summary>The start of the child's standard error. It may hold fragments of the document: never logged.</summary>
+    public ReadOnlyMemory<byte> StandardError { get; init; }
+
+    /// <summary>What of this job could not be removed and was set aside. It needs an administrator.</summary>
+    public SetAsideScratch SetAside { get; init; } = SetAsideScratch.None;
+
+    public static ExtractionOutcome NotRun(string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        return new ExtractionOutcome { End = ExtractionEnd.NotRun, Reason = reason };
+    }
+}
