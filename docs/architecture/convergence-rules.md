@@ -452,8 +452,11 @@ at the first seed of a new site, and an update of that row otherwise.
 
 At an instance that has adopted its incarnation and is not open, setting a local password or a sign-in
 name at the console, with its audit event, is accepted through the refusal of maintenance, because a
-restored site may not open before it is done. Nothing else is, but for the override of T-6, and as
-there no other refusal is lifted.
+restored site may not open before it is done. Nothing else that a person or a command writes is, but
+for the override of T-6: a write that also enables the account, or marks it as a break-glass one, is
+refused. No other refusal is lifted, as with that override. What the restore itself records is not
+refused as maintenance: the registration of K-4, and the audit event of its reset of the site's
+credentials, which is written in the transaction of the adoption, so that no adopted site lacks it.
 
 **I-10. A site does not go on from a state its peer has passed.** A database put back to an
 earlier state without the restore procedure (a virtual machine reverted, a file copied back, a
@@ -753,8 +756,9 @@ read and is stored nowhere.
 
 The credential a name belongs to may be a disabled one, so this rule can shut out every administrator
 who could rename either. Two things answer that. The console can give a local account a sign-in name by
-its principal identifier, as an ordinary write under this rule. And a restored site does not open,
-isolated or degraded, while an enabled break-glass credential holds a name that belongs to another.
+its principal identifier, as an ordinary write under this rule. And a restored site opens isolated or
+degraded only when every enabled break-glass credential has a sign-in name that belongs to it; one
+with no name does not pass.
 
 ## Dependencies and apply
 
@@ -1531,19 +1535,22 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   stores the counter at that reading, so a backup never holds a reading that its restored site has
   yet to reach. Each process that writes at a site measures from the counter it found when it
   started, and one knows nothing of what another has run since and not stored. A transaction
-  therefore takes as its reading the greater of its process's own and the counter it reads under
-  the lock. That one reading goes into every row it writes and into the counter, which is never
-  lowered. The counter is stored with every transaction the site commits, the site-local ones
-  included (recording a peer's report when a pull is served is one, and the re-projection step a
-  build carries another, P-9), and when its service stops, and
-  a backup holds it as last stored: time a site ran without committing anything before a backup is
-  not counted after a restore, which delays removals and hastens none. A job that runs to its end
+  therefore takes as its reading the greater of its process's own and the counter it reads under the
+  lock. That one reading goes into every row it writes and into the counter, which is never lowered,
+  by a process that stops no more than by any other. A process that reads a counter higher than its
+  own reading goes on measuring from it, so that its readings do not stand still behind another's.
+  The counter is stored with every transaction the site commits, the site-local ones included
+  (recording a peer's report when a pull is served is one, and the re-projection step a build
+  carries another, P-9), when its service stops, and at least every five minutes by each process
+  that runs, in a transaction of its own where the process has stored nothing else in that time. A
+  backup holds it as last stored: the time since then, five minutes at most in the ordinary course,
+  is not counted after a restore, which delays removals and hastens none. A job that runs to its end
   commits, whether it found anything to do or nothing, and so does each step of an exchange that
   records anything, a refusal included; a write that is not refused but keeps nothing stores the
   counter in a transaction of its own. A refused write stores nothing, nor does a read served to a
-  peer, nor an instance that has adopted no incarnation. Nor does the completion of a restore at an
-  instance that is already open: it has nothing to complete, answers that the instance is open, and
-  records nothing. A responder that refuses a request as
+  peer, nor an instance that has adopted no incarnation, at the interval as at any other time. Nor
+  does the completion of a restore at an instance that is already open: it has nothing to complete,
+  answers that the instance is open, and records nothing. A responder that refuses a request as
   deregistered or as not registered records nothing and stores nothing, wherever in its handling the
   refusal is found; the puller that is refused records the refusal and stores the counter. A refusal
   by rule version stores it, and records the caller's rule versions (P-9) where the caller is the
@@ -1612,10 +1619,12 @@ this refusal treats the peer, for the load, as one it cannot reach (I-6), and is
 refusal from the moment it opens, until it is registered again and an exchange completes. A
 restore that takes no answer from its peer keeps what its loaded rows hold of the peer's last
 answer, the fence and the alert alike, until an answer changes them: the last answer its rows hold
-is the last it has. While that fence stands no password can be set at the console either (I-9), so
-such a site opens neither isolated nor degraded while an enabled break-glass account has to be reset
-first. It opens only by a restore that rejoins, once the peer has registered it again and the
-high-water mark is reached, which ends that requirement for every account.
+is the last it has. While that fence stands no password can be set at the console either (I-9), and no
+sign-in name, so such a site opens neither isolated nor degraded while an enabled break-glass account
+has to be given either. There are two ways to open it. A restore that rejoins opens it once the peer
+has registered it again and the high-water mark is reached, which ends the requirement for every
+account. A restore with `--keep-site-credentials` requires no reset, and opens it read-only under its
+fence where every enabled break-glass account has a name that belongs to it.
 A running site that holds no row for the peer that refuses it fences itself
 and raises the alert as any site does, since what it writes reaches nobody either. The other way
 round, a restore or a seed load asks nothing of a peer that its own loaded rows hold deregistered,
@@ -1867,4 +1876,4 @@ named after the rules it exercises.
 | C-148 | A restore from a backup that rejoins, kept short of its mark by a change its peer holds waiting for the same missing dependency; it does not open and is reported, and the seed that follows opens | I-7, D-10, I-6 | 1A |
 | C-149 | Two sites, while apart, give one sign-in name each to a local account of its own; in both orders of the HLCs and of delivery both rows stand at both sites and the name belongs at both to the account whose register holds it with the lower HLC, whether or not that account is disabled; the other cannot be signed in to by it and is reported at both, for as long as it is enabled; once either account is renamed, each is signed in to by its own name at both. Writing the name again to the account it belongs to writes nothing, and the name stays where it was | P-10, R-2, D-8 | 1A |
 | C-150 | A backup that stops just after its snapshot, and an expunge of a document the snapshot references. While only the wall clock is put past the grace period, the backup still stands and nothing is swept. Once its lease has run out and the grace period has passed on both clocks, the collector gives the backup up and sweeps the blob; the backup, resumed, is refused when it would publish its pins, is recorded as failed and leaves no pin. Where a backup has published its pins before the expunge, they hold the blob, and it is swept without the grace period once they are released | K-5, K-2, X-7 | 1A |
-| C-151 | A restore that does not rejoin, of a backup with an enabled break-glass account. Setting its password at the console is refused as not adopted before the adoption; after it, it is accepted with its audit event, under the new incarnation, while any other local write is refused as maintenance; the site then opens. Where the loaded rows hold the fence of a site its peer deregistered, the password is refused for that cause and the site does not open; a restore that rejoins, at a peer that has registered the site again, opens at its mark | I-9, K-4, T-6 | 1A |
+| C-151 | A restore that does not rejoin, of a backup with an enabled break-glass account. Setting its password at the console is refused as not adopted before the adoption; after it, it is accepted with its audit event, under the new incarnation, and so is a sign-in name, while a write that also enables the account or marks it as a break-glass one, and any other local write but the override of T-6, is refused as maintenance. The adoption holds the audit event of the reset. The site opens once every enabled break-glass account has its password set and a name that belongs to it, and not while one has none. Where the loaded rows hold the fence of a site its peer deregistered, the password and the name are refused for that cause and the site does not open; restored with `--keep-site-credentials`, it opens read-only under that fence; a restore that rejoins, at a peer that has registered the site again, opens at its mark | I-9, K-4, P-10, T-6 | 1A |
