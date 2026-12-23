@@ -49,7 +49,9 @@ public readonly record struct RecordedPath
 
     /// <summary>
     /// The identifier that stands for a capability: the first 48 bits of its SHA-256, the same for
-    /// the same capability, so that requests made with it can be told together.
+    /// the same capability, so that requests made with it can be told together. It cannot be turned
+    /// back into the capability only if the capability cannot be guessed, as a signed token cannot:
+    /// this is never to be used for a short or guessable value, which trying each would recover.
     /// </summary>
     public static string Identify(string? capability) =>
         string.IsNullOrEmpty(capability)

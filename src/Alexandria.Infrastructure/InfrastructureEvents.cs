@@ -16,5 +16,5 @@ public static class InfrastructureEvents
         2000,
         "WriterRolledBack",
         EventSeverity.Warning,
-        "The database rolled a writer's transaction back ({Reason}; {Failure}); the caller is told it may try again. Writers that take the counter first cannot deadlock with one another: look for a session that took a lock first.");
+        "The database rolled a writer's transaction back ({Reason}; {Failure}); the caller is told it may try again. Writers that take the counter first cannot deadlock with one another: look for a session that took a lock first. The database server's own log at that time holds the detail.");
 }
