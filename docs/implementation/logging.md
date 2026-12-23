@@ -19,7 +19,8 @@ identifiers, not content"; this is how the code holds to it.
 The composition root gives `LoggerProductLog` (infrastructure), the one place that calls the
 framework's logging. No project calls `ILogger`, the console, `Trace`, an `EventSource`, an
 `ActivitySource` or a `Meter` itself; an architecture test refuses it. A package that needs traces,
-metrics or console output of its own adds it to the one way, or to the test's list with a reason.
+metrics or console output of its own adds it to the one way, or changes the test, in a pull
+request of its own, to allow that use and say why.
 
 ## A path with a capability
 
