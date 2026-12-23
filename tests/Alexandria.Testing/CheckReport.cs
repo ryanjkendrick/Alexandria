@@ -29,6 +29,15 @@ public enum FindingKind
     /// <summary>A case lists a phase and its test for it is pending.</summary>
     CasePending,
 
+    /// <summary>A subject of a package of the phase is pending.</summary>
+    SubjectPending,
+
+    /// <summary>A test names a subject that is not written as one, or whose phase does not exist.</summary>
+    UnknownSubject,
+
+    /// <summary>A test names a decision that is not in the log.</summary>
+    UnknownDecision,
+
     /// <summary>A rule is due at a phase and has no test that is not pending.</summary>
     RuleWithoutTest,
 
@@ -38,7 +47,7 @@ public enum FindingKind
     /// <summary>A test or a pending entry names a case the document has withdrawn.</summary>
     WithdrawnCase,
 
-    /// <summary>A catalogue attribute names no rules.</summary>
+    /// <summary>A catalogue attribute names no rules, and a subject's no decision either.</summary>
     NoRules,
 
     /// <summary>A catalogue test, or one of its data rows, is skipped or made explicit by an argument; only the pending list may skip it.</summary>
@@ -88,7 +97,7 @@ public sealed class CheckReport(
     public string Summarise()
     {
         var text = new StringBuilder();
-        text.AppendLine($"{RulesRead} rules and {CasesRead} cases read; {TestsFound} tests name rules or a case.");
+        text.AppendLine($"{RulesRead} rules and {CasesRead} cases read; {TestsFound} tests name rules, a case or a subject.");
         text.AppendLine($"Gate enforced for: {(gate.Phases.Count == 0 ? "no phase" : string.Join(", ", gate.Phases))}.");
         text.AppendLine($"{Failures.Count} failures, {Reported.Count} reported.");
         foreach (var phase in Phases.All)
@@ -99,7 +108,13 @@ public sealed class CheckReport(
                 $"Phase {phase} ({(enforced ? "enforced" : "reported")}): " +
                 $"{inPhase.Count(f => f.Kind == FindingKind.CaseWithoutTest)} cases without a test, " +
                 $"{inPhase.Count(f => f.Kind == FindingKind.CasePending)} cases pending, " +
-                $"{inPhase.Count(f => f.Kind == FindingKind.RuleWithoutTest && !f.Repeat)} rules first due here without a test that runs.");
+                $"{inPhase.Count(f => f.Kind == FindingKind.RuleWithoutTest && !f.Repeat)} rules first due here without a test that runs. " +
+                $"{inPhase.Count(f => f.Kind == FindingKind.SubjectPending)} subjects of packages pending.");
+        }
+
+        foreach (var subject in Reported.Where(f => f.Kind == FindingKind.SubjectPending))
+        {
+            text.AppendLine($"REPORTED {subject.Kind}: {subject.Message}");
         }
 
         foreach (var failure in Failures)

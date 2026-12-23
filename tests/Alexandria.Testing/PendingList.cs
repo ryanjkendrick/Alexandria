@@ -1,8 +1,9 @@
 namespace Alexandria.Testing;
 
 /// <summary>
-/// The cases whose tests are written but whose implementation is not: one <c>C-nnn phase</c> per line
-/// of <c>tests/pending-cases.txt</c>. A case test whose case and phase are listed is skipped.
+/// The cases, and the subjects of packages (<see cref="PackageSubject"/>), whose tests are written but
+/// whose implementation is not: one <c>C-nnn phase</c> or <c>package/subject phase</c> per line of
+/// <c>tests/pending-cases.txt</c>. A test whose case or subject is listed for its phase is skipped.
 /// </summary>
 public sealed class PendingList
 {
@@ -45,7 +46,7 @@ public sealed class PendingList
             var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length != 2 || !Phases.IsValid(parts[1]))
             {
-                throw new CatalogueException($"{source}, line {number}: expected 'C-nnn phase', found '{line}'.");
+                throw new CatalogueException($"{source}, line {number}: expected 'C-nnn phase' or 'package/subject phase', found '{line}'.");
             }
 
             if (entries.Contains((parts[0], parts[1])))
@@ -59,7 +60,7 @@ public sealed class PendingList
         return new PendingList(entries);
     }
 
-    /// <summary>True when the case is listed as pending for the phase.</summary>
+    /// <summary>True when the case, or the subject, is listed as pending for the phase.</summary>
     public bool IsPending(string caseId, string phase) => _entries.Contains((caseId, phase));
 
     internal static string StripComment(string line)

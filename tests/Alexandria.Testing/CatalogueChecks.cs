@@ -2,7 +2,10 @@ using System.Reflection;
 
 namespace Alexandria.Testing;
 
-/// <summary>The checks that tie the tests to the rules document.</summary>
+/// <summary>
+/// The checks that tie the tests to the rules document and, where a test is attached to a subject of a
+/// package, to the decision log. With no log given, no decision exists.
+/// </summary>
 public static class CatalogueChecks
 {
     /// <summary>Scans the assemblies and runs the checks.</summary>
@@ -10,25 +13,29 @@ public static class CatalogueChecks
         RuleCatalogue catalogue,
         IEnumerable<Assembly> assemblies,
         PendingList pending,
-        GateList gate) =>
-        Run(catalogue, TestScanner.Scan(assemblies), pending, gate);
+        GateList gate,
+        DecisionLog? decisions = null) =>
+        Run(catalogue, TestScanner.Scan(assemblies), pending, gate, decisions);
 
     /// <summary>Runs the checks over tests already found.</summary>
     public static CheckReport Run(
         RuleCatalogue catalogue,
         IReadOnlyList<DeclaredTest> tests,
         PendingList pending,
-        GateList gate) =>
-        Run(catalogue, new ScanResult(tests, []), pending, gate);
+        GateList gate,
+        DecisionLog? decisions = null) =>
+        Run(catalogue, new ScanResult(tests, []), pending, gate, decisions);
 
     /// <summary>Runs the checks over a scan.</summary>
     public static CheckReport Run(
         RuleCatalogue catalogue,
         ScanResult scan,
         PendingList pending,
-        GateList gate)
+        GateList gate,
+        DecisionLog? decisions = null)
     {
         var tests = scan.Tests;
+        var log = decisions ?? DecisionLog.Empty;
         var findings = new List<Finding>();
 
         void Fail(FindingKind kind, string message) =>
@@ -52,6 +59,16 @@ public static class CatalogueChecks
                 {
                     Fail(FindingKind.WithdrawnRule, $"{test.Location} names rule {rule}, which is withdrawn.");
                 }
+            }
+
+            foreach (var decision in test.Decisions.Where(d => !log.Has(d)))
+            {
+                Fail(FindingKind.UnknownDecision, $"{test.Location} names decision {decision}, which is not in the log.");
+            }
+
+            if (test.Subject is not null && PackageSubject.PhaseOf(test.Subject) is null)
+            {
+                Fail(FindingKind.UnknownSubject, $"{test.Location} names subject {test.Subject}; a subject is 'package/subject', as P1A-1/sqlite-file.");
             }
 
             if (test.CaseId is null)
@@ -90,6 +107,24 @@ public static class CatalogueChecks
         // Always failures: pending entries that match nothing.
         foreach (var (caseId, phase) in pending.Entries.OrderBy(e => e.CaseId, StringComparer.Ordinal).ThenBy(e => Phases.Order(e.Phase)))
         {
+            if (PackageSubject.IsSubject(caseId))
+            {
+                if (PackageSubject.PhaseOf(caseId) != phase)
+                {
+                    Fail(FindingKind.PendingUnknown, $"The pending list names {caseId} phase {phase}, which is not a subject of a package of that phase.");
+                }
+                else if (!tests.Any(t => t.Subject == caseId))
+                {
+                    Fail(FindingKind.PendingWithoutTest, $"The pending list names {caseId} phase {phase}, which has no test.");
+                }
+                else
+                {
+                    findings.Add(new Finding(FindingKind.SubjectPending, phase, gate.IsEnforced(phase), $"Subject {caseId} is pending for phase {phase}."));
+                }
+
+                continue;
+            }
+
             var definition = catalogue.FindCase(caseId);
             if (definition is { IsWithdrawn: true })
             {
@@ -107,7 +142,7 @@ public static class CatalogueChecks
 
         // Gate findings: failures for enforced phases, reported for the others. Withdrawn rules and
         // cases are required by nothing.
-        var running = tests.Where(t => t.CaseId is null || !pending.IsPending(t.CaseId, t.Phase ?? "0")).ToList();
+        var running = tests.Where(t => (t.CaseId ?? t.Subject) is not { } id || !pending.IsPending(id, t.Phase ?? "0")).ToList();
         foreach (var phase in Phases.All)
         {
             var enforced = gate.IsEnforced(phase);
