@@ -480,7 +480,12 @@ internal sealed partial class SiteLogic
             .OrderBy(r => r.Envelope.Coordinates.Sequence)
             .Take(limit)
             .Select(r => (JsonNode?)Wire.Write(r.Envelope));
-        return new JsonObject { ["Result"] = "Ok", ["Changes"] = new JsonArray([.. changes]) };
+        return new JsonObject
+        {
+            ["Result"] = "Ok",
+            ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture), // I-10: the puller judges whose changes it admits as it admits them.
+            ["Changes"] = new JsonArray([.. changes]),
+        };
     }
 
     /// <summary>

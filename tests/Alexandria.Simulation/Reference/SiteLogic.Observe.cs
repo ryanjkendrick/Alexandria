@@ -31,7 +31,7 @@ internal sealed partial class SiteLogic
     /// that what came before is committed first, and after a purge, which is a transaction of its own (X-4). <see cref="BatchProgress.Stopped"/> is set when the fetch asked
     /// the instance to stop after applying some of them: the caller then discards this transaction, and only this one (decision 59).
     /// </summary>
-    public BatchOutcome ApplyBatch(JsonObject answer, StreamFetch fetch, BatchProgress progress)
+    public BatchOutcome ApplyBatch(SiteId peer, JsonObject answer, StreamFetch fetch, BatchProgress progress)
     {
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>();
@@ -40,6 +40,14 @@ internal sealed partial class SiteLogic
             // I-10 (decision 98): an instance that has gone back applies nothing of an exchange that was under way when it stopped.
             progress.Done = true;
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
+        }
+
+        if (TakesNothingFrom(peer, ReadBy(answer), fetch.Stream))
+        {
+            // I-10 (decision 98): judged again in each transaction that admits: from the moment this site knows the responder as an older instance of the peer it admits
+            // nothing more of such a stream from it, whatever the handshake selected.
+            progress.Done = true;
+            return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
         // T-4: the deferred changes of a stream are judged again before each batch of it, each as it is released. D-5 (round fourteen, M11: n61): one that then waits, and
