@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 165 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 169 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 165 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 169 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1861,6 +1861,36 @@ All 133 patches apply over this tree, and 129 are run. The other 122 lines were 
 
 *Runs.* The suite passes 492: the 477 before, two for each of the five histories, the two plant tests and the three ledger tests. The fixed set, now 182
 runs, is clean and compared to the end; no history that was there before changed a step or a count.
+
+**Seeds 104,001 to 104,600: ten with findings, traced.** All ten replay as the hosted survey reported them. Causes in the fuzzer
+are corrected here; the others wait for the model's correction or for a ruling, and nothing outside the fuzzer was changed.
+
+| Seeds | What was found | Side |
+|---|---|---|
+| 104,069 and 104,149 | an instance that knows no incarnation of its peer pulls from an older instance of it, and learns the current one in the same pull; the product admits nothing more from it (I-10), the model judges only at the handshake | the model; open |
+| 104,192 | the peer's row is deregistered and registered again; the model drops the fact that an older instance pruned a needed change, and with it the PrunedHistory alert (decision 102, K-1) | the model; open |
+| 104,136 | a change held only by an older instance of its writer's own site, its coordinates used again after going back; the ledger's names speak of an instance of the other site | ruling needed |
+| 104,362 | a site put back in place deregisters its peer, prunes past the peer's cursor and registers it again: at the cursor it holds no row, so nothing shows that it went back, and two histories join in silence (I-10) | ruling needed |
+| 104,187 and 104,585 | the convergence point decided from the peer rows of an instance that has adopted nothing | the fuzzer; corrected |
+| 104,295 and 104,311 | the convergence point left a site without a current instance | the fuzzer; corrected |
+| 104,509 | the convergence point left a site stopped as a jumped clock with its clock at the true time | the fuzzer; corrected |
+
+*The convergence point, corrected.* Each step is one an operator has, and the last three are counted:
+
+- It registers no peer at an instance that has adopted nothing. Such an instance refuses every write, and what it shows of its peers
+  is not compared (I-9, E11).
+- Where the newest-numbered instance of a site is fenced as retired and a running one that holds the site's current incarnation has
+  gone back, the one that has gone back is replaced by a seed (I-10; 104,311).
+- A site with no current instance that was only ever seeded has no restore to repeat, and is seeded again (I-6, after the ruling on
+  103,091; 104,295).
+- A site stopped as a jumped clock whose wall clock is not ahead of the true time is rebooted, its operating system reporting the
+  clock synchronised. T-5 lets it write again "once a time is accepted after a reboot" (104,509).
+
+*Fixed histories.* Four are new, 169 in all: `s104187-registers-nothing-at-an-unadopted-site` (9 steps),
+`s104311-current-gone-back-behind-a-retired-newest` (20), `s104295-only-ever-seeded-and-no-current-instance` (13) and
+`s104509-the-true-time-a-jumped-clock` (11). Each found what its seed found before the correction, and is clean after it. The
+three counts have a floor of 1. In the 66 earlier fixed histories that put an instance back, seed a site or set a clock none of the
+three steps is taken, and all 66 are clean. The whole fixed set and the seeded faults were not run for this change.
 
 ## Round twenty-one
 
