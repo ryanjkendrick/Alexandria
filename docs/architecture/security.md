@@ -45,21 +45,33 @@ This document lists the controls built into the design.
 - **The cookie holds a random secret of 32 bytes** and no principal, role or time. The secret is made
   at the sign-in, and one presented before it is never adopted. The site keeps only its hash, in the
   `Session` row, so a backup, which holds the database and the key ring together, opens no session.
+- **What was checked is what is recorded.** The password's hash and the HLCs of the marks below are
+  read together, before the check, and the session is not made if one of them has changed by the
+  time its row is written: a password changed during a sign-in admits nobody who gave the old one.
 - **A session stands** while its row exists; it has been used within the idle lifetime (8 hours by
-  default) and is younger than the absolute one (24 hours by default), both set per site; the
-  principal is not disabled and the credential is enabled; and the password and those two marks are
-  still the ones it was made under, each recognised by the HLC of the write that set it. This is
+  default) and is younger than the absolute one (24 hours by default), both set per site; neither of
+  its times lies further in the future than the skew bound, which only a clock put back can cause;
+  the principal is not disabled and the credential is enabled; and the password and those two marks
+  are still the ones it was made under, each recognised by the HLC of the write that set it. This is
   evaluated from the database at every action and never cached. A password changed or an account
   disabled at either site, or at the console, therefore ends the account's sessions on their next
   action, also when the account has been enabled again meanwhile. The session that changed its own
-  password goes on. While a password must be changed, a session permits that one action and no other.
+  password goes on under a new secret, so that a copy of its old cookie opens nothing; the change is
+  therefore made by a request whose answer can set the cookie, and not over an open circuit. While a
+  password must be changed, a session permits that one action and no other.
+- **Use is what the person does.** An action of the person extends the idle lifetime; the traffic
+  that an open page causes by itself does not. The mark is written aside from the action, which
+  never waits for it and does not fail with it.
 - **Sessions can be ended one at a time, for one principal, or for the whole site**, by deleting their
   rows.
-- **A failed sign-in gives nothing away.** An unknown name, a wrong password, a disabled account, one
-  that a restore has blocked and one whose name belongs to another (rule P-10) get the same answer
-  after the same work, an unknown name being checked against a fixed hash of the same cost. The audit
-  event names the account where there is one, and otherwise says that the name was unknown; it never
-  holds what was typed, because people type passwords into the name field.
+- **A failed sign-in gives nothing away.** An unknown name, a wrong password, a disabled account,
+  one that a restore has blocked and one whose name belongs to another (rule P-10) get the same
+  answer after the same work: where there is no hash to check, because the name is unknown or the
+  password has never been set, a fixed hash of the site's current cost is checked in its place, and
+  an empty hash verifies nothing. The limit of this is an account whose hash was made at another
+  cost than the current one: it takes another time until its password is next set. The audit event
+  names the account where there is one, and otherwise says that the name was unknown; it never holds
+  what was typed, because people type passwords into the name field.
 - Data-protection keys are stored per site in the data root and **protected with a certificate**
   from the organisation's PKI (`ProtectKeysWithCertificate`), not with DPAPI, so that a backup of
   the key ring is usable on replacement hardware. The certificate's private key is exported and
@@ -83,20 +95,21 @@ This document lists the controls built into the design.
   to directory accounts.
 - **Restore resets site-local credentials.** A backup may predate the revocation of a token, the
   disabling of an inference host or the removal of a peer thumbprint, and none of those tables
-  replicate. Restoring a backup therefore revokes every personal access token, ends every session
-  and disables every inference host pending re-approval, unless the operator explicitly keeps them.
-  Local passwords are replicated, so a `--rejoin` restore receives any change made since the
-  backup before it opens; an isolated or single-site restore has no peer to correct it, so every
-  local account is blocked until its password is reset, and the site does not open until that has
-  been done at the console for each break-glass account that is enabled. The restore
-  may be recovering from the very incident in which one of those passwords leaked.
-  Peer registrations and pinned thumbprints are kept, because a pin only tightens what the site
-  accepts and a rejoin must verify the peer before any admin screen is open; a `--rejoin` restore
-  prints the peer's registered identity and thumbprint for the operator to confirm on the console,
-  and `--reset-peers` clears the registrations when a peer's certificate was compromised, after
-  which the site opens isolated and the peer is re-registered through the admin UI. Revocations
-  and host disables are also replicated audit events that a restored site re-applies from the
-  peer's stream.
+  replicate. Restoring a backup therefore ends every session, whatever the operator chooses, since
+  that costs each person one sign-in; and it revokes every personal access token and disables every
+  inference host pending re-approval, unless the operator explicitly keeps them. Local passwords are
+  replicated, so a `--rejoin` restore receives any change made since the backup before it opens; an
+  isolated or single-site restore has no peer to correct it, so every local account is blocked until
+  its password is reset, and the site does not open until that has been done at the console for each
+  break-glass account that is enabled and none of them holds a sign-in name that belongs to another
+  account (rule P-10). The restore may be recovering from the very incident in which one of those
+  passwords leaked. Peer registrations and pinned thumbprints are kept, because a pin only tightens
+  what the site accepts and a rejoin must verify the peer before any admin screen is open; a
+  `--rejoin` restore prints the peer's registered identity and thumbprint for the operator to
+  confirm on the console, and `--reset-peers` clears the registrations when a peer's certificate was
+  compromised, after which the site opens isolated and the peer is re-registered through the admin
+  UI. Revocations and host disables are also replicated audit events that a restored site re-applies
+  from the peer's stream.
 
 ## Authorisation
 

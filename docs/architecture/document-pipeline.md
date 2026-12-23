@@ -21,17 +21,40 @@ made from it with different lifecycles:
 | **Derivation generation** (chunks for search and retrieval) | The worker at the **origin site** of the revision or version | Replicated, immutable, identified by its inputs | `DerivationGeneration`, `Chunk` tables |
 | **Rendered view** (reading-view HTML and extracted images for block-rendered formats) | A **site-local render job** at whichever site needs to display the document: on first view (cache miss), on arrival by replication, after a restore or seed | Site-local cache, regenerated on demand, evicted by size and age | `<data-root>/cache/rendered/`, tracked by `RenderedArtifact` |
 
-Rendered views are deliberately not replicated and not backed up: they are large, derived, and
-every site has the extractor needed to rebuild them. Block ids are derived from the **source
-structure** (the paragraph identifier or paragraph path in a DOCX, the paragraph ordinal in an RTF,
-page and text-item ordinal in a PDF, heading path and block ordinal in Markdown), not from the
-extractor's output, so they are the same whichever extractor version or platform produced the view
-and whichever produced the chunks. A `Citation.Location` made at one site therefore resolves in a
-view rendered at another site on a newer build, and survives an upgrade that evicts and regenerates
-the local cache. The id scheme carries its own `LocationSchemeVersion`, changes rarely, and when a
-citation and a view disagree on it the viewer falls back to a `QuotedText` search; that fallback is
-part of the browser test suite. The rendered cache is kept **outside the blob pool** so the blob
-garbage collector, which derives liveness from replicated rows, never sees or deletes it.
+Rendered views are deliberately not replicated and not backed up: they are large, derived, and every
+site has the extractor needed to rebuild them. Block ids are derived from the **source structure**
+(the paragraph identifier or paragraph path in a DOCX, the paragraph ordinal in an RTF or a plain
+text, page and text-item ordinal in a PDF, the ordinals of the headings and of the block in
+Markdown), not from the extractor's output, so they are the same whichever extractor version or
+platform produced the view and whichever produced the chunks. A `Citation.Location` made at one site
+therefore resolves in a view rendered at another site on a newer build, and survives an upgrade that
+evicts and regenerates the local cache. The id scheme carries its own `LocationSchemeVersion`,
+changes rarely, and when a citation and a view disagree on it the viewer falls back to a
+`QuotedText` search; that fallback is part of the browser test suite. The rendered cache is kept
+**outside the blob pool** so the blob garbage collector, which derives liveness from replicated
+rows, never sees or deletes it.
+
+### Block identifiers and offsets
+
+A location names a block and an offset in that block's text. What follows is location scheme 1, and it
+is the same on every platform, because it uses ordinals and nothing that depends on a culture.
+
+| Format | Block | Block id |
+|--------|-------|----------|
+| Plain text | A paragraph: a run of lines each of which holds something other than spaces and tabs. Its text is those lines, joined by a line feed | Its ordinal in the file, from 1: `12` |
+| Markdown | A heading, paragraph, list item, table cell or code block, in document order | The ordinals of the headings it stands under, from the outermost, joined by dots; a slash; and its ordinal under the last of them, from 1. `2.1/4` is the fourth block under the first heading inside the second. A heading is block 0 of itself, `2.1/0`, and what precedes the first heading has nothing before the slash, `/3` |
+| PDF | A text item | Its ordinal on its page, from 1; the page stands beside it in the location |
+
+- **A heading stands inside** the nearest heading before it of a higher rank, and is counted among those
+  that stand directly inside the same one, whatever ranks were skipped between.
+- **No id holds a word of the source.** A citation keeps its location when its source is purged and its
+  quoted text is blanked (rule X-5), so a path made of the headings' words would keep them. The words are
+  in the chunk's heading trail, which goes with the chunk.
+- **An offset counts UTF-16 code units**, from 0, in the block's **extracted text**: for Markdown the text
+  without its marks, not the source. In the extracted text a line ends with a line feed, however the
+  file ends it, a byte order mark is not part of it, and what is not valid Unicode has been replaced by
+  U+FFFD. No chunk starts or ends inside a surrogate pair. The text of a chunk is therefore always
+  valid, and its output hash can always be taken.
 
 ## Ingestion pipeline
 
@@ -163,17 +186,17 @@ number in the identity was the earlier design; both sites could raise it to the 
 different settings.)
 
 Each generation also records an **output hash** over its chunks' texts, heading trails and
-locations, which are what a platform or a build can make differ (G-3). Two sites that
-derive the same generation should produce identical rows, and the second `PublishGeneration` then
-changes nothing but, when it is the winner under G-3, the recorded publisher and coordinates
-(D-7). If the hashes differ the sites must still converge, so one publication wins by rule
-G-3: the losing site replaces its chunks, discards the embeddings it derived from the losing text
-and re-embeds, and an alert names the source so the platform-dependent extraction (text
-normalisation, for instance) is fixed rather than hidden. An embedding set carries the output hash
-of the text it embedded and is judged by rule D-4. That rule is what stops a set the losing site
-published before it learned it had lost from being kept against the winner's chunks, and what
-makes a restoring site that replays the peer's stream ahead of its own buffer the peer's vectors
-of the winning text instead of discarding them as a mismatch.
+locations, which are what a platform or a build can make differ (G-3); the data model gives the
+bytes that are hashed. Two sites that derive the same generation should produce identical rows, and
+the second `PublishGeneration` then changes nothing but, when it is the winner under G-3, the
+recorded publisher and coordinates (D-7). If the hashes differ the sites must still converge, so one
+publication wins by rule G-3: the losing site replaces its chunks, discards the embeddings it
+derived from the losing text and re-embeds, and an alert names the source so the platform-dependent
+extraction (text normalisation, for instance) is fixed rather than hidden. An embedding set carries
+the output hash of the text it embedded and is judged by rule D-4. That rule is what stops a set the
+losing site published before it learned it had lost from being kept against the winner's chunks, and
+what makes a restoring site that replays the peer's stream ahead of its own buffer the peer's
+vectors of the winning text instead of discarding them as a mismatch.
 
 During a rolling upgrade, two sites can hold two generations for one revision; both are kept.
 Activation has two parts:

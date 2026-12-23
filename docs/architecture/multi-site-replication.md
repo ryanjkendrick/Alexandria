@@ -123,7 +123,8 @@ metric:
   seconds rather than at the operating system's default of hours. On SQLite the single writer
   queue bounds this: a write waits in it no longer than the same 5 seconds and then fails with the
   same retryable error, and the busy timeout bounds only the wait on another process that holds
-  the file (see "SQLite specifics" in the data model).
+  the file. Neither runs out while a backup holds the writer (see "SQLite specifics" in the data
+  model).
 - **High-volume events are batched.** Audit events that accompany no other write (logins,
   assistant queries, administrative reads) go through a batching writer that commits many events
   in one transaction under one acquisition; the request completes when its batch commits, so
