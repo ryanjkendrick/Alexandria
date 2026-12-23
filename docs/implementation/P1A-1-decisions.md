@@ -5,12 +5,14 @@ nothing was built or run.
 
 ## Rulings
 
-2026-12-23, by the lead. **All 25 answers are accepted as proposed**, and so are the points under "Found
-beside the questions". They are decisions 107 to 117 of [the log](decisions.md), and the design documents
-say what is ruled here. Four points were put to the owner, with the recommended answer standing until
-answered: how long a person stays signed in (1), what the second of two people with one sign-in name
-meets (2), the migration tool before the first release (13), and the load tool (25). The order of the
-work is at the end, and what is left to later packages after it.
+2026-12-23, by the lead. **All 25 answers are accepted as proposed**, and so are the points under
+"Found beside the questions". They are decisions 107 to 117 of [the log](decisions.md), and the
+design documents say what is ruled here. Four points were put to the owner, who decided them on
+2026-12-23 and took the recommendation in each: how long a person stays signed in (1), what the
+second of two people with one sign-in name meets (2), the migration tool before the first release
+(13), and the load tool (25). An adversarial review then found fifteen things wrong; the answers
+below are corrected for them, and "The review", near the end, lists them. The order of the work is
+at the end, and what is left to later packages after it.
 
 Writing the documents changed five details, and the answers below carry them: a session's validity is
 said to be outside the access cache, so `LocalCredential` does not join its invalidation set (1); the
@@ -52,29 +54,37 @@ decision log; *Gate* reviews/gate-0.md; *T n* test *n* of the inventory's sectio
 | `PrincipalId` | identifier, indexed | |
 | `Method` | enumeration | `LocalPassword` is the only value in the slice |
 | `CreatedAt` | time | The absolute lifetime runs from it |
-| `LastSeenAt` | time | The idle lifetime runs from it. Written at most once in five minutes |
-| `AccountHlcs` | map of field name to HLC | What the registers `LocalCredential.PasswordHash`, `LocalCredential.IsEnabled` and `Principal.IsDisabled` held at the sign-in |
+| `LastSeenAt` | time | The idle lifetime runs from it. Written at most once in five minutes, for an action of the person and not for the traffic of an open circuit; aside from the action, never waited for, its failure ignored |
+| `AccountHlcs` | map of field name to HLC | What the registers `LocalCredential.PasswordHash`, `LocalCredential.IsEnabled` and `Principal.IsDisabled` held when the hash that was checked was read |
 
 - **The cookie** holds the secret alone, inside the framework's protected ticket: no principal, role,
   group or time. The framework's session-store seam builds the ticket from the row, so no serialised
   ticket is stored and no package is needed.
-- **A session is valid** when its row exists; both lifetimes have not run out; the credential is
-  enabled and the principal not disabled; and each register named in `AccountHlcs` still holds the
-  HLC recorded there. **This is a predicate, read from the database at every action** (three reads by
-  key) and never cached. Only the access set is cached.
+- **A session is valid** when its row exists; both lifetimes have not run out; the credential is enabled
+  and the principal not disabled; neither of its times lies in the future beyond the skew bound; and
+  each register named in `AccountHlcs` still holds the HLC recorded there. **This is a predicate, read
+  from the database at every action** (three reads by key) and never cached. Only the access set is
+  cached.
+- **At the sign-in** the HLCs are read together with the hash that is then checked, and the session is
+  not made if a register no longer holds them when its row is written: checking a password takes long
+  enough for it to be changed meanwhile.
 - **Lifetimes:** 8 hours idle, 24 hours absolute; both configurable for each site.
 - **Ending a session deletes its row.** It can be one session (sign-out), a principal's (an
   administrator, or the user for their other sessions) or the site's (a restore). The audit event is
   the record. Expired rows are deleted by a periodic pass and at the principal's next sign-in.
 - **A changed password** ends every session of the account but the one that changed it: the handler
-  writes that session's new `AccountHlcs` in its own transaction. **A disabled account** loses all of
-  them, also if it is enabled again before the next action. Both hold for a change that arrives by
-  replication, since the predicate reads the registers and waits for no event.
+  writes that session's new `AccountHlcs` and a new secret in its own transaction. A cookie copied
+  before the change then opens nothing. The change is made by a request that can set the cookie. **A
+  disabled account** loses all of them, also if it is enabled again before the next action. Both hold
+  for a change that arrives by replication, since the predicate reads the registers and waits for no
+  event.
 - **`MustChangePassword`** on a valid session allows one action, changing the password.
-- **A seed** carries none. **A backup** carries the rows; **a restore** deletes them all in step 1
-  unless `--keep-site-credentials` is given.
+- **A seed** carries none. **A backup** carries the rows; **a restore** deletes them all in step 1,
+  with `--keep-site-credentials` or without: it costs each person one sign-in.
 - **At sign-in** an unknown name, a wrong password, a disabled account and a blocked one get one
-  answer and one amount of work: an unknown name is checked against a fixed hash of the same cost.
+  answer and one amount of work: an unknown name, or an account with an empty hash, is checked against a
+  fixed hash of the current cost, and an empty hash verifies nothing. The limit: a hash made at another
+  cost takes another time, until that password is next set.
   The audit event of a failure names the principal if there is one, and otherwise only that the name
   was unknown. It never holds what was typed, since people type passwords into the name box.
 
@@ -84,6 +94,8 @@ decision log; *Gate* reviews/gate-0.md; *T n* test *n* of the inventory's sectio
 | A leaked password is changed at the other site while an intruder is signed in here | `AccountHlcs` |
 | An account is disabled and enabled again between two actions | `AccountHlcs` holds the HLCs, not the values |
 | The console changes a password while the web process runs, whose memory it cannot reach | The predicate is not cached |
+| A cookie was copied, and the owner of the account changes the password | The session gets a new secret |
+| The password is changed while a sign-in checks the old one | The HLCs are those read with the hash |
 | A session identifier is planted before sign-in | The secret is made at sign-in; one that is presented is never adopted |
 | Names are found out by trying them | One answer and one amount of work |
 
@@ -98,7 +110,7 @@ availability"), what an audit event of a failure holds.
 Deleting sessions in the handlers that change an account: no `AccountHlcs`, but the receiver must do
 it too, and a write by the console reaches no cache.
 
-**Whose call.** *Lead*, but for the two lifetimes: *owner*.
+**Whose call.** *Lead*, but for the two lifetimes: *owner*, decided 2026-12-23 as proposed.
 
 **What changes.** DM: a row `Session`, and its name in the site-local column. IP "Resolution":
 a sentence that a session's validity is no part of the cache, and so needs no entry in its
@@ -117,27 +129,33 @@ where the audit event cannot be written. The table allows either.
 **not** unique), with its own entry in `FieldHlcs`.
 
 - **Form:** 1 to 64 ASCII letters, digits, `.`, `-` and `_`, stored in lower case; anything else is
-  refused as invalid. `@` and `\` stay out, so that phase 1B can tell a directory name from a local
+  refused as invalid, and so is a name in the form of a UUID, so that a command can take a name or an
+  identifier. `@` and `\` stay out, so that phase 1B can tell a directory name from a local
   one. Null: nobody can sign in to the account by a name.
 - **A local write** of a name that another credential held here has, enabled or not, is refused as
   invalid. A write of the name the account already has writes no register: rewriting it would raise
-  its HLC and could lose the name.
+  its HLC and could lose the name (C-149).
 - **Two sites that give one name to two accounts while apart:** both rows stand. A new rule, **P-10**:
   *a sign-in name belongs to the local credential whose `SignInName` register holds it with the lowest
   HLC, ties by lowest principal identifier. It keeps the name while it is disabled. Another credential
-  that holds the name cannot be signed in to by it, and is reported to administrators, until one of
-  the two is renamed. It is computed when it is read and stored nowhere.*
+  that holds the name cannot be signed in to by it, and is reported to administrators while it is
+  enabled, with whether it is a break-glass one, until one of the two is renamed. It is computed when it
+  is read and stored nowhere.*
 - One account created at two sites is one row already (keyed by its principal, N-2), and its name
   converges as any register does (R-1).
 - A seed and a backup carry it; a restore resets nothing of it.
 - `alexandria account set-password <name>` resolves the name by this rule, prints the display name and
   the identifier, and accepts an identifier for an account that lost its name.
+- `alexandria account set-name --id <principal-id> <name>`, console only, gives an account a name without
+  an administrator. A restored site does not open, isolated or degraded, while an enabled break-glass
+  account holds a name that belongs to another.
 
-**Why the lowest HLC.** A later account can never take over the name of an earlier one, so nobody's
-password is ever tried against an account made later to catch it. The loser's sessions go on, since a
-name is not in `AccountHlcs`. An administrator always remains: a second site starts from a seed, so
-the bootstrap and the earlier break-glass accounts are common to both, and the winner of a name can
-always sign in.
+**Why the lowest HLC.** It is an order both sites compute alike, and a write made after they have
+exchanged cannot win it, so an account that has a name does not lose it to one made later in the
+ordinary course. It is not proof of which account was first: a slow clock, or a rename away and back, can
+give the name to the later one. The loser's sessions go on, since a name is not in `AccountHlcs`. **An
+administrator does not always remain.** The holder of the name may be disabled, and the loser may be the
+only administrator or the break-glass account; that is what the console command is for.
 
 **From.** *Stated*: only that a name exists: "username and password form" (IP), `account set-password
 <name>` (BDR). *Follows*: a register on the credential, since only a local account has one (R-2); the
@@ -148,7 +166,8 @@ it is a stored projection to build in the engine, the model and the fuzzer, and 
 the new name. (b) A principal identifier derived from the name (N-2): no conflict at all, and two
 people who share a name become **one account with the rights of both**. Not to be done.
 
-**Whose call.** *Owner* for what the person whose account is second meets; the rest *lead*.
+**Whose call.** *Owner* for what the person whose account is second meets, decided 2026-12-23 as
+proposed; the rest *lead*.
 
 **What changes.** DM row `LocalCredential`. Rules: P-10, and a case, the next free number being
 **C-149** (phase 1A): one name at two sites apart, in both orders of HLC and of delivery, then a rename
@@ -171,8 +190,13 @@ becomes: one site refuses; two sites agree on the holder.
 | `TokenCount` | integer | no |
 
 - **Start and end**, because a chunk is made of several blocks (DP stage 4), and DM's one block
-  identifier cannot say where it stops. Offsets count UTF-16 code units of the block's text, which the
-  extractor and the browser both use; the end is exclusive.
+  identifier cannot say where it stops. Offsets count UTF-16 code units of the block's extracted text,
+  which the extractor and the browser both use, and never fall inside a surrogate pair; the end is
+  exclusive.
+- **Block identifiers** for the slice's three formats are location scheme 1, in the pipeline document: a
+  plain text's paragraphs by ordinal; a Markdown block by the ordinals of its headings and its own, as
+  `2.1/4`; a PDF's text items by ordinal on the page. None holds a word of the source, because a
+  citation keeps its location when its source is purged.
 - **The hash covers whatever a chunk holds that its generation's identifier does not already fix.** A
   heading comes from the extractor as the text does, and may differ between platforms as the text may.
   Left out, two sites could hold different headings under one hash, and G-3 and G-8 would see nothing.
@@ -180,7 +204,8 @@ becomes: one site refuses; two sites agree on the holder.
 - **Encoding:** for each chunk in ordinal order, the ordinal; the text; the number of headings and each
   of them; the scheme version; page (0 for none), block and offset of the start, then of the end.
   Integers are 32 bits big-endian, and a text is strict UTF-8 after its length in bytes, as today. An
-  empty list stays zero bytes, so `EmptyOutputHash` and all of G-5 stand.
+  empty list stays zero bytes, so `EmptyOutputHash` and all of G-5 stand. The data model holds this, at
+  `DerivationGeneration`.
 
 **What moves.**
 
@@ -294,16 +319,21 @@ names it; T 9 leaves out what the second script creates.
 
 ---
 
-## 7. Goal 4 and the seven kinds of write
+## 7. Goal 4 and the eight other kinds of write
 
 **Proposed answer.** Yes. Goal 4 becomes: *a **local** write to a replicated table and its change commit
-in one transaction, through `StampedWriter`. The seven other writers are named, each with its rule, and
+in one transaction, through `StampedWriter`. The eight other writers are named, each with its rule, and
 nothing else writes a replicated table.* The architecture test reads the compiled assemblies and lists
 the permitted callers of `ISiteWriter.Add`, `Replace` and `Remove`, of the projections' `Store`, and of
 `ISequenceAllocator.Run`, **by type and member**: `SiteService` is one type in many files, so a list by
-type would let all of it through.
+type would let all of it through. It lists the callers of `ApplyContext.Add`, `Replace`, `Remove` and
+`RemoveDerived` and of `StampedWriter.Context` as well, so that a handler that writes through the
+context, and logs nothing, is seen.
 
-**From.** *Follows*: the seven rules the inventory cites (D-1, I-9, I-3 with I-5, G-8, G-5 and G-6 with
+The inventory has seven. The eighth is a site's own derivation of a generation whose row it already holds
+(G-8, `PublishGenerationWrite`): it stores the chunk rows and logs no change.
+
+**From.** *Follows*: the rules the inventory cites (D-1, I-9, I-3 with I-5, G-8, G-5 and G-6 with
 K-3, K-3 (b), P-1 with P-9); exceptions by type and member (Dec 13).
 
 **Alternatives.** Splitting the port so that only the engine's assembly sees the writes: the compiler
@@ -355,13 +385,13 @@ It is set as the driver's `Default Timeout`, not by the pragma: the driver's own
 that value bounds the wait for a lock, in `BeginTransaction` too, and the driver never sets the pragma.
 Set by the pragma alone, the driver would go on trying for its default of 30 seconds.
 
-**A limit to record for P1A-14:** a backup taken by the command-line tool while the web process runs
-holds the file for longer than 5 seconds on a large database. The web process's queue cannot see it, so
-its writes fail as retryable. Either the running web process takes the backup, or the web process reads
-the open `BackupRecord` and goes on waiting.
+**A backup taken by the command-line tool** while the web process runs holds the file for longer than 5
+seconds on a large database, and the web process's queue cannot see it. So a write that is refused the
+file by another process, and finds a backup record at its barrier whose lease is live, goes on waiting;
+otherwise it ends in the retryable error at the busy timeout. The mechanism is P1A-14's.
 
 **From.** *Stated*: a busy timeout, immediate transactions for the tool too (DM); `busy_timeout` as the
-limit (MSR). *New*: the two values, how they are set, the limit.
+limit (MSR). *New*: the two values, how they are set, the wait behind a backup.
 
 **Alternatives.** The start-up lock of ADR-0001 for the tool too: no second writer ever, and no command
 while the site runs.
@@ -376,9 +406,10 @@ pooled connection and not a pragma. **To be run**: that a wait of 5 seconds ends
 **Proposed answer.** The engineer adds the line to `bulk-write-exceptions.txt`, in the product's pull
 request, and says so to the reviewer. **Decision 14 allows exactly that**; the brief's "edits nothing
 under `Architecture`" gets the exception. One new type, `SqliteConnectionSetup`, holds every such
-statement, and names no table: the journal mode, secure delete and the log's size limit at each open,
-and the checkpoint (question 11). It is called by an interceptor for the model's connections and
-directly by the backup tool. `WriterLimits` is the precedent. The busy timeout needs no statement.
+statement, and names no table: the journal mode when the store opens the file, secure delete and the
+log's size limit on every connection, and the checkpoint (question 11). It is called by an interceptor
+for the model's connections and directly by the backup tool. `WriterLimits` is the precedent. The busy
+timeout needs no statement.
 
 **From.** *Stated*: Dec 14. *Follows*: `WriterLimits`.
 
@@ -398,10 +429,12 @@ statements nobody has written.
 - **The full-text index's own option: P1A-10**, which creates that table.
 - **The truncating checkpoint after a purge: here.** Purge, expunge, retention and the receiver exist
   and call nothing, and no package of the slice is given them. After a transaction that applied a purge
-  commits, the store runs the checkpoint outside any transaction. If a reader blocks it, it is tried
-  again after the next write. One also runs whenever the store opens a file, which covers a crash in
-  between, so nothing has to be stored. The purge does not wait for it and does not fail with it. On
-  PostgreSQL and in memory it does nothing.
+  commits, the store runs the checkpoint outside any transaction. If a reader or another process blocks
+  it, every process that holds the file open tries again once a minute while the log is not empty, and
+  raises an alert after an hour: an expunge from the command line ends before it could try again. One
+  also runs when the store opens the file, once in each process and not for each connection, which
+  covers a crash in between, so nothing has to be stored. The command reports whether its own succeeded.
+  The purge does not wait for it and does not fail with it. On PostgreSQL and in memory it does nothing.
 
 **From.** *Stated*: all three (DM "Sizing assumptions"; ADR-0019 "What is closed by configuration or by
 rule", the retry included); the spike is due before this package's work (Plan 11). *New*: the
@@ -449,7 +482,9 @@ meets; one baseline at the first release (Plan 7.4); no new package without the 
 **Alternatives.** (a) The design package and tool now: the usual way, an approval, and generated files
 rewritten at every schema change until the release. (b) By hand: no approval, 50 tables written twice.
 
-**Whose call.** *Lead* for now; *owner* before the first release.
+**Whose call.** *Lead* for now; *owner* before the first release. The owner decided on 2026-12-23 that the
+checked-in script, with no new package, holds until then, and that the tool and the package are asked for
+again before it.
 
 **What changes.** DM "Migrations": how the baseline is made. T 9 to T 11 stand; the proof of T 10 is a
 column added to the model. **To be run first, in a throwaway project** (the inventory's list), above all
@@ -529,18 +564,22 @@ no reader to say whether they are right.
 
 **`BlobPin`**: key `OwnerKind` (`Backup`, `Prefetch`, `Upload`, `SeedExport`), `OwnerId` (128 bits) and
 `BlobHash`, with an index on the hash; `ExpiresAt` and `ExpiresRunTime`. An upload's pin lives one hour,
-a backup's 72 hours. **A restore** deletes all but those of a seed export, whose reader may still be
-fetching; a seed carries none.
+a backup's 72 hours. A prefetch's lives one hour too, and a seed export's 14 days from the last fetch or
+pull of the site that is seeded. **A restore** deletes all but those of a seed export, whose reader may
+still be fetching, and of these the ones whose blob is absent; a seed carries none.
 
-**`Blob`**: DM's fields, `CondemnedRunTime`, and `WithoutGrace` (set by an expunge, X-7, and cleared with
-the condemnation).
+**`Blob`**: DM's fields, `CondemnedRunTime`, and `WithoutGrace` (set by an expunge, X-7, whether or not
+a pin stands, and cleared with the condemnation). A backup's or a seed export's pin holds the blob and
+clears neither; a new reference, or an upload's or a prefetch's pin, clears both.
 
 **A pin has expired, and the grace period has passed, only when both clocks say so.** K-2's list of
 decisions that remove data leaves blobs out. A wall clock that comes up three days fast after a reboot
 would otherwise end every pin and every grace period at once, under an upload or a backup in progress.
 
-**`BackupRecord`**: DM's fields, `StartedRunTime` and `LeaseExpiresAt`. `Manifest` is the SHA-256 of the
-manifest file, null until it is written. `Step`:
+**`BackupRecord`**: DM's fields, `StartedRunTime` and `LeaseExpiresRunTime`. The lease runs on the
+running-time counter: by the time of day, one written while the clock was years ahead would stop backups
+and sweeps for as long. `Manifest` is the SHA-256 of the manifest file, null until it is written.
+`Step`:
 
 | Step | Entered when | |
 |---|---|---|
@@ -550,12 +589,13 @@ manifest file, null until it is written. `Step`:
 | `Failed` | the backup gave up, or was given up | its pins are deleted |
 
 **A barrier never ends by time alone.** It ends when a transaction writes `Pinned` or `Failed`. `Failed`
-is written by the backup itself, by the next backup once the lease has run out, or by the collector once
-the lease has run out and 72 hours have passed on both clocks. The transaction that writes the pins
-checks that the record still stands at `Barrier`, the one that writes `Completed` that it stands at
-`Pinned`, and otherwise the backup gives up. So a backup that slept past its barrier cannot publish pins
-for bytes that are gone, nor be recorded as complete. While a lease runs, a second backup is refused. **A restore** marks every
-unfinished record `Failed`, its own among them, since a dump always holds itself at `Barrier`.
+is written by the backup itself, by the next backup once the lease has run out, by the collector once
+the lease has run out and 72 hours have passed on both clocks, or by a restore. The transaction that
+writes the pins checks that the record still stands at `Barrier`, the one that writes `Completed` that
+it stands at `Pinned`, and otherwise the backup gives up. So a backup that slept past its barrier cannot
+publish pins for bytes that are gone, nor be recorded as complete. While a lease runs, a second backup
+is refused. **A restore** marks every unfinished record `Failed`, its own among them, since a dump
+always holds itself at `Barrier`.
 
 **From.** *Stated*: the barrier, expiry "as its pins would", the next run marking a failure, 72 hours
 (BDR "Garbage collection barrier"; K-5); the owners (DM). *Follows*: the key; `WithoutGrace` (X-7); the
@@ -609,9 +649,12 @@ of the reset, which is written only under the new incarnation.
 
 **The break-glass passwords still to be set need no field.** Step 1 sets `RequireReset` on **every**
 local account, the break-glass ones included. The site may not open isolated or degraded while an
-enabled credential marked break-glass has it. Any local write that sets a password clears it for that
-account, in the same transaction; reaching the high-water mark of a rejoin clears it for all; a password
-that arrives by replication does not.
+enabled credential marked break-glass has it, or holds a name that belongs to another (2). **The site is
+then in maintenance, which refuses every write**, so I-9 now lets the console set a password or a name
+once the incarnation is adopted, and nothing else (C-151). At a site whose backup holds the fence of a
+deregistered peer it stays refused: that site opens only by a restore that rejoins. Any local write that
+sets a password clears it for that account, in the same transaction; reaching the high-water mark of a
+rejoin clears it for all; a password that arrives by replication does not.
 
 **From.** *Stated*: the reset, the refusal to open, when it is cleared (BDR step 1); what a load records
 (DM `SiteState`). *Follows*: the field, from I-9. *New*: one mark for both kinds of account.
@@ -729,7 +772,8 @@ server that missed the target would question the write budget, as the gate repor
 
 **Alternatives.** Wait: certainty about the mechanism, for a schema that is the same either way.
 
-**Whose call.** *Owner*. **What changes.** Nothing.
+**Whose call.** *Owner*, decided 2026-12-23: the tool is run when a database host exists, and the package
+does not wait. **What changes.** Nothing.
 
 ---
 
@@ -738,8 +782,11 @@ server that missed the target would question the write budget, as the gate repor
 1. **Do the slice's site-local writes take the counter?** K-2 stores the running time with *every*
    transaction a site commits, the site-local ones included; ADR-0001 speaks of "site-local writes that
    take no counter". Proposed: the rule stands. Sessions, jobs, pins and cursors go through the
-   allocator, take no sequence and no HLC, and are kept few (question 1's five minutes; a job renews
-   its lease rarely). ADR-0001's sentence is corrected. The cost on PostgreSQL has to be measured.
+   allocator, take no sequence and no HLC, and are kept few (question 1's five minutes; a job renews its
+   lease rarely). ADR-0001's sentence is corrected. The cost on PostgreSQL has to be measured. Two
+   processes at one site have two readings of the running time, so a transaction takes the greater of
+   its own and the counter's and never stores a lower one. `Stamp.Complete` does not do that today; it
+   is P1A-1's work.
 2. **`journal_size_limit`** is a third setting for each connection (ADR-0019), in neither the brief nor
    the inventory. It is in questions 10 and 11.
 3. **The vectors' transport blob.** A comment in `Payloads.cs` gives it to phase 1A. No package of Plan
@@ -783,22 +830,65 @@ address and certificates (with the second site). Out of the document altogether:
 
 ## Questions for the owner
 
-1. **How long may a person stay signed in?** Recommended: until 8 hours without activity, and never more
-   than 24 hours. Both can be changed at each site, so deciding otherwise costs nothing now or later.
+The owner decided all four on 2026-12-23, and took the recommendation in each.
+
+1. **How long may a person stay signed in?** Until 8 hours without use, and never more than 24 hours. Both
+   can be changed at each site.
 2. **Two sites, out of contact, each create an account with the same sign-in name for two different
-   people. When the link returns, what should the second person meet?** Recommended: the earlier account
-   keeps the name; the second person cannot sign in until an administrator gives them another name, and
-   administrators see that this is waiting. The other way is to give the second account a name with a
-   number after it automatically. Then nobody is shut out, but they are not told their new name, and it
-   is a larger change to parts already proved.
-3. **Not needed yet, but before the first release:** may the project use Microsoft's own tool and build
-   package for generating database upgrades (`dotnet-ef` and `Microsoft.EntityFrameworkCore.Design`, both
-   MIT, used in development and never shipped)? Recommended: yes, asked again then. Until the first
-   release we do without. Saying no later means writing every database upgrade by hand, for both
-   databases.
+   people. When the link returns, what should the second person meet?** The account that holds the name
+   under P-10 keeps it. The other cannot be signed in to by it until it is renamed, and administrators see
+   that it is waiting.
+3. **May the project use Microsoft's own tool and build package for generating database upgrades**
+   (`dotnet-ef` and `Microsoft.EntityFrameworkCore.Design`, both MIT, used in development and never
+   shipped)? Until the first release the baseline is the checked-in script, with no new package. The use of
+   the two is asked again before the first release.
 4. **Is there a machine yet that will run the PostgreSQL database, and can the counter load tool be run on
-   it?** Recommended: run it when one exists; this package goes on meanwhile. Waiting for it would delay
-   the package and change none of its tables.
+   it?** It is run when a database host exists, and this package does not wait for it.
+
+The owner asked in turn whether two local accounts made for one person can be joined. That is not
+designed: a directory account cannot be made twice, since its identifier is derived, and a local account's
+is generated. See "Not in the slice" below.
+
+## The review
+
+2026-12-23. An adversarial reviewer at the highest effort read the changes to the design documents before
+any test was written from them, and ran nothing. The lead accepted all fifteen findings.
+
+| | Finding | What became of it |
+|---|---|---|
+| 1 | P-10 can shut out the only administrator or the break-glass account | `account set-name` at the console; a restore does not open while a break-glass account holds a name of another's; the report says when it is one (P-10, the backup document) |
+| 2 | A restore demands a password that maintenance refuses | I-9 lets the console set a password or a name once the incarnation is adopted; C-151. Under a deregistered peer's fence the site opens only by a restore that rejoins (K-4) |
+| 3 | A password changed during a sign-in leaves a session made with the old one | The HLCs recorded are those read with the hash, and are checked again when the row is written |
+| 4 | A backup's lease by the time of day can stop backups and sweeps for years | It runs on the running-time counter: `LeaseExpiresRunTime` |
+| 5 | A backup's pin gives an expunged blob its grace period back | The pin of a backup or a seed export holds and clears nothing; an expunge marks a pinned blob too (K-5, X-7) |
+| 6 | Two processes can lower the running-time counter | A transaction takes the greater reading and never stores a lower one (K-2); code of phase 0 changes, in P1A-1 |
+| 7 | Decision 111 names one writer too few | Eight: a site's own derivation again of a generation it holds. The architecture test covers the context |
+| 8 | An expunge from the command line can leave its text in SQLite's log | Every process that holds the file open tries the checkpoint again each minute, with an alert after an hour; the command reports its own; "opened" is said exactly |
+| 9 | A backup from the command line makes a running site's writes fail | They wait while a backup record stands at its barrier with a live lease |
+| 10 | The mark of use could delay or fail an action, and an open page would never expire | Written aside, never waited for; only an action of the person counts |
+| 11 | Block identifiers, offsets and the hash's bytes were not defined | Location scheme 1 in the pipeline document; the encoding in the data model |
+| 12 | A Markdown block identifier held the headings' words | It is made of ordinals |
+| 13 | The reason given for the lowest HLC was false | The identity document and question 2 say what is true; C-149 has the name written again |
+| 14 | A copied cookie survives the change of password | The session that changes it gets a new secret |
+| 15 | Ten smaller points | ADR-0008 on the moment before the pins; a restore among those who may give a backup up; K-2 and an expunge's blob; the lives of a prefetch's and a seed export's pin; pins whose blob is absent; what the lease must exceed; a restore always ends sessions; a session dated in the future; the limit of "the same work"; no name in the form of a UUID |
+
+## To be run, not judged by reading
+
+- What `Migrate` does with no model snapshot.
+- Whether secure delete removes every byte: rows large enough for overflow pages, and the full-text index.
+- Whether the driver's timeout bounds the start of a write transaction, and how a blocked truncating
+  checkpoint reports.
+- A backup while another connection holds the write lock.
+- What site-local writes under the counter cost on PostgreSQL.
+- Whether the reference model takes the output hash from the core library.
+- The same output hash on both platforms.
+
+## Not in the slice
+
+**Joining two local accounts of one person.** Not designed. An administrator keeps one account and
+disables the other, which gives the sign-in name up first if the name belongs to it, and grants the kept
+account what the other held. What the other wrote stays under its name, and its private conversations
+stay its own. A disabled account is not reported as waiting for a name (P-10).
 
 ## Order
 
@@ -828,8 +918,17 @@ What the answers leave to a package; the number is the question's.
 - Whether one can sign in at a site that refuses stamped writes, where the audit event cannot be
   written (1).
 - One answer and one amount of work for every failed sign-in, and an audit event that never holds what
-  was typed (1).
-- Sign-in by the holder of a name (P-10), and the report of a credential that lost its name (2; C-149).
+  was typed (1). The fixed hash is of the current cost and serves an empty hash too.
+- The HLCs of a session read together with the hash that is checked, and compared again when its row is
+  written; the test changes the password between the two (1).
+- The change of one's own password by a request that can set the cookie, with a new secret (1).
+- The mark of use: written aside from the action, never waited for, for an action of the person only;
+  which requests and circuit messages are such actions (1).
+- A session with a time in the future beyond the skew bound is expired (1).
+- `account set-name`, and I-9's permission for it and for `account set-password` at a site that is not
+  open, with the refusals it does not lift (2, 19; C-151 with P1A-14).
+- Sign-in by the holder of a name (P-10), and the report of an enabled credential that lost its name,
+  which says when it is a break-glass one (2; C-149).
 - The name the first run gives the bootstrap administrator, whose credential is made with no name and an
   empty hash (2, 23).
 - The hash's algorithm and cost: the documents' figure rises and the code's does not fall; an empty hash
@@ -842,7 +941,10 @@ What the answers leave to a package; the number is the question's.
 - In the transaction that names a blob: its row must exist and not be marked as being swept, its
   condemnation is cleared, and otherwise the write is refused as `BlobMissing` (24; C-018, C-086, C-113,
   C-114).
-- Expiry of pins and of the grace period on both clocks; an expunge's condemnation without it (17).
+- Expiry of pins and of the grace period on both clocks; an expunge's condemnation without it, also of a
+  blob that is pinned (17).
+- Which pins clear a condemnation: an upload's and a prefetch's, and not a backup's or a seed export's (17;
+  C-150).
 - The collector's part in ending a barrier: the lease run out and the grace period passed (17; C-150).
 
 **P1A-9, extraction and generations**
@@ -850,6 +952,8 @@ What the answers leave to a package; the number is the question's.
 - Real headings, locations and token counts, the start and end of a chunk of several blocks, and offsets
   in UTF-16 code units (3).
 - The same output hash on Windows and on Linux, now over headings and locations too (3).
+- Location scheme 1 for plain text, Markdown and PDF text; line ends, the byte order mark and invalid
+  Unicode as the pipeline document says; no chunk boundary inside a surrogate pair (3).
 - The outcomes of `IngestionState`, its error codes, and when a quarantined source is tried again (18).
 - The job queued in the transaction that stores the version, with identifiers only (16).
 
@@ -869,13 +973,18 @@ What the answers leave to a package; the number is the question's.
 
 **P1A-14, backup and restore**
 
-- The steps, the lease (its length, and its renewal while an SQLite copy holds the writer), and the two
-  checks that the record still stands (17; C-150 with P1A-5, C-113).
-- A backup taken by the command-line tool on SQLite holds the file longer than the web process waits:
-  either the web process takes it, or it reads the open record and goes on waiting (9).
+- The steps, the lease, and the two checks that the record still stands (17; C-150 with P1A-5, C-113). The
+  lease's length: longer than the longest time without a renewal, which on SQLite is the whole copy, and
+  longer than a running process goes without storing the counter. While no process of the site runs, the
+  running time stands still and so does the lease of a backup that crashed; the next backup can wait for
+  it, since its own process counts.
+- A backup taken by the command-line tool on SQLite: a write that is refused the file finds the record at
+  its barrier with a live lease, and goes on waiting (9).
 - Telling the writer queue that its holder is a backup (8).
 - What step 1 sets aside: sessions, jobs, pins, unfinished backups, the feed and its cursors, and
   `LexicallyIndexed` (1, 4, 16 to 18).
-- `RequireReset` on every local account, `KeepSiteCredentials`, and the refusal to open while an enabled
-  break-glass account needs a reset (19; C-111).
-- `account set-password` by name or identifier (2).
+- `RequireReset` on every local account, `KeepSiteCredentials`, which keeps no session, and the refusal to
+  open while an enabled break-glass account needs a reset or holds a name of another's (2, 19; C-111,
+  C-151).
+- The pins of a seed export whose blob is absent after the load are deleted (17).
+- `account set-password` by name or identifier, and `account set-name` by identifier (2).
