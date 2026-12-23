@@ -12,6 +12,8 @@
     <ProjectReference Include="..\..\src\Alexandria.Replication\Alexandria.Replication.csproj" />
     <ProjectReference Include="..\..\src\Alexandria.Jobs\Alexandria.Jobs.csproj" />
     <ProjectReference Include="..\..\src\Alexandria.Inference.Contracts\Alexandria.Inference.Contracts.csproj" />
+    <!-- Not used by the code: this puts the self-test's program into the product's own directory. -->
+    <ProjectReference Include="..\..\src\Alexandria.SandboxSelfTest\Alexandria.SandboxSelfTest.csproj" />
   </ItemGroup>
 
 </Project>

@@ -117,6 +117,12 @@
           "Alexandria.Core": "[1.0.0, )"
         }
       },
+      "alexandria.testing": {
+        "type": "Project",
+        "dependencies": {
+          "xunit.v3.extensibility.core": "[4.0.3, )"
+        }
+      },
       "xunit.v3.extensibility.core": {
         "type": "CentralTransitive",
         "requested": "[4.0.3, )",
