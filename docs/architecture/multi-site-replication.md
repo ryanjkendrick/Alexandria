@@ -121,7 +121,9 @@ metric:
   `statement_timeout`, and connections use TCP keepalives with `tcp_user_timeout`, so a worker that
   loses its connection or freezes mid-transaction is terminated and its lock released within
   seconds rather than at the operating system's default of hours. On SQLite the single writer
-  queue already bounds this, with `busy_timeout` as the limit.
+  queue bounds this: a write waits in it no longer than the same 5 seconds and then fails with the
+  same retryable error, and the busy timeout bounds only the wait on another process that holds
+  the file (see "SQLite specifics" in the data model).
 - **High-volume events are batched.** Audit events that accompany no other write (logins,
   assistant queries, administrative reads) go through a batching writer that commits many events
   in one transaction under one acquisition; the request completes when its batch commits, so
