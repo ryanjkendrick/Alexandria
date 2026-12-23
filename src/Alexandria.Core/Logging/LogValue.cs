@@ -34,19 +34,32 @@ public readonly record struct LogValue
     public static LogValue Duration(TimeSpan duration) => new(duration.ToString("c", CultureInfo.InvariantCulture));
 
     /// <summary>
-    /// The types of a failure and of the exceptions inside it, outermost first. Never its message,
-    /// data or stack: a message may quote a value of a row or of a request.
+    /// The types of a failure and of the exceptions inside it, outermost first, every one of an
+    /// aggregate's included. Never its message, data or stack: a message may quote a value of a row
+    /// or of a request.
     /// </summary>
     public static LogValue Failure(Exception failure)
     {
         ArgumentNullException.ThrowIfNull(failure);
         var types = new List<string>();
-        for (var e = failure; e is not null; e = e.InnerException)
-        {
-            types.Add(e.GetType().FullName ?? e.GetType().Name);
-        }
-
+        AddTypes(failure, types);
         return new(string.Join(" > ", types));
+    }
+
+    private static void AddTypes(Exception failure, List<string> types)
+    {
+        types.Add(failure.GetType().FullName ?? failure.GetType().Name);
+        if (failure is AggregateException aggregate)
+        {
+            foreach (var inner in aggregate.InnerExceptions)
+            {
+                AddTypes(inner, types);
+            }
+        }
+        else if (failure.InnerException is { } inner)
+        {
+            AddTypes(inner, types);
+        }
     }
 
     public override string ToString() => _text ?? "(none)";

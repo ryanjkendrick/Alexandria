@@ -66,9 +66,44 @@ public class LoggingTests
         Assert.Throws<ArgumentException>(() => what.Render([LogValue.Count(3)]));
     }
 
-    [Fact]
-    public void A_template_with_an_unclosed_parameter_is_refused()
+    [Theory]
+    [InlineData("Lost {Rows")]
+    [InlineData("Lost {Rows} of {Rows}.")]
+    [InlineData("Lost {}.")]
+    [InlineData("Lost {2Rows}.")]
+    [InlineData("Lost {Rows:N0}.")]
+    [InlineData("Lost {Row Count}.")]
+    [InlineData("Lost {{Rows}}.")]
+    public void A_template_with_an_unclosed_repeated_or_formatted_parameter_is_refused(string template)
     {
-        Assert.Throws<ArgumentException>(() => new ProductEvent(1, "Broken", EventSeverity.Error, "Lost {Rows"));
+        Assert.Throws<ArgumentException>(() => new ProductEvent(1, "Broken", EventSeverity.Error, template));
+    }
+
+    [Fact]
+    public void Braces_inside_a_value_are_not_taken_for_a_parameter()
+    {
+        var what = new ProductEvent(1, "Served", EventSeverity.Information, "Served {Path} to {document}.");
+        var route = new RecordedRoute("/{capability}/{document}");
+
+        Assert.Equal("Served /cap-none/{document} to 4.", what.Render([LogValue.Of(RecordedPath.Of(route, null)), LogValue.Count(4)]));
+    }
+
+    [Fact]
+    public void The_silent_log_refuses_what_a_real_one_refuses()
+    {
+        var what = new ProductEvent(1, "Kept", EventSeverity.Information, "Kept {Rows}.");
+
+        ProductLog.None.Write(what, LogValue.Count(1));
+        Assert.Throws<ArgumentException>(() => ProductLog.None.Write(what));
+    }
+
+    [Fact]
+    public void A_failure_of_several_is_recorded_with_the_types_of_each()
+    {
+        var failure = new AggregateException(new InvalidOperationException("a", new FormatException("b")), new ArgumentException("c"));
+
+        Assert.Equal(
+            "System.AggregateException > System.InvalidOperationException > System.FormatException > System.ArgumentException",
+            LogValue.Failure(failure).ToString());
     }
 }

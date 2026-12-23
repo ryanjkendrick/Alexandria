@@ -30,6 +30,7 @@ internal sealed class DirectSite : IAsyncDisposable
     private readonly int _randomSeed;
     private readonly Func<SiteEnvironment, SiteEnvironment>? _configure;
     private readonly IInterceptor? _observer;
+    private readonly IProductLog? _log;
 
     private DirectSite(
         ISiteDatabaseProvider databases,
@@ -41,8 +42,10 @@ internal sealed class DirectSite : IAsyncDisposable
         string name,
         int randomSeed,
         Func<SiteEnvironment, SiteEnvironment>? configure,
-        IInterceptor? observer)
+        IInterceptor? observer,
+        IProductLog? log)
     {
+        _log = log;
         _databases = databases;
         _database = database;
         Store = store;
@@ -113,7 +116,7 @@ internal sealed class DirectSite : IAsyncDisposable
         var snapshot = await _databases.Snapshot(_database);
         await using (snapshot)
         {
-            return await Open(_databases, await _databases.Restore(snapshot), Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure);
+            return await Open(_databases, await _databases.Restore(snapshot), Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure, log: _log);
         }
     }
 
@@ -123,7 +126,7 @@ internal sealed class DirectSite : IAsyncDisposable
     /// is given the observer this site's was given.
     /// </summary>
     public async Task<DirectSite> NewInstance() =>
-        await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure, _observer);
+        await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure, _observer, _log);
 
     private static async Task<DirectSite> Create(
         SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null,
@@ -150,7 +153,7 @@ internal sealed class DirectSite : IAsyncDisposable
             PasswordIterations = 1_000,
         };
         environment = configure?.Invoke(environment) ?? environment;
-        return Task.FromResult(new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure, observer));
+        return Task.FromResult(new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure, observer, log));
     }
 
     public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, TestContext.Current.CancellationToken);
