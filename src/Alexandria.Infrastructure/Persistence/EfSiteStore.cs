@@ -31,7 +31,7 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
         _consistentRead = SiteDatabaseProviders.ConsistentReadIsolation(settings.Provider);
         Transactions = settings.Mechanism switch
         {
-            SequenceMechanism.RowLock => new RowLockSequenceAllocator(NewWriterContext, settings.Provider),
+            SequenceMechanism.RowLock => new RowLockSequenceAllocator(NewWriterContext, settings.Provider, settings.Log),
             SequenceMechanism.SingleCommitter => new SingleCommitterSequenceAllocator(NewWriterContext, settings.Provider, settings.CommitterBatchLimit),
             _ => throw new NotSupportedException($"There is no sequence mechanism {settings.Mechanism}."),
         };

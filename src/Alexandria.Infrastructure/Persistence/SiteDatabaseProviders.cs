@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using Alexandria.Core.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -21,6 +22,9 @@ public enum SequenceMechanism
 /// <param name="ConnectionString">The provider's connection string.</param>
 public sealed record SiteDatabaseSettings(string Provider, string ConnectionString)
 {
+    /// <summary>Where the store logs; nothing is kept unless the composition root gives a log.</summary>
+    public IProductLog Log { get; init; } = ProductLog.None;
+
     /// <summary>Interceptors the composition root adds to every context, such as one that observes transactions.</summary>
     public IReadOnlyList<IInterceptor> Interceptors { get; init; } = [];
 
@@ -192,6 +196,10 @@ public static class SiteDatabaseProviders
     /// </summary>
     public static bool IsRolledBackByServer(string provider, Exception exception) =>
         HasSqlState(provider, exception, PostgresErrorCodes.DeadlockDetected, PostgresErrorCodes.SerializationFailure);
+
+    /// <summary>Whether an exception, or one it wraps, is the provider's report that the server broke a deadlock (SQLSTATE 40P01).</summary>
+    public static bool IsDeadlock(string provider, Exception exception) =>
+        HasSqlState(provider, exception, PostgresErrorCodes.DeadlockDetected);
 
     /// <summary>Whether an exception, or one it wraps, is the provider's report of a unique violation (SQLSTATE 23505).</summary>
     public static bool IsUniqueViolation(string provider, Exception exception) =>

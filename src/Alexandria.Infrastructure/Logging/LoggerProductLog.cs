@@ -1,0 +1,34 @@
+using Alexandria.Core.Logging;
+using Microsoft.Extensions.Logging;
+
+namespace Alexandria.Infrastructure.Logging;
+
+/// <summary>
+/// The product's events written to the framework's logging, under the category
+/// <see cref="Category"/>: the only place in the product that calls it. The values are given to a
+/// structured sink by the names of the template's parameters, and no exception is passed on.
+/// </summary>
+public sealed class LoggerProductLog(ILoggerFactory factory) : IProductLog
+{
+    public const string Category = "Alexandria";
+
+    private readonly ILogger _logger = (factory ?? throw new ArgumentNullException(nameof(factory))).CreateLogger(Category);
+
+    public void Write(ProductEvent what, params LogValue[] values)
+    {
+        ArgumentNullException.ThrowIfNull(what);
+        var message = what.Render(values);
+        var state = what.Parameters
+            .Zip(values, (name, value) => KeyValuePair.Create(name, (object?)value.ToString()))
+            .Append(KeyValuePair.Create("{OriginalFormat}", (object?)what.Template))
+            .ToList();
+        _logger.Log(Level(what.Severity), new EventId(what.Id, what.Name), state, exception: null, (_, _) => message);
+    }
+
+    private static LogLevel Level(EventSeverity severity) => severity switch
+    {
+        EventSeverity.Information => LogLevel.Information,
+        EventSeverity.Warning => LogLevel.Warning,
+        _ => LogLevel.Error,
+    };
+}
