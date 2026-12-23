@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 169 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 170 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 169 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 170 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -503,6 +503,8 @@ backup's.
 
   Before any name is given, the ledger asks who could still give the change, and to whom: if an instance that
   answers exchanges (open or degraded) holds its row, the change is not lost, and not receiving it is a finding.
+  An older instance of the writer's own site is not counted as such a holder where the change was written before its writer went back,
+  the instance judged is past its sequence and the writer shows GoneBack (seed 104,136, under P1A-0): it has a name of its own.
   One holder is not asked (decision 97): an older instance of the other site that holds a change written after going
   back, where the instance judged holds another noted change at its coordinates; neither serves the other anything of
   that stream, so the change is named written after going back.
@@ -1863,17 +1865,49 @@ All 133 patches apply over this tree, and 129 are run. The other 122 lines were 
 runs, is clean and compared to the end; no history that was there before changed a step or a count.
 
 **Seeds 104,001 to 104,600: ten with findings, traced.** All ten replay as the hosted survey reported them. Causes in the fuzzer
-are corrected here; the others wait for the model's correction or for a ruling, and nothing outside the fuzzer was changed.
+are corrected here, and nothing outside the fuzzer was changed. The seeds of the causes marked open stay found until the model or the
+rule is corrected.
 
 | Seeds | What was found | Side |
 |---|---|---|
-| 104,069 and 104,149 | an instance that knows no incarnation of its peer pulls from an older instance of it, and learns the current one in the same pull; the product admits nothing more from it (I-10), the model judges only at the handshake | the model; open |
-| 104,192 | the peer's row is deregistered and registered again; the model drops the fact that an older instance pruned a needed change, and with it the PrunedHistory alert (decision 102, K-1) | the model; open |
-| 104,136 | a change held only by an older instance of its writer's own site, its coordinates used again after going back; the ledger's names speak of an instance of the other site | ruling needed |
-| 104,362 | a site put back in place deregisters its peer, prunes past the peer's cursor and registers it again: at the cursor it holds no row, so nothing shows that it went back, and two histories join in silence (I-10) | ruling needed |
-| 104,187 and 104,585 | the convergence point decided from the peer rows of an instance that has adopted nothing | the fuzzer; corrected |
-| 104,295 and 104,311 | the convergence point left a site without a current instance | the fuzzer; corrected |
-| 104,509 | the convergence point left a site stopped as a jumped clock with its clock at the true time | the fuzzer; corrected |
+| 104,069 and 104,149 | an instance that knows no incarnation of its peer pulls from an older instance of it, and learns the current one in the same pull; the product admits nothing more from it (I-10), the model judges only at the handshake | A: the model; open |
+| 104,192 | the peer's row is deregistered and registered again; the model drops the fact that an older instance pruned a needed change, and with it the PrunedHistory alert (decision 102, K-1) | B: the model; open |
+| 104,136 | a change held only by an older instance of its writer's own site, its coordinates used again after going back; the ledger's names spoke only of an instance of the other site | C: an accepted loss; the ledger names it |
+| 104,362 | a site put back in place deregisters its peer, prunes past the peer's cursor and registers it again: at the cursor it holds no row, so nothing shows that it went back, and two histories join in silence (I-10) | D: the rule; open |
+| 104,187 and 104,585 | the convergence point decided from the peer rows of an instance that has adopted nothing | E: the fuzzer; corrected |
+| 104,295 and 104,311 | the convergence point left a site without a current instance | F: the fuzzer; corrected |
+| 104,509 | the convergence point left a site stopped as a jumped clock with its clock at the true time | G: the fuzzer; corrected |
+
+*The rulings.*
+
+- A (I-10) and B (decision 102): the model is wrong on both, and is to be corrected, with a point of K-4 met on the way: on a seed
+  it writes the exporter's peer row before the adoption, not in it. 104,069, 104,149 and 104,192 stay found until then.
+- C: an accepted loss, that of decision 100 (3) with a holder of the writer's own site. The ledger counts it apart, only where the
+  writer shows its GoneBack alert; without that alert it stays a finding.
+- D: to be closed by a change of the rule, in a decision of its own: a site keeps the identifier of the last change it pruned from
+  its own stream. 104,362 stays found until then, and has no name in the ledger or in the comparison of the sites.
+- E, F and G: accepted as corrected. F and G add operator steps to the convergence point.
+- T-5, met in G: a site that accepted its time on a slow clock stops when the clock is corrected, and stays stopped until a reboot.
+  Recorded as a question; nothing changes.
+
+*The ledger's name for C.* A change its writer committed before it was put back, above the state it was put back to, is counted as
+`Ledger written before going back, held by an older instance of the writer's own site, reported by GoneBack` where the only holders
+that answer are older instances of the writer's own site, the instance judged has received the stream at or past the change's
+sequence, and the writer shows GoneBack. In 104,136 and in its fixed history the writer is by then stopped, replaced by a restore
+of its own backup: the alert is read there, as for decision 100 (3), and the site's newest instance shows none. A ledger test holds
+the name: with the alert hidden, or with the newest instances shown to have received nothing, the change is a finding.
+
+*Histories for A, B and D.* They find something today, so they are not in the fixed set, and the tree has no place for saved
+histories outside it. Their steps:
+
+- A (13 steps, the peers unregistered, B the lower site): one second passes; A is backed up and restored as A#2 beside A#1; A#2 pulls
+  B#1 and completes; B#1 pulls A#2; B is backed up and restored as B#2 beside B#1; B#2 pulls A#2 and completes; A#2 pulls B#2; B#1
+  pulls A#2; A#1 pulls B#1. In the last pull the model takes A#2's three changes and the product none.
+- B (18 steps): the first 16 steps of `c142-retired-instance-pruned-its-own-stream`; then A deregisters B
+  and registers it again. The PrunedHistory alert then shows in the product only.
+- D (14 steps, A the lower site): one second passes; A creates a project; settle; A is backed up, writes a page, settles and is put
+  back; A deregisters B and creates a label; 91 days pass; A prunes its change log and registers B again; settle; converge. B holds
+  the page, A does not, and no alert says so.
 
 *The convergence point, corrected.* Each step is one an operator has, and the last three are counted:
 
@@ -1886,11 +1920,15 @@ are corrected here; the others wait for the model's correction or for a ruling, 
 - A site stopped as a jumped clock whose wall clock is not ahead of the true time is rebooted, its operating system reporting the
   clock synchronised. T-5 lets it write again "once a time is accepted after a reboot" (104,509).
 
-*Fixed histories.* Four are new, 169 in all: `s104187-registers-nothing-at-an-unadopted-site` (9 steps),
+*Fixed histories.* Five are new, 170 in all: `s104136-written-before-going-back-held-at-the-writers-site` (22 steps),
+`s104187-registers-nothing-at-an-unadopted-site` (9),
 `s104311-current-gone-back-behind-a-retired-newest` (20), `s104295-only-ever-seeded-and-no-current-instance` (13) and
 `s104509-the-true-time-a-jumped-clock` (11). Each found what its seed found before the correction, and is clean after it. The
-three counts have a floor of 1. In the 66 earlier fixed histories that put an instance back, seed a site or set a clock none of the
-three steps is taken, and all 66 are clean. The whole fixed set and the seeded faults were not run for this change.
+three counts and the ledger's new name have a floor of 1. In the 66 earlier fixed histories that put an instance back, seed a site
+or set a clock none of the three steps is taken, and all 66 are clean.
+
+*Runs.* The whole of `FixedSeedTests` passes, 358 tests in 571 s, over the budget of 300 s as before; `InstrumentTests`, `LedgerTests`
+and `PlantTests` pass, 131. 104,136 is clean and compared to the end. The seeded faults were not run for this change.
 
 ## Round twenty-one
 
