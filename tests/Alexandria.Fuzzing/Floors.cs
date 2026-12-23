@@ -149,6 +149,9 @@ public static class Floors
         // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an
         // older one (held by m77).
         [Ledger.BeforeGoingBackReported] = 1,
+        // Seed 104,136 (the ruling on it): the same held by an older instance of the writer's own site; held by
+        // s104136-written-before-going-back-held-at-the-writers-site.
+        [Ledger.BeforeGoingBackAtTheWritersSiteReported] = 1,
         [Oracle.CurrentPulledBeforeAnOlderKey] = 1,
         // Seeds 100,382, 101,200 and 101,468 (I-10, decision 98): a change held only by an older instance the newest may not ask,
         // reported by its writer's GoneBack (held by s100382-written-after-going-back-held-by-an-older-instance).

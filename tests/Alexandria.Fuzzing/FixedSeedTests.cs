@@ -3448,6 +3448,36 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(165),
         ]) { Unregistered = true }),
 
+        // Seed 104,136's shape built by hand (the lead's ruling on it; decision 100 (3)): A#2, restored beside A#1, writes a page (9)
+        // that A#1 and B take, is put back to before it (11), and writes two others over its coordinates (12, 13); it goes back, and so
+        // does B (18). A#2 is backed up and restored in its place (21). At the convergence point A#1 alone still answers with the first
+        // page, both newest instances hold another at its coordinates, and nobody asks for it: lost, as A#2's GoneBack reports.
+        ("s104136-written-before-going-back-held-at-the-writers-site", new History(104136UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, false, null),
+            new SettleStep(6, 20),
+            new CompleteRestoreStep(7, "A"),
+            new TakeBackupStep(8, "A", "b7"),
+            new CreatePageStep(9, "A", "g8", "r8", "p2", null, "t8"),
+            new SettleStep(10, 20),
+            new PutBackStep(11, "b7"),
+            new CreatePageStep(12, "A", "g11", "r11", "p2", null, "t11"),
+            new CreatePageStep(13, "A", "g12", "r12", "p2", null, "t12"),
+            new SettleStep(14, 20),
+            new TakeBackupStep(15, "B", "b13"),
+            new CreatePageStep(16, "B", "g14", "r14", "p2", null, "t14"),
+            new SettleStep(17, 20),
+            new PutBackStep(18, "b13"),
+            new SettleStep(19, 20),
+            new TakeBackupStep(20, "A", "b18"),
+            new RestoreBackupStep(21, "b18", true, false, true, false, null),
+            new ConvergeStep(22),
+        ])),
+
         // Seeds 104,187 and 104,585, their shape built by hand (I-9, E11): a page of A's reaches B forged at the largest logical
         // counter, and A is seeded from B, whose seed holds that stamp: the adoption is refused (no counter is left), so A#2 has
         // adopted nothing. What such an instance shows of its peers is not compared (E11), and it differs: the model writes the
@@ -4189,6 +4219,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Counters = [Ledger.AboveTheFenceAtAnOlderInstanceReported],
             Facts = [(145, Fuzzing.Facts.Parted("B"), "no stream parted"),
                 (165, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Parted("B")), "mode OpenDegraded, restore OpenDegraded, high-water mark of 4 streams; parted stream of B fence+1 naming A")],
+        },
+        ["s104136-written-before-going-back-held-at-the-writers-site"] = new(22, 0)
+        {
+            Counters = [Ledger.BeforeGoingBackAtTheWritersSiteReported],
         },
         ["s104187-registers-nothing-at-an-unadopted-site"] = new(9, 0)
         {
