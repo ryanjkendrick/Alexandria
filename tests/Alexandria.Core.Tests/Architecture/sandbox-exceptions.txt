@@ -1,0 +1,4 @@
+# The types of src that implement Alexandria.Core.Extraction.IExtractionSandbox, by themselves or by way of a
+# type they derive from. ADR-0015: what such a type starts is confined by nothing but itself, so each is named
+# here, once it passes the tests of the contract (SandboxContractTests), and any other fails the build.
+# One per line: assembly | type | which platform it is for, and the tests it passes.

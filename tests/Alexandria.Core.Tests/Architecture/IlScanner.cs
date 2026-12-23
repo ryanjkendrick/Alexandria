@@ -344,6 +344,15 @@ internal static partial class IlScanner
                 var parameters = member.DecodeMethodSignature(SignatureNames.Instance, null).ParameterTypes;
                 return new Call(type, reader.GetString(member.Name), parameters, bannedArguments);
 
+            case HandleKind.MethodDefinition:
+                // A method of the scanned assembly itself, which a reference from outside would name the same way.
+                var definition = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
+                return new Call(
+                    TypeName(reader, definition.GetDeclaringType()),
+                    reader.GetString(definition.Name),
+                    definition.DecodeSignature(SignatureNames.Instance, null).ParameterTypes,
+                    []);
+
             default:
                 return null;
         }
@@ -379,7 +388,7 @@ internal static partial class IlScanner
             : TypeName(reader, handle);
     }
 
-    private static string TypeName(MetadataReader reader, TypeDefinitionHandle handle)
+    internal static string TypeName(MetadataReader reader, TypeDefinitionHandle handle)
     {
         var type = reader.GetTypeDefinition(handle);
         var declaring = type.GetDeclaringType();
@@ -389,7 +398,7 @@ internal static partial class IlScanner
             : $"{TypeName(reader, declaring)}+{name}";
     }
 
-    private static string TypeName(MetadataReader reader, TypeReferenceHandle handle)
+    internal static string TypeName(MetadataReader reader, TypeReferenceHandle handle)
     {
         var type = reader.GetTypeReference(handle);
         var name = reader.GetString(type.Name);
@@ -404,7 +413,7 @@ internal static partial class IlScanner
     private static partial Regex ArityRegex();
 
     // Names the types of a method signature, so that overloads can be told apart.
-    private sealed class SignatureNames : ISignatureTypeProvider<string, object?>
+    internal sealed class SignatureNames : ISignatureTypeProvider<string, object?>
     {
         public static readonly SignatureNames Instance = new();
 
