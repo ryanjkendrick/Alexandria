@@ -77,10 +77,33 @@ public static class ProductSlice
         SiteService site, EntityRef actor, EntityId page, UploadedFile file, CancellationToken cancellationToken) =>
         throw Missing(nameof(AddAttachment));
 
-    /// <summary>Adds a revision of a page to its revision <paramref name="parent"/>, with the author's line about it.</summary>
+    /// <summary>Adds a revision of a page to its revision <paramref name="parent"/>, with the author's line about it, if any.</summary>
     public static Task<LocalWriteOutcome<EntityRef>> AddPageRevision(
-        SiteService site, EntityRef actor, EntityId page, EntityId parent, string markdown, string? summary, CancellationToken cancellationToken) =>
-        throw Missing(nameof(AddPageRevision));
+        SiteService site, EntityRef actor, EntityId page, EntityId parent, string markdown, string? summary, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return summary is null
+            ? site.AddRevision(actor, new EntityRef(EntityKind.Page, page), parent, ValueSet<EntityId>.Empty, markdown, fileName: null, cancellationToken)
+            : throw Missing(nameof(AddPageRevision));
+    }
+
+    // ---- Handlers whose request changes shape in this package, for tests that need them as they are ------------
+
+    /// <summary>Sets the password of a principal's local credential and nothing else of it.</summary>
+    public static Task<LocalWriteOutcome<bool>> SetPassword(
+        SiteService site, EntityRef actor, EntityId principal, string password, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return site.SetCredential(actor, principal, new CredentialEdit(new FieldValue<string>(password), null, null, null), cancellationToken);
+    }
+
+    /// <summary>Publishes the generation of a source by extractor and chunker 1, as the contract's list of texts.</summary>
+    public static Task<LocalWriteOutcome<GenerationPublication>> PublishGeneration(
+        SiteService site, EntityRef actor, EntityRef source, EntityRef root, EntityId configuration, IReadOnlyList<string> texts, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return site.PublishGeneration(actor, source, root, 1, 1, configuration, texts, cancellationToken);
+    }
 
     // ---- Derived data -----------------------------------------------------------------------------
 
