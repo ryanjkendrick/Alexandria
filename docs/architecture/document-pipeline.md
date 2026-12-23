@@ -41,20 +41,33 @@ is the same on every platform, because it uses ordinals and nothing that depends
 
 | Format | Block | Block id |
 |--------|-------|----------|
-| Plain text | A paragraph: a run of lines each of which holds something other than spaces and tabs. Its text is those lines, joined by a line feed | Its ordinal in the file, from 1: `12` |
-| Markdown | A heading, paragraph, list item, table cell or code block, in document order | The ordinals of the headings it stands under, from the outermost, joined by dots; a slash; and its ordinal under the last of them, from 1. `2.1/4` is the fourth block under the first heading inside the second. A heading is block 0 of itself, `2.1/0`, and what precedes the first heading has nothing before the slash, `/3` |
-| PDF | A text item | Its ordinal on its page, from 1; the page stands beside it in the location |
+| Plain text | A paragraph: an unbroken run of lines each of which holds something other than spaces and tabs. Its text is those lines, joined by a line feed | Its ordinal in the file, from 1: `12` |
+| Markdown | A leaf of the document, in document order: a heading, paragraph, code block, table cell or image reference | The ordinals of the headings it stands under, from the outermost, joined by dots; a slash; and its ordinal under the last of them, from 1. `2.1/4` is the fourth block under the first heading inside the second. A heading is block 0 of itself, `2.1/0`, and what precedes the first heading has nothing before the slash, `/3` |
+| PDF | A text item | Its ordinal in the extractor's content order on its page, from 1; the page stands beside it in the location |
 
+- **A block is a leaf, also when it is empty.** A container (a list, a list item, a quotation, a table) is
+  none, whatever it holds: its leaves are counted in their place. What stands inside a leaf belongs to it
+  and is not counted again, so an image within a paragraph is part of that paragraph. Raw HTML is read as
+  the text it is, as the renderer reads it.
 - **A heading stands inside** the nearest heading before it of a higher rank, and is counted among those
-  that stand directly inside the same one, whatever ranks were skipped between.
+  that stand directly inside the same one, whatever ranks were skipped between. A heading inside a
+  quotation or a list item opens no path: it is a block like any other where it stands.
+- **How a text file is read.** A byte order mark decides the encoding, and without one it is UTF-8. A
+  carriage return with a line feed, a carriage return alone and a line feed alone each end a line, and
+  nothing else does.
+- **What makes a PDF's text item** is the one part of scheme 1 that is not settled here. Which operators
+  make an item is fixed with the extractor, by tests on both platforms and against the viewer, before any
+  generation of a PDF is published.
 - **No id holds a word of the source.** A citation keeps its location when its source is purged and its
   quoted text is blanked (rule X-5), so a path made of the headings' words would keep them. The words are
   in the chunk's heading trail, which goes with the chunk.
 - **An offset counts UTF-16 code units**, from 0, in the block's **extracted text**: for Markdown the text
   without its marks, not the source. In the extracted text a line ends with a line feed, however the
   file ends it, a byte order mark is not part of it, and what is not valid Unicode has been replaced by
-  U+FFFD. No chunk starts or ends inside a surrogate pair. The text of a chunk is therefore always
-  valid, and its output hash can always be taken.
+  U+FFFD, and so has U+0000, which is valid Unicode and which PostgreSQL stores in no text. No chunk
+  starts or ends inside a surrogate pair. The text of a chunk can therefore always be stored on both
+  databases, and its output hash can always be taken.
+- **A chunk's end** is always given in its last block, and never as the start of the block after it.
 
 ## Ingestion pipeline
 
@@ -94,7 +107,7 @@ flowchart LR
    per-job scratch directory (the child never sees the blob store, the database, the secrets file
    or the key ring), passes the format hint on the command line, gives the child an explicit
    minimal environment block, inherits nothing but the stdout and stderr pipes, and reads the
-   `ExtractedDocument` (an ordered list of blocks: heading, paragraph, list item, table cell, code,
+   `ExtractedDocument` (an ordered list of blocks: heading, paragraph, table cell, code block,
    image reference, each with a source-structure block id and a location) from a bounded output
    file in the same directory after the child exits. The sandbox denies **all** network access
    including loopback, and makes the scratch directory the only writable path and, with the runtime

@@ -221,8 +221,7 @@ the last entry can never widen access.
   site (see the backup document), because the backup may predate a revocation. Unless the restore
   rejoins a peer, which brings the replicated passwords up to date, it also blocks every local
   account until its password is reset, and does not open until that has been done at the console for
-  each break-glass account that is enabled and none of them holds a sign-in name that belongs to
-  another account.
+  each break-glass account that is enabled, and each of those has a sign-in name that belongs to it.
 
 ## Permission consistency across sites
 

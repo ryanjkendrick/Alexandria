@@ -163,14 +163,20 @@ marks every unfinished backup its dump holds. The transaction that writes the pi
 its record still stands at the barrier, and the one that completes the backup that it still stands
 at its pins; a backup that finds itself marked as failed stops there. So one that was paused past
 its barrier cannot publish pins for bytes that have been swept meanwhile, nor be recorded as
-complete without them. A backup is refused while another's lease runs.
+complete without them.
+
+A `backup create` that finds another's lease running waits for it. If that backup completes or fails, or
+its lease runs out, the new one goes on, and in the last case marks it as failed. If the lease is
+renewed meanwhile, the other backup is alive, and the new one is refused and names it. The wait is
+therefore never longer than one lease. It also ends at a site where no other process runs: the waiting
+process measures the running time itself, and stores the counter at the interval as every process does.
 
 The lease is a reading of the running-time counter (rule K-2) and not a time of day: a wall clock
 that was far ahead when it was written, and is then put right, would otherwise hold up every backup
-and every sweep until that day comes. It must be longer than the longest time the backup goes
-without renewing it, which on SQLite is the whole copy, since the backup itself then holds the only
-writer. It must also be longer than a running process goes without storing the counter, because the
-process that takes the backup measures from what was stored last.
+and every sweep until that day comes. It is longer than two times together: the longest the backup
+goes without renewing it, which on SQLite is the whole copy, since the backup itself then holds the
+only writer; and the five minutes that a running process may be ahead of the counter it last stored,
+because the process that takes the backup measures from what is stored.
 
 **SQLite.** The online backup API copies pages from the live database, so a hash set read before the
 copy completes could miss an upload committed during it. The backup therefore holds the
@@ -235,42 +241,45 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    configuration. The site is closed to users. **This step makes no replicated write** (rule I-9):
    everything it changes is site-local, and whatever a restore must record in a replicated table,
    such as the audit event for the credential reset or a password set at the console, is written
-   after step 2, under the new incarnation. A write made here would take the next sequence of the
-   old incarnation, which the peer may already hold for a different change. **All jobs are paused**:
-   retention purge, garbage collection and re-ingestion must not run against a database that has
-   gone back in time. **What was under way at the backup is set aside:** a job that was running is
-   queued again under its next lease token, every unfinished backup is marked as failed (the dump
-   holds its own at the barrier), every pin is deleted but a seed export's whose blob is here, and
-   so are the index feed and its cursors. No source counts as lexically indexed any more, and the
-   full-text entries are built again from the chunks, which the backup holds; the rendered-view
-   cache is empty and refills on demand. **Site-local security state is reset:** every personal
-   access token is revoked, every session is ended, every inference host is disabled pending
-   re-approval, and the list of profiles offered for general chat is emptied. A backup is a snapshot
-   of the past, and the past may contain a token that was revoked or a host that was disabled
-   *because of* the incident the restore is recovering from; none of these tables replicate, so no
-   peer can correct them. `--keep-site-credentials` skips this reset, but for the sessions, which
-   always end and cost each person one sign-in, for the "lost database, intact blobs" case where no
-   revocation has happened since the backup; the choice is recorded with what was loaded
-   (`SiteState`), because the reset's audit event comes later. **Local passwords** are replicated
-   registers (`LocalCredential`), so the hashes in the backup may predate a password change or a
-   disable. With `--rejoin`, step 4 brings them up to date before the site opens. Until then, and
-   for good in an isolated or single-site restore, which has no peer to correct them, step 1 sets
-   `RequireReset` on every local account: such an account cannot log in until an administrator
-   resets its password or `alexandria account set-password` does so at the console. Break-glass
-   accounts cannot wait for an administrator, because they are the way in when nothing else works,
-   and cannot be left as they are either: the restore may be recovering from the very incident in
-   which one of their passwords leaked and was rotated after the backup. The tool lists them, and
-   **the site does not open, isolated or degraded, while an enabled break-glass account still
-   requires a reset, or holds a sign-in name that belongs to another account** (rule P-10): the
-   operator performing the restore, who already has the console, runs `alexandria account
-   set-password` for each, and `account set-name` where the name is not its own. Both commands are
-   accepted only once step 2 has adopted the new incarnation, because what they write is replicated,
-   and from then on although the site is still in maintenance; nothing else that is written there
-   is, but the skew override (rule I-9). They are refused for any other cause that refuses a write.
-   One of these can be in the backup itself: a site that its peer had deregistered comes back with
-   that fence, and while it stands no password can be set. Such a site opens only by a restore that
-   rejoins, once the peer has registered it again and the high-water mark is reached (rule K-4). A
-   password set this way is a new write with a fresh HLC: it replicates when the site rejoins and,
+   under the new incarnation: the first in the transaction that adopts it (step 2), the second after
+   it. A write made here would take the next sequence of the old incarnation, which the peer may
+   already hold for a different change. **All jobs are paused**: retention purge, garbage collection
+   and re-ingestion must not run against a database that has gone back in time. **What was under way
+   at the backup is set aside:** a job that was running is queued again under its next lease token,
+   every unfinished backup is marked as failed (the dump holds its own at the barrier), every pin is
+   deleted but a seed export's whose blob is here, and so are the index feed and its cursors. No
+   source counts as lexically indexed any more, and the full-text entries are built again from the
+   chunks, which the backup holds; the rendered-view cache is empty and refills on demand.
+   **Site-local security state is reset:** every personal access token is revoked, every session is
+   ended, every inference host is disabled pending re-approval, and the list of profiles offered for
+   general chat is emptied. A backup is a snapshot of the past, and the past may contain a token
+   that was revoked or a host that was disabled *because of* the incident the restore is recovering
+   from; none of these tables replicate, so no peer can correct them. `--keep-site-credentials`
+   skips this reset, but for the sessions, which always end and cost each person one sign-in, for
+   the "lost database, intact blobs" case where no revocation has happened since the backup; the
+   choice is recorded with what was loaded (`SiteState`), because the reset's audit event comes
+   later. **Local passwords** are replicated registers (`LocalCredential`), so the hashes in the
+   backup may predate a password change or a disable. With `--rejoin`, step 4 brings them up to date
+   before the site opens. Until then, and for good in an isolated or single-site restore, which has
+   no peer to correct them, step 1 sets `RequireReset` on every local account: such an account
+   cannot log in until an administrator resets its password or `alexandria account set-password`
+   does so at the console. Break-glass accounts cannot wait for an administrator, because they are
+   the way in when nothing else works, and cannot be left as they are either: the restore may be
+   recovering from the very incident in which one of their passwords leaked and was rotated after
+   the backup. The tool lists them, and **the site does not open, isolated or degraded, while an
+   enabled break-glass account still requires a reset, or has no sign-in name that belongs to it**
+   (rule P-10): the operator performing the restore, who already has the console, runs `alexandria
+   account set-password` for each, and `account set-name` where it has no name or one that belongs
+   to another. Both commands are accepted only once step 2 has adopted the new incarnation, because
+   what they write is replicated, and from then on although the site is still in maintenance;
+   nothing else that a person or a command writes there is, but the skew override, and a command
+   that also enabled an account would be refused (rule I-9). They are refused for any other cause
+   that refuses a write. One of these can be in the backup itself: a site that its peer had
+   deregistered comes back with that fence, and while it stands neither a password nor a name can be
+   set. Such a site opens by a restore that rejoins, once the peer has registered it again and the
+   high-water mark is reached; or with `--keep-site-credentials`, which requires no reset, and then
+   read-only under that fence, if each enabled break-glass account has its name already (rule K-4).
+   A password set this way is a new write with a fresh HLC: it replicates when the site rejoins and,
    like any register, replaces an older change made at the peer. A write at this site that sets a
    password clears the requirement for that account in the same transaction, and a password that
    arrives by replication does not; it is cleared for every account when a rejoin's replay reaches

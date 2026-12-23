@@ -55,10 +55,12 @@ This document lists the controls built into the design.
   are still the ones it was made under, each recognised by the HLC of the write that set it. This is
   evaluated from the database at every action and never cached. A password changed or an account
   disabled at either site, or at the console, therefore ends the account's sessions on their next
-  action, also when the account has been enabled again meanwhile. The session that changed its own
-  password goes on under a new secret, so that a copy of its old cookie opens nothing; the change is
-  therefore made by a request whose answer can set the cookie, and not over an open circuit. While a
-  password must be changed, a session permits that one action and no other.
+  action, also when the account has been enabled again meanwhile. A session that changes its own
+  password ends too: its row is deleted and a new one made, with a new identifier and a new secret,
+  so that a copy of the old cookie opens nothing and every other circuit and tab of the old session
+  has ended. The new one keeps the time of the sign-in, from which its absolute lifetime runs. The
+  change is therefore made by a request whose answer can set the cookie, and not over an open
+  circuit. While a password must be changed, a session permits that one action and no other.
 - **Use is what the person does.** An action of the person extends the idle lifetime; the traffic
   that an open page causes by itself does not. The mark is written aside from the action, which
   never waits for it and does not fail with it.
@@ -101,14 +103,14 @@ This document lists the controls built into the design.
   replicated, so a `--rejoin` restore receives any change made since the backup before it opens; an
   isolated or single-site restore has no peer to correct it, so every local account is blocked until
   its password is reset, and the site does not open until that has been done at the console for each
-  break-glass account that is enabled and none of them holds a sign-in name that belongs to another
-  account (rule P-10). The restore may be recovering from the very incident in which one of those
-  passwords leaked. Peer registrations and pinned thumbprints are kept, because a pin only tightens
-  what the site accepts and a rejoin must verify the peer before any admin screen is open; a
-  `--rejoin` restore prints the peer's registered identity and thumbprint for the operator to
-  confirm on the console, and `--reset-peers` clears the registrations when a peer's certificate was
-  compromised, after which the site opens isolated and the peer is re-registered through the admin
-  UI. Revocations and host disables are also replicated audit events that a restored site re-applies
+  break-glass account that is enabled, and each of those has a sign-in name that belongs to it (rule
+  P-10). The restore may be recovering from the very incident in which one of those passwords
+  leaked. Peer registrations and pinned thumbprints are kept, because a pin only tightens what the
+  site accepts and a rejoin must verify the peer before any admin screen is open; a `--rejoin`
+  restore prints the peer's registered identity and thumbprint for the operator to confirm on the
+  console, and `--reset-peers` clears the registrations when a peer's certificate was compromised,
+  after which the site opens isolated and the peer is re-registered through the admin UI.
+  Revocations and host disables are also replicated audit events that a restored site re-applies
   from the peer's stream.
 
 ## Authorisation
