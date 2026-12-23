@@ -71,6 +71,8 @@ P1A-1/index-feed 1A
 P1A-1/receipt-audit-class 1A
 P1A-1/running-time 1A
 P1A-1/sign-in-name 1A
+P1A-1/sqlite-file 1A
+P1A-1/writer-queue 1A
 
 # Cases of phase 1A that this package's schema holds only a part of. The tests of P1A-1 hold that part; the
 # line stays until the package named has the rest, though P1A-1 is done.

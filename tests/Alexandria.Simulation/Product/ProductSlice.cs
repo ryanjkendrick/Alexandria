@@ -34,6 +34,9 @@ public static class ProductSlice
     /// <summary>Brings the store's database to the current schema by the checked-in migrations of its provider (decision 113).</summary>
     public static Task Migrate(EfSiteStore store, CancellationToken cancellationToken) => throw Missing(nameof(Migrate));
 
+    /// <summary>The checked-in create script that the baseline migration of a provider (<see cref="SiteDatabaseProviders"/>) runs, as it is checked in (decision 113).</summary>
+    public static string BaselineScript(string provider) => throw Missing(nameof(BaselineScript));
+
     /// <summary>
     /// A store that takes the time from <paramref name="time"/> wherever it waits or tries again: the queue of
     /// writers and the repeated checkpoint on SQLite (decision 112).
