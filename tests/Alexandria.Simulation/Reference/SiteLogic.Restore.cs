@@ -136,6 +136,11 @@ internal sealed partial class SiteLogic
 
         Store.AdoptionRefused = false;
         Store.NotAdopted = false;
+        if (exporter is { } seededFrom)
+        {
+            Store.Peers[seededFrom] = new PeerRecord(); // K-4: the exporter is registered in the adoption, with its audit event below; an adoption refused above registers nothing.
+        }
+
         SiteId? registered = null;
         if (Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed))
         {
@@ -297,7 +302,6 @@ internal sealed partial class SiteLogic
             Store.Retired[incarnation] = (site, fence);
         }
 
-        Store.Peers[seed.Exporter] = new PeerRecord();
         foreach (var held in seed.Chunks)
         {
             Store.Chunks[held.Key] = held.Value;
