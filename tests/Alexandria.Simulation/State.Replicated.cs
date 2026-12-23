@@ -271,7 +271,11 @@ public sealed record CredentialView(
     Register<string> PasswordHash,
     Register<bool> IsEnabled,
     Register<bool> IsBreakGlass,
-    Register<bool> MustChangePassword);
+    Register<bool> MustChangePassword)
+{
+    /// <summary>The sign-in name's register (P-10; decision 108); null where the host has no such register yet.</summary>
+    public Register<string?>? SignInName { get; init; }
+}
 
 public sealed record ModelProfileView(
     EntityRef Profile,

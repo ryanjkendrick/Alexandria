@@ -1,0 +1,83 @@
+# Every way the product writes a replicated table, by the type and member that calls it (decision 111).
+# One per line: called <- caller | the rule or decision that permits it. NamedWritersTests compares the list
+# with the compiled assemblies, both ways. A line may be added with the product's change that needs it, and
+# is then named to the reviewer (decision 14).
+
+# The store's own writes: the apply context, the two writers that have no change to apply, and the projections.
+ISiteWriter.Add <- ApplyContext.Add | D-1: the context the receiver and the stamped writer apply a change through
+ISiteWriter.Add <- SiteService+LoadSeedTransaction.UnderExclusion | I-9: the load of a seed
+ISiteWriter.Remove <- ApplyContext.Remove | D-1: the context the receiver and the stamped writer apply a change through
+ISiteWriter.Remove <- ApplyContext.RemoveDerived | D-1: the context the receiver and the stamped writer apply a change through
+ISiteWriter.Remove <- SiteService+ActivityAuditRetention.UnderExclusion | K-3 (b): activity audit events past their period
+ISiteWriter.Replace <- ApplyContext.Replace | D-1: the context the receiver and the stamped writer apply a change through
+ISiteWriter.Store <- IncrementalProjection+Work.Content | P-1: a projection stored in the transaction of its change
+ISiteWriter.Store <- IncrementalProjection+Work.Keys | P-1: a projection stored in the transaction of its change
+ISiteWriter.Store <- IncrementalProjection+Work.Projects | P-1: a projection stored in the transaction of its change
+ISiteWriter.Store <- IncrementalProjection+Work.Trees | P-1: a projection stored in the transaction of its change
+ISiteWriter.Store <- Reprojection.Store | P-9: the projections stored again
+
+# Writes through the apply context that no rule of a change makes.
+ApplyContext.Add <- PublishGenerationWrite.Write | G-8: the site's own derivation of a generation whose row it already holds stores its chunks
+ApplyContext.Add <- SiteService+ObtainChunkSets.UnderExclusion | G-8: chunks fetched from the peer
+ApplyContext.RemoveDerived <- SiteService+ChunkCollection.UnderExclusion | G-6, K-3: derived rows collected
+ApplyContext.RemoveDerived <- SiteService+EmbeddingReconciler.UnderExclusion | G-5, K-3: derived rows collected
+ApplyContext.Replace <- IncarnationMerge.Merge | I-3, I-5: incarnations merged from a handshake
+ApplyContext.Replace <- IncarnationMerge.MergeKept | I-3, I-5: incarnations merged from a handshake, those kept until now
+
+# Takers of the stamped writer's context.
+StampedWriter.get_Context <- PublishEmbeddingsWrite.Write | D-4: judges a set before it is written, and writes nothing through the context
+StampedWriter.get_Context <- PublishGenerationWrite.Write | G-8: the context of the site's own derivation, above
+StampedWriter.get_Context <- SetEmbeddingRoleWrite.Write | G-7: notes the sources to look at again, and writes nothing through the context
+
+# The rules of the change types, by which the receiver and the stamped writer apply one change alike (D-1).
+IRuleContext.Add <- EmbeddingSets.Store | D-1, D-4
+IRuleContext.Add <- GenerationRule.Apply | D-1, G-3
+IRuleContext.Add <- IdentityRules.ApplySite | D-1, I-3
+IRuleContext.Add <- PurgeRule.Apply | D-1, X-5, X-6, X-7
+IRuleContext.Add <- PurgeRule.Stub | D-1, X-5, X-6, X-7
+IRuleContext.Add <- RowRules.CreateContested | D-1, N-2, R-1
+IRuleContext.Add <- RowRules.CreateOnce | D-1, N-2, R-1
+IRuleContext.Remove <- PurgeRule.Remove | D-1, X-5, X-6, X-7
+IRuleContext.Remove <- PurgeRule.RemoveDerived | D-1, X-5, X-6, X-7
+IRuleContext.Remove <- PurgeRule.RemoveIfHeld | D-1, X-5, X-6, X-7
+IRuleContext.Remove <- PurgeRule.Stub | D-1, X-5, X-6, X-7
+IRuleContext.RemoveDerived <- GenerationRule.Apply | D-1, G-3
+IRuleContext.Replace <- AssistantRules.CreateMessage | D-1, X-7
+IRuleContext.Replace <- EmbeddingSets.Store | D-1, D-4
+IRuleContext.Replace <- GenerationRule.Apply | D-1, G-3
+IRuleContext.Replace <- PurgeRule.Apply | D-1, X-5, X-6, X-7
+IRuleContext.Replace <- PurgeRule.RewriteMessages | D-1, X-5, X-6, X-7
+IRuleContext.Replace <- PurgeRule.Stub | D-1, X-5, X-6, X-7
+IRuleContext.Replace <- RowRules.Store | D-1, N-2, R-1
+
+# The database context itself, outside the store that implements the port.
+DbContext.Entry <- EfSiteStore.FindText | X-6: reads the columns of a row a search came upon; writes nothing
+
+# The site's transactions. Each ends in the one place that stores the counter (K-2).
+ISequenceAllocator.Run <- SiteService+KeepingRunTime.Run | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.AcceptSkew | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Adopt | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.ApplyBatch | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.CollectChunks | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.CompleteRestore | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.EnableReplication | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Expunge | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.ExpungeConversationsOf | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Initialise | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.LoadSeed | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.OpenPull | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.PruneChangeLog | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.PullChanges | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.PullChunkSets | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.ReceiveOutOfStream | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.ReconcileEmbeddings | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Refused | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.RegisterPeer | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.ReprojectIfNeeded | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Respond | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.RestoreBackup | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Run | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.RunRetention | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Serve | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Start | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.Stop | K-2: a transaction of the site service

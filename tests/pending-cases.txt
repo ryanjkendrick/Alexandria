@@ -61,3 +61,8 @@
 # Decisions 98 to 100 (C-137 to C-141, and C-131 and C-132 as decision 100 has them) pass in the product's pull
 # request after the model's.
 # Decision 102 (C-142) passes in the product's pull request after the model's.
+
+# P1A-1 (Spec/P1A-1): the subjects of the package (decision 118), each pending as a whole. The subjects
+# whose names end in "held" hold what phase 0 has already; they pass today and are not listed.
+P1A-1/data-model 1A
+P1A-1/output-hash 1A

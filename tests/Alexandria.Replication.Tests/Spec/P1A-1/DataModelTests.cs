@@ -1,0 +1,237 @@
+using Alexandria.Core.Storage;
+using Alexandria.Infrastructure.Persistence;
+using Alexandria.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace Alexandria.Replication.Tests.Spec.P1A_1;
+
+// The model against the data model: data-model.md is read as it is checked in and compared with what EF
+// Core maps, both ways, so that neither can gain a table or a field without the other. What the document
+// has and the slice does not is listed below, from "Where the slice ends" of P1A-1-decisions.md; a line of
+// the list that is no longer true fails, so the package that adds the table takes the line away.
+public sealed class DataModelTests
+{
+    private static readonly string[] TablesOutOfTheSlice =
+    [
+        "GroupMembership", "UserProfile", "PersonalAccessToken", "SiteSetting", "RenderedArtifact", "InferenceHost", "UsageRecord",
+
+        // Not a table of the core model on either provider (decision 110).
+        "FullTextEntry",
+
+        // A list on its message and not a table ("Assistant", Citation).
+        "Citation",
+    ];
+
+    private static readonly string[] FieldsOutOfTheSlice =
+    [
+        "Site.PublicAddress",
+        "ReplicationPeer.ReplicationUrl", "ReplicationPeer.IssuerAndSubject", "ReplicationPeer.PinnedThumbprints",
+        "Embedding.Dimensions", "EmbeddingSpace.ModelName",
+        "Conversation.LastModelProfileId", "Conversation.ReviewOptIn",
+        "Message.TokenUsage", "Message.Taint",
+        "ModelProfile.ContextPerSlot", "ModelProfile.KvCacheType", "ModelProfile.Parameters", "ModelProfile.HasSystemRole",
+    ];
+
+    private static readonly string[] Coordinates = ["OriginSiteId", "OriginIncarnation", "OriginSequence"];
+
+    // "Other coordinates kept on a row (ProjectIdOrigin, a purge's stub) are columns of their own, one for each part."
+    private static readonly Dictionary<string, string[]> FieldsOfSeveralColumns = new(StringComparer.Ordinal)
+    {
+        ["Page.ProjectIdOrigin"] = ["ProjectIdOriginSiteId", "ProjectIdOriginIncarnation", "ProjectIdOriginSequence"],
+        ["Document.ProjectIdOrigin"] = ["ProjectIdOriginSiteId", "ProjectIdOriginIncarnation", "ProjectIdOriginSequence"],
+        ["Attachment.DeletedOrigin"] = ["DeletedOriginSiteId", "DeletedOriginIncarnation", "DeletedOriginSequence"],
+        ["PurgedEntity.Stub"] =
+            ["StubOwner", "StubParent", "StubMergedFrom", "StubHlc", "StubOriginSiteId", "StubOriginIncarnation", "StubOriginSequence"],
+    };
+
+    // "RejectedChange: the change's coordinates", which the row gives in words and not as fields.
+    private static readonly string[] RejectedChangeCoordinates = ["OriginSiteId", "OriginIncarnation", "Sequence"];
+
+    [SubjectFact(Subjects.DataModel, "N-3", "R-7", "107", "108", "109", "110", "114", "115")]
+    public void Every_table_and_field_of_the_document_that_the_slice_needs_is_in_the_model_and_nothing_else_is()
+    {
+        var document = DataModelDocument.Load();
+        var model = SiteModel.Describe().ToDictionary(t => t.Name, StringComparer.Ordinal);
+        var differences = new List<string>();
+        differences.AddRange(document.Fields.Keys.Except(TablesOutOfTheSlice).Except(model.Keys).Select(t => $"table {t}: in the document, not in the model"));
+        differences.AddRange(model.Keys.Except(document.Fields.Keys).Select(t => $"table {t}: in the model, not in the document"));
+        foreach (var (name, table) in model.Where(t => document.Fields.ContainsKey(t.Key)))
+        {
+            var expected = document.Fields[name]
+                .Where(f => !FieldsOutOfTheSlice.Contains($"{name}.{f}"))
+                .SelectMany(f => FieldsOfSeveralColumns.GetValueOrDefault($"{name}.{f}", [f]))
+                .Concat(name == "RejectedChange" ? RejectedChangeCoordinates : [])
+                .Concat(table.IsReplicated ? Coordinates : [])
+                .ToHashSet(StringComparer.Ordinal);
+            var held = table.Columns.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+
+            // "A row that two creations can meet on (N-2) also has OriginHlc", which no row of the document repeats.
+            if (table is { IsReplicated: true } && table.Identity != RowIdentity.Random)
+            {
+                held.Remove("OriginHlc");
+            }
+
+            differences.AddRange(expected.Except(held).Select(f => $"{name}.{f}: in the document, not in the model"));
+            differences.AddRange(held.Except(expected).Select(f => $"{name}.{f}: in the model, not in the document"));
+        }
+
+        Assert.True(
+            differences.Count == 0,
+            $"The model is not the document:{Environment.NewLine}{string.Join(Environment.NewLine, differences.Order(StringComparer.Ordinal))}");
+    }
+
+    [SubjectFact(Subjects.DataModelHeld, "110", "115")]
+    public void What_is_listed_as_out_of_the_slice_is_in_the_document_and_not_in_the_model()
+    {
+        var document = DataModelDocument.Load();
+        var model = SiteModel.Describe();
+        var tables = TablesOutOfTheSlice.Where(t => !document.Fields.ContainsKey(t) || model.Any(m => m.Name == t)).ToList();
+        var fields = FieldsOutOfTheSlice.Where(f => f.Split('.') is not [var table, var field]
+            || !document.Fields[table].Contains(field)
+            || model.Any(m => m.Name == table && m.Columns.Any(c => c.Name == field))).ToList();
+        Assert.Empty(tables);
+        Assert.Empty(fields);
+    }
+
+    [SubjectFact(Subjects.DataModel, "R-7", "107", "110", "114", "115")]
+    public void Each_table_is_replicated_or_site_local_as_the_document_says_and_the_change_log_is_neither()
+    {
+        var document = DataModelDocument.Load();
+        var model = SiteModel.Describe();
+        Assert.Equal(
+            document.Replicated.Except(TablesOutOfTheSlice).Order(StringComparer.Ordinal),
+            model.Where(t => t.IsReplicated).Select(t => t.Name).Order(StringComparer.Ordinal));
+
+        // The document's column names the full-text index in words and not by its table.
+        Assert.Equal(
+            document.SiteLocal.Except(TablesOutOfTheSlice).Where(t => t != "full-text index").Append("Change").Order(StringComparer.Ordinal),
+            model.Where(t => !t.IsReplicated).Select(t => t.Name).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("Change", document.Replicated.Concat(document.SiteLocal));
+    }
+
+    // N-1: a UUID v7 made at the origin; N-2: an identifier derived from what the row is or relates, or the
+    // row keyed by what it belongs to. The slice adds no replicated table, so these are phase 0's.
+    [SubjectFact(Subjects.DataModelHeld, "N-1", "N-2")]
+    public void Each_replicated_row_is_identified_as_the_document_says()
+    {
+        var expected = new Dictionary<RowIdentity, string[]>
+        {
+            [RowIdentity.Random] =
+                ["Attachment", "AuditEvent", "Conversation", "Document", "DocumentVersion", "Message", "ModelProfile", "Page", "PageRevision", "Project"],
+            [RowIdentity.Derived] =
+            [
+                "Chunk", "ChunkingConfiguration", "DerivationGeneration", "Embedding", "EmbeddingSpace", "GlobalSetting", "Label", "LabelAssignment",
+                "LocalGroupMembership", "ModelProfileAccessEntry", "Principal", "ProjectMembership", "ProjectModelPolicyEntry", "RoleAssignment",
+            ],
+            [RowIdentity.KeyedByOwner] = ["LocalCredential", "ModelProfileAccess", "ProjectModelPolicy", "PurgedEntity", "Site"],
+        };
+        var model = SiteModel.Describe().Where(t => t.IsReplicated).ToList();
+        foreach (var (identity, tables) in expected)
+        {
+            Assert.Equal(tables, model.Where(t => t.Identity == identity).Select(t => t.Name).Order(StringComparer.Ordinal));
+        }
+    }
+
+    [SubjectTheory(Subjects.DataModel, "K-5", "107", "110", "114", "115")]
+    [InlineData("Session", "Id")]
+    [InlineData("LocalLoginState", "PrincipalId")]
+    [InlineData("Blob", "Hash")]
+    [InlineData("BlobPin", "OwnerKind", "OwnerId", "BlobHash")]
+    [InlineData("Job", "Id")]
+    [InlineData("BackupRecord", "Id")]
+    [InlineData("IngestionState", "Source")]
+    [InlineData("IndexChange", "Sequence")]
+    [InlineData("IndexCursor", "Consumer")]
+    public void Each_new_table_has_the_key_the_document_gives_it(string table, params string[] key)
+    {
+        foreach (var model in BothModels())
+        {
+            var entity = Table(model, table);
+            Assert.Equal(key.Order(StringComparer.Ordinal), entity.FindPrimaryKey()!.Properties.Select(p => Column(entity, p)).Order(StringComparer.Ordinal));
+        }
+    }
+
+    [SubjectTheory(Subjects.DataModel, "P-10", "K-5", "107", "108", "114", "115")]
+    [InlineData("Session", true, "SecretHash")]
+    [InlineData("Session", false, "PrincipalId")]
+    [InlineData("LocalCredential", false, "SignInName")]
+    [InlineData("BlobPin", false, "BlobHash")]
+    [InlineData("Job", false, "Status", "RunAfterRunTime")]
+    [InlineData("Receipt", false, "Kind", "AuditClass", "StoredAt")]
+    public void Each_index_the_decisions_ask_for_is_there_and_is_unique_only_where_they_say(string table, bool unique, params string[] columns)
+    {
+        foreach (var model in BothModels())
+        {
+            var entity = Table(model, table);
+            var index = Assert.Single(entity.GetIndexes(), i => i.Properties.Select(p => Column(entity, (IProperty)p)).SequenceEqual(columns));
+            Assert.Equal(unique, index.IsUnique);
+        }
+    }
+
+    [SubjectTheory(Subjects.DataModel, "108", "109", "114", "115")]
+    [InlineData("LocalCredential", "SignInName", true)]
+    [InlineData("DocumentVersion", "Comment", true)]
+    [InlineData("PageRevision", "Summary", true)]
+    [InlineData("Attachment", "SizeBytes", false)]
+    [InlineData("Receipt", "AuditClass", true)]
+    [InlineData("SiteCounter", "NextIndexSequence", false)]
+    [InlineData("SiteCounter", "WebInstanceId", true)]
+    [InlineData("SiteState", "KeepSiteCredentials", false)]
+    [InlineData("Chunk", "Heading", false)]
+    [InlineData("Chunk", "Location", false)]
+    [InlineData("Chunk", "TokenCount", false)]
+    [InlineData("Blob", "CondemnedAt", true)]
+    [InlineData("Blob", "CondemnedRunTime", true)]
+    [InlineData("Blob", "SweepingAt", true)]
+    public void Each_new_field_may_be_null_exactly_where_the_decisions_say(string table, string column, bool nullable)
+    {
+        foreach (var model in BothModels())
+        {
+            var entity = Table(model, table);
+            var property = Assert.Single(entity.GetProperties(), p => Column(entity, p) == column);
+            Assert.Equal(nullable, property.IsNullable);
+        }
+    }
+
+    [SubjectFact(Subjects.DataModelHeld, "N-5")]
+    public void No_reference_between_rows_is_a_foreign_key()
+    {
+        foreach (var model in BothModels())
+        {
+            Assert.Empty(model.GetEntityTypes().SelectMany(e => e.GetForeignKeys()).Where(k => !k.IsOwnership)
+                .Select(k => $"{k.DeclaringEntityType.GetTableName()} to {k.PrincipalEntityType.GetTableName()}"));
+        }
+    }
+
+    // "No array columns or other provider-only types in the core model; vectors and HLC maps are stored as binary or JSON."
+    [SubjectFact(Subjects.DataModelHeld, "R-2", "110")]
+    public void No_column_has_a_type_only_one_provider_has()
+    {
+        string[] forbidden = ["[]", "vector", "hstore", "range"];
+        foreach (var model in BothModels())
+        {
+            var found = model.GetEntityTypes()
+                .SelectMany(e => e.GetProperties().Select(p => (Column: $"{e.GetTableName()}.{Column(e, p)}", Type: p.GetColumnType())))
+                .Where(c => forbidden.Any(f => c.Type.Contains(f, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            Assert.Empty(found);
+        }
+    }
+
+    private static IReadOnlyList<IModel> BothModels()
+    {
+        // Built from the configuration alone: no connection is opened, so no server is needed.
+        using var sqlite = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseSqlite("Data Source=:memory:").Options);
+        using var postgreSql = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseNpgsql("Host=unused").Options);
+        return [sqlite.GetService<IDesignTimeModel>().Model, postgreSql.GetService<IDesignTimeModel>().Model];
+    }
+
+    private static IEntityType Table(IModel model, string table) =>
+        model.GetEntityTypes().FirstOrDefault(e => e.GetTableName() == table)
+        ?? throw new Xunit.Sdk.XunitException($"The model has no table {table}.");
+
+    private static string Column(IEntityType entity, IProperty property) =>
+        property.GetColumnName(StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema())) ?? property.Name;
+}

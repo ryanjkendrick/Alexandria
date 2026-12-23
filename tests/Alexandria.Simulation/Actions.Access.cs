@@ -38,6 +38,9 @@ public sealed record SetCredential(SiteRef Site, EntityRef Actor, EntityRef Prin
     public Edit<bool> IsBreakGlass { get; init; }
 
     public Edit<bool> MustChangePassword { get; init; }
+
+    /// <summary>The name the person signs in with, or null for none (P-10; decision 108).</summary>
+    public Edit<string?> SignInName { get; init; }
 }
 
 /// <summary>

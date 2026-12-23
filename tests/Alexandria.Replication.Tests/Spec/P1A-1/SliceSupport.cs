@@ -1,0 +1,101 @@
+using System.Data.Common;
+using System.Globalization;
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+using Alexandria.Infrastructure.Persistence;
+using Alexandria.Simulation.Hosting;
+using Microsoft.Data.Sqlite;
+using Npgsql;
+
+namespace Alexandria.Replication.Tests.Spec.P1A_1;
+
+/// <summary>
+/// The subjects of this package (decision 118). One the engineer has to build something for is listed in
+/// pending-cases.txt; the subjects whose names end in "held" hold what phase 0 has already and are not.
+/// </summary>
+internal static class Subjects
+{
+    public const string DataModel = "P1A-1/data-model";
+    public const string DataModelHeld = "P1A-1/data-model-held";
+    public const string Migrations = "P1A-1/migrations";
+    public const string SqliteFile = "P1A-1/sqlite-file";
+    public const string SqliteFileHeld = "P1A-1/sqlite-file-held";
+    public const string WriterQueue = "P1A-1/writer-queue";
+    public const string WriterQueueHeld = "P1A-1/writer-queue-held";
+    public const string Checkpoint = "P1A-1/checkpoint";
+    public const string ChangeBesideRowHeld = "P1A-1/change-beside-row-held";
+    public const string FilesByHash = "P1A-1/files-by-hash";
+    public const string NamedWritersHeld = "P1A-1/named-writers-held";
+    public const string RunningTime = "P1A-1/running-time";
+    public const string RunningTimeHeld = "P1A-1/running-time-held";
+    public const string OutputHash = "P1A-1/output-hash";
+    public const string OutputHashHeld = "P1A-1/output-hash-held";
+    public const string SignInName = "P1A-1/sign-in-name";
+    public const string AuditClassOfReceipt = "P1A-1/receipt-audit-class";
+    public const string IndexFeed = "P1A-1/index-feed";
+}
+
+/// <summary>A write transaction given as a function, for what no handler does.</summary>
+internal sealed class Work<T>(
+    Func<ISiteWriter, SiteCounter, CancellationToken, Task<TransactionEnd<T>>> underExclusion,
+    Func<CancellationToken, Task>? prepare = null) : ISiteTransaction<T>
+{
+    public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => prepare?.Invoke(cancellationToken) ?? Task.CompletedTask;
+
+    public Task<TransactionEnd<T>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken) =>
+        underExclusion(writer, counter ?? throw new InvalidOperationException("The database has no counter: initialise the site first."), cancellationToken);
+}
+
+/// <summary>Reads of a database that go round the store: raw columns and the catalogue, on either provider.</summary>
+internal static class RawDatabase
+{
+    public static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    public static async Task<IReadOnlyList<string>> Query(string connectionString, bool postgreSql, string sql)
+    {
+        await using DbConnection connection = postgreSql ? new NpgsqlConnection(connectionString) : new SqliteConnection(connectionString);
+        await connection.OpenAsync(Cancel);
+        return await Query(connection, sql);
+    }
+
+    /// <summary>The rows of a query, each as its values joined by a bar; a null is written so.</summary>
+    public static async Task<IReadOnlyList<string>> Query(DbConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await using var reader = await command.ExecuteReaderAsync(Cancel);
+        var rows = new List<string>();
+        while (await reader.ReadAsync(Cancel))
+        {
+            rows.Add(string.Join('|', Enumerable.Range(0, reader.FieldCount)
+                .Select(i => reader.IsDBNull(i) ? "null" : Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture))));
+        }
+
+        return rows;
+    }
+
+    /// <summary>Every column and index of a database, in a form two databases of one provider can be compared in, without the migrator's own table.</summary>
+    public static async Task<IReadOnlyList<string>> Catalogue(string connectionString, bool postgreSql) => postgreSql
+        ?
+        [
+            .. await Query(connectionString, true, """
+                SELECT 'column', table_name, column_name, data_type, udt_name, is_nullable, coalesce(column_default, ''), is_identity
+                FROM information_schema.columns WHERE table_schema = current_schema() AND table_name <> '__EFMigrationsHistory' ORDER BY table_name, column_name
+                """),
+            .. await Query(connectionString, true, """
+                SELECT 'index', tablename, indexname, indexdef FROM pg_indexes
+                WHERE schemaname = current_schema() AND tablename <> '__EFMigrationsHistory' ORDER BY tablename, indexname
+                """),
+        ]
+        :
+        [
+            .. await Query(connectionString, false, """
+                SELECT 'column', m.name, c.name, c.type, c."notnull", c.dflt_value, c.pk FROM sqlite_master m, pragma_table_info(m.name) c
+                WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '__EFMigrations%' ORDER BY m.name, c.name
+                """),
+            .. await Query(connectionString, false, """
+                SELECT 'index', m.name, i.name, i."unique", i.origin, x.seqno, x.name FROM sqlite_master m, pragma_index_list(m.name) i, pragma_index_info(i.name) x
+                WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '__EFMigrations%' ORDER BY m.name, i.name, x.seqno
+                """),
+        ];
+}
