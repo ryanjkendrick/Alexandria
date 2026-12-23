@@ -189,9 +189,23 @@ public sealed class DataModelTests
     {
         foreach (var model in BothModels())
         {
-            var entity = Table(model, table);
-            var property = Assert.Single(entity.GetProperties(), p => Column(entity, p) == column);
-            Assert.Equal(nullable, property.IsNullable);
+            Assert.Equal(nullable, Property(model, table, column).IsNullable);
+        }
+    }
+
+    // A lease, a wait and an age are compared with the counter (K-2, K-5), so each is stored as the counter is.
+    [SubjectTheory(Subjects.DataModel, "K-2", "K-5", "114", "116")]
+    [InlineData("Blob", "CondemnedRunTime")]
+    [InlineData("BlobPin", "ExpiresRunTime")]
+    [InlineData("Job", "LeaseExpiresRunTime")]
+    [InlineData("Job", "RunAfterRunTime")]
+    [InlineData("BackupRecord", "StartedRunTime")]
+    [InlineData("BackupRecord", "LeaseExpiresRunTime")]
+    public void Each_reading_of_the_running_time_is_stored_as_the_counter_is(string table, string column)
+    {
+        foreach (var model in BothModels())
+        {
+            Assert.Equal(Property(model, "SiteCounter", "RunTime").GetColumnType(), Property(model, table, column).GetColumnType());
         }
     }
 
@@ -220,12 +234,19 @@ public sealed class DataModelTests
         }
     }
 
-    private static IReadOnlyList<IModel> BothModels()
+    internal static IReadOnlyList<IModel> BothModels()
     {
         // Built from the configuration alone: no connection is opened, so no server is needed.
         using var sqlite = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseSqlite("Data Source=:memory:").Options);
         using var postgreSql = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseNpgsql("Host=unused").Options);
         return [sqlite.GetService<IDesignTimeModel>().Model, postgreSql.GetService<IDesignTimeModel>().Model];
+    }
+
+    internal static IProperty Property(IModel model, string table, string column)
+    {
+        var entity = Table(model, table);
+        return entity.GetProperties().FirstOrDefault(p => Column(entity, p) == column)
+            ?? throw new Xunit.Sdk.XunitException($"The table {table} has no column {column}.");
     }
 
     private static IEntityType Table(IModel model, string table) =>

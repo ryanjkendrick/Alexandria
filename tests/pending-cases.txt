@@ -68,6 +68,8 @@ P1A-1/data-model 1A
 P1A-1/output-hash 1A
 P1A-1/files-by-hash 1A
 P1A-1/index-feed 1A
+P1A-1/migrations 1A
+P1A-1/checkpoint 1A
 P1A-1/receipt-audit-class 1A
 P1A-1/running-time 1A
 P1A-1/sign-in-name 1A
@@ -78,3 +80,8 @@ P1A-1/writer-queue 1A
 # line stays until the package named has the rest, though P1A-1 is done.
 # C-149 closes at P1A-4 (whose name it is, the sign-in refused, the report).
 C-149 1A
+# C-150 closes at P1A-5 (the collector, a blob swept without grace, the pins it respects) and P1A-14 (the
+# backup and its lease); the later of the two takes the line out.
+C-150 1A
+# C-151 closes at P1A-14 (a restore and what it does to the sign-in), with P1A-4 (the name).
+C-151 1A

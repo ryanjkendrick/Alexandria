@@ -19,7 +19,14 @@ internal sealed class SqliteFileProvider : ISiteDatabaseProvider
 
     public bool RunsWritersConcurrently => false;
 
-    public Task<SiteDatabase> Create() => Task.FromResult<SiteDatabase>(new SqliteFile());
+    /// <summary>The files made so far, in their order.</summary>
+    public List<SqliteFile> Files { get; } = [];
+
+    public Task<SiteDatabase> Create()
+    {
+        Files.Add(new SqliteFile());
+        return Task.FromResult<SiteDatabase>(Files[^1]);
+    }
 
     public Task<DatabaseSnapshot> Snapshot(SiteDatabase database) => throw new NotSupportedException();
 
@@ -117,11 +124,17 @@ internal sealed class FileSite(SqliteFile file, EfSiteStore store, SiteService s
         var given = settings?.Invoke(file) ?? new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, file.Connect());
         var store = time is null ? new EfSiteStore(given) : Alexandria.Simulation.Product.ProductSlice.OpenStore(given, time);
         await store.CreateSchema(RawDatabase.Cancel);
+        var site = Service(store);
+        return new FileSite(file, store, site, (await site.Initialise(RawDatabase.Cancel)).Administrator);
+    }
+
+    /// <summary>A site's service on a store, on a machine's clock that stands still.</summary>
+    public static SiteService Service(EfSiteStore store)
+    {
         var clock = new TestClock(1);
         var random = new TestRandom(11);
-        var site = new SiteService(
+        return new SiteService(
             new SiteEnvironment(DirectSite.SiteA, "A", clock, clock, clock, new Version7IdentifierSource(clock, random), random) { PasswordIterations = 1_000 }, store);
-        return new FileSite(file, store, site, (await site.Initialise(RawDatabase.Cancel)).Administrator);
     }
 
     /// <summary>Runs a transaction that does <paramref name="work"/> under the exclusion and commits.</summary>

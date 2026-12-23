@@ -108,10 +108,20 @@ public static class ProductSlice
         return site.PublishGeneration(actor, source, root, 1, 1, configuration, texts, cancellationToken);
     }
 
+    /// <summary>
+    /// Expunges by the site's own handler, and says whether it committed and whether the checkpoint that follows
+    /// its purges truncated the write-ahead log, which the handler's result carries (decisions 112 and 120).
+    /// </summary>
+    public static Task<(bool Committed, bool LogTruncated)> Expunge(
+        SiteService site, EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken) => throw Missing(nameof(Expunge));
+
     // ---- Derived data -----------------------------------------------------------------------------
 
     /// <summary>The output hash of a generation that holds these chunks, in this order (G-3; decision 109).</summary>
     public static ContentHash OutputHash(IReadOnlyList<DerivedChunk> chunks) => throw Missing(nameof(OutputHash));
+
+    /// <summary>What the one shared function makes of a text of the contract, for the product's adapter and the model alike (decisions 109 and 120).</summary>
+    public static DerivedChunk ChunkOf(string text) => throw Missing(nameof(ChunkOf));
 
     private static SiteHostNotImplementedException Missing(string member) => new($"{nameof(ProductSlice)}.{member}", Package);
 }

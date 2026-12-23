@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Product;
 using Alexandria.Simulation.Hosting;
 using Alexandria.Testing;
@@ -58,6 +59,27 @@ public sealed class ReceiptTests
             var others = (await Query(site, "SELECT \"Key\", \"AuditClass\" FROM \"Receipt\"")).Where(r => !audits.Contains(r[..r.LastIndexOf('|')])).ToList();
             Assert.EndsWith("|null", Assert.Single(others), StringComparison.Ordinal);
         }
+    }
+
+    // A site keeps such a receipt of a message that reaches it redacted already, here in a seed.
+    [SubjectFact(Subjects.AuditClassOfReceipt, "X-7", "D-10", "115")]
+    public async Task The_receipt_of_a_redacted_message_has_no_class()
+    {
+        await using var w = await SliceWorld.Create();
+        var conversation = (await w.Site.CreateConversation(w.Administrator, ConversationKind.Documents, "Conversation", null, Cancel)).AssertCommitted();
+        var message = (await w.Site.AddMessage(
+            w.Administrator,
+            new MessageRequest(conversation.Id, MessageRole.User, "A question about the page")
+            {
+                PromptSources = [new PromptSourceRecord(new EntityRef(EntityKind.PageRevision, w.Revision), w.Page)],
+            },
+            Cancel)).AssertCommitted();
+        (await w.Site.Expunge(w.Administrator, [w.Page], "asked for", Cancel)).AssertCommitted();
+        await using var seeded = await w.Peer.NewInstance();
+        await seeded.Site.LoadSeed((await w.Site.ExportSeed(Cancel)).Seed!, new DirectLink(w.Site, DirectSite.SiteB), Cancel);
+        Assert.True((await seeded.Read(r => r.Find<MessageRow>(message.Id, Cancel)))!.IsRedacted, "Setup: the message was expected to be redacted in the seed.");
+
+        Assert.Equal(["null"], await Query(seeded, $"SELECT \"AuditClass\" FROM \"Receipt\" WHERE \"Key\" = '{message.Id}'"));
     }
 
     private static Task<IReadOnlyList<string>> Query(DirectSite site, string sql) => RawDatabase.Query(site.ConnectionString, TestDatabases.OnPostgreSql, sql);

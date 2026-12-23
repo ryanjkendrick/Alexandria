@@ -68,6 +68,15 @@ public sealed class OutputHashTests
         Assert.NotEqual(ProductSlice.OutputHash([Sample, other]), ProductSlice.OutputHash([other, Sample]));
     }
 
+    // Scheme 0 means that there is no location, so the end is the length of the text and says nothing of a block.
+    [SubjectTheory(Subjects.OutputHash, "G-3", "109", "120")]
+    [InlineData("", 0)]
+    [InlineData("a \U0001F600 b", 6)]
+    public void A_text_of_the_contract_is_a_chunk_without_heading_or_location(string text, int length) =>
+        Assert.Equal(
+            new DerivedChunk(text, ValueList<string>.Empty, 0, new ChunkPlace(null, "", 0), new ChunkPlace(null, "", length), 0),
+            ProductSlice.ChunkOf(text));
+
     private static byte[] Bytes(IReadOnlyList<DerivedChunk> chunks)
     {
         var bytes = new List<byte>();
