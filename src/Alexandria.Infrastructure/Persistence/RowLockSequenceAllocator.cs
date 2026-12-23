@@ -1,7 +1,6 @@
+using Alexandria.Core.Logging;
 using Alexandria.Core.Storage;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.Extensions.Logging;
 
 namespace Alexandria.Infrastructure.Persistence;
 
@@ -14,7 +13,7 @@ namespace Alexandria.Infrastructure.Persistence;
 /// everything else, so a refused or failed write takes no sequence. On PostgreSQL a wait for the
 /// counter that outlasts the writer connection's <c>lock_timeout</c> fails with a
 /// <see cref="CounterUnavailableException"/>, and so does a transaction the server rolls back to break a
-/// deadlock or because it cannot serialise it, which is also logged, through the context's logger, as a
+/// deadlock or because it cannot serialise it, which is also logged, to the product's log, as a
 /// warning: writers that all take the counter first cannot deadlock with one another, so one that does
 /// means something else took a lock first. In each the write kept nothing and took no sequence, and
 /// nothing here tries it again. A site's first write that found no counter and then met a unique
@@ -23,17 +22,15 @@ namespace Alexandria.Infrastructure.Persistence;
 /// caller's, and the provider's error is thrown as it came. Nothing is called retryable for want of a
 /// counter.
 /// </summary>
-internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, string provider) : ISequenceAllocator
+internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, string provider, IProductLog log) : ISequenceAllocator
 {
     public async Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         var foundCounter = false;
-        ILogger? logger = null;
         try
         {
             await using var context = contexts();
-            logger = context.GetService<ILoggerFactory>().CreateLogger(typeof(RowLockSequenceAllocator).FullName!);
             await using var database = await context.Database.BeginTransactionAsync(SiteDatabaseProviders.WriterIsolation, cancellationToken);
             var data = new SiteDataAccess(context);
 
@@ -66,9 +63,10 @@ internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, str
         }
         catch (Exception e) when (SiteDatabaseProviders.IsRolledBackByServer(provider, e))
         {
-            logger?.LogWarning(
-                e,
-                "The database rolled a writer's transaction back, to break a deadlock or because it could not serialise it; the caller is told it may try again. Writers that take the counter first cannot deadlock with one another: look for a session that took a lock first.");
+            log.Write(
+                InfrastructureEvents.WriterRolledBack,
+                LogValue.Enumerated(SiteDatabaseProviders.IsDeadlock(provider, e) ? RollbackReason.Deadlock : RollbackReason.SerializationFailure),
+                LogValue.Failure(e));
             throw CounterExclusion.RolledBack(e);
         }
         catch (Exception e) when (!foundCounter && SiteDatabaseProviders.IsUniqueViolation(provider, e))
