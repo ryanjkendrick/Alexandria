@@ -12,6 +12,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Alexandria.Jobs\Alexandria.Jobs.csproj" />
+    <!-- Finds the repository on disk. -->
+    <ProjectReference Include="..\..\tests\Alexandria.Testing\Alexandria.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Build order only: the sandbox tests start the product's program and the self-test's, which lies beside
+         it, as the extraction child. Nothing from them is referenced. -->
+    <ProjectReference Include="..\..\src\Alexandria.Cli\Alexandria.Cli.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>
