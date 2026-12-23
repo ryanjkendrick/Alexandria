@@ -341,6 +341,24 @@ public static partial class Oracle
     public const string RestoredAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance restored again";
 
     /// <summary>
+    /// Seed 104,509 (T-5): a machine rebooted at a convergence point because its site refuses writes for a jumped clock though its
+    /// wall clock is not ahead of the true time: its time was accepted on a slow clock, which its guard measures from.
+    /// </summary>
+    public const string RebootedAtTheTrueTimeKey = "Convergence T-5: a machine rebooted whose site calls the true time a jumped clock";
+
+    /// <summary>
+    /// Seed 104,295 (after the ruling on seed 103,091; I-6, I-8): a site with no current instance that no restore ever made, only
+    /// seeds, seeded again at a convergence point from the instance of its peer that answers.
+    /// </summary>
+    public const string SeededAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance and no restore to repeat seeded again";
+
+    /// <summary>
+    /// Seed 104,311 (I-10): a site whose current instance has gone back behind a newest-numbered instance fenced as retired, the
+    /// instance gone back replaced by a seed from its peer.
+    /// </summary>
+    public const string GoneBackBehindARetiredReplacedKey = "Convergence I-10: a current instance gone back behind a retired newest replaced by a seed";
+
+    /// <summary>
     /// Seed 100,246 (ruling F-8): a site with no current instance not restored again, its peer's newest instance being a restore
     /// left replaying that ruling F-8 leaves as it is.
     /// </summary>
@@ -911,6 +929,12 @@ public static partial class Oracle
             world.PrunedAtTheCurrentNotTheNewest = 0;
             coverage.Count(RestoredAgainWithoutCurrentKey, world.RestoredAgainWithoutCurrent);
             world.RestoredAgainWithoutCurrent = 0;
+            coverage.Count(RebootedAtTheTrueTimeKey, world.RebootedAtTheTrueTime);
+            world.RebootedAtTheTrueTime = 0;
+            coverage.Count(SeededAgainWithoutCurrentKey, world.SeededAgainWithoutCurrent);
+            world.SeededAgainWithoutCurrent = 0;
+            coverage.Count(GoneBackBehindARetiredReplacedKey, world.GoneBackBehindARetiredReplaced);
+            world.GoneBackBehindARetiredReplaced = 0;
             coverage.Count(LeftToRetiredPeerHolderGoneKey, world.LeftToRetiredPeerHolderGone);
             world.LeftToRetiredPeerHolderGone = 0;
             coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
@@ -1701,6 +1725,19 @@ public static partial class Oracle
                 await Do(new ChangeClock(site, new ClockStep.SetWallClock(earliest)));
             }
 
+            // Seed 104,509 (T-5): a site whose time was accepted on a slow clock measures from it for the whole boot, so a wall
+            // clock at the true time may still be a jumped one to its guard, and no clock an operator would set ends that. The
+            // rule's other way does: "the site writes again once its clock is put right, or once a time is accepted after a
+            // reboot". So such a machine is rebooted, its operating system reporting its clock synchronised, as an operator would.
+            foreach (var (site, state) in await Running())
+            {
+                if (state.ReadOnly == ReadOnlyReason.ClockJumped && state.Clocks.WallClock <= world.TrueTime(site))
+                {
+                    await Do(new ChangeClock(site, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true)));
+                    world.RebootedAtTheTrueTime++;
+                }
+            }
+
             var all = world.Sim.Sites;
             foreach (var a in all.Where(s => s.Name == "A"))
             {
@@ -1807,7 +1844,9 @@ public static partial class Oracle
                 var replaced = false;
                 foreach (var name in new[] { "A", "B" })
                 {
-                    var newest = world.Site(name)!;
+                    // Seed 104,311: the instance that went back may be the site's current one behind a newest-numbered instance
+                    // fenced as retired; it is the one to replace, whatever instance number the fenced one carries.
+                    var newest = await GoneBackWhereNewestIsRetired(world, world.Site(name)!);
                     if ((await world.Observe.Replication(newest)).Mode != SiteMode.GoneBack)
                     {
                         left.Remove(name);
@@ -1824,6 +1863,7 @@ public static partial class Oracle
                     }
 
                     left.Remove(name);
+                    var behind = newest != world.Site(name)!;
                     var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
                     await Do(new SeedSite(seed, newest));
                     var seeded = world.Site(name)!;
@@ -1836,6 +1876,7 @@ public static partial class Oracle
                     await RegisterPeers(world, Do);
                     await Do(new Settle());
                     world.GoneBackReplaced++;
+                    world.GoneBackBehindARetiredReplaced += behind ? 1 : 0;
                     replaced = true;
                 }
 
@@ -1949,10 +1990,7 @@ public static partial class Oracle
                         continue;
                     }
 
-                    if (instances.OrderByDescending(s => s.Instance).Select(world.RestoredBy).FirstOrDefault(r => r is not null) is not { } restore)
-                    {
-                        continue;
-                    }
+                    var restore = instances.OrderByDescending(s => s.Instance).Select(world.RestoredBy).FirstOrDefault(r => r is not null);
 
                     // Seed 100,246: where the peer's newest instance is a restore left replaying that ruling F-8 leaves as
                     // it is (this site's newest instance retired, the incarnation it holds as this site's current no running
@@ -1961,7 +1999,35 @@ public static partial class Oracle
                     if (peer is not null && await world.IsRunning(peer)
                         && await RetiredPeerHolderGone(world, peer, await world.Observe.Replication(peer)))
                     {
-                        world.LeftToRetiredPeerHolderGone++;
+                        world.LeftToRetiredPeerHolderGone += restore is null ? 0 : 1;
+                        continue;
+                    }
+
+                    // Seed 104,295: a site that was only ever seeded has no backup to restore again, and is seeded again, from the
+                    // instance of its peer that answers and is not fenced (SeedExporter), as a site gone back is.
+                    if (restore is null)
+                    {
+                        var other = await SeedExporter(world, world.Site(name == "A" ? "B" : "A")!);
+                        var exporter = await world.Observe.Replication(other);
+                        if (!await Answers(world, other) || !world.HasAdopted(other) || exporter.ReadOnly is ReadOnlyReason.IncarnationRetired
+                            || exporter.RestoreStep == RestoreStep.PrunedHistory)
+                        {
+                            continue;
+                        }
+
+                        var again = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
+                        await Do(new SeedSite(again, world.Site(name)!));
+                        var seeded = world.Site(name)!;
+                        if ((await world.Observe.Replication(seeded)).Mode == SiteMode.Maintenance)
+                        {
+                            await Do(Pull.Everything(seeded, other));
+                            await Do(new CompleteRestore(seeded));
+                        }
+
+                        await RegisterPeers(world, Do);
+                        await Do(new Settle());
+                        world.SeededAgainWithoutCurrent++;
+                        restored = true;
                         continue;
                     }
 
@@ -2067,6 +2133,30 @@ public static partial class Oracle
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name && s != newest).OrderByDescending(s => s.Instance))
             {
                 if (await Answers(world, candidate) && (await world.Observe.Replication(candidate)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    return candidate;
+                }
+            }
+
+            return newest;
+        }
+
+        /// <summary>
+        /// Seed 104,311: where the newest instance of a site is fenced as retired, the running instance that writes under the
+        /// incarnation the newest knows as the site's current one, if that instance has gone back (I-10); otherwise the newest itself.
+        /// </summary>
+        private static async Task<SiteRef> GoneBackWhereNewestIsRetired(WorldRun world, SiteRef newest)
+        {
+            var state = await world.Observe.Replication(newest);
+            if (state.ReadOnly is not ReadOnlyReason.IncarnationRetired
+                || state.Incarnations.FirstOrDefault(i => i.Site == state.Site && i.IsCurrent) is not { } current)
+            {
+                return newest;
+            }
+
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name && s != newest).OrderByDescending(s => s.Instance))
+            {
+                if (await world.Observe.Replication(candidate) is { Mode: SiteMode.GoneBack } other && other.CurrentIncarnation == current.Incarnation)
                 {
                     return candidate;
                 }
@@ -2247,6 +2337,14 @@ public static partial class Oracle
                 var state = await world.Observe.Replication(site);
                 // P1A-0: an instance that has gone back writes nothing, for good (I-10); asking would change nothing.
                 if (state.ReadOnly is ReadOnlyReason.IncarnationRetired || state.Mode == SiteMode.GoneBack)
+                {
+                    continue;
+                }
+
+                // Seeds 104,187 and 104,585 (I-9, E11): an instance that has adopted no incarnation refuses every write as not
+                // adopted, and what it shows of its peers is not compared (E11); so nothing is decided from its peer rows. It is
+                // asked once it has adopted, in the rounds that follow.
+                if (!world.HasAdopted(site))
                 {
                     continue;
                 }

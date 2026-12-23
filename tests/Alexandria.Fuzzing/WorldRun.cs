@@ -186,6 +186,21 @@ public sealed class WorldRun : IAsyncDisposable
     public int RestoredAgainWithoutCurrent { get; set; }
 
     /// <summary>
+    /// Seed 104,509: how many machines a convergence point rebooted whose site refused writes for a jumped clock with its wall
+    /// clock not ahead of the true time; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int RebootedAtTheTrueTime { get; set; }
+
+    /// <summary>
+    /// Seed 104,295: how many times a convergence point seeded again such a site that no restore ever made; and seed 104,311: how
+    /// many times it replaced a site's current instance, gone back behind a newest-numbered instance fenced as retired. The oracle
+    /// counts and clears both after each convergence point.
+    /// </summary>
+    public int SeededAgainWithoutCurrent { get; set; }
+
+    public int GoneBackBehindARetiredReplaced { get; set; }
+
+    /// <summary>
     /// Seed 100,246: how many times a convergence point left a site with no current instance as it was, its peer's newest
     /// instance being a restore left replaying that ruling F-8 leaves as it is; counted and cleared after each convergence point.
     /// </summary>
