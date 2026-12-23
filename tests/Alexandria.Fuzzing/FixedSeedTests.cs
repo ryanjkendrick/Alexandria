@@ -3447,6 +3447,90 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(145, "b141", true, false, true, true, null),
             new ConvergeStep(165),
         ]) { Unregistered = true }),
+
+        // Seeds 104,187 and 104,585, their shape built by hand (I-9, E11): a page of A's reaches B forged at the largest logical
+        // counter, and A is seeded from B, whose seed holds that stamp: the adoption is refused (no counter is left), so A#2 has
+        // adopted nothing. What such an instance shows of its peers is not compared (E11), and it differs: the model writes the
+        // exporter's row before the adoption, the product in it (K-4). The convergence point registers nothing at it (9).
+        ("s104187-registers-nothing-at-an-unadopted-site", new History(104187UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "t4"),
+            new SettleStep(5, 20),
+            new ForgeStep(6, "B", "c4.0", "MaximalCounter"),
+            new ExportSeedStep(7, "B", "e7"),
+            new SeedSiteStep(8, "e7", "A", false, null),
+            new ConvergeStep(9),
+        ])),
+
+        // Seed 104,311's shape built by hand (I-10, I-6): B#2 is restored on a clock 50 seconds ahead, so it adopts above every later
+        // restore; it is put back in place and goes back, and B#3, restored while A is stopped, is retired by B#2 once A answers. A
+        // restored in its turn lacks the project only B#3 holds and may not ask it, B's current incarnation having gone
+        // back. The convergence point replaces B#2, not the newest-numbered B#3, by a seed from A.
+        ("s104311-current-gone-back-behind-a-retired-newest", new History(104311UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, true, false, 50L),
+            new SettleStep(6, 20),
+            new TakeBackupStep(7, "B", "b7"),
+            new CreatePageStep(8, "B", "g8", "r8", "p2", null, "t8"),
+            new SettleStep(9, 20),
+            new PutBackStep(10, "b7"),
+            new SettleStep(11, 20),
+            new StopInstanceStep(12, "A"),
+            new RestoreBackupStep(13, "b4", true, false, false, true, null),
+            new StartInstanceStep(14, "A"),
+            new SettleStep(15, 20),
+            new TakeBackupStep(16, "A", "b16"),
+            new CreateProjectStep(17, "A", "p17", "dev"),
+            new SettleStep(18, 20),
+            new RestoreBackupStep(19, "b16", true, false, true, false, null),
+            new ConvergeStep(20),
+        ])),
+
+        // Seed 104,295 reduced (I-6, I-8, I-10): A's clock is set two days on and A is restored (A#2) and seeds B (B#2), whose
+        // incarnations are therefore stamped two days ahead; B#2 is put back in place and goes back, and A is restored from its first
+        // backup beside it. Every instance made after is retired, and B, only ever seeded, has no restore to repeat: the convergence
+        // point (174) seeds it again.
+        ("s104295-only-ever-seeded-and-no-current-instance", new History(104295UL, false,
+        [
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new ClockChangeStep(12, "A", "Set", 172800L, false, 0L),
+            new TakeBackupStep(16, "A", "b16"),
+            new RestoreBackupStep(21, "b16", true, true, true, false, null),
+            new ExportSeedStep(68, "A", "e68"),
+            new SeedSiteStep(69, "e68", "B", false, null),
+            new TakeBackupStep(87, "B", "b87"),
+            new CreateLabelStep(89, "B", "l89", "after 89"),
+            new PullStep(90, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(91, "b87"),
+            new RestoreBackupStep(95, "b4", true, false, false, true, null),
+            new ConvergeStep(174),
+        ])),
+
+        // Seed 104,509 reduced (T-5): B is restored on a clock 120 seconds slow (97) and accepts its time on it. At the convergence
+        // point (136) its clock is set to the true time, 120 seconds past what its guard measures, so it stops as a jumped clock, may
+        // not accept the skew of what A wrote on a clock an hour ahead (122, 135), and stays so for the whole boot. It is rebooted.
+        ("s104509-the-true-time-a-jumped-clock", new History(104509UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new TakeBackupStep(47, "B", "b47"),
+            new RestoreBackupStep(97, "b47", true, false, false, true, -120L),
+            new ClockChangeStep(106, null, "Elapse", 7862400L, false, 0L),
+            new CreatePageStep(110, "B", "g110", "r110", "p2", null, "shape 110"),
+            new ClockChangeStep(118, "B", "Jump", 3600L, false, 0L),
+            new ClockChangeStep(122, "A", "Reboot", 30L, true, 3600L),
+            new SetProfileAccessStep(135, "A", "f7", false),
+            new ConvergeStep(136),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4105,6 +4189,23 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Counters = [Ledger.AboveTheFenceAtAnOlderInstanceReported],
             Facts = [(145, Fuzzing.Facts.Parted("B"), "no stream parted"),
                 (165, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Parted("B")), "mode OpenDegraded, restore OpenDegraded, high-water mark of 4 streams; parted stream of B fence+1 naming A")],
+        },
+        ["s104187-registers-nothing-at-an-unadopted-site"] = new(9, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 0 streams"), (9, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Peers("B")), "mode Maintenance, restore Replaying, high-water mark of 0 streams; peers A Enabled")],
+        },
+        ["s104311-current-gone-back-behind-a-retired-newest"] = new(20, 0)
+        {
+            Counters = [Oracle.GoneBackBehindARetiredReplacedKey],
+        },
+        ["s104295-only-ever-seeded-and-no-current-instance"] = new(13, 0)
+        {
+            Counters = [Oracle.SeededAgainWithoutCurrentKey],
+        },
+        ["s104509-the-true-time-a-jumped-clock"] = new(11, 0)
+        {
+            Counters = [Oracle.RebootedAtTheTrueTimeKey],
+            Facts = [(118, Fuzzing.Facts.Clock("B"), "corroborated 23:58:00, read-only ClockJumped"), (136, Fuzzing.Facts.Clock("B"), "corroborated 00:00:00, read-only no")],
         },
         ["k4-fenced-site-neither-deregisters-nor-registers-its-peer"] = new(11, 0)
         {

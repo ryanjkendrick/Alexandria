@@ -129,6 +129,11 @@ public static class Floors
         [Oracle.PrunedAtTheCurrentNotTheNewestKey] = 1,
         // Seed 103,091: a site with no current instance restored again; held by s103091-restored-again-without-a-current-instance.
         [Oracle.RestoredAgainWithoutCurrentKey] = 1,
+        // Seeds 104,295, 104,311 and 104,509: the three steps of the convergence point after the survey of 104,001 to 104,600, each
+        // held by the fixed history that carries its seed's number.
+        [Oracle.SeededAgainWithoutCurrentKey] = 1,
+        [Oracle.GoneBackBehindARetiredReplacedKey] = 1,
+        [Oracle.RebootedAtTheTrueTimeKey] = 1,
         // Seeds 100,246 and 101,245 (ruling F-8): a site with no current instance not restored again beside a restore F-8 leaves
         // replaying; held by s100246-no-current-instance-left-to-f8 and s101245-no-current-instance-left-to-f8-skew.
         [Oracle.LeftToRetiredPeerHolderGoneKey] = 1,
