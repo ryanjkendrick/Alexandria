@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Alexandria.Core;
+using Alexandria.Core.Logging;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Protocol;
@@ -81,11 +82,13 @@ internal sealed class DirectSite : IAsyncDisposable
     /// <param name="configure">The bounds both sites are given.</param>
     /// <param name="databases">Where their databases are made: the run's provider (<see cref="TestDatabases"/>) unless given.</param>
     /// <param name="observer">An interceptor both sites' stores are given besides their own, such as one that records their SQL.</param>
+    /// <param name="log">The log both sites' stores are given; none unless the test reads it.</param>
     public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(
-        Func<SiteEnvironment, SiteEnvironment>? configure = null, ISiteDatabaseProvider? databases = null, IInterceptor? observer = null)
+        Func<SiteEnvironment, SiteEnvironment>? configure = null, ISiteDatabaseProvider? databases = null, IInterceptor? observer = null,
+        IProductLog? log = null)
     {
-        var a = await Create(SiteA, "A", machine: 1, configure, databases, observer);
-        var b = await Create(SiteB, "B", machine: 2, configure, databases, observer);
+        var a = await Create(SiteA, "A", machine: 1, configure, databases, observer, log);
+        var b = await Create(SiteB, "B", machine: 2, configure, databases, observer, log);
         var cancel = TestContext.Current.CancellationToken;
         var bootstrap = await a.Site.Initialise(cancel);
         a.Jobs = b.Jobs = bootstrap.Jobs;
@@ -124,20 +127,21 @@ internal sealed class DirectSite : IAsyncDisposable
 
     private static async Task<DirectSite> Create(
         SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null,
-        IInterceptor? observer = null)
+        IInterceptor? observer = null, IProductLog? log = null)
     {
         databases ??= TestDatabases.Provider;
-        return await Open(databases, await databases.Create(), site, name, new TestClock(machine), 6 + machine, configure, observer);
+        return await Open(databases, await databases.Create(), site, name, new TestClock(machine), 6 + machine, configure, observer, log);
     }
 
     private static Task<DirectSite> Open(
         ISiteDatabaseProvider databases, SiteDatabase database, SiteId site, string name, TestClock clock, int randomSeed,
-        Func<SiteEnvironment, SiteEnvironment>? configure, IInterceptor? observer = null)
+        Func<SiteEnvironment, SiteEnvironment>? configure, IInterceptor? observer = null, IProductLog? log = null)
     {
         var hook = new TransactionHook();
         var settings = ProductSite.SettingsOf(database);
         var store = new EfSiteStore(settings with
         {
+            Log = log ?? settings.Log,
             Interceptors = observer is null ? [.. settings.Interceptors, hook] : [.. settings.Interceptors, hook, observer],
         });
         var random = new TestRandom(randomSeed);
