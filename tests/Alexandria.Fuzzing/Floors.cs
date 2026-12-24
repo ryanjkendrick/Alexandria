@@ -133,6 +133,10 @@ public static class Floors
         // held by the fixed history that carries its seed's number.
         [Oracle.SeededAgainWithoutCurrentKey] = 1,
         [Oracle.GoneBackBehindARetiredReplacedKey] = 1,
+        // Seeds 105,382 and 105,038: held by s105382-gone-back-to-before-the-current-incarnation and
+        // s105038-the-newest-fenced-beside-a-restore-left-to-f8.
+        [Oracle.GoneBackBeforeTheCurrentReplacedKey] = 1,
+        [Ledger.RetiredWhereNoPeerAnswers] = 1,
         [Oracle.RebootedAtTheTrueTimeKey] = 1,
         // Seeds 100,246 and 101,245 (ruling F-8): a site with no current instance not restored again beside a restore F-8 leaves
         // replaying; held by s100246-no-current-instance-left-to-f8 and s101245-no-current-instance-left-to-f8-skew.
@@ -250,8 +254,8 @@ public static class Floors
         // while D-10 leaves it replaying (ceiling 0 before it), the two of s102143-restore-held-by-a-project-only-a-seed-held, and
         // the two of s103109-restore-held-by-a-dependency-past-a-gap (three before decision 106, when a seed was held there); and
         // the seven that s100246-no-current-instance-left-to-f8 and its -skew sibling leave, under ruling F-8, at instances no
-        // exchange reaches.
-        [Ledger.HeldWhereNothingAnswers] = 14,
+        // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state.
+        [Ledger.HeldWhereNothingAnswers] = 16,
         [Oracle.ReplayHeldForLostDependencyKey] = 3,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
@@ -287,8 +291,12 @@ public static class Floors
         [Oracle.UnknownAtOlderIsolatedKey] = 0,
 
         // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
-        // instance of the other site answers; the fixed set does not reach it.
-        [Oracle.OlderWithNoPeerAnswering] = 0,
+        // instance of the other site answers; met once by s105038-the-newest-fenced-beside-a-restore-left-to-f8.
+        [Oracle.OlderWithNoPeerAnswering] = 1,
+
+        // Seed 105,038: a change held only at the site of the instance judged, which is retired while no instance of its peer is open; the
+        // same history, one change.
+        [Ledger.RetiredWhereNoPeerAnswers] = 1,
 
         // Round eighteen, part twelve (ruling F-6, seed 1466): removals of the rows of tied generations a chunk collection
         // removed, left out of the comparison of the record of removals; the fixed set does not reach it.
@@ -300,8 +308,8 @@ public static class Floors
 
         // Round eighteen, part twelve (ruling F-8, seed 1970): a restore left replaying beside its peer's retired newest
         // instance, the peer's current incarnation held by no running instance; ceiling 0 until a fixed item met it. Seeds
-        // 100,246 and 101,245: met once by each of s100246-no-current-instance-left-to-f8 and its -skew sibling.
-        [Oracle.RetiredPeerHolderGoneKey] = 2,
+        // 100,246 and 101,245: met once by each of s100246-no-current-instance-left-to-f8 and its -skew sibling; seed 105,038: once more.
+        [Oracle.RetiredPeerHolderGoneKey] = 3,
 
         // Round eighteen, part thirteen (ruling F-9, seed 2631): a restore left replaying whose mark needs only what it holds
         // for skew, its acceptance of the skew refused because the logical counter cannot stamp and its wall clock not moved

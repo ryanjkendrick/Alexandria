@@ -694,7 +694,10 @@ internal sealed partial class SiteLogic
     private WriteOutcome<Done> SetCredential(SetCredential write)
     {
         var rows = Rows();
-        if (!rows.Principals.ContainsKey(write.Principal.Id))
+
+        // Decision 124: a credential belongs to a principal that is a user. A write for a group is refused whatever it edits, by the kind the principal's row has here now (N-2),
+        // also where a credential written while it was a user is held. Only a local write is refused: a received one is applied (D-8).
+        if (!rows.Principals.TryGetValue(write.Principal.Id, out var principal) || principal.Kind != PrincipalKind.User)
         {
             return Refused<Done>(RefusalKind.Invalid);
         }
