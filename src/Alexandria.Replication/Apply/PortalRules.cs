@@ -183,6 +183,7 @@ internal static class PortalRules
             CreatedAt = change.CreatedAt,
             Hlc = change.Hlc,
             Markdown = p.Markdown,
+            Summary = p.Summary,
             Origin = change.Coordinates,
         });
     }
@@ -248,6 +249,7 @@ internal static class PortalRules
             FileName = p.FileName,
             MediaType = p.MediaType,
             SizeBytes = p.SizeBytes,
+            Comment = p.Comment,
             UploaderId = change.ActorId,
             CreatedAt = change.CreatedAt,
             Hlc = change.Hlc,
@@ -265,6 +267,7 @@ internal static class PortalRules
             BlobHash = p.BlobHash,
             FileName = p.FileName,
             MediaType = p.MediaType,
+            SizeBytes = p.SizeBytes,
             Origin = change.Coordinates,
         });
     }

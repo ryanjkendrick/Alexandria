@@ -163,10 +163,10 @@ public sealed class ScanGuardTests
         var project = (await a.Site.CreateProject(admin, "life", "Life", Cancel)).AssertCommitted();
         var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
         var second = (await a.Site.AddRevision(admin, page, revision.Id, ValueSet<EntityId>.Empty, "Second", null, Cancel)).AssertCommitted();
-        (await a.Site.AddAttachment(admin, page.Id, "a.txt", "attached", Cancel)).AssertCommitted();
+        (await a.Site.AddAttachment(admin, page.Id, "a.txt", ProductSlice.FileOf("attached"), Cancel)).AssertCommitted();
         var (other, otherRevision) = (await a.Site.CreatePage(admin, project.Id, "Other", "Other text", page.Id, null, Cancel)).AssertCommitted();
-        var (document, version) = (await a.Site.CreateDocument(admin, project.Id, "Doc", "d.md", "content", "/docs", Cancel)).AssertCommitted();
-        (await a.Site.AddRevision(admin, document, version.Id, ValueSet<EntityId>.Empty, "content 2", "d.md", Cancel)).AssertCommitted();
+        var (document, version) = (await a.Site.CreateDocument(admin, project.Id, "Doc", "d.md", ProductSlice.FileOf("content"), "/docs", null, Cancel)).AssertCommitted();
+        (await a.Site.AddVersion(admin, document, version.Id, ValueSet<EntityId>.Empty, "d.md", ProductSlice.FileOf("content 2"), null, cancellationToken: Cancel)).AssertCommitted();
         (await a.Site.CreateLabel(admin, "label", Cancel)).AssertCommitted();
         var conversation = (await a.Site.CreateConversation(admin, ConversationKind.General, "Talk", null, Cancel)).AssertCommitted();
         (await a.Site.AddMessage(admin, new MessageRequest(conversation.Id, MessageRole.User, "Hello"), Cancel)).AssertCommitted();
@@ -205,7 +205,7 @@ public sealed class ScanGuardTests
 
         // A project deleted and then expunged, with a document and a member: its content's liveness, then its purge.
         var gone = (await a.Site.CreateProject(admin, "gone", "Gone", Cancel)).AssertCommitted();
-        (await a.Site.CreateDocument(admin, gone.Id, "Gone doc", "g.md", "content", "/docs", Cancel)).AssertCommitted();
+        (await a.Site.CreateDocument(admin, gone.Id, "Gone doc", "g.md", ProductSlice.FileOf("content"), "/docs", null, Cancel)).AssertCommitted();
         (await a.Site.SetMember(admin, new MemberRequest.ProjectMember(gone.Id, admin.Id, ProjectRole.Editor), Cancel)).AssertCommitted();
         (await a.Site.Delete(admin, gone, Cancel)).AssertCommitted();
         (await a.Site.Expunge(admin, [gone], "life", Cancel)).AssertCommitted();

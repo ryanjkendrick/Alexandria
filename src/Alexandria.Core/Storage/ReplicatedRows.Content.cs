@@ -252,7 +252,7 @@ public sealed record AttachmentRow : ReplicatedRow
     public required string MediaType { get; init; }
 
     /// <summary>The size of the attachment's bytes, a property of the immutable blob and not a count (R-6).</summary>
-    public long SizeBytes { get; init; }
+    public required long SizeBytes { get; init; }
 
     /// <summary>The HLC of the delete the register holds, the highest; null while none.</summary>
     public Hlc? DeletedHlc { get; init; }

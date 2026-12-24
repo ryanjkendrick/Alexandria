@@ -79,8 +79,8 @@ public sealed record PageUpdatePayload(FieldValue<string>? Title, FieldValue<str
 /// </summary>
 public sealed record MovePayload(EntityId ProjectId, FieldValue<EntityId?>? RequestedParentId);
 
-/// <summary><c>PageRevision.AddRevision</c>: the text; the page and the edges are on the envelope (D-3).</summary>
-public sealed record RevisionPayload(string Markdown);
+/// <summary><c>PageRevision.AddRevision</c>: the text and the author's line about it, if any; the page and the edges are on the envelope (D-3).</summary>
+public sealed record RevisionPayload(string Markdown, string? Summary);
 
 /// <summary><c>Document.Create</c>; its first version is a change of its own (X-9).</summary>
 public sealed record DocumentPayload(EntityId ProjectId, string FolderPath, string Title);
@@ -88,11 +88,11 @@ public sealed record DocumentPayload(EntityId ProjectId, string FolderPath, stri
 /// <summary><c>Document.Update</c>.</summary>
 public sealed record DocumentUpdatePayload(FieldValue<string>? FolderPath, FieldValue<string>? Title);
 
-/// <summary><c>DocumentVersion.AddRevision</c>: the version's blob and file; the document and the edges are on the envelope.</summary>
-public sealed record VersionPayload(ContentHash BlobHash, string FileName, string MediaType, long SizeBytes);
+/// <summary><c>DocumentVersion.AddRevision</c>: the version's blob and file and the uploader's line about it, if any; the document and the edges are on the envelope.</summary>
+public sealed record VersionPayload(ContentHash BlobHash, string FileName, string MediaType, long SizeBytes, string? Comment);
 
 /// <summary><c>Attachment.Create</c>.</summary>
-public sealed record AttachmentPayload(EntityId PageId, ContentHash BlobHash, string FileName, string MediaType);
+public sealed record AttachmentPayload(EntityId PageId, ContentHash BlobHash, string FileName, string MediaType, long SizeBytes);
 
 /// <summary>
 /// <c>Page.Delete</c> and <c>Document.Delete</c>: the effective heads the deleting site could see

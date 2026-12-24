@@ -270,8 +270,8 @@ public static partial class KnownDisagreements
         LoadedPeerView);
 
     // ---- Phase 1A, package P1A-1 (the schema): the model shows it, the product does not until its engineer has built it. ----
-    // Each comes out when P1A-1's product lands. Where the product has no value and the model has one, the product line must show
-    // none of the fields the excuse names, so a product that fills one of them, rightly or wrongly, is compared in full again.
+    // It comes out when that part of P1A-1's product lands. The product line must show no value of the field the excuse names, so a
+    // product that fills it, rightly or wrongly, is compared in full again.
 
     /// <summary>
     /// P1A-1 (P-10, decision 108): the sign-in name's register, which the product does not have. Covers a credential the product
@@ -283,28 +283,11 @@ public static partial class KnownDisagreements
         line => InState(line, "Credentials") ? ReplaceOne(EmptySignInName(), line, "SignInName=*") : null);
 
     /// <summary>
-    /// P1A-1 (decision 115): the hash, size and media type of a document version's file, which the product does not have. Covers a
-    /// version that is not a stub, all three missing in the product and all three held by the model, the media type the one a write
-    /// that gives none gets.
-    /// </summary>
-    public static KnownDisagreement FileOfAVersion { get; } = new(
-        "P1A1-no-file-fields-of-a-version",
-        line => IsWholeVersion(line) ? FileFields(line, NoFileFields()) : null,
-        line => IsWholeVersion(line) ? FileFields(line, HeldFileFields()) : null);
-
-    /// <summary>P1A-1 (decision 115): the same three fields of an attachment.</summary>
-    public static KnownDisagreement FileOfAnAttachment { get; } = new(
-        "P1A1-no-file-fields-of-an-attachment",
-        line => InState(line, "Attachments") ? FileFields(line, NoFileFields()) : null,
-        line => InState(line, "Attachments") ? FileFields(line, HeldFileFields()) : null);
-
-    /// <summary>
-    /// The excuses that stand: those of phase 1A's package P1A-1. Findings 104 (a publication of embeddings that writes no vector) and
+    /// The excuse that stands: that of phase 1A's package P1A-1. Findings 104 (a publication of embeddings that writes no vector) and
     /// 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold afterwards,
     /// so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
-    public static IReadOnlyList<KnownDisagreement> All { get; } =
-        [SignInNameRegister, FileOfAVersion, FileOfAnAttachment];
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [SignInNameRegister];
 
     /// <summary>The known disagreements of these names (a reduced test names the excuses its reduction ran with, R8).</summary>
     public static IReadOnlyList<KnownDisagreement> Named(params string[] names)
@@ -316,33 +299,14 @@ public static partial class KnownDisagreements
 
     private static bool InState(string line, string map) => line.StartsWith("State.Registers." + map + "[", StringComparison.Ordinal);
 
-    private static bool IsWholeVersion(string line) =>
-        WholeVersion().IsMatch(line) && line.Contains(", IsStub=false, ", StringComparison.Ordinal) && line.Contains(", Revision=DocumentVersion:", StringComparison.Ordinal);
-
     /// <summary>The line with the one match of the shape replaced; null where there is none, or more than one.</summary>
     private static string? ReplaceOne(Regex shape, string line, string by) => shape.Count(line) == 1 ? shape.Replace(line, by) : null;
-
-    /// <summary>The line with the three fields of a file replaced where all three have the shape, each once; null otherwise.</summary>
-    private static string? FileFields(string line, Regex shape)
-    {
-        var fields = shape.Matches(line).Select(m => m.Value.Split('=')[0]).ToList();
-        return fields.Count == 3 && fields.Distinct(StringComparer.Ordinal).Count() == 3 ? shape.Replace(line, m => m.Value.Split('=')[0] + "=*") : null;
-    }
 
     [GeneratedRegex(@"(?<=[{ ])SignInName=null(?=[,}])")]
     private static partial Regex NoSignInName();
 
     [GeneratedRegex(@"(?<=[{ ])SignInName=null@[^,}]+(?=[,}])")]
     private static partial Regex EmptySignInName();
-
-    [GeneratedRegex(@"^State\.(Registers|Projections)\.\w+\[[^\]]*\] = RevisionView\{")]
-    private static partial Regex WholeVersion();
-
-    [GeneratedRegex(@"(?<=[{ ])(BlobHash|MediaType|SizeBytes)=null(?=[,}])")]
-    private static partial Regex NoFileFields();
-
-    [GeneratedRegex(@"(?<=[{ ])(BlobHash=h:[0-9a-f]{12}|MediaType=""application/octet-stream""|SizeBytes=[0-9]+)(?=[,}])")]
-    private static partial Regex HeldFileFields();
 
     private static string? LoadedPeerView(string line) =>
         line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)

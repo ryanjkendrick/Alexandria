@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Alexandria.Core;
 using Alexandria.Core.Projections;
 using Alexandria.Core.Storage;
@@ -20,6 +18,19 @@ public sealed record ProjectEdit(FieldValue<string>? RequestedKey, FieldValue<st
 /// <summary>The fields of a page an update writes: title, position, and requested parent within the project.</summary>
 public sealed record PageEdit(FieldValue<string>? Title, FieldValue<string>? Position, FieldValue<EntityId?>? RequestedParent);
 
+/// <summary>
+/// The bytes of a file as a handler is given them (decision 115): their hash, their number and the media
+/// type the uploader's client gave, all taken as they are. A handler guesses nothing, and whether a blob of that
+/// hash is stored here is not asked by it.
+/// </summary>
+public sealed record FileUpload(ContentHash Hash, long SizeBytes, string? MediaType = null)
+{
+    /// <summary>The media type of bytes nobody named the type of, whatever the file's name would suggest.</summary>
+    public const string UnknownBytes = "application/octet-stream";
+
+    internal string TypeOrUnknown => string.IsNullOrWhiteSpace(MediaType) ? UnknownBytes : MediaType;
+}
+
 /// <summary>Checks a local write's inputs make, read under the exclusion.</summary>
 internal static class Valid
 {
@@ -30,30 +41,13 @@ internal static class Valid
     public static string? Key(string? key) => ProjectKeys.IsValid(key) ? ProjectKeys.Normalise(key!) : null;
 
     /// <summary>
-    /// The hash and size of a file's bytes, computed when the write is made and before its
-    /// transaction takes the exclusion, so that the lock is not held for the hash. No content
-    /// measures nothing: the write's validation refuses it.
+    /// A line a person writes about a revision or a version: null where it is empty or blank, by the test an
+    /// expunge's reason is held to (X-7), so that there is one form of nothing (decision 123).
     /// </summary>
-    public static FileBytes Measure(string? content)
-    {
-        if (content is null)
-        {
-            return default;
-        }
+    public static string? Line(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
 
-        var bytes = Encoding.UTF8.GetBytes(content);
-        return new FileBytes(ContentHash.FromBytes(SHA256.HashData(bytes)), bytes.Length);
-    }
-
-    public static string MediaTypeOf(string fileName) =>
-        Path.GetExtension(fileName).ToLowerInvariant() switch
-        {
-            ".txt" => "text/plain",
-            ".md" => "text/markdown",
-            ".pdf" => "application/pdf",
-            ".html" or ".htm" => "text/html",
-            _ => "application/octet-stream",
-        };
+    /// <summary>Whether a file has what a handler must be given of it; the media type may be missing (<see cref="FileUpload.TypeOrUnknown"/>).</summary>
+    public static bool File(FileUpload? file) => file is { SizeBytes: >= 0 };
 }
 
 /// <summary>
@@ -212,7 +206,7 @@ public sealed class CreatePageWrite(
         var projectRef = new EntityRef(EntityKind.Project, project);
         var dependencies = parent is { } id ? new ValueSet<EntityRef>([projectRef, new EntityRef(EntityKind.Page, id)]) : new ValueSet<EntityRef>([projectRef]);
         await writer.Record(page, OperationKind.Create, new PagePayload(project, parent, title, position ?? string.Empty), actor, dependencies);
-        var revision = await PageWrites.AddRevision(writer, actor, page, null, ValueSet<EntityId>.Empty, text);
+        var revision = await PageWrites.AddRevision(writer, actor, page, null, ValueSet<EntityId>.Empty, text, summary: null);
         return (page, revision);
     }
 }
@@ -341,116 +335,152 @@ public sealed class MoveWrite(
 }
 
 /// <summary>
-/// Adds a revision to a page or a version to a document (<c>AddRevision</c>): its parent and the
-/// revisions it merges from are revisions of the same page or document, any of them and not only
-/// the current one (P-4), and are dependencies of the change with its owner (D-1, D-3). A version's
-/// file name is its parent's when none is given. A save through the editor on an entity this site
-/// sees as deleted or delete-conflicted also writes its restore, in the same transaction (P-5); a
+/// Adds a revision to a page (<c>AddRevision</c>), with the author's line about it, if any: its parent and
+/// the revisions it merges from are revisions of the same page, any of them and not only the current one
+/// (P-4), and are dependencies of the change with its owner (D-1, D-3). A save through the editor on a page
+/// this site sees as deleted or delete-conflicted also writes its restore, in the same transaction (P-5); a
 /// save through the API never does. Refused in a project this site sees as deleted (P-6).
 /// </summary>
 public sealed class AddRevisionWrite(
     SiteEnvironment environment,
     Func<RunningTime> runTime,
     EntityId actor,
-    EntityRef target,
+    EntityRef page,
     EntityId parent,
     ValueSet<EntityId> mergedFrom,
-    string content,
-    string? fileName,
+    string markdown,
+    string? summary,
     bool throughEditor = true)
     : LocalWrite<EntityRef>(environment, runTime)
 {
-    private readonly FileBytes _bytes = target.Kind == EntityKind.Document ? Valid.Measure(content) : default;
-    private string _fileName = string.Empty;
     private bool _restores;
 
     protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<EntityRef>>([target]);
+        Task.FromResult<IReadOnlyList<EntityRef>>([page]);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (content is null)
+        if (markdown is null
+            || page.Kind != EntityKind.Page
+            || await reader.Find<PageRow>(page.Id, cancellationToken) is not { } row
+            || await SiteSees.ProjectDeleted(reader, row.ProjectId, cancellationToken))
         {
             return WriteRefusal.Invalid;
         }
 
-        if (target.Kind == EntityKind.Page)
+        foreach (var revision in mergedFrom.Add(parent))
         {
-            if (await reader.Find<PageRow>(target.Id, cancellationToken) is not { } page || await SiteSees.ProjectDeleted(reader, page.ProjectId, cancellationToken))
+            if ((await reader.Find<PageRevisionRow>(revision, cancellationToken))?.PageId != page.Id)
             {
                 return WriteRefusal.Invalid;
             }
-
-            foreach (var revision in mergedFrom.Add(parent))
-            {
-                if ((await reader.Find<PageRevisionRow>(revision, cancellationToken))?.PageId != target.Id)
-                {
-                    return WriteRefusal.Invalid;
-                }
-            }
-        }
-        else
-        {
-            if (target.Kind != EntityKind.Document
-                || await reader.Find<DocumentRow>(target.Id, cancellationToken) is not { } document
-                || await SiteSees.ProjectDeleted(reader, document.ProjectId, cancellationToken))
-            {
-                return WriteRefusal.Invalid;
-            }
-
-            foreach (var version in mergedFrom.Add(parent))
-            {
-                var row = await reader.Find<DocumentVersionRow>(version, cancellationToken);
-                if (row?.DocumentId != target.Id)
-                {
-                    return WriteRefusal.Invalid;
-                }
-
-                if (version == parent)
-                {
-                    // The parent may be a stub (X-6), which keeps no file name: the new version then
-                    // needs one of its own.
-                    if ((fileName ?? row.FileName) is not { } name)
-                    {
-                        return WriteRefusal.Invalid;
-                    }
-
-                    _fileName = name;
-                }
-            }
         }
 
-        _restores = throughEditor && await SiteSees.DeletedOrConflicted(reader, target, cancellationToken);
+        _restores = throughEditor && await SiteSees.DeletedOrConflicted(reader, page, cancellationToken);
         return null;
     }
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
-        var revision = target.Kind == EntityKind.Page
-            ? await PageWrites.AddRevision(writer, actor, target, parent, mergedFrom, content)
-            : await PageWrites.AddVersion(writer, actor, target, parent, mergedFrom, _fileName, _bytes);
+        var revision = await PageWrites.AddRevision(writer, actor, page, parent, mergedFrom, markdown, summary);
         if (_restores)
         {
-            await writer.Record(target, OperationKind.Restore, new LivenessPayload(), actor);
+            await writer.Record(page, OperationKind.Restore, new LivenessPayload(), actor);
         }
 
         return revision;
     }
 }
 
+/// <summary>
+/// Adds a version to a document (<c>AddRevision</c>), with the uploader's line about it, if any: as
+/// <see cref="AddRevisionWrite"/> does to a page. Its file name is its parent's when none is given.
+/// </summary>
+public sealed class AddVersionWrite(
+    SiteEnvironment environment,
+    Func<RunningTime> runTime,
+    EntityId actor,
+    EntityRef document,
+    EntityId parent,
+    ValueSet<EntityId> mergedFrom,
+    string? fileName,
+    FileUpload file,
+    string? comment,
+    bool throughEditor = true)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    private string _fileName = string.Empty;
+    private bool _restores;
+
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([document]);
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (!Valid.File(file)
+            || document.Kind != EntityKind.Document
+            || await reader.Find<DocumentRow>(document.Id, cancellationToken) is not { } row
+            || await SiteSees.ProjectDeleted(reader, row.ProjectId, cancellationToken))
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        foreach (var version in mergedFrom.Add(parent))
+        {
+            var held = await reader.Find<DocumentVersionRow>(version, cancellationToken);
+            if (held?.DocumentId != document.Id)
+            {
+                return WriteRefusal.Invalid;
+            }
+
+            if (version == parent)
+            {
+                // The parent may be a stub (X-6), which keeps no file name: the new version then
+                // needs one of its own.
+                if ((fileName ?? held.FileName) is not { } name)
+                {
+                    return WriteRefusal.Invalid;
+                }
+
+                _fileName = name;
+            }
+        }
+
+        _restores = throughEditor && await SiteSees.DeletedOrConflicted(reader, document, cancellationToken);
+        return null;
+    }
+
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var version = await PageWrites.AddVersion(writer, actor, document, parent, mergedFrom, _fileName, file, comment);
+        if (_restores)
+        {
+            await writer.Record(document, OperationKind.Restore, new LivenessPayload(), actor);
+        }
+
+        return version;
+    }
+}
+
 /// <summary>Creates a document with its first version, two changes in one transaction (X-9); refused in a project this site sees as deleted (P-6).</summary>
 public sealed class CreateDocumentWrite(
-    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, string title, string fileName, string content, string folderPath)
+    SiteEnvironment environment,
+    Func<RunningTime> runTime,
+    EntityId actor,
+    EntityId project,
+    string title,
+    string fileName,
+    FileUpload file,
+    string folderPath,
+    string? comment)
     : LocalWrite<(EntityRef Document, EntityRef Version)>(environment, runTime)
 {
-    private readonly FileBytes _bytes = Valid.Measure(content);
-
     /// <summary>The project the document is created in is a purge reference of the write (X-2).</summary>
     protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Project, project)]);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
-        await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || fileName is null || content is null || folderPath is null
+        await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || fileName is null || !Valid.File(file) || folderPath is null
             || await SiteSees.ProjectDeleted(reader, project, cancellationToken)
             ? WriteRefusal.Invalid
             : null;
@@ -464,7 +494,7 @@ public sealed class CreateDocumentWrite(
             new DocumentPayload(project, folderPath, title),
             actor,
             new ValueSet<EntityRef>([new EntityRef(EntityKind.Project, project)]));
-        var version = await PageWrites.AddVersion(writer, actor, document, null, ValueSet<EntityId>.Empty, fileName, _bytes);
+        var version = await PageWrites.AddVersion(writer, actor, document, null, ValueSet<EntityId>.Empty, fileName, file, comment);
         return (document, version);
     }
 }
@@ -503,16 +533,14 @@ public sealed class UpdateDocumentWrite(
 /// Attaches a file to a page; its bytes are named by their hash, which the change lists among its
 /// blobs (K-5). Refused in a project this site sees as deleted (P-6).
 /// </summary>
-public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, string fileName, string content)
+public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, string fileName, FileUpload file)
     : LocalWrite<EntityRef>(environment, runTime)
 {
-    private readonly FileBytes _bytes = Valid.Measure(content);
-
     protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Page, page)]);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
-        await reader.Find<PageRow>(page, cancellationToken) is not { } row || fileName is null || content is null
+        await reader.Find<PageRow>(page, cancellationToken) is not { } row || fileName is null || !Valid.File(file)
             || await SiteSees.ProjectDeleted(reader, row.ProjectId, cancellationToken)
             ? WriteRefusal.Invalid
             : null;
@@ -521,14 +549,13 @@ public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<Running
     {
         var attachment = new EntityRef(EntityKind.Attachment, Environment.NewId());
         var pageRef = new EntityRef(EntityKind.Page, page);
-        var hash = _bytes.Hash;
         await writer.Record(
             attachment,
             OperationKind.Create,
-            new AttachmentPayload(page, hash, fileName, Valid.MediaTypeOf(fileName)),
+            new AttachmentPayload(page, file.Hash, fileName, file.TypeOrUnknown, file.SizeBytes),
             actor,
             new ValueSet<EntityRef>([pageRef]),
-            blobHashes: new ValueSet<ContentHash>([hash]),
+            blobHashes: new ValueSet<ContentHash>([file.Hash]),
             belongsTo: [pageRef]);
         return attachment;
     }
@@ -572,13 +599,14 @@ public sealed class CreateLabelWrite(SiteEnvironment environment, Func<RunningTi
 /// <summary>The revision and version changes the content writes share.</summary>
 internal static class PageWrites
 {
-    public static async Task<EntityRef> AddRevision(StampedWriter writer, EntityId actor, EntityRef page, EntityId? parent, ValueSet<EntityId> mergedFrom, string text)
+    public static async Task<EntityRef> AddRevision(
+        StampedWriter writer, EntityId actor, EntityRef page, EntityId? parent, ValueSet<EntityId> mergedFrom, string text, string? summary)
     {
         var revision = new EntityRef(EntityKind.PageRevision, writer.Environment.NewId());
         await writer.Record(
             revision,
             OperationKind.AddRevision,
-            new RevisionPayload(text),
+            new RevisionPayload(text, Valid.Line(summary)),
             actor,
             GraphDependencies(page, EntityKind.PageRevision, parent, mergedFrom),
             new RevisionGraphFields(page, parent, mergedFrom));
@@ -586,17 +614,17 @@ internal static class PageWrites
     }
 
     public static async Task<EntityRef> AddVersion(
-        StampedWriter writer, EntityId actor, EntityRef document, EntityId? parent, ValueSet<EntityId> mergedFrom, string fileName, FileBytes bytes)
+        StampedWriter writer, EntityId actor, EntityRef document, EntityId? parent, ValueSet<EntityId> mergedFrom, string fileName, FileUpload file, string? comment)
     {
         var version = new EntityRef(EntityKind.DocumentVersion, writer.Environment.NewId());
         await writer.Record(
             version,
             OperationKind.AddRevision,
-            new VersionPayload(bytes.Hash, fileName, Valid.MediaTypeOf(fileName), bytes.Size),
+            new VersionPayload(file.Hash, fileName, file.TypeOrUnknown, file.SizeBytes, Valid.Line(comment)),
             actor,
             GraphDependencies(document, EntityKind.DocumentVersion, parent, mergedFrom),
             new RevisionGraphFields(document, parent, mergedFrom),
-            new ValueSet<ContentHash>([bytes.Hash]));
+            new ValueSet<ContentHash>([file.Hash]));
         return version;
     }
 
@@ -604,6 +632,3 @@ internal static class PageWrites
     private static ValueSet<EntityRef> GraphDependencies(EntityRef owner, EntityKind kind, EntityId? parent, ValueSet<EntityId> mergedFrom) =>
         new([owner, .. (parent is { } p ? mergedFrom.Add(p) : mergedFrom).Select(r => new EntityRef(kind, r))]);
 }
-
-/// <summary>The hash and size of a file's bytes, measured before the write's transaction.</summary>
-internal readonly record struct FileBytes(ContentHash Hash, long Size);
