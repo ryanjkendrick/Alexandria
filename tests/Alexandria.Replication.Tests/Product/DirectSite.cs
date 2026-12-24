@@ -116,28 +116,30 @@ internal sealed class DirectSite : IAsyncDisposable
         var snapshot = await _databases.Snapshot(_database);
         await using (snapshot)
         {
-            return await Open(_databases, await _databases.Restore(snapshot), Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure, log: _log);
+            return await Open(_databases, await _databases.Restore(snapshot), restored: true, Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure, log: _log);
         }
     }
 
     /// <summary>
-    /// A new instance of this site on an empty database, on the same machine, to be seeded
+    /// A new instance of this site on a database that holds nothing but the schema, on the same machine, to be seeded
     /// (<see cref="SiteService.LoadSeed"/>); its identifiers and incarnations are its own, and its store
     /// is given the observer this site's was given.
     /// </summary>
     public async Task<DirectSite> NewInstance() =>
-        await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure, _observer, _log);
+        await Open(_databases, await _databases.Create(), restored: false, Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure, _observer, _log);
 
     private static async Task<DirectSite> Create(
         SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null,
         IInterceptor? observer = null, IProductLog? log = null)
     {
         databases ??= TestDatabases.Provider;
-        return await Open(databases, await databases.Create(), site, name, new TestClock(machine), 6 + machine, configure, observer, log);
+        return await Open(databases, await databases.Create(), restored: false, site, name, new TestClock(machine), 6 + machine, configure, observer, log);
     }
 
-    private static Task<DirectSite> Open(
-        ISiteDatabaseProvider databases, SiteDatabase database, SiteId site, string name, TestClock clock, int randomSeed,
+    // The schema of a new database is made here, in place of the host, which migrates before it opens a site
+    // (decision 123); a restored one has the schema it was copied with, and is given none.
+    private static async Task<DirectSite> Open(
+        ISiteDatabaseProvider databases, SiteDatabase database, bool restored, SiteId site, string name, TestClock clock, int randomSeed,
         Func<SiteEnvironment, SiteEnvironment>? configure, IInterceptor? observer = null, IProductLog? log = null)
     {
         var hook = new TransactionHook();
@@ -147,13 +149,18 @@ internal sealed class DirectSite : IAsyncDisposable
             Log = log ?? settings.Log,
             Interceptors = observer is null ? [.. settings.Interceptors, hook] : [.. settings.Interceptors, hook, observer],
         });
+        if (!restored)
+        {
+            await store.CreateSchema(TestContext.Current.CancellationToken);
+        }
+
         var random = new TestRandom(randomSeed);
         var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
         {
             PasswordIterations = 1_000,
         };
         environment = configure?.Invoke(environment) ?? environment;
-        return Task.FromResult(new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure, observer, log));
+        return new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure, observer, log);
     }
 
     public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, TestContext.Current.CancellationToken);

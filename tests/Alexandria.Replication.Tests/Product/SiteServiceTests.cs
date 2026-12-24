@@ -357,6 +357,7 @@ public sealed class SiteServiceTests
         {
             var database = await TestDatabases.Provider.Create();
             var store = new EfSiteStore(ProductSite.SettingsOf(database));
+            await store.CreateSchema(Cancel);
             var clock = new TestClock();
             var random = new TestRandom(seed);
             var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random);
