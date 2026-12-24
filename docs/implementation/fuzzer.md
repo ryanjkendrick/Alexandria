@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 175 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 175 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 175 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds, and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 175 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -423,6 +423,9 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
+- **Fixed seeds and histories in four lanes (P1A-1): the budget is 400 s alone**, by the lead's ruling; it was 300 s, with a target of
+  270 s, and what is below speaks of that. 175 histories and 15 seeds took 336 s on a quiet machine. When the set grows past 400 s, histories move to the hosted run by the
+  V8 criteria (no seeded fault's first finder, and no floor held alone).
 - **Fixed seeds and histories in two lanes (round eighteen, part four):** 13 core seeds and 53 histories took 270 s
   in one lane and 159 s in two, back to back with the machine otherwise idle as far as could be seen (166 s to
   200 s for two lanes and 280 s to 721 s for one while another engineer's suites ran). Within the budget of 300 s
@@ -1730,13 +1733,7 @@ and 103,347, with their counts unchanged.
 *Cost.* The whole fixed set: 177 histories, all clean and compared to the end. Every history that was there performs and
 skips the same steps. Every coverage count that differs differs by exactly the counts of the two new histories run alone.
 
-**The fixed set's budget, today.** The budget of 300 s alone (the target 270 s) applies to the suite's `FixedSeedTests`:
-the core seeds and the fixed histories, run in two lanes. The extended seeds run only in the faults script, which has no
-budget of its own. The last measure, 507 s for 334 tests at develop's head on a quiet machine, breaks that budget. The
-histories have grown past it since round eighteen, and what V8 left open ("a budget that counts them") is still unruled. A ruling is proposed, and nothing has been changed for it: first more lanes (the machine has 16 logical
-processors; four lanes, measured alone), then, if still over, the V8 criteria applied to the histories. Under those criteria
-a history that is no seeded fault's first finder, and whose floors are held elsewhere, moves to the extended run on the hosted
-runners.
+**The fixed set's budget, then.** 507 s for 334 tests in two lanes, alone, against 300 s. Ruled since: four lanes and 400 s ("Budgets").
 
 ### Decision 106, part one
 
@@ -1968,8 +1965,10 @@ Not given, and why:
   which the hash does not cover. See "What the contract cannot express".
 - *A malformed chunk received* (decision 125): in a later round, once the model follows.
 - *A blank media type.* The two sides differ, by one history of a document given the type `" "`: the product stores
-  `application/octet-stream` (`FileUpload.TypeOrUnknown` takes a blank for none), the model stores the blank. The contract speaks of
-  null alone, and decision 123 of comments and summaries alone. Open; the generator gives none until it is ruled.
+  `application/octet-stream` (`FileUpload.TypeOrUnknown` takes a blank for none), the model stores the blank. Decision 134: one that
+  is empty or blank is not given and is stored as `application/octet-stream`, so the product is right. The generator draws blank ones
+  once the model follows. Until then the history is in `KnownFindingTests` (`d134-blank-media-type`), which excuses nothing: it takes
+  the finding only where the model's lines, their blank read as the decision has it, are the product's lines.
 - *`StoreRunningTime`* (K-2): the action is in the contract and no step names it yet.
 
 **What a seed means.** Every seed below 106,001 draws what it drew before, by the hash of the histories of the fixed and extended
@@ -1982,13 +1981,12 @@ gives none of the fields is saved and printed as before.
 
 *Runs.* Seeds 106,001 to 106,020 with the default weights: 20 clean, all compared to the end, 901 s. In the product's world they gave
 a sign-in name 81 times, had one refused 90 times and cleared one 43 times, gave 5 comments and 9 summaries, 11 and 16 blank ones,
-29 media types, and 12 files of no bytes. Nothing new was found but the blank media type above, which no seed draws. Of the project's 533
-tests (526 before) every one passes: 368 of `FixedSeedTests` and 165 others.
+29 media types, and 12 files of no bytes. Nothing new was found but the blank media type above, which no seed draws. The project's 535
+tests (526 before) pass: 368 of `FixedSeedTests` and 167 others.
 
-*The fixed set's time.* `FixedSeedTests`, 368 tests, alone on a quiet machine: 446 s in its two lanes, 340 s with four (one run of
-each; the number of lanes is unchanged), against the budget of 300 s. The 190 runs take 888 s one after another by their own clocks:
-the 15 seeds 283 s, the 175 histories 605 s, the two new ones 14 s. The script's baseline runs them one at a time, with the two
-extended seeds besides, so that its 1,200 s leave little on a slower machine.
+*The fixed set's time.* `FixedSeedTests`, 368 tests, alone on a quiet machine: 446 s in two lanes, and 336 s in four, which it
+now has, within its budget of 400 s. The 190 runs take 888 s one after another by their own clocks in two lanes: the 15 seeds 283 s,
+the 175 histories 605 s, the two new ones 14 s.
 
 **The seeded faults.** Four patches no longer applied after P1A-1 moved the code under them (`P2-keys-compared-without-normalising`,
 `G6-G6-the-minimum-age-runs-from-chunks-stored-again`, `G18-a-generation-naming-another-root-accepted` and
@@ -1997,10 +1995,15 @@ extended seeds besides, so that its 1,200 s leave little on a slower machine.
 changes) and K3 by `m64` at step 59 (the running time). Of the other patches, the 125 `faults.txt` lists apply. Two it does not list do not:
 `I21-I3-the-batch-in-hand-not-counted` (not found, below) and `OF7-X7-stopped-expunge-writes-no-audit-event` (its place taken by OF7b).
 
-*A baseline cut short.* `run-seeded-faults.ps1` gives the fuzzer `-Budget` seconds (1,200), and a run that spends them starts no further
-history. The script took such a baseline for a clean one. The entry point now says what it did not reach (`[stopped at its budget] of
+*A baseline cut short.* `run-seeded-faults.ps1` gave the fuzzer 1,200 s, and a run that spends its budget starts no
+further history. The script took such a baseline for a clean one. The entry point now says what it did not reach (`[stopped at its budget] of
 ...`), the script fails on a baseline that did not finish, whatever stopped it, and a fault not found by a run cut short is named as
 not finished.
+
+*The two numbers.* `-Budget`, 1,800 s, is the fuzzer's: no history starts after it. `-Limit`, 2,100 s, is the script's: the process is
+killed then, whatever it is doing. The 300 s between them are for the start of the process and the history under way when the budget
+is spent. With less between them the script warns at its start, since the limit may then kill a run inside its budget. The error names
+the one that ended the run. Before this the hosted baselines, 190 histories, took 410 s to 1,039 s.
 
 ## Seeds 105,001 to 105,600: four with findings, traced
 
@@ -2089,7 +2092,7 @@ Of the range, 56 seeds (105,057 to 105,112) are clean and compared to the end, w
 any of them, so they show only that nothing else moved. The whole seeds 105,038 and 105,382, where they act, and 100,246 and 101,245,
 which are in ruling F-8's state too, are clean and compared to the end with the last form.
 
-*Known findings.* `KnownFindingTests` holds 105,422. It fails only where a history finds something else than recorded, and
+*Known findings.* `KnownFindingTests` holds 105,422 (and, since, the blank media type of decision 134). It fails only where a history finds something else than recorded, and
 says so when one is clean, which then belongs in the fixed set. The histories of A, B and D of the seeds 104,001 to 104,600 could go there too; they were not added.
 
 ## Round twenty-one

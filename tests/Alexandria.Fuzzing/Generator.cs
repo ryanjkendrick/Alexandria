@@ -1911,7 +1911,7 @@ public sealed class Generator
     /// <summary>What a person writes about a version or a revision: something, or a blank, which is nothing (decision 123).</summary>
     private static readonly string[] Lines = ["what changed", "", "  ", "\t\n", "\u00a0", " kept as given ", "two\r\nlines", "caf\u00e9 \ud834\udd1e"];
 
-    /// <summary>Media types as a client gives them, which are kept as given (decision 115). None is blank: the contract does not say what a blank one is.</summary>
+    /// <summary>Media types as a client gives them, which are kept as given (decision 115). None is blank until the model follows decision 134 (a blank one is not given).</summary>
     private static readonly string[] MediaTypes = ["text/plain", "Text/Plain; charset=utf-8", "application/pdf", "application/octet-stream"];
 
     private static string FileContent(int kind, int id) => kind switch
