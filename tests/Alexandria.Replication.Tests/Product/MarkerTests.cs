@@ -551,7 +551,7 @@ public sealed class MarkerTests
             Assert.True(
                 Interlocked.Read(ref _all) <= _bound,
                 $"More than {_bound} characters were written, from: "
-                    + string.Join("; ", _characters.OrderByDescending(c => c.Value).Take(10).Select(c => $"{c.Key}: {c.Value}")));
+                    + string.Join("; ", _characters.ToArray().OrderByDescending(c => c.Value).Take(10).Select(c => $"{c.Key}: {c.Value}")));
             return string.Join('\n', _lines.Keys) + '\n' + standard;
         }
 
