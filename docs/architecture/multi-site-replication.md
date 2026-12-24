@@ -639,8 +639,8 @@ sites.
 ## Compatibility between versions
 
 Replication is compatible across one minor version so sites can be upgraded one at a time. The
-rules that make this true: unknown payload fields are ignored; a change with an unknown
-`EntityType` or `Operation` is **buffered, never dropped** (D-9), without stalling the received
+rules that make this true: a change whose payload carries a field the build does not know, or
+whose `EntityType` or `Operation` it does not know, is **buffered, never dropped** (D-9), without stalling the received
 cursor, and applied once the site is upgraded; the protocol version is exchanged on every pull and
 a mismatch beyond one minor version pauses replication with an alert rather than guessing.
 

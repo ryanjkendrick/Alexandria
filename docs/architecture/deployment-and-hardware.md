@@ -264,7 +264,10 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
 
 A PostgreSQL server for the product runs with `fsync` on, which is its default. A server with it off
 is not supported: a power cut could take back commits that the other site has already received (rule
-I-10 in [convergence-rules.md](convergence-rules.md)).
+I-10 in [convergence-rules.md](convergence-rules.md)). The web process, the worker and the commands
+that write to the database ask the server for it when they start, and refuse to go on where the
+answer is not `on`, naming the setting. It is asked at the start only, so a server changed while
+they run is found at the next start.
 
 ## Ports (defaults)
 

@@ -956,8 +956,9 @@ this rule): a rejected change is a fault or a forgery.
 3. an unknown entity type, operation or removal version (D-9);
 4. dependencies (D-1).
 
-Only then is the change applied by its own rule. A received publication with a text that R-9 refuses
-is rejected by its own rule, after step 4. The site's clock moves with every change that has passed
+Only then is the change applied by its own rule. A received publication is rejected by its own rule, after
+step 4, where a text in it holds what R-9 refuses or its chunks do not give the output hash it
+carries (G-3). The site's clock moves with every change that has passed
 step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and as
 superseded only when it alters nothing; so the losing creation of a relation row whose write still
 wins the register is applied. An update whose HLC equals the one a field it writes already holds is
@@ -1393,7 +1394,11 @@ in the byte encoding that the data model gives. A chunk's token count follows fr
 configuration (G-1, G-2) and is not covered. A local publication in which a chunk's text, a heading
 or a block identifier holds what R-9 refuses is refused as invalid and stores nothing. The refusal
 is an answer that no further attempt changes, so the job that published is failed at once and not
-tried again.
+tried again. A received publication whose chunks do not give the hash it carries is rejected and
+reported (D-7), and nothing of it is stored. The source is then not found by search at this site
+until its origin publishes a newer generation. A release that changes what the hash covers therefore
+changes the payload with it, by a new member or a new operation, so that an older build waits for
+its upgrade (D-9) and rejects nothing.
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
