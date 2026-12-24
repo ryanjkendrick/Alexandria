@@ -48,6 +48,22 @@ public sealed class ReducerTests
         Assert.False(Reducer.SameFinding(target, target with { Message = "Sequence contains no elements." }));
     }
 
+    /// <summary>Seed 105,038 was read as the product's alone, because a run's summary ended with the product's first five findings.</summary>
+    [Fact]
+    public void A_summary_says_how_many_findings_it_leaves_out_and_whose_they_are()
+    {
+        var report = new RunReport { History = new History(5UL, true, [new ConvergeStep(1)]) };
+        report.Findings.AddRange(Enumerable.Range(1, RunReport.Shown).Select(i => new Finding("ledger", "Product: lost", 1, $"change {i}")));
+        Assert.Null(report.CutOff());
+        Assert.DoesNotContain("not shown", report.Summary(), StringComparison.Ordinal);
+
+        report.Findings.Add(new Finding("ledger", "Product: lost", 1, "change 6"));
+        report.Findings.Add(new Finding("ledger", "Model: lost", 1, "change 1"));
+        report.Findings.Add(new Finding("site-site", "Model sites differ after settling at Log", 1, "x"));
+        report.Findings.Add(new Finding("product-model", "Log differs at Changes", 1, "x"));
+        Assert.EndsWith("[cut off] 4 more finding(s) not shown: 1 of the product, 2 of the model, 1 of neither alone", report.Summary(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_reduced_test_carries_the_options_the_reduction_ran_with()
     {
