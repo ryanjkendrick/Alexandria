@@ -200,6 +200,9 @@ public sealed class WorldRun : IAsyncDisposable
 
     public int GoneBackBehindARetiredReplaced { get; set; }
 
+    /// <summary>Seed 105,382: the same for an instance put back to before the site's current incarnation; counted and cleared alike.</summary>
+    public int GoneBackBeforeTheCurrentReplaced { get; set; }
+
     /// <summary>
     /// Seed 100,246: how many times a convergence point left a site with no current instance as it was, its peer's newest
     /// instance being a restore left replaying that ruling F-8 leaves as it is; counted and cleared after each convergence point.
