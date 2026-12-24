@@ -108,7 +108,7 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     /// </exception>
     /// <exception cref="MigrationNeedsOperatorException">
     /// Another process is migrating the database, or one was stopped while it wrote to it: the message says what a
-    /// person does about it, and trying again does not help.
+    /// person does about it. Trying again helps only in the first case, once that process has ended.
     /// </exception>
     public Task Migrate(CancellationToken cancellationToken) =>
         SiteMigrations.Apply(
