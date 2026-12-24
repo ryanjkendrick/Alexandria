@@ -37,8 +37,10 @@ public interface IExtractionSandbox
     SandboxConfiguration Configuration { get; }
 
     /// <summary>
-    /// Finds out whether the sandbox can be built on this machine, and clears what a crash may have left
-    /// of earlier jobs. Called before every self-test, when no job is running.
+    /// Finds out whether the sandbox can be built on this machine, and clears what an earlier run of the worker may
+    /// have left: it ends every process of a job that is still there, by the same means as at the end of a
+    /// job, since the worker may not be allowed to, and removes the directories. A process that cannot be ended makes the
+    /// sandbox unavailable. Called before every self-test, when no job is running.
     /// </summary>
     Task<SandboxReadiness> PrepareAsync(CancellationToken cancellationToken);
 
@@ -87,10 +89,19 @@ public sealed record SandboxConfiguration
     public required int Processes { get; init => field = (int)Positive(value); }
 
     /// <summary>
-    /// How many fixed identities the jobs take turns with, such as slot accounts; one where every job gets an
-    /// identity of its own. The self-test tries each.
+    /// How many bytes of room a job may take in its scratch directory, which the system enforces where it can: a
+    /// file that was removed and is still open counts, as does all that no listing shows. The limit is for the whole of a
+    /// job, whatever number of files holds it. Where the system has no such limit, the launcher ends a child that is
+    /// seen to go beyond the lower of this and <see cref="ExtractionLimits.ScratchBytes"/>, by a count that misses
+    /// nothing. Where the directory lies in memory, this has to be well below <see cref="MemoryBytes"/>.
     /// </summary>
-    public required int Identities { get; init => field = (int)Positive(value); }
+    public required long ScratchBytes { get; init => field = Positive(value); }
+
+    /// <summary>Whom the jobs run as. The self-test tries each that is fixed, and the parent looks at every child.</summary>
+    public required SandboxIdentities Identities { get; init; }
+
+    /// <summary>What the platform adds to a child's environment or changes in it: see <see cref="Extraction.PlatformVariables"/>.</summary>
+    public PlatformVariables PlatformVariables { get; init; } = PlatformVariables.None;
 
     /// <summary>How much may be set aside before extraction stops: see <see cref="SetAsideScratch"/>.</summary>
     public required SetAsideScratch MostSetAside { get; init; }
@@ -122,7 +133,7 @@ public sealed record SandboxConfiguration
 /// administrator. A few do not keep extraction off; more than the configuration allows do.
 /// </summary>
 /// <param name="Directories">How many there are.</param>
-/// <param name="Bytes">What the files in them hold, as far as it can be measured: a file whose name cannot be spelled counts for nothing here.</param>
+/// <param name="Bytes">What the files in them hold, as far as the worker may look.</param>
 public sealed record SetAsideScratch(int Directories, long Bytes)
 {
     public static SetAsideScratch None { get; } = new(0, 0);

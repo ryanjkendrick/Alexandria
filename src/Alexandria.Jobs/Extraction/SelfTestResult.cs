@@ -170,7 +170,7 @@ public sealed record SelfTestSurroundings
     ];
 }
 
-/// <summary>The times and sizes the self-test works with. The limits of memory and processes are the sandbox's own.</summary>
+/// <summary>The times and sizes the self-test works with. The limits that belong to the system, of memory, processes and scratch space, are the configuration's own.</summary>
 public sealed record SelfTestSettings
 {
     /// <summary>The time limit of a child that is expected to end by itself.</summary>
@@ -196,6 +196,9 @@ public sealed record SelfTestSettings
 
     /// <summary>How far beyond the limits a child tries to go, in memory.</summary>
     public long MemoryExcess { get; init; } = 64L * 1024 * 1024;
+
+    /// <summary>How far beyond the configuration's limit a child tries to go with files that no listing shows.</summary>
+    public long ScratchExcess { get; init; } = 16L * 1024 * 1024;
 
     /// <summary>The scratch limit of every child of the test, in bytes. One tries to write twice as much.</summary>
     public long ScratchBytes { get; init; } = 16L * 1024 * 1024;

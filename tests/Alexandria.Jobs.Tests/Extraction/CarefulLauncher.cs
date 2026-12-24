@@ -17,7 +17,7 @@ internal sealed class CarefulLauncher(SandboxTestPlace place) : IExtractionSandb
 
     private readonly PlainProcesses _processes = new();
 
-    public SandboxConfiguration Configuration { get; } = TestConfiguration.Of("careful, and not a sandbox");
+    public SandboxConfiguration Configuration { get; } = TestConfiguration.Of("careful, and not a sandbox", PlainProcesses.Identity);
 
     public Task<SandboxReadiness> PrepareAsync(CancellationToken cancellationToken) =>
         Task.FromResult(SandboxReadiness.Ready with { SetAside = ExtractionScratch.ClearLeftOver(place.ScratchRoot) });
@@ -53,6 +53,8 @@ internal sealed class CarefulLauncher(SandboxTestPlace place) : IExtractionSandb
             return new ExtractionOutcome { End = ExtractionEnd.InputTooLarge };
         }
 
+        // The limit of the configuration holds as well, by the only means there are here.
+        var limits = job.Limits with { ScratchBytes = Math.Min(job.Limits.ScratchBytes, Configuration.ScratchBytes) };
         var start = PlainProcesses.Describe(job, scratch.Directory);
         start.InheritedHandles = [];
         start.Environment.Clear();
@@ -66,7 +68,7 @@ internal sealed class CarefulLauncher(SandboxTestPlace place) : IExtractionSandb
         using var abandon = new CancellationTokenSource();
         var output = BoundedCapture.ReadAsync(process.StandardOutput.BaseStream, job.Limits.DiagnosticBytes, abandon.Token);
         var error = BoundedCapture.ReadAsync(process.StandardError.BaseStream, job.Limits.DiagnosticBytes, abandon.Token);
-        var endedAt = await UntilEndedAsync(process, scratch, job, cancellationToken);
+        var endedAt = await UntilEndedAsync(process, scratch, limits, cancellationToken);
 
         // Not for as long as somebody else holds them.
         await ((Task)Task.WhenAll(output, error)).WaitAsync(ForTheStreams, CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -83,7 +85,7 @@ internal sealed class CarefulLauncher(SandboxTestPlace place) : IExtractionSandb
             return outcome with { End = endedAt ?? ExtractionEnd.Failed };
         }
 
-        if (scratch.Exceeds(job.Limits, childHasGone: true))
+        if (scratch.Exceeds(limits, childHasGone: true))
         {
             return outcome with { End = ExtractionEnd.ScratchExceeded };
         }
@@ -99,14 +101,14 @@ internal sealed class CarefulLauncher(SandboxTestPlace place) : IExtractionSandb
 
     /// <summary>Waits for the child, and ends it at a limit, which it returns.</summary>
     private static async Task<ExtractionEnd?> UntilEndedAsync(
-        Process process, ExtractionScratch scratch, ExtractionJob job, CancellationToken cancellationToken)
+        Process process, ExtractionScratch scratch, ExtractionLimits limits, CancellationToken cancellationToken)
     {
         var from = Stopwatch.StartNew();
         var ended = process.WaitForExitAsync(CancellationToken.None);
         while (await Task.WhenAny(ended, Task.Delay(BetweenCounts, CancellationToken.None)) != ended)
         {
-            ExtractionEnd? limit = from.Elapsed > job.Limits.WallClock ? ExtractionEnd.TimedOut
-                : scratch.Exceeds(job.Limits, childHasGone: false) ? ExtractionEnd.ScratchExceeded
+            ExtractionEnd? limit = from.Elapsed > limits.WallClock ? ExtractionEnd.TimedOut
+                : scratch.Exceeds(limits, childHasGone: false) ? ExtractionEnd.ScratchExceeded
                 : null;
             if (limit is not null || cancellationToken.IsCancellationRequested)
             {

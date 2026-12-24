@@ -31,13 +31,15 @@ internal static class Trying
             30,   // EROFS
         ];
 
+    private const int TooLargeAFile = 27;
+
     private static readonly HashSet<int> SpaceRefusals = OperatingSystem.IsWindows()
         ? [
             112,  // disk full
             1295, // disk quota exceeded
         ]
         : [
-            27,   // EFBIG
+            TooLargeAFile, // EFBIG
             28,   // ENOSPC
             122,  // EDQUOT
         ];
@@ -97,6 +99,9 @@ internal static class Trying
 
     /// <summary>True when an error says that there is no more room, whatever the room is.</summary>
     public static bool IsNoRoom(IOException e) => SpaceRefusals.Contains(CodeOf(e));
+
+    /// <summary>True when an error says that one file may not be larger, which says nothing of others.</summary>
+    public static bool IsTooLargeAFile(IOException e) => !OperatingSystem.IsWindows() && CodeOf(e) == TooLargeAFile;
 
     private static AttemptResult Worst(SandboxAttempt attempt, IEnumerable<AttemptResult> all)
     {

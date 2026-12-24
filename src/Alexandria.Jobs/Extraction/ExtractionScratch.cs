@@ -156,8 +156,8 @@ public sealed partial class ExtractionScratch
     /// True when the directory holds more than the limits allow. While the child runs, what comes and goes
     /// under the count is passed over, and a sandbox asks again after a while. What cannot be looked at twice in
     /// a row is kept from the count, and that is too much; so is, when the child has gone, whatever cannot be
-    /// counted. A file that was removed and is still open takes room and is not seen: a
-    /// sandbox needs a limit of the system's own against that.
+    /// counted. An entry whose name is no text is too much at once, since nothing can be told of it. A file that was
+    /// removed and is still open takes room and is not seen: a sandbox needs a limit of the system's own against that.
     /// </summary>
     public bool Exceeds(ExtractionLimits limits, bool childHasGone)
     {
@@ -174,6 +174,11 @@ public sealed partial class ExtractionScratch
                 foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos("*", Everything))
                 {
                     entries++;
+                    if (RawNames.IsDoubtful(entry.Name))
+                    {
+                        return true;
+                    }
+
                     if (!IsLink(entry) && entry is DirectoryInfo)
                     {
                         pending.Push(entry.FullName);
@@ -300,6 +305,20 @@ public sealed partial class ExtractionScratch
     [SupportedOSPlatform("windows")]
     private static void TakeAccess(FileSystemInfo entry)
     {
+        try
+        {
+            GiveAccess(entry);
+        }
+        catch (Exception e) when (e is not (IOException or UnauthorizedAccessException))
+        {
+            // This call has failures of kinds that nothing else here has. None may leave the rest of the directory where it is.
+            throw new IOException("Access to a file cannot be taken.", e);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void GiveAccess(FileSystemInfo entry)
+    {
         var self = WindowsIdentity.GetCurrent().User!;
         if (entry is DirectoryInfo directory)
         {
@@ -360,6 +379,7 @@ public sealed partial class ExtractionScratch
     {
         var number = 0;
         var moved = false;
+        RawNames.Respell(root.FullName);
         foreach (var entry in root.GetFileSystemInfos("*", Everything))
         {
             if (IsLink(entry) || entry is not DirectoryInfo directory)
@@ -371,6 +391,7 @@ public sealed partial class ExtractionScratch
             try
             {
                 Open(directory);
+                RawNames.Respell(directory.FullName);
                 foreach (var inner in directory.GetFileSystemInfos("*", Everything))
                 {
                     if (IsLink(inner) || inner is not DirectoryInfo below)
@@ -414,9 +435,17 @@ public sealed partial class ExtractionScratch
         }
     }
 
-    // What is left, as far as it can be opened and has a name that can be spelled.
-    private long Measure()
+    /// <summary>
+    /// How many bytes the files in the directory hold, once every process of the job has ended: under names that are no
+    /// text as well, and as far as the worker may look. For what cannot be removed.
+    /// </summary>
+    public long Measure()
     {
+        if (OperatingSystem.IsLinux() && Environment.Is64BitProcess)
+        {
+            return RawNames.BytesUnder(_exact);
+        }
+
         long bytes = 0;
         var pending = new Stack<string>([_exact]);
         while (pending.TryPop(out var directory))
@@ -456,15 +485,25 @@ public sealed partial class ExtractionScratch
             {
                 System.IO.Directory.Move(_exact, aside);
             }
-
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(aside, UnixFileMode.None);
-            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // Then it stays under its own name, which no other job is given.
+            aside = _exact;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            File.SetUnixFileMode(aside, UnixFileMode.None);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // It is another account's now, and its rights are that one's to give.
         }
     }
 

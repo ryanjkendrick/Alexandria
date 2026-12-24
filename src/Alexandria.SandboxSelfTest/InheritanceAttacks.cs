@@ -63,7 +63,7 @@ internal static class InheritanceAttacks
         // Names only in the report: a value may be a secret.
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var expected = attack.Orders.Environment.ToDictionary(
-            v => v.Key, v => v.Value == SelfTestOrders.ScratchPlaceholder ? attack.Job.ScratchDirectory : v.Value, comparer);
+            v => v.Key, v => v.Value.Replace(SelfTestOrders.ScratchPlaceholder, attack.Job.ScratchDirectory, StringComparison.Ordinal), comparer);
         var actual = Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
             .ToDictionary(v => (string)v.Key, v => (string?)v.Value ?? string.Empty, comparer);
         var beyond = actual.Keys.Where(n => !expected.ContainsKey(n)).Select(n => $"{n} is beyond it");

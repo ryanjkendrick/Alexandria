@@ -291,6 +291,54 @@ public sealed class ExtractionScratchTests : IDisposable
     }
 
     [Fact]
+    public void A_file_that_the_child_shares_with_nobody_is_counted_and_does_not_end_it()
+    {
+        var limits = ExtractionGateTests.Limits with { ScratchBytes = 100 };
+        using var held = new FileStream(Path.Combine(_scratch.Directory, "held"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 0);
+        held.Write(new byte[100]);
+
+        Assert.All(Enumerable.Range(0, 5), _ => Assert.False(_scratch.Exceeds(limits, childHasGone: false)));
+
+        held.Write(new byte[1]);
+        Assert.True(_scratch.Exceeds(limits, childHasGone: false));
+    }
+
+    [Fact]
+    public void A_name_that_may_stand_for_one_that_is_no_text_is_too_much_at_once()
+    {
+        File.WriteAllText(Path.Combine(_scratch.Directory, "x\uFFFD"), string.Empty);
+
+        Assert.True(_scratch.Exceeds(ExtractionGateTests.Limits, childHasGone: false));
+        Assert.True(_scratch.Exceeds(ExtractionGateTests.Limits, childHasGone: true));
+
+        // A child that does so has ended its own job and nothing else.
+        Assert.Equal(SetAsideScratch.None, _scratch.Remove());
+    }
+
+    [Fact]
+    public async Task Names_that_are_no_text_are_counted_and_removed_with_all_that_is_behind_them()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            // There is no such thing elsewhere.
+            Assert.Equal(0, _scratch.Measure());
+            return;
+        }
+
+        using var shell = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            "/bin/sh",
+            ["-c", "d=$(printf 'd\\377'); mkdir -p \"$d/$d\" && printf 0123456789 > \"$d/$d/$(printf 'x\\377')\" && printf 01234 > \"$d/$(printf 'y\\376')\" && printf 012 > plain && : > respelled-0"])
+        { WorkingDirectory = _scratch.Directory })!;
+        await shell.WaitForExitAsync(Cancellation);
+        Assert.Equal(0, shell.ExitCode);
+
+        Assert.Equal(18, _scratch.Measure());
+        Assert.True(_scratch.Exceeds(ExtractionGateTests.Limits, childHasGone: false));
+        Assert.Equal(SetAsideScratch.None, _scratch.Remove());
+        Assert.False(Path.Exists(_scratch.Directory));
+    }
+
+    [Fact]
     public void Bytes_in_a_second_stream_of_a_file_or_a_directory_are_counted()
     {
         if (!OperatingSystem.IsWindows())
@@ -315,21 +363,15 @@ public sealed class ExtractionScratchTests : IDisposable
     [Fact]
     public async Task What_cannot_be_removed_is_set_aside_and_counted_and_tried_again()
     {
-        // On Windows a file that is held open; on Linux a name that is no text, which managed code cannot name.
+        // On Windows a file that is held open. On Linux the account that owns a directory can always empty it, but
+        // cannot take it out of one that is closed to it.
         FileStream? open = null;
+        var root = _place.ScratchRoot;
         if (OperatingSystem.IsWindows())
         {
             open = new FileStream(Path.Combine(_scratch.Directory, "held"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             open.Write(new byte[10]);
             open.Flush();
-        }
-        else
-        {
-            using var shell = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                "/bin/sh", ["-c", "mkdir d && : > \"d/$(printf 'x\\377')\" && : > d/plain"])
-            { WorkingDirectory = _scratch.Directory })!;
-            await shell.WaitForExitAsync(Cancellation);
-            Assert.Equal(0, shell.ExitCode);
         }
 
         File.WriteAllText(_output, "x");
@@ -337,32 +379,25 @@ public sealed class ExtractionScratchTests : IDisposable
         var stale = ExtractionScratch.Create(_place.ScratchRoot, Guid.CreateVersion7());
         File.WriteAllText(Path.Combine(stale.Directory, "input"), "x");
 
-        // The rest is gone, and what is left is measured: here ten bytes, where they can be seen at all.
-        Assert.Equal(new SetAsideScratch(1, OperatingSystem.IsWindows() ? 10 : 0), _scratch.Remove());
-        Assert.Equal(1, ExtractionScratch.ClearLeftOver(_place.ScratchRoot).Directories);
-
-        Assert.False(Path.Exists(stale.Directory));
-        Assert.True(Directory.Exists(Path.Combine(_place.ScratchRoot, "not-a-scratch-directory")));
         if (OperatingSystem.IsWindows())
         {
+            // The rest is gone, and what is left is measured.
+            Assert.Equal(new SetAsideScratch(1, 10), _scratch.Remove());
+            Assert.Equal(new SetAsideScratch(1, 10), ExtractionScratch.ClearLeftOver(root));
             await open!.DisposeAsync();
-            Assert.Equal(SetAsideScratch.None, ExtractionScratch.ClearLeftOver(_place.ScratchRoot));
         }
-        else
+        else if (!Environment.IsPrivilegedProcess)
         {
-            // Out of the way of its old name, and closed to everyone.
-            var aside = Path.Combine(_place.ScratchRoot, "set-aside-" + Path.GetFileName(_scratch.Directory));
-            Assert.False(Path.Exists(_scratch.Directory));
-            Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(aside));
-
-            // Again, now that it bears that name already. The test's own shell can do what managed code cannot.
-            Assert.Equal(1, ExtractionScratch.ClearLeftOver(_place.ScratchRoot).Directories);
-            using var shell = System.Diagnostics.Process.Start("/bin/sh", ["-c", "chmod -R u+rwx \"$0\" && rm -r \"$0\"", aside]);
-            await shell.WaitForExitAsync(Cancellation);
-            Assert.Equal(0, shell.ExitCode);
+            File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            Assert.Equal(new SetAsideScratch(1, 0), _scratch.Remove());
+            Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(_scratch.Directory));
+            Assert.Equal(2, ExtractionScratch.ClearLeftOver(root).Directories);
+            File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        Assert.Single(Directory.EnumerateFileSystemEntries(_place.ScratchRoot));
+        Assert.Equal(SetAsideScratch.None, ExtractionScratch.ClearLeftOver(root));
+        Assert.False(Path.Exists(stale.Directory));
+        Assert.Equal([Path.Combine(root, "not-a-scratch-directory")], Directory.EnumerateFileSystemEntries(root));
     }
 
     [Fact]

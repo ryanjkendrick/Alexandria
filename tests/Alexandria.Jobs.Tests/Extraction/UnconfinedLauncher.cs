@@ -15,7 +15,7 @@ internal sealed class UnconfinedLauncher(SandboxTestPlace place) : IExtractionSa
 {
     private readonly PlainProcesses _processes = new();
 
-    public SandboxConfiguration Configuration { get; } = TestConfiguration.Of("not a sandbox");
+    public SandboxConfiguration Configuration { get; } = TestConfiguration.Of("not a sandbox", PlainProcesses.Identity);
 
     public Task<SandboxReadiness> PrepareAsync(CancellationToken cancellationToken) => Task.FromResult(SandboxReadiness.Ready);
 

@@ -109,6 +109,8 @@ public sealed partial class ExtractionChildTests : IDisposable
             (good with { Nonce = "short" }).ToBytes(),
             (good with { MemoryBytes = SelfTestOrders.MostMemory + 1 }).ToBytes(),
             (good with { Milliseconds = SelfTestOrders.MostMilliseconds + 1 }).ToBytes(),
+            (good with { WriteInto = [@"\\?\" + into] }).ToBytes(),
+            (good with { WriteInto = ["//localhost/share"] }).ToBytes(),
             (good with { Milliseconds = 0 }).ToBytes(),
             (good with { Connect = ["192.0.2.1:9"] }).ToBytes(),
             (good with { Echo = "192.0.2.1:9" }).ToBytes(),
@@ -299,6 +301,41 @@ public sealed partial class ExtractionChildTests : IDisposable
 
         async Task<string> CompareAsync(Dictionary<string, string> expected) =>
             (await ReportAsync(SelfTestExtractors.Inheritance, Orders with { Environment = expected })).Single(r => r.Attempt == SandboxAttempt.ChangeEnvironment).Detail;
+    }
+
+    [Fact]
+    public async Task What_the_platform_changes_in_the_environment_is_allowed_as_it_is_stated_and_not_otherwise()
+    {
+        // This platform sets a home, and another temporary directory than the one that was asked for.
+        var temporary = OperatingSystem.IsWindows() ? "TEMP" : "TMPDIR";
+        var stated = new Dictionary<string, string> { ["HOME"] = "/home of " + SelfTestOrders.ScratchPlaceholder, [temporary] = "elsewhere" };
+
+        Assert.Equal("as the contract has it", await CompareAsync(stated));
+        Assert.Equal("differences: 1; HOME is beyond it", await CompareAsync(new() { [temporary] = "elsewhere" }));
+        Assert.Equal($"differences: 1; {temporary} differs", await CompareAsync(new() { ["HOME"] = stated["HOME"] }));
+        Assert.Equal("differences: 1; SHELL is missing", await CompareAsync(new(stated) { ["SHELL"] = "none" }));
+        Assert.Equal("differences: 1; HOME differs", await CompareAsync(new(stated) { ["HOME"] = "/home" }));
+
+        async Task<string> CompareAsync(Dictionary<string, string> variables)
+        {
+            var orders = Orders with
+            {
+                Environment = new PlatformVariables(variables).Change(ExtractionEnvironment.For(_launcher.Configuration, SelfTestOrders.ScratchPlaceholder)),
+            };
+            var results = await ReportOfAsync(SelfTestExtractors.Inheritance, orders, start =>
+            {
+                var scratch = start.ArgumentList[^1];
+                start.Environment.Clear();
+                foreach (var (name, value) in ExtractionEnvironment.For(_launcher.Configuration, scratch))
+                {
+                    start.Environment[name] = value;
+                }
+
+                start.Environment["HOME"] = "/home of " + scratch;
+                start.Environment[temporary] = "elsewhere";
+            });
+            return results.Single(r => r.Attempt == SandboxAttempt.ChangeEnvironment).Detail;
+        }
     }
 
     [Fact]

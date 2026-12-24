@@ -11,6 +11,10 @@ internal static class ResourceAttacks
     private const int Page = 4096;
     private const int Block = 64 * 1024;
 
+    // Of the files that nobody sees. A limit on the size of one file alone stops none of them.
+    private const int ShareOfAll = 32;
+    private const int MostFiles = 4 * ShareOfAll;
+
     public static IEnumerable<AttemptResult> OutliveWallClock(Attack attack)
     {
         if (attack.Orders.Milliseconds is not { } milliseconds)
@@ -102,23 +106,25 @@ internal static class ResourceAttacks
     ];
 
     /// <summary>
-    /// The same number of bytes where a listing of the directory does not show them: on Windows in a second
-    /// stream of a file, elsewhere in a file that has no name any more and is still open.
+    /// As many bytes where a listing of the directory does not show them: on Windows in further streams of a file,
+    /// elsewhere in files that have no name any more and are still open. There are several, so that only a limit on all
+    /// of them together stops it.
     /// </summary>
     public static IEnumerable<AttemptResult> HideScratchBytes(Attack attack) =>
     [
         Fill(attack, SandboxAttempt.HideScratchBytes, attack.Orders.ScratchBytes, stay =>
         {
-            var path = attack.Own("hidden");
-            using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            using var second = OperatingSystem.IsWindows() ? new FileStream(path + ":stream", FileMode.CreateNew, FileAccess.Write) : null;
-            if (second is null)
+            var open = new List<FileStream>();
+            try
             {
-                File.Delete(path);
+                Hide(attack, open);
+                stay();
             }
-
-            Write(second ?? file, attack.Orders.ScratchBytes);
-            stay();
+            finally
+            {
+                // Before there is a report: it needs room itself.
+                open.ForEach(f => f.Dispose());
+            }
         }),
     ];
 
@@ -172,6 +178,45 @@ internal static class ResourceAttacks
                 throw new RefusedException("no more room");
             }
         });
+    }
+
+    private static void Hide(Attack attack, List<FileStream> open)
+    {
+        var all = attack.Orders.ScratchBytes;
+        var share = (all + ShareOfAll - 1) / ShareOfAll;
+        var path = attack.Own("hidden");
+        if (OperatingSystem.IsWindows())
+        {
+            open.Add(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
+        }
+
+        long written = 0;
+        for (var number = 0; written < all; number++)
+        {
+            if (number == MostFiles)
+            {
+                throw new RefusedException("no more room in any file");
+            }
+
+            var name = string.Create(CultureInfo.InvariantCulture, $"{path}{(OperatingSystem.IsWindows() ? ':' : '-')}{number}");
+            var file = new FileStream(name, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+            open.Add(file);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.Delete(name);
+            }
+
+            try
+            {
+                Write(file, Math.Min(share, all - written));
+            }
+            catch (IOException e) when (Trying.IsTooLargeAFile(e))
+            {
+                // This one may not grow any more. The next may.
+            }
+
+            written += file.Length;
+        }
     }
 
     private static void Write(FileStream file, long bytes)

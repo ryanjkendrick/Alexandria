@@ -16,7 +16,11 @@ public sealed record ExtractionProgram(string FileName, IReadOnlyList<string> Le
 /// </summary>
 public sealed record ExtractionLimits
 {
-    /// <summary>How long the job may take, the start of the child included.</summary>
+    /// <summary>
+    /// How long the child may run, from the moment it is said to have started (<see cref="ExtractionJob.Started"/>). What
+    /// comes before, such as waiting for a slot and copying the input, is not the child's doing and does not count, nor
+    /// does the clearing away afterwards.
+    /// </summary>
     public required TimeSpan WallClock { get; init => field = value > TimeSpan.Zero ? value : throw new ArgumentOutOfRangeException(nameof(value)); }
 
     /// <summary>The largest input that is copied in.</summary>
@@ -103,9 +107,11 @@ public sealed record ExtractionJob
     public int? Identity { get; init; }
 
     /// <summary>
-    /// Called once, when the child has started and before <see cref="IExtractionSandbox.RunAsync"/> returns.
-    /// An implementation must call it for every child: whoever runs a job looks afterwards whether the
-    /// process has gone, and counts what it could not see as a failure.
+    /// Called once, before <see cref="IExtractionSandbox.RunAsync"/> returns, when the child has started and runs
+    /// under its final identity, not while a helper still has to change to it. The wall clock starts here. An
+    /// implementation must call it for every child, and calls it while the child cannot be gone yet where it can:
+    /// whoever runs a job looks whom the process runs as, and afterwards whether it has gone, and counts what it
+    /// could not see as a failure.
     /// </summary>
     public Action<StartedChild>? Started { get; init; }
 }
@@ -128,7 +134,10 @@ public enum ExtractionEnd
     /// <summary>The operating system or the collector stopped the child at the memory limit.</summary>
     MemoryExceeded,
 
-    /// <summary>The scratch directory held more than its limits. None of the output is returned.</summary>
+    /// <summary>
+    /// The scratch directory held more than its limits, or the system stopped the child for going beyond them, such as
+    /// with the signal for a file that is too large. None of the output is returned.
+    /// </summary>
     ScratchExceeded,
 
     /// <summary>The input was larger than the limit, and the child was not started.</summary>
@@ -136,6 +145,12 @@ public enum ExtractionEnd
 
     /// <summary>The child wrote more output than the limit. None of it is returned.</summary>
     OutputTooLarge,
+
+    /// <summary>
+    /// The sandbox took too long before the child started or after it had ended, or the parent could not see the
+    /// child before it had gone. See the reason. It says nothing of the document, which may be tried again.
+    /// </summary>
+    GivenUp,
 }
 
 /// <summary>
@@ -146,7 +161,7 @@ public sealed record ExtractionOutcome
 {
     public required ExtractionEnd End { get; init; }
 
-    /// <summary>For <see cref="ExtractionEnd.NotRun"/>, why; the text is the worker's own and never the child's.</summary>
+    /// <summary>For <see cref="ExtractionEnd.NotRun"/> and <see cref="ExtractionEnd.GivenUp"/>, why; the text is the worker's own and never the child's.</summary>
     public string? Reason { get; init; }
 
     /// <summary>The child's exit code, where it had one. The child chose it, so it explains and proves nothing.</summary>

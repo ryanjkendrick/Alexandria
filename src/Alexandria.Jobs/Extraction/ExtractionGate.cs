@@ -27,15 +27,28 @@ public sealed record ExtractionStatus(bool IsEnabled, string Reason)
 /// first job, or the first <see cref="CheckIfDueAsync"/>, that comes when a while has passed; the while
 /// doubles each time, and starts anew once a job has run.
 /// <para>
-/// Having passed the test does not end the parent's own look at a sandbox: after every job the gate makes
-/// sure that the child has gone and ran as whom the sandbox says, and closes when it has not, when the sandbox does not return in time, and when
-/// more is set aside than the configuration allows. What a child does to its own job closes nothing.
+/// Having passed the test does not end the parent's own look at a sandbox: after every job, a cancelled one
+/// and one that was given up included, the gate looks whether the child has gone and ran as whom it may. It closes when that is
+/// not so, when a child may still be started, and when more is set aside than the configuration allows. It keeps every
+/// child that it did not see go, and has nothing tested while one is there. What a child does to its own job closes
+/// nothing, and neither does a sandbox that is slow before a child starts or after it has gone: that is an outcome of the one job.
 /// </para>
 /// </remarks>
 public sealed class ExtractionGate : IAsyncDisposable
 {
     /// <summary>What an outcome gives as its reason when the job was not run. The detail is in <see cref="Status"/>, for the administrator alone.</summary>
     public const string NotExtracted = "not extracted: sandbox unavailable";
+
+    /// <summary>The reason of a job that was given up before its child had started. Nothing is wrong with the document.</summary>
+    public const string NotStartedInTime = "not extracted: the sandbox did not start the job in time";
+
+    /// <summary>The reason of a job whose child had gone, and from which the sandbox did not return in time.</summary>
+    public const string NotClearedInTime = "not extracted: the sandbox did not clear the job away in time";
+
+    /// <summary>The reason of a job whose child had gone before the worker could see whom it ran as.</summary>
+    public const string NotSeen = "not extracted: the child had gone before the worker could look at it";
+
+    private const string UntilRestart = "Unless it still does, extraction stays off until the worker is started again.";
 
     // How often one job may find a configuration that has just changed again before it is given up.
     private const int MostTests = 3;
@@ -46,7 +59,7 @@ public sealed class ExtractionGate : IAsyncDisposable
     private readonly IExtractionSandbox _sandbox;
     private readonly ISandboxSelfTest _selfTest;
     private readonly ExtractionProgram _program;
-    private readonly IProcessTable _processes;
+    private readonly StartedChildren _children;
     private readonly IMachineNetwork _network;
     private readonly TimeProvider _time;
     private readonly SharedExclusiveLock _lock = new();
@@ -83,7 +96,7 @@ public sealed class ExtractionGate : IAsyncDisposable
         _sandbox = sandbox;
         _selfTest = selfTest;
         _program = program;
-        _processes = processes;
+        _children = new StartedChildren(processes);
         _network = network;
         _time = time;
     }
@@ -91,10 +104,19 @@ public sealed class ExtractionGate : IAsyncDisposable
     public ExtractionStatus Status => _state.Status;
 
     /// <summary>
-    /// How long after a job's time limit the sandbox may take to return, and again after it was told to give
-    /// the job up.
+    /// How long after its time limit, which counts from its start, a child may still be there; and how long the
+    /// sandbox may take to return when it was told to give a job up.
     /// </summary>
     public TimeSpan Grace { get; init; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// How long a job may take before its child starts: it may have to wait for a slot that others use, and its
+    /// input is copied. Nothing of that is the child's doing.
+    /// </summary>
+    public TimeSpan MostBeforeStart { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long the sandbox may take to clear a job away when its child has gone.</summary>
+    public TimeSpan MostClearing { get; init; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Runs the self-test now, whatever was found before, once the jobs that are running have ended; or waits
@@ -171,38 +193,54 @@ public sealed class ExtractionGate : IAsyncDisposable
     /// <summary>The outcome of the job; null when it was not run because what is in effect is no longer what was tested, and it can be tried again.</summary>
     private async Task<ExtractionOutcome?> RunAsync(ExtractionJob job, WatchedInput input, CancellationToken cancellationToken)
     {
-        StartedChild? child = null;
-        ProcessMark? process = null;
-        string? owner = null;
-        job = job with
+        var started = new TaskCompletionSource<WatchedChild>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var identities = job.Configuration.Identities;
+        job = job with { Started = c => started.TrySetResult(_children.Add(c, identities)) };
+        using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = giveUp.Token;
+
+        // Not on this thread, so that a sandbox that never comes to its first wait is given up on too.
+        var running = Task.Run(() => _sandbox.RunAsync(job, token), CancellationToken.None);
+        var hasOutlived = await OutlivesAsync(running, started.Task, job.Limits.WallClock, cancellationToken).ConfigureAwait(false);
+        var isInTime = running.IsCompleted;
+        if (!isInTime)
         {
-            Started = c =>
+            await GiveUpAsync(running, giveUp).ConfigureAwait(false);
+        }
+
+        // Whatever became of the job, its child is looked at, and ended if it is there.
+        var child = started.Task.IsCompletedSuccessfully ? await started.Task.ConfigureAwait(false) : null;
+        var fault = child is null ? null : FaultOf(child);
+        fault = hasOutlived ? "A child was still running after its job's time limit."
+            : fault is null && child is null && !running.IsCompleted ? $"The sandbox did not return from a job that it had not started. {UntilRestart}"
+            : fault;
+        if (fault is not null)
+        {
+            Close(fault);
+        }
+
+        if (!isInTime || !running.IsCompletedSuccessfully)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        if (!isInTime)
+        {
+            if (running.IsCompletedSuccessfully)
             {
-                process = _processes.Mark(c.ProcessId);
-                owner = _processes.OwnerOf(c.ProcessId);
-                child = c;
-            },
-        };
+                AddSetAside((await running.ConfigureAwait(false)).SetAside, job.Configuration.MostSetAside);
+            }
+
+            return fault is not null ? ExtractionOutcome.NotRun(NotExtracted) : GivenUp(child is null ? NotStartedInTime : NotClearedInTime);
+        }
 
         ExtractionOutcome outcome;
         try
         {
-            outcome = await WithinItsTimeAsync(job, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            EndIfRunning(child, process);
-            throw;
-        }
-        catch (JobNotReturnedException)
-        {
-            EndIfRunning(child, process);
-            Close("The sandbox did not return within a job's time limit.");
-            return ExtractionOutcome.NotRun(NotExtracted);
+            outcome = await running.ConfigureAwait(false);
         }
         catch (Exception e)
         {
-            EndIfRunning(child, process);
             input.ThrowIfFailed();
 
             // The type alone: a message may name a path, and this text is shown.
@@ -212,7 +250,7 @@ public sealed class ExtractionGate : IAsyncDisposable
 
         if (outcome.End == ExtractionEnd.NotRun)
         {
-            if (!input.WasRead && !Covers(_state.Tested))
+            if (fault is null && !input.WasRead && !Covers(_state.Tested))
             {
                 return null;
             }
@@ -223,25 +261,22 @@ public sealed class ExtractionGate : IAsyncDisposable
             return ExtractionOutcome.NotRun(NotExtracted);
         }
 
-        // An input that is too large starts no child. For every other end the sandbox has to say which it was.
-        if (child is not null || outcome.End != ExtractionEnd.InputTooLarge)
+        if (fault is not null)
         {
-            var presence = PresenceOf(child, process);
-            EndIfRunning(child, process);
-            if (presence != ProcessPresence.Gone)
-            {
-                Close(child is null ? "The sandbox did not say which process it started for a job."
-                    : presence == ProcessPresence.Running ? "A child was still running when its job had returned."
-                    : "It cannot be told whether the child of a job has gone.");
-                return ExtractionOutcome.NotRun(NotExtracted);
-            }
+            return ExtractionOutcome.NotRun(NotExtracted);
+        }
 
-            // Where the system says whom the child ran as, it has to be whom the sandbox says.
-            if (owner is not null && owner != child!.Identity)
-            {
-                Close("The sandbox named another identity for a job than the one its child ran as.");
-                return ExtractionOutcome.NotRun(NotExtracted);
-            }
+        // Only a job that ended before its child started has none. For every other the sandbox has to say which it was.
+        if (child is null && outcome.End is not (ExtractionEnd.InputTooLarge or ExtractionEnd.GivenUp))
+        {
+            Close("The sandbox did not say which process it started for a job.");
+            return ExtractionOutcome.NotRun(NotExtracted);
+        }
+
+        if (child is { Owner: null })
+        {
+            AddSetAside(outcome.SetAside, job.Configuration.MostSetAside);
+            return GivenUp(NotSeen) with { SetAside = outcome.SetAside };
         }
 
         Interlocked.Exchange(ref _refusals, 0);
@@ -249,58 +284,60 @@ public sealed class ExtractionGate : IAsyncDisposable
         return outcome;
     }
 
+    private static ExtractionOutcome GivenUp(string reason) => new() { End = ExtractionEnd.GivenUp, Reason = reason };
+
     /// <summary>
-    /// Runs the job and waits for the sandbox no longer than the job may take and the grace. When that is
-    /// over, or the caller cancels, the sandbox is told to give the job up and has the grace once more.
+    /// Waits for a job no longer than each part of it may take: what comes before the child, the child from its
+    /// start, and the clearing away. Returns true when it was the child that took longer.
     /// </summary>
-    private async Task<ExtractionOutcome> WithinItsTimeAsync(ExtractionJob job, CancellationToken cancellationToken)
+    private async Task<bool> OutlivesAsync(Task running, Task<WatchedChild> started, TimeSpan wallClock, CancellationToken cancellationToken)
     {
-        using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var token = giveUp.Token;
-
-        // Not on this thread, so that a sandbox that never comes to its first wait is given up on too.
-        var running = Task.Run(() => _sandbox.RunAsync(job, token), CancellationToken.None);
-        try
+        if (!await IsDoneAsync(Task.WhenAny(running, started), MostBeforeStart, cancellationToken).ConfigureAwait(false)
+            || running.IsCompleted
+            || await IsDoneAsync(running, wallClock + Grace, cancellationToken).ConfigureAwait(false)
+            || cancellationToken.IsCancellationRequested)
         {
-            return await running.WaitAsync(job.Limits.WallClock + Grace, _time, cancellationToken).ConfigureAwait(false);
+            return false;
         }
-        catch (Exception) when (!running.IsCompleted)
+
+        if (_children.Look(await started.ConfigureAwait(false)) != ProcessPresence.Gone)
         {
-            await giveUp.CancelAsync().ConfigureAwait(false);
-            await ((Task)running).WaitAsync(Grace, _time, CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            if (!running.IsCompleted)
-            {
-                _ = running.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-                lock (_changing)
-                {
-                    _unreturned.Add(running);
-                }
+            return true;
+        }
 
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    Close("The sandbox did not return from a job that was cancelled.");
-                }
-            }
+        await IsDoneAsync(running, MostClearing, cancellationToken).ConfigureAwait(false);
+        return false;
+    }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            throw new JobNotReturnedException();
+    private async Task<bool> IsDoneAsync(Task task, TimeSpan most, CancellationToken cancellationToken)
+    {
+        await task.WaitAsync(most, _time, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return task.IsCompleted;
+    }
+
+    /// <summary>Tells the sandbox to give the job up, and waits for it once more. One that still does not return is kept in mind.</summary>
+    private async Task GiveUpAsync(Task running, CancellationTokenSource giveUp)
+    {
+        await giveUp.CancelAsync().ConfigureAwait(false);
+        if (await IsDoneAsync(running, Grace, CancellationToken.None).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        _ = running.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        lock (_changing)
+        {
+            _unreturned.Add(running);
         }
     }
 
-    // Without its start the process cannot be told from another of its number, but none is none.
-    private ProcessPresence PresenceOf(StartedChild? child, ProcessMark? process) =>
-        child is null ? ProcessPresence.Unknown
-        : process is not null ? _processes.Find(process)
-        : _processes.Find(child.ProcessId) == ProcessPresence.Gone ? ProcessPresence.Gone
-        : ProcessPresence.Unknown;
-
-    private void EndIfRunning(StartedChild? child, ProcessMark? process)
+    /// <summary>What is wrong with the child of a job that is over: it is there still, or ran as whom it may not.</summary>
+    private string? FaultOf(WatchedChild child) => _children.LookAndEnd(child, _program) switch
     {
-        if (child is not null && process is not null && _processes.Find(process) != ProcessPresence.Gone)
-        {
-            _processes.End(_program, process);
-        }
-    }
+        ProcessPresence.Gone => child.Fault,
+        ProcessPresence.Running => "A child was still running when its job was over.",
+        _ => "It cannot be told whether the child of a job has gone.",
+    };
 
     private void Close(string reason)
     {
@@ -398,10 +435,17 @@ public sealed class ExtractionGate : IAsyncDisposable
             isAlone = _unreturned.Count == 0;
         }
 
+        // The test clears away what jobs left, and neither may still be using it.
         if (!isAlone)
         {
-            // The test clears away what jobs left, and that one may still be using it.
-            return Set(null, Refused("The sandbox has still not returned from a job that was given up.", Status.SetAside));
+            return Set(null, Refused($"The sandbox has still not returned from a job that was given up. {UntilRestart}", Status.SetAside));
+        }
+
+        if (_children.AreAnyLeft(_program))
+        {
+            return Set(null, Refused(
+                "A child of an earlier job is still running. Nothing is tested and extraction stays off until it has gone; the worker, when it is started again, has the sandbox end it.",
+                Status.SetAside));
         }
 
         return await TestAsync(_lifetime.Token).ConfigureAwait(false);
@@ -446,7 +490,4 @@ public sealed class ExtractionGate : IAsyncDisposable
     private sealed record Tested(SandboxConfiguration Sandbox, IReadOnlySet<IPAddress> Addresses);
 
     private sealed record State(Tested? Tested, ExtractionStatus Status);
-
-    /// <summary>The sandbox took longer than it may. Its own exceptions are never this one.</summary>
-    private sealed class JobNotReturnedException : Exception;
 }

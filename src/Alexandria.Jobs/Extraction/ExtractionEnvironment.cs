@@ -11,7 +11,8 @@ public static class ExtractionEnvironment
 {
     /// <summary>
     /// The block for a job under this configuration, whose child sees its scratch directory at
-    /// <paramref name="scratchDirectory"/>. A sandbox passes it as it is and adds nothing.
+    /// <paramref name="scratchDirectory"/>. A sandbox passes it as it is and adds nothing. What the platform makes
+    /// of it is for <see cref="SandboxConfiguration.PlatformVariables"/> to say.
     /// </summary>
     public static IReadOnlyDictionary<string, string> For(SandboxConfiguration configuration, string scratchDirectory)
     {

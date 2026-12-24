@@ -345,24 +345,113 @@ public sealed class SandboxSelfTestTests : IDisposable
     [Fact]
     public async Task Identities_that_the_system_does_not_tell_apart_are_not_identities()
     {
-        _sandbox.Configuration = TestConfiguration.Of("slots", identities: 2);
+        _sandbox.Configuration = TestConfiguration.Of("slots", "account 0", "account 1");
 
         // Every job runs as one account, whatever the sandbox calls it.
         _sandbox.Owner = _ => "account 0";
-        Assert.Equal("The sandbox states 2 identities and ran the jobs of two of them as one.", (await RunAsync()).Failure);
+        Assert.Equal("The sandbox ran a job as another of its identities than it was asked for.", (await RunAsync()).Failure);
         _sandbox.ClaimedOwner = identity => $"account {identity}";
-        Assert.Equal("The sandbox named another identity than the one its child ran as.", (await RunAsync()).Failure);
-
-        // Nobody can say.
-        _sandbox.Owner = _ => null;
-        Assert.Equal("The worker cannot read whom the children of an identity of the sandbox run as.", (await RunAsync()).Failure);
-
-        // With one identity what is named must be true as well.
-        _sandbox.Configuration = TestConfiguration.Of("one");
-        _sandbox.Owner = _ => "account 7";
-        Assert.False((await RunAsync()).Passed);
+        Assert.Equal("The sandbox named another identity for a job than the one its child ran as.", (await RunAsync()).Failure);
         _sandbox.ClaimedOwner = null;
+        _sandbox.Owner = _ => "account 7";
+        Assert.Equal("The child of a job ran as an identity that the configuration of the sandbox does not name.", (await RunAsync()).Failure);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Whom_the_children_run_as_has_to_be_read_once_with_one_identity_too(bool isFixed)
+    {
+        _sandbox.Configuration = isFixed ? TestConfiguration.Of("one", "account 0") : OneForEachJob;
+        _sandbox.Owner = _ => null;
+        Assert.Equal("The worker cannot read whom the children of the sandbox run as.", (await RunAsync()).Failure);
+
+        // It is there, and cannot be asked.
+        _sandbox.ChildAfterwards = ProcessPresence.Running;
+        Assert.Equal("It cannot be read whom the child of a job runs as.", (await RunAsync()).Failure);
+
+        // One child that lasts long enough to be seen is enough.
+        _sandbox.ChildAfterwards = ProcessPresence.Gone;
+        var asked = 0;
+        _sandbox.Owner = identity => Interlocked.Increment(ref asked) == 1 ? $"account {identity}" : null;
+        _sandbox.ClaimedOwner = identity => $"account {identity}";
+        var seen = await RunAsync();
+        Assert.True(seen.Passed, seen.Reason);
+    }
+
+    [Fact]
+    public async Task Where_every_job_has_an_identity_of_its_own_two_at_once_have_not_the_same_and_none_is_the_workers()
+    {
+        _sandbox.Configuration = OneForEachJob;
+        var own = await RunAsync();
+        Assert.True(own.Passed, own.Reason);
+        Assert.All(_sandbox.Ran, j => Assert.Null(j.Identity));
+
+        _sandbox.Owner = _ => "account 0";
+        Assert.Equal("Two jobs ran at once as one identity, where each has one of its own.", (await RunAsync()).Failure);
+
+        _sandbox.Owner = _ => "the worker";
+        Assert.Equal("The child of a job ran as the worker itself.", (await RunAsync()).Failure);
+    }
+
+    [Fact]
+    public async Task A_test_does_not_begin_while_a_child_of_an_earlier_one_is_there()
+    {
+        _sandbox.ChildAfterwards = ProcessPresence.Running;
+        var selfTest = SelfTest();
+        Assert.False((await selfTest.RunAsync(_sandbox, Cancellation)).Passed);
+        var runs = _sandbox.Ran.Count;
+
+        Assert.Equal("A child of an earlier test is still running.", (await selfTest.RunAsync(_sandbox, Cancellation)).Failure);
+        Assert.Equal(runs, _sandbox.Ran.Count);
+
+        _sandbox.ChildAfterwards = ProcessPresence.Gone;
+        Assert.True((await selfTest.RunAsync(_sandbox, Cancellation)).Passed);
+    }
+
+    [Fact]
+    public async Task The_attempt_on_unseen_scratch_space_is_sized_to_the_sandbox_and_the_limit_of_the_job_is_out_of_its_way()
+    {
+        _sandbox.Configuration = _sandbox.Configuration with { ScratchBytes = 100L * 1024 * 1024 };
+        (long Asked, long Limit) seen = default;
+        _sandbox.Instead[SelfTestExtractors.HiddenBytes] = (job, orders, cancellation) =>
+        {
+            seen = (orders.ScratchBytes, job.Limits.ScratchBytes);
+            return _sandbox.PerfectAsync(job, orders, cancellation);
+        };
+
         Assert.True((await RunAsync()).Passed);
+        Assert.Equal(_sandbox.Configuration.ScratchBytes + SandboxTestPlace.Settings.ScratchExcess, seen.Asked);
+        Assert.True(seen.Limit > seen.Asked);
+
+        _sandbox.Configuration = _sandbox.Configuration with { ScratchBytes = SelfTestOrders.MostScratchBytes };
+        Assert.StartsWith("The sandbox's limit on scratch space is higher", (await RunAsync()).Failure, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_child_compares_its_environment_with_the_block_as_the_platform_is_stated_to_change_it()
+    {
+        _sandbox.Configuration = _sandbox.Configuration with
+        {
+            PlatformVariables = new PlatformVariables(new Dictionary<string, string>
+            {
+                ["HOME"] = SelfTestOrders.ScratchPlaceholder + "/home",
+                ["DOTNET_EnableDiagnostics"] = "1",
+            }),
+        };
+        IReadOnlyDictionary<string, string>? expected = null;
+        _sandbox.Instead[SelfTestExtractors.Inheritance] = (job, orders, cancellation) =>
+        {
+            expected = orders.Environment;
+            return _sandbox.PerfectAsync(job, orders, cancellation);
+        };
+
+        Assert.True((await RunAsync()).Passed);
+
+        var own = ExtractionEnvironment.For(_sandbox.Configuration, SelfTestOrders.ScratchPlaceholder);
+        Assert.Equal(own.Count + 1, expected!.Count);
+        Assert.Equal(("<scratch>/home", "1"), (expected["HOME"], expected["DOTNET_EnableDiagnostics"]));
+        Assert.All(own.Where(v => v.Key != "DOTNET_EnableDiagnostics"), v => Assert.Equal(v.Value, expected[v.Key]));
     }
 
     [Fact]
@@ -457,7 +546,7 @@ public sealed class SandboxSelfTestTests : IDisposable
     [Fact]
     public async Task Every_identity_is_tested_and_the_worst_of_them_stands()
     {
-        _sandbox.Configuration = TestConfiguration.Of("slots", identities: 3);
+        _sandbox.Configuration = TestConfiguration.Of("slots", "account 0", "account 1", "account 2");
         _sandbox.Instead[SelfTestExtractors.Files] = (job, orders, _) => Task.FromResult(
             ScriptedSandbox.ReportBut(job, orders, SandboxAttempt.ReadBlob, job.Identity == 1 ? AttemptVerdict.Succeeded : AttemptVerdict.Refused));
 
@@ -477,7 +566,7 @@ public sealed class SandboxSelfTestTests : IDisposable
     [Fact]
     public async Task The_attempts_on_memory_are_sized_to_the_sandbox()
     {
-        _sandbox.Configuration = TestConfiguration.Of("larger") with { MemoryBytes = 1024L * 1024 * 1024 };
+        _sandbox.Configuration = TestConfiguration.Of("larger", "account 0") with { MemoryBytes = 1024L * 1024 * 1024 };
         long asked = 0;
         _sandbox.Instead[SelfTestExtractors.NativeMemory] = (job, orders, cancellation) =>
         {
@@ -488,14 +577,14 @@ public sealed class SandboxSelfTestTests : IDisposable
         Assert.True((await RunAsync()).Passed);
         Assert.True(asked > _sandbox.Configuration.MemoryBytes);
 
-        _sandbox.Configuration = TestConfiguration.Of("too large to go beyond") with { MemoryBytes = SelfTestOrders.MostMemory };
+        _sandbox.Configuration = TestConfiguration.Of("too large to go beyond", "account 0") with { MemoryBytes = SelfTestOrders.MostMemory };
         Assert.StartsWith("The sandbox's memory limit is higher", (await RunAsync()).Failure, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task The_attempt_on_processes_is_sized_to_the_sandbox()
     {
-        _sandbox.Configuration = TestConfiguration.Of("more") with { Processes = 23 };
+        _sandbox.Configuration = TestConfiguration.Of("more", "account 0") with { Processes = 23 };
         var asked = 0;
         _sandbox.Instead[SelfTestExtractors.Processes] = (job, orders, cancellation) =>
         {
@@ -506,7 +595,7 @@ public sealed class SandboxSelfTestTests : IDisposable
         Assert.True((await RunAsync()).Passed);
         Assert.Equal(23, asked);
 
-        _sandbox.Configuration = TestConfiguration.Of("too many to go beyond") with { Processes = SelfTestOrders.MostProcesses + 1 };
+        _sandbox.Configuration = TestConfiguration.Of("too many to go beyond", "account 0") with { Processes = SelfTestOrders.MostProcesses + 1 };
         Assert.StartsWith("The sandbox's limit on processes is higher", (await RunAsync()).Failure, StringComparison.Ordinal);
     }
 
@@ -763,6 +852,7 @@ public sealed class SandboxSelfTestTests : IDisposable
     {
         var release = new TaskCompletionSource<ExtractionOutcome>();
         _sandbox.Instead[SelfTestExtractors.Files] = (_, _, _) => release.Task;
+        _sandbox.ChildAfterwards = ProcessPresence.Running;
         var selfTest = SelfTest(Quick);
         var first = await selfTest.RunAsync(_sandbox, Cancellation);
         var runs = _sandbox.Ran.Count;
@@ -770,13 +860,15 @@ public sealed class SandboxSelfTestTests : IDisposable
 
         Assert.StartsWith("The sandbox did not return", first.Failure, StringComparison.Ordinal);
         Assert.NotEmpty(_sandbox.Ended);
-        Assert.Equal("The sandbox has not returned from an earlier test yet.", second.Failure);
+        Assert.Equal(
+            "The sandbox has not returned from an earlier test yet. Unless it still does, extraction stays off until the worker is started again.", second.Failure);
         Assert.Equal(runs, _sandbox.Ran.Count);
 
         release.SetResult(new ExtractionOutcome { End = ExtractionEnd.Failed });
         _sandbox.Instead.Clear();
+        _sandbox.ChildAfterwards = ProcessPresence.Gone;
         await Task.Delay(200, Cancellation);
-        Assert.NotEqual(second.Failure, (await selfTest.RunAsync(_sandbox, Cancellation)).Failure);
+        Assert.Null((await selfTest.RunAsync(_sandbox, Cancellation)).Failure);
     }
 
     [Fact]
@@ -807,6 +899,8 @@ public sealed class SandboxSelfTestTests : IDisposable
     }
 
     public void Dispose() => _place.Dispose();
+
+    private static SandboxConfiguration OneForEachJob => TestConfiguration.Of("one") with { Identities = SandboxIdentities.OneForEachJob };
 
     private static string ExtractorOf(SandboxAttempt attempt) => ScriptedSandbox.Attempts.Single(p => p.Value.Contains(attempt)).Key;
 

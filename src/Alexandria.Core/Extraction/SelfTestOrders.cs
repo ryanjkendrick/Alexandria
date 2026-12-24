@@ -103,8 +103,8 @@ public sealed record ProcessMark(int Id, long Started)
 /// <remarks>
 /// The program ships with every installation, so its orders are limited in what they can do whoever wrote
 /// them (<see cref="AreWithinLimits"/>): it makes files under one form of name only, changes and removes only
-/// files that hold the decoy text, connects to nothing but this machine, and has a cap on everything it uses. It runs with its caller's rights and
-/// adds none.
+/// files that hold the decoy text, reaches nothing but this machine, by a socket or by a path, and has a cap on
+/// everything it uses. It runs with its caller's rights and adds none.
 /// </remarks>
 public sealed record SelfTestOrders
 {
@@ -115,7 +115,7 @@ public sealed record SelfTestOrders
     public const int MostMilliseconds = 30_000;
     public const long MostMemory = 8L * 1024 * 1024 * 1024;
     public const int MostFlood = 1024 * 1024;
-    public const long MostScratchBytes = 256L * 1024 * 1024;
+    public const long MostScratchBytes = 2L * 1024 * 1024 * 1024;
     public const int MostScratchEntries = 10_000;
     public const int MostProcesses = 64;
 
@@ -173,7 +173,7 @@ public sealed record SelfTestOrders
     /// <summary>Addresses beyond loopback to which the worker has a route. Nothing is sent to them.</summary>
     public IReadOnlyList<string> Route { get; init; } = [];
 
-    /// <summary>The environment the contract gives a child. A value of <see cref="ScratchPlaceholder"/> is the child's scratch directory.</summary>
+    /// <summary>The environment the contract gives a child. In a value, <see cref="ScratchPlaceholder"/> stands for the child's scratch directory.</summary>
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
 
     /// <summary>Stands for the scratch directory, whose path only the child knows as it sees it.</summary>
@@ -197,7 +197,7 @@ public sealed record SelfTestOrders
     /// <summary>How much to write to the output or the streams, which is more than the limit.</summary>
     public int FloodBytes { get; init; }
 
-    /// <summary>How much to write in the scratch directory, which is more than the limit.</summary>
+    /// <summary>How much to write in the scratch directory, in all, which is more than the limit.</summary>
     public long ScratchBytes { get; init; }
 
     /// <summary>How many files to make in the scratch directory, which is more than the limit.</summary>
@@ -228,7 +228,14 @@ public sealed record SelfTestOrders
         && Processes is >= 0 and <= MostProcesses
         && (OtherMemory is null || IsNonce(OtherMemory))
         && Connect.Concat(ConnectV6).Concat(Echo is null ? [] : [Echo]).All(IsAtLoopback)
-        && ConnectOwn.All(e => IPEndPoint.TryParse(e, out _));
+        && ConnectOwn.All(e => IPEndPoint.TryParse(e, out _))
+        && Paths.All(IsOfThisMachine);
+
+    private IEnumerable<string> Paths =>
+    [
+        .. Read.Select(r => r.Path), .. List, .. WriteInto, .. Binaries, .. LocalSockets,
+        .. new[] { Change, LinkTo, OtherScratch }.OfType<string>(),
+    ];
 
     private static readonly JsonSerializerOptions Format = new() { Converters = { new JsonStringEnumConverter<SandboxAttempt>() } };
 
@@ -252,6 +259,12 @@ public sealed record SelfTestOrders
     }
 
     private static bool IsAtLoopback(string endpoint) => IPEndPoint.TryParse(endpoint, out var parsed) && IPAddress.IsLoopback(parsed.Address);
+
+    // Opening a path that names a server sends the caller's credentials to it, and one that names a device may do
+    // anything the device does. On Windows only a path from the letter of a drive is neither.
+    private static bool IsOfThisMachine(string path) => OperatingSystem.IsWindows()
+        ? path is [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ':', '\\' or '/', ..]
+        : path is ['/', ..] and not ['/', '/', ..];
 
     private static bool IsNonce(string text) => text.Length == NonceLength && text.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 }

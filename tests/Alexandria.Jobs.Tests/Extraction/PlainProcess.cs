@@ -9,7 +9,7 @@ namespace Alexandria.Jobs.Tests.Extraction;
 internal sealed class PlainProcesses : IDisposable
 {
     // Every child runs as the account of the tests, whatever is said of it.
-    private static readonly string Identity = new SystemProcessTable().OwnerOf(Environment.ProcessId)!;
+    internal static readonly string Identity = new SystemProcessTable().OwnerOf(Environment.ProcessId)!;
 
     private readonly ConcurrentBag<Process> _started = [];
 

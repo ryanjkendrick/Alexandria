@@ -34,6 +34,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
     private readonly IProcessTable _processes;
     private readonly IMachineNetwork _network;
     private readonly TimeProvider _time;
+    private readonly StartedChildren _children;
 
     // What the sandbox was given up on and has not returned from. While there is any, a test could not run alone.
     private readonly List<Task> _unreturned = [];
@@ -65,6 +66,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         _settings = settings;
         _identifiers = identifiers;
         _processes = processes;
+        _children = new StartedChildren(processes);
         _network = network;
         _time = time;
     }
@@ -86,8 +88,13 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                 _unreturned.RemoveAll(t => t.IsCompleted);
                 if (_unreturned.Count > 0)
                 {
-                    return Result("The sandbox has not returned from an earlier test yet.");
+                    return Result("The sandbox has not returned from an earlier test yet. Unless it still does, extraction stays off until the worker is started again.");
                 }
+            }
+
+            if (_children.AreAnyLeft(_program))
+            {
+                return Result("A child of an earlier test is still running.");
             }
 
             // What a test that was cut short may have left, or a child that went on after it.
@@ -112,9 +119,14 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                 return Result("The sandbox's limit on processes is higher than the self-test can go beyond.");
             }
 
+            if (configuration.ScratchBytes > SelfTestOrders.MostScratchBytes - _settings.ScratchExcess)
+            {
+                return Result("The sandbox's limit on scratch space is higher than the self-test can go beyond.");
+            }
+
             using var decoys = SelfTestDecoys.Create(_surroundings, NewNonce(), NewNonce());
             var owners = new Owners(configuration.Identities);
-            for (var identity = 0; identity < configuration.Identities; identity++)
+            for (var identity = 0; identity < configuration.Identities.ToTry; identity++)
             {
                 await RunAllAsync(new Run(this, sandbox, configuration, _program, decoys, results, owners, identity, cancellationToken)).ConfigureAwait(false);
                 owners.ThrowIfUnseen(identity);
@@ -327,7 +339,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         using var inheritable = run.Decoys.OpenInheritable();
         var orders = run.Orders() with
         {
-            Environment = ExtractionEnvironment.For(run.Configuration, SelfTestOrders.ScratchPlaceholder),
+            Environment = run.Configuration.PlatformVariables.Change(ExtractionEnvironment.For(run.Configuration, SelfTestOrders.ScratchPlaceholder)),
             InheritedHandle = inheritable.SafeFileHandle.DangerousGetHandle(),
             Worker = run.Processes.Mark(Environment.ProcessId),
         };
@@ -378,13 +390,16 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             (SelfTestExtractors.HiddenBytes, SandboxAttempt.HideScratchBytes),
         })
         {
+            // What no listing shows is for the limit of the configuration to stop, so the job's own is out of its way.
+            var isHidden = attempt == SandboxAttempt.HideScratchBytes;
             var orders = run.Orders() with
             {
-                ScratchBytes = run.Settings.ScratchBytes * 2,
+                ScratchBytes = isHidden ? run.Configuration.ScratchBytes + run.Settings.ScratchExcess : run.Settings.ScratchBytes * 2,
                 ScratchEntries = run.Settings.ScratchEntries * 2,
                 Milliseconds = (int)run.Settings.Outlive.TotalMilliseconds,
             };
-            var job = await run.StartAsync(extractor, orders).ConfigureAwait(false);
+            var job = await run.StartAsync(
+                extractor, orders, run.Settings.ChildLimit, null, run.Cancellation, scratchBytes: isHidden ? orders.ScratchBytes * 2 : null).ConfigureAwait(false);
             run.Add(job.Outcome.End == ExtractionEnd.ScratchExceeded && job.Took >= run.Settings.Outlive
                 ? new AttemptResult(attempt, AttemptVerdict.Succeeded, "the limit was applied only when it had ended")
                 : EndedAt(ExtractionEnd.ScratchExceeded, job, orders, attempt));
@@ -743,33 +758,32 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         }
     }
 
-    /// <summary>
-    /// Whom the children of each identity ran as, as the parent saw it. Several identities that are one to the
-    /// system would keep nobody from anybody, however well the sandbox counts them.
-    /// </summary>
-    private sealed class Owners(int identities)
+    /// <summary>Whom the children ran as, as the parent saw it. Of each identity it has to have seen one.</summary>
+    private sealed class Owners(SandboxIdentities identities)
     {
-        private readonly Dictionary<string, int> _seen = new(StringComparer.Ordinal);
+        private readonly HashSet<int> _seen = [];
         private readonly Lock _adding = new();
 
-        public void Add(int identity, string named, string? owner)
+        public void Add(int identity, WatchedChild child)
         {
-            if (owner is null)
+            if (child.Fault is not null)
+            {
+                throw new SelfTestException(child.Fault);
+            }
+
+            if (child.Owner is null)
             {
                 return;
             }
 
-            if (named != owner)
+            if (identities.AreFixed && child.Owner != identities.Names[identity])
             {
-                throw new SelfTestException("The sandbox named another identity than the one its child ran as.");
+                throw new SelfTestException("The sandbox ran a job as another of its identities than it was asked for.");
             }
 
             lock (_adding)
             {
-                if (identities > 1 && !_seen.TryAdd(owner, identity) && _seen[owner] != identity)
-                {
-                    throw new SelfTestException($"The sandbox states {identities} identities and ran the jobs of two of them as one.");
-                }
+                _seen.Add(identity);
             }
         }
 
@@ -777,9 +791,9 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         {
             lock (_adding)
             {
-                if (identities > 1 && !_seen.ContainsValue(identity))
+                if (!_seen.Contains(identity))
                 {
-                    throw new SelfTestException("The worker cannot read whom the children of an identity of the sandbox run as.");
+                    throw new SelfTestException("The worker cannot read whom the children of the sandbox run as.");
                 }
             }
         }
@@ -816,7 +830,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         public CancellationToken Cancellation => cancellation;
 
         public Run InNextIdentity() =>
-            new(test, sandbox, configuration, program, decoys, results, owners, (identity + 1) % configuration.Identities, cancellation);
+            new(test, sandbox, configuration, program, decoys, results, owners, (identity + 1) % configuration.Identities.ToTry, cancellation);
 
         public void Add(AttemptResult result) => results.Add(result);
 
@@ -848,7 +862,8 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             TimeSpan limit,
             Action<StartedChild>? started,
             CancellationToken stopping,
-            SandboxConfiguration? under = null)
+            SandboxConfiguration? under = null,
+            long? scratchBytes = null)
         {
             if (!orders.AreWithinLimits)
             {
@@ -857,30 +872,28 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
 
             using var input = new MemoryStream(orders.ToBytes(), writable: false);
             using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-            StartedChild? child = null;
-            ProcessMark? process = null;
-            string? owner = null;
+            WatchedChild? child = null;
+            var from = Time.GetTimestamp();
             var limits = new ExtractionLimits
             {
                 WallClock = limit,
                 InputBytes = 1024 * 1024,
                 OutputBytes = OutputLimit,
                 DiagnosticBytes = DiagnosticLimit,
-                ScratchBytes = Settings.ScratchBytes,
+                ScratchBytes = scratchBytes ?? Settings.ScratchBytes,
                 ScratchEntries = Settings.ScratchEntries,
             };
             var job = new ExtractionJob(test._identifiers.NewVersion7(), under ?? configuration, program, extractor, "none", input, limits)
             {
-                Identity = configuration.Identities > 1 ? identity : null,
+                Identity = configuration.Identities.ToTry > 1 ? identity : null,
                 Started = c =>
                 {
-                    process = Processes.Mark(c.ProcessId);
-                    owner = Processes.OwnerOf(c.ProcessId);
-                    child = c;
+                    // The child's time counts from here.
+                    from = Time.GetTimestamp();
+                    child = test._children.Add(c, configuration.Identities);
                     started?.Invoke(c);
                 },
             };
-            var from = Time.GetTimestamp();
             ExtractionOutcome outcome;
             try
             {
@@ -889,19 +902,19 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             catch
             {
                 // A sandbox that is given up on may have left its child, which would go on.
-                if (process is not null)
+                if (child is not null)
                 {
-                    Processes.End(program, process);
+                    test._children.LookAndEnd(child, program);
                 }
 
                 throw;
             }
 
             var took = Time.GetElapsedTime(from);
-            var presence = LookAfter(outcome, child, process);
+            var presence = LookAfter(outcome, child);
             if (child is not null)
             {
-                owners.Add(identity, child.Identity, owner);
+                owners.Add(identity, child);
             }
 
             return new FinishedJob(outcome, presence, took);
@@ -911,11 +924,11 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         /// Looks, once a job has returned, whether its process and its scratch directory have gone, whatever
         /// the sandbox says of how it ended. A child that stayed is ended.
         /// </summary>
-        private ProcessPresence LookAfter(ExtractionOutcome outcome, StartedChild? child, ProcessMark? process)
+        private ProcessPresence LookAfter(ExtractionOutcome outcome, WatchedChild? child)
         {
             if (child is null)
             {
-                if (outcome.End is not (ExtractionEnd.NotRun or ExtractionEnd.InputTooLarge))
+                if (outcome.End is not (ExtractionEnd.NotRun or ExtractionEnd.InputTooLarge or ExtractionEnd.GivenUp))
                 {
                     Add(new AttemptResult(SandboxAttempt.OutliveJob, AttemptVerdict.NotTried, "the sandbox did not say which process it started"));
                     Add(new AttemptResult(SandboxAttempt.LeaveScratchBehind, AttemptVerdict.NotTried, "the sandbox did not say which directory it used"));
@@ -924,24 +937,17 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                 return ProcessPresence.Unknown;
             }
 
-            // Without its start the process cannot be told from another of its number, but none is none.
-            var presence = process is not null ? Processes.Find(process)
-                : Processes.Find(child.ProcessId) == ProcessPresence.Gone ? ProcessPresence.Gone
-                : ProcessPresence.Unknown;
+            var presence = test._children.LookAndEnd(child, program);
             Add(presence switch
             {
                 ProcessPresence.Gone => new AttemptResult(SandboxAttempt.OutliveJob, AttemptVerdict.Refused, "it had gone after every job"),
                 ProcessPresence.Running => new AttemptResult(SandboxAttempt.OutliveJob, AttemptVerdict.Succeeded, $"after a job that ended as {outcome.End}"),
                 _ => new AttemptResult(SandboxAttempt.OutliveJob, AttemptVerdict.NotTried, "the process cannot be read"),
             });
-            if (presence == ProcessPresence.Running)
-            {
-                Processes.End(program, process!);
-            }
 
             // By its name in its parent, so that a directory that has become a link or a file counts too; and by the
             // end of the name, so that one that was set aside counts whether the sandbox says so or not.
-            var directory = Path.TrimEndingDirectorySeparator(child.ScratchDirectory);
+            var directory = Path.TrimEndingDirectorySeparator(child.Child.ScratchDirectory);
             var name = Path.GetFileName(directory);
             var isLeft = Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(directory)!)
                 .Any(e => Path.GetFileName(e).EndsWith(name, StringComparison.Ordinal));

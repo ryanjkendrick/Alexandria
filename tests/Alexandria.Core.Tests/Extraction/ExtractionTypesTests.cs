@@ -16,7 +16,8 @@ public class ExtractionTypesTests
         SystemVersion = "system 1",
         MemoryBytes = 400,
         Processes = 4,
-        Identities = 1,
+        ScratchBytes = 50,
+        Identities = SandboxIdentities.Fixed("one", "two"),
         MostSetAside = new SetAsideScratch(2, 100),
     };
 
@@ -101,7 +102,7 @@ public class ExtractionTypesTests
     {
         var orders = Orders with
         {
-            Read = [new ProtectedPath(SandboxAttempt.ReadKeyRing, "path with \"quotes\"")],
+            Read = [new ProtectedPath(SandboxAttempt.ReadKeyRing, Scratch + " with \"quotes\"")],
             Connect = ["127.0.0.1:1"],
             Environment = new Dictionary<string, string> { ["NAME"] = "value" },
             InheritedHandle = 12,
@@ -153,6 +154,32 @@ public class ExtractionTypesTests
             Orders with { Processes = SelfTestOrders.MostProcesses + 1 },
         ];
         Assert.All(beyond, b => Assert.Throws<InvalidDataException>(() => SelfTestOrders.ReadFrom(new MemoryStream(b.ToBytes()))));
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\file")]
+    [InlineData("//server/share/file")]
+    [InlineData(@"\\?\C:\file")]
+    [InlineData(@"\\.\pipe\name")]
+    [InlineData(@"\??\C:\file")]
+    [InlineData("C:file")]
+    [InlineData("file")]
+    [InlineData("")]
+    public void A_path_that_names_a_server_or_a_device_or_no_place_makes_no_orders(string path)
+    {
+        Assert.True((Orders with { Read = [new ProtectedPath(SandboxAttempt.ReadBlob, Scratch)], List = [Scratch], Change = Scratch }).AreWithinLimits);
+        SelfTestOrders[] with =
+        [
+            Orders with { Read = [new ProtectedPath(SandboxAttempt.ReadBlob, Scratch), new ProtectedPath(SandboxAttempt.ReadBlob, path)] },
+            Orders with { List = [path] },
+            Orders with { WriteInto = [path] },
+            Orders with { Change = path },
+            Orders with { Binaries = [path] },
+            Orders with { LinkTo = path },
+            Orders with { LocalSockets = [path] },
+            Orders with { OtherScratch = path },
+        ];
+        Assert.All(with, o => Assert.Throws<InvalidDataException>(() => SelfTestOrders.ReadFrom(new MemoryStream(o.ToBytes()))));
     }
 
     [Fact]
@@ -263,7 +290,7 @@ public class ExtractionTypesTests
         Assert.Equal(300, Configuration.ManagedHeapBytes);
         Assert.Throws<ArgumentOutOfRangeException>(() => Configuration with { MemoryBytes = 0 });
         Assert.Throws<ArgumentOutOfRangeException>(() => Configuration with { Processes = 0 });
-        Assert.Throws<ArgumentOutOfRangeException>(() => Configuration with { Identities = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => Configuration with { ScratchBytes = 0 });
         Assert.Throws<ArgumentOutOfRangeException>(() => Limits with { WallClock = TimeSpan.Zero });
         Assert.Throws<ArgumentOutOfRangeException>(() => Limits with { InputBytes = 0 });
         Assert.Throws<ArgumentOutOfRangeException>(() => Limits with { OutputBytes = 0 });
@@ -275,7 +302,9 @@ public class ExtractionTypesTests
     [Fact]
     public void Configurations_are_the_same_when_nothing_in_them_differs()
     {
-        Assert.Equal(Configuration with { MostSetAside = new SetAsideScratch(2, 100) }, Configuration);
+        var same = Configuration with { MostSetAside = new SetAsideScratch(2, 100), Identities = SandboxIdentities.Fixed("one", "two"), PlatformVariables = Variables() };
+        Assert.Equal(same, Configuration);
+        Assert.Equal(same.GetHashCode(), Configuration.GetHashCode());
         SandboxConfiguration[] others =
         [
             Configuration with { Launcher = "two" },
@@ -283,10 +312,47 @@ public class ExtractionTypesTests
             Configuration with { SystemVersion = "system 2" },
             Configuration with { MemoryBytes = 401 },
             Configuration with { Processes = 5 },
-            Configuration with { Identities = 2 },
+            Configuration with { ScratchBytes = 51 },
+            Configuration with { Identities = SandboxIdentities.Fixed("one") },
+            Configuration with { Identities = SandboxIdentities.Fixed("one", "three") },
+            Configuration with { Identities = SandboxIdentities.OneForEachJob },
+            Configuration with { PlatformVariables = Variables(("HOME", "/")) },
             Configuration with { MostSetAside = new SetAsideScratch(2, 101) },
         ];
         Assert.All(others, o => Assert.NotEqual(o, Configuration));
+    }
+
+    [Fact]
+    public void Identities_are_named_once_each_or_said_to_be_one_for_each_job()
+    {
+        Assert.Throws<ArgumentException>(() => SandboxIdentities.Fixed());
+        Assert.Throws<ArgumentException>(() => SandboxIdentities.Fixed("one", " "));
+        Assert.Throws<ArgumentException>(() => SandboxIdentities.Fixed("one", "one"));
+        Assert.Equal((true, 2), (Configuration.Identities.AreFixed, Configuration.Identities.ToTry));
+        Assert.Equal((false, 1), (SandboxIdentities.OneForEachJob.AreFixed, SandboxIdentities.OneForEachJob.ToTry));
+    }
+
+    [Fact]
+    public void A_variable_of_the_platform_takes_the_place_of_one_of_its_name_or_is_added()
+    {
+        var given = new Dictionary<string, string> { ["TEMP"] = "one", ["OTHER"] = "two" };
+
+        var seen = Variables(("TEMP", "three"), ("HOME", "four")).Change(given);
+
+        Assert.Equal([("HOME", "four"), ("OTHER", "two"), ("TEMP", "three")], seen.Select(v => (v.Key, v.Value)).Order());
+        Assert.Equal(given, PlatformVariables.None.Change(given));
+
+        // Windows takes no notice of the case of a name; elsewhere these are two.
+        Assert.Equal(OperatingSystem.IsWindows() ? 2 : 3, Variables(("temp", "three")).Change(given).Count);
+    }
+
+    [Fact]
+    public void Variables_of_the_platform_are_the_same_in_any_order_and_each_has_a_name()
+    {
+        Assert.Equal(Variables(("A", "1"), ("B", "2")), Variables(("B", "2"), ("A", "1")));
+        Assert.NotEqual(Variables(("A", "1")), Variables(("A", "2")));
+        Assert.Throws<ArgumentException>(() => Variables((" ", "1")));
+        Assert.Throws<ArgumentException>(() => Variables(("A=B", "1")));
     }
 
     [Fact]
@@ -308,4 +374,6 @@ public class ExtractionTypesTests
         Assert.True(new SetAsideScratch(3, 0).IsMoreThan(most));
         Assert.True(new SetAsideScratch(1, 101).IsMoreThan(most));
     }
+
+    private static PlatformVariables Variables(params (string Name, string Value)[] variables) => new(variables.ToDictionary(v => v.Name, v => v.Value));
 }

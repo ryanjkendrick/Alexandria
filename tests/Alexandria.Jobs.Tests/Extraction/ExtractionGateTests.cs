@@ -17,6 +17,9 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         ScratchEntries = 100,
     };
 
+    private const string StillOut =
+        "The sandbox has still not returned from a job that was given up. Unless it still does, extraction stays off until the worker is started again.";
+
     private readonly StubSandbox _sandbox = new();
     private readonly StubSelfTest _selfTest = new();
     private readonly MadeUpNetwork _network = new();
@@ -352,7 +355,7 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     }
 
     [Theory]
-    [InlineData(ProcessPresence.Running, "A child was still running when its job had returned.")]
+    [InlineData(ProcessPresence.Running, "A child was still running when its job was over.")]
     [InlineData(ProcessPresence.Unknown, "It cannot be told whether the child of a job has gone.")]
     public async Task A_child_that_has_not_gone_with_its_job_closes_the_gate_and_is_ended(ProcessPresence presence, string reason)
     {
@@ -363,6 +366,9 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
         Assert.Equal((false, reason), (_gate.Status.IsEnabled, _gate.Status.Reason));
         Assert.Equal(new ProcessMark(StubSandbox.Child, StubProcesses.Start), Assert.Single(_processes.Ended));
+
+        // As long as it is there, or may be, the gate has nothing tested, however often it is asked.
+        await StaysClosedWhileAChildIsThereAsync(_gate);
     }
 
     [Fact]
@@ -380,13 +386,74 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     [Fact]
     public async Task A_child_that_ran_as_another_than_the_sandbox_says_closes_the_gate()
     {
-        // Where the system does not say, there is nothing to compare.
-        _processes.Owner = null;
-        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
-
+        await _gate.CheckAsync(Cancellation);
         _processes.Owner = "somebody";
         Assert.Equal(ExtractionEnd.NotRun, (await ExtractAsync()).End);
         Assert.Equal("The sandbox named another identity for a job than the one its child ran as.", _gate.Status.Reason);
+    }
+
+    [Fact]
+    public async Task A_child_that_ran_as_nobody_the_configuration_names_closes_the_gate()
+    {
+        await _gate.CheckAsync(Cancellation);
+        _processes.Owner = "somebody";
+        _sandbox.Identity = _ => "somebody";
+        Assert.Equal(ExtractionEnd.NotRun, (await ExtractAsync()).End);
+        Assert.Equal("The child of a job ran as an identity that the configuration of the sandbox does not name.", _gate.Status.Reason);
+    }
+
+    [Fact]
+    public async Task Whom_a_child_runs_as_has_to_be_read_and_one_that_had_gone_before_ends_its_own_job_alone()
+    {
+        await _gate.CheckAsync(Cancellation);
+        _processes.Owner = null;
+        var outcome = await ExtractAsync();
+        Assert.Equal((ExtractionEnd.GivenUp, ExtractionGate.NotSeen), (outcome.End, outcome.Reason));
+        Assert.True(_gate.Status.IsEnabled);
+
+        // It is there and cannot be asked, and has gone when its job returns.
+        _processes.Afterwards = ProcessPresence.Running;
+        _sandbox.Instead = _ =>
+        {
+            _processes.Afterwards = ProcessPresence.Gone;
+            return new ExtractionOutcome { End = ExtractionEnd.Completed };
+        };
+        Assert.Equal((ExtractionEnd.NotRun, ExtractionGate.NotExtracted), ((outcome = await ExtractAsync()).End, outcome.Reason));
+        Assert.Equal("It cannot be read whom the child of a job runs as.", _gate.Status.Reason);
+    }
+
+    [Fact]
+    public async Task Where_every_job_has_an_identity_of_its_own_none_is_the_workers_or_that_of_another_job()
+    {
+        _sandbox.Configuration = _sandbox.Configuration with { Identities = SandboxIdentities.OneForEachJob };
+        _sandbox.Identity = child => $"account {child}";
+        _processes.OwnerOfChild = child => $"account {child}";
+        Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.Completed, o.End));
+        Assert.True(_gate.Status.IsEnabled);
+
+        // One after the other they may have the same: nobody is there any more.
+        _sandbox.Identity = _ => "account";
+        _processes.OwnerOfChild = _ => "account";
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+        Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.NotRun, o.End));
+        Assert.Equal("Two jobs ran at once as one identity, where each has one of its own.", _gate.Status.Reason);
+
+        await _gate.CheckAsync(Cancellation);
+        _sandbox.Identity = _ => StubProcesses.Worker;
+        _processes.OwnerOfChild = _ => StubProcesses.Worker;
+        Assert.Equal(ExtractionEnd.NotRun, (await ExtractAsync()).End);
+        Assert.Equal("The child of a job ran as the worker itself.", _gate.Status.Reason);
+
+        async Task<ExtractionOutcome[]> RunTwoAsync()
+        {
+            var release = new TaskCompletionSource();
+            _sandbox.Until = release.Task;
+            var jobs = new[] { ExtractAsync(), ExtractAsync() };
+            await UntilAsync(() => _sandbox.Running == 2);
+            release.SetResult();
+            return await Task.WhenAll(jobs);
+        }
     }
 
     [Fact]
@@ -416,19 +483,20 @@ public sealed class ExtractionGateTests : IAsyncDisposable
             Guid.CreateVersion7(), "text", "txt", Stream.Null, Limits with { WallClock = TimeSpan.FromMilliseconds(100) }, Cancellation);
 
         Assert.Equal((ExtractionEnd.NotRun, ExtractionGate.NotExtracted), (outcome.End, outcome.Reason));
-        Assert.Equal("The sandbox did not return within a job's time limit.", gate.Status.Reason);
-        Assert.Single(_processes.Ended);
+        Assert.Equal("A child was still running after its job's time limit.", gate.Status.Reason);
+        Assert.NotEmpty(_processes.Ended);
         Assert.True(_sandbox.WasCancelled);
 
         // While that job is out no test can run alone. It says so and does not wait.
         var refused = await gate.CheckAsync(Cancellation).WaitAsync(TimeSpan.FromSeconds(20), Cancellation);
-        Assert.Equal("The sandbox has still not returned from a job that was given up.", refused.Reason);
+        Assert.Equal(StillOut, refused.Reason);
         Assert.NotNull(refused.NextCheck);
         Assert.Equal(1, _selfTest.Runs);
 
         release.SetResult();
         await UntilAsync(() => _sandbox.Running == 0);
         await Task.Delay(100, Cancellation);
+        await StaysClosedWhileAChildIsThereAsync(gate);
         Assert.True((await gate.CheckAsync(Cancellation)).IsEnabled);
     }
 
@@ -445,6 +513,117 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job);
         Assert.True(_sandbox.WasCancelled);
+        Assert.True(_gate.Status.IsEnabled);
+    }
+
+    [Fact]
+    public async Task The_child_of_a_cancelled_job_is_looked_for_like_any_other()
+    {
+        await _gate.CheckAsync(Cancellation);
+        using var cancel = new CancellationTokenSource();
+        _sandbox.Until = Task.Delay(Timeout.Infinite, _sandbox.GivenUp);
+        _processes.Afterwards = ProcessPresence.Running;
+        var job = _gate.ExtractAsync(Guid.CreateVersion7(), "text", "txt", Stream.Null, Limits, cancel.Token);
+        await UntilAsync(() => _sandbox.Running == 1);
+
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job);
+        Assert.Equal((false, "A child was still running when its job was over."), (_gate.Status.IsEnabled, _gate.Status.Reason));
+        Assert.NotEmpty(_processes.Ended);
+        await StaysClosedWhileAChildIsThereAsync(_gate);
+    }
+
+    [Fact]
+    public async Task A_child_that_starts_when_its_job_was_given_up_already_is_looked_for_too()
+    {
+        await using var gate = Gate(TimeSpan.FromMilliseconds(100), TimeProvider.System, beforeStart: TimeSpan.FromMilliseconds(100));
+        await gate.CheckAsync(Cancellation);
+        var release = new TaskCompletionSource();
+        _sandbox.BeforeStart = release.Task;
+        _processes.Afterwards = ProcessPresence.Running;
+
+        Assert.Equal(ExtractionGate.NotExtracted, (await ExtractAsync(gate)).Reason);
+        Assert.Equal(
+            "The sandbox did not return from a job that it had not started. Unless it still does, extraction stays off until the worker is started again.",
+            gate.Status.Reason);
+        Assert.Equal(StillOut, (await gate.CheckAsync(Cancellation)).Reason);
+
+        // Now it starts the child after all, and returns.
+        release.SetResult();
+        await UntilAsync(() => !_sandbox.Ran.IsEmpty);
+        await Task.Delay(100, Cancellation);
+        await StaysClosedWhileAChildIsThereAsync(gate);
+    }
+
+    [Fact]
+    public async Task What_comes_before_the_start_of_a_child_does_not_count_against_it()
+    {
+        await using var gate = Gate(TimeSpan.FromMilliseconds(200), TimeProvider.System);
+        await gate.CheckAsync(Cancellation);
+
+        // Longer than the child and the grace together.
+        _sandbox.BeforeStart = Task.Delay(TimeSpan.FromSeconds(1), Cancellation);
+
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync(gate, TimeSpan.FromMilliseconds(100))).End);
+        Assert.True(gate.Status.IsEnabled);
+        Assert.False(_sandbox.WasCancelled);
+    }
+
+    [Fact]
+    public async Task A_job_that_is_not_started_in_time_is_given_up_and_closes_nothing()
+    {
+        await using var gate = Gate(TimeSpan.FromSeconds(20), TimeProvider.System, beforeStart: TimeSpan.FromMilliseconds(100));
+        await gate.CheckAsync(Cancellation);
+        _sandbox.BeforeStart = Task.Delay(Timeout.Infinite, _sandbox.GivenUp);
+
+        var outcome = await ExtractAsync(gate);
+
+        Assert.Equal((ExtractionEnd.GivenUp, ExtractionGate.NotStartedInTime), (outcome.End, outcome.Reason));
+        Assert.True(_sandbox.WasCancelled);
+        Assert.True(gate.Status.IsEnabled);
+    }
+
+    [Fact]
+    public async Task A_job_that_is_not_cleared_away_in_time_is_given_up_and_closes_nothing()
+    {
+        await using var gate = Gate(TimeSpan.FromMilliseconds(100), TimeProvider.System, clearing: TimeSpan.FromMilliseconds(100));
+        await gate.CheckAsync(Cancellation);
+        var release = new TaskCompletionSource();
+        _sandbox.Until = release.Task;
+
+        // Its child has gone.
+        var outcome = await ExtractAsync(gate, TimeSpan.FromMilliseconds(100));
+
+        Assert.Equal((ExtractionEnd.GivenUp, ExtractionGate.NotClearedInTime), (outcome.End, outcome.Reason));
+        Assert.True(gate.Status.IsEnabled);
+        _sandbox.Until = Task.CompletedTask;
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync(gate)).End);
+
+        // But nothing can be tested while the sandbox may still be clearing.
+        Assert.Equal(StillOut, (await gate.CheckAsync(Cancellation)).Reason);
+        release.SetResult();
+    }
+
+    [Fact]
+    public async Task A_sandbox_may_take_its_time_to_clear_a_job_away()
+    {
+        await using var gate = Gate(TimeSpan.FromMilliseconds(100), TimeProvider.System);
+        await gate.CheckAsync(Cancellation);
+        _sandbox.Until = Task.Delay(TimeSpan.FromSeconds(1), Cancellation);
+
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync(gate, TimeSpan.FromMilliseconds(100))).End);
+        Assert.True(gate.Status.IsEnabled);
+    }
+
+    [Fact]
+    public async Task A_sandbox_that_gives_a_job_up_itself_before_a_child_started_closes_nothing()
+    {
+        await _gate.CheckAsync(Cancellation);
+        _sandbox.IsSilent = true;
+        _sandbox.Instead = _ => new ExtractionOutcome { End = ExtractionEnd.GivenUp, Reason = "no slot" };
+
+        Assert.Equal("no slot", (await ExtractAsync()).Reason);
         Assert.True(_gate.Status.IsEnabled);
     }
 
@@ -486,17 +665,46 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         }
     }
 
-    private ExtractionGate Gate(TimeSpan grace, TimeProvider? time = null) =>
-        new(_sandbox, _selfTest, SandboxTestPlace.Programs.Product, _processes, _network, time ?? _time) { Grace = grace };
+    /// <summary>Asks for a test while the process of a child is there, and then when it has gone.</summary>
+    private async Task StaysClosedWhileAChildIsThereAsync(ExtractionGate gate)
+    {
+        var runs = _selfTest.Runs;
+        var ended = _processes.Ended.Count;
+        for (var i = 0; i < 2; i++)
+        {
+            var status = await gate.CheckAsync(Cancellation);
+            Assert.False(status.IsEnabled);
+            Assert.StartsWith("A child of an earlier job is still running. Nothing is tested and extraction stays off until it has gone;", status.Reason, StringComparison.Ordinal);
+            Assert.NotNull(status.NextCheck);
+        }
+
+        Assert.Equal(runs, _selfTest.Runs);
+        Assert.True(_processes.Ended.Count > ended);
+        _processes.Afterwards = ProcessPresence.Gone;
+        Assert.True((await gate.CheckAsync(Cancellation)).IsEnabled);
+    }
+
+    private ExtractionGate Gate(TimeSpan grace, TimeProvider? time = null, TimeSpan? beforeStart = null, TimeSpan? clearing = null) =>
+        new(_sandbox, _selfTest, SandboxTestPlace.Programs.Product, _processes, _network, time ?? _time)
+        {
+            Grace = grace,
+            MostBeforeStart = beforeStart ?? TimeSpan.FromMinutes(1),
+            MostClearing = clearing ?? TimeSpan.FromMinutes(1),
+        };
+
+    private static Task<ExtractionOutcome> ExtractAsync(ExtractionGate gate, TimeSpan? wallClock = null) => gate.ExtractAsync(
+        Guid.CreateVersion7(), "text", "txt", Stream.Null, Limits with { WallClock = wallClock ?? Limits.WallClock }, Cancellation);
 
     private Task<ExtractionOutcome> ExtractAsync(Stream? input = null) =>
         _gate.ExtractAsync(Guid.CreateVersion7(), "text", "txt", input ?? Stream.Null, Limits, Cancellation);
 
     private sealed class StubSandbox : IExtractionSandbox, IDisposable
     {
-        public const int Child = 4711;
+        // Beyond every number that a process has.
+        public const int Child = 2_000_000_000;
 
         private readonly CancellationTokenSource _givenUp = new();
+        private int _children;
         private int _running;
 
         /// <summary>Cancelled with the first job that is.</summary>
@@ -519,6 +727,12 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
         public Func<ExtractionJob, ExtractionOutcome>? Instead { get; set; }
 
+        /// <summary>What the sandbox says of whom a child runs as.</summary>
+        public Func<int, string> Identity { get; set; } = _ => "nobody";
+
+        /// <summary>What it waits for before it starts a child.</summary>
+        public Task BeforeStart { get; set; } = Task.CompletedTask;
+
         public Task Until { get; set; } = Task.CompletedTask;
 
         public int Running => _running;
@@ -536,9 +750,11 @@ public sealed class ExtractionGateTests : IAsyncDisposable
             }
 
             await using var given = cancellationToken.Register(_givenUp.Cancel);
+            await BeforeStart;
             if (!IsSilent)
             {
-                job.Started?.Invoke(new StartedChild(Child, "scratch", "nobody"));
+                var child = Child + Interlocked.Increment(ref _children) - 1;
+                job.Started?.Invoke(new StartedChild(child, "scratch", Identity(child)));
             }
 
             Interlocked.Increment(ref _running);
@@ -561,6 +777,7 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     private sealed class StubProcesses : IProcessTable
     {
         public const long Start = 5;
+        public const string Worker = "the worker";
 
         public ProcessPresence Afterwards { get; set; } = ProcessPresence.Gone;
 
@@ -572,7 +789,10 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
         public string? Owner { get; set; } = "nobody";
 
-        public string? OwnerOf(int id) => Owner;
+        /// <summary>The same where each child has another.</summary>
+        public Func<int, string>? OwnerOfChild { get; set; }
+
+        public string? OwnerOf(int id) => id == Environment.ProcessId ? Worker : OwnerOfChild?.Invoke(id) ?? Owner;
 
         public ProcessPresence Find(ProcessMark process) => Afterwards;
 

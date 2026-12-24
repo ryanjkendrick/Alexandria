@@ -15,7 +15,7 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
     public const long Start = 638_000_000_000_000_000;
 
     private readonly ConcurrentDictionary<int, int> _identities = [];
-    private int _lastProcess = 1000;
+    private int _lastProcess = 1_000_000_000;
 
     /// <summary>The attempts that each extractor of the self-test's program reports.</summary>
     public static IReadOnlyDictionary<string, SandboxAttempt[]> Attempts { get; } = new Dictionary<string, SandboxAttempt[]>
@@ -65,9 +65,12 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
     public static IReadOnlyList<SandboxAttempt> SeenByTheParent { get; } =
         [SandboxAttempt.OutliveJob, SandboxAttempt.LeaveScratchBehind, SandboxAttempt.RunUntestedConfiguration];
 
-    public SandboxConfiguration Configuration { get; set; } = TestConfiguration.Of("one");
+    public SandboxConfiguration Configuration { get; set; } = TestConfiguration.Of("one", "account 0");
 
-    /// <summary>Whom a child of an identity runs as, as the table of processes has it.</summary>
+    /// <summary>
+    /// Whom a child of an identity runs as, as the table of processes has it. Where every job has an identity of its
+    /// own, each has another number here.
+    /// </summary>
     public Func<int, string?> Owner { get; set; } = identity => $"account {identity}";
 
     /// <summary>What the sandbox says of it, when it says something else.</summary>
@@ -118,7 +121,8 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
         var scratch = Directory.CreateDirectory(Path.Combine(scratchRoot, job.Id.ToString("N")));
         try
         {
-            var (process, identity) = (Interlocked.Increment(ref _lastProcess), job.Identity ?? 0);
+            var process = Interlocked.Increment(ref _lastProcess);
+            var identity = Configuration.Identities.AreFixed ? job.Identity ?? 0 : process;
             _identities[process] = identity;
             job.Started?.Invoke(new StartedChild(process, scratch.FullName, ClaimedOwner?.Invoke(identity) ?? Owner(identity) ?? "nobody"));
             return Instead.TryGetValue(job.Selection.Extractor, out var instead)
@@ -180,7 +184,7 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
 
     public ProcessMark? Mark(int id) => new(id, Start);
 
-    public string? OwnerOf(int id) => _identities.TryGetValue(id, out var identity) ? Owner(identity) : null;
+    public string? OwnerOf(int id) => id == Environment.ProcessId ? "the worker" : _identities.TryGetValue(id, out var identity) ? Owner(identity) : null;
 
     public ProcessPresence Find(ProcessMark process) => ChildAfterwards;
 

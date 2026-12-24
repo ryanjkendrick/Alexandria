@@ -138,14 +138,15 @@ public sealed class SandboxTestPlace : IDisposable
 internal static class TestConfiguration
 {
     /// <summary>A configuration with ordinary limits, and one that differs from it for every other name.</summary>
-    public static SandboxConfiguration Of(string name, int identities = 1) => new()
+    public static SandboxConfiguration Of(string name, params string[] identities) => new()
     {
         Launcher = name,
         SettingsDigest = SandboxConfiguration.DigestOf(name),
         SystemVersion = "the machine of the tests",
         MemoryBytes = 256L * 1024 * 1024,
         Processes = 4,
-        Identities = identities,
+        ScratchBytes = 24L * 1024 * 1024,
+        Identities = SandboxIdentities.Fixed(identities is [] ? ["nobody"] : identities),
         MostSetAside = new SetAsideScratch(3, 1000),
     };
 }
