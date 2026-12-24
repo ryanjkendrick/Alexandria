@@ -187,9 +187,9 @@ public sealed record EmbeddingSpacePayload(ModelBackend Backend, string ModelIde
 
 /// <summary>
 /// <c>DerivationGeneration.PublishGeneration</c>: the generation (G-1) with its source and the page
-/// or document the source belongs to, its output hash, and its chunks' texts in ordinal order, which
-/// the hash is of (<see cref="GenerationOutput"/>). The row and its complete chunk set are written in
-/// one transaction (G-1).
+/// or document the source belongs to, its output hash, and its chunks in ordinal order with everything
+/// each holds, which the hash is of (<see cref="GenerationOutput"/>). The row and its complete chunk set
+/// are written in one transaction (G-1).
 /// </summary>
 public sealed record GenerationPayload(
     EntityRef Source,
@@ -198,7 +198,7 @@ public sealed record GenerationPayload(
     int ChunkerVersion,
     EntityId ConfigId,
     ContentHash OutputHash,
-    ValueList<string> Chunks);
+    ValueList<ChunkContent> Chunks);
 
 /// <summary>One vector of an embedding set: the chunk by its ordinal, and the vector as opaque bytes.</summary>
 public sealed record EmbeddedChunk(int Ordinal, byte[] Vector);
@@ -206,8 +206,8 @@ public sealed record EmbeddedChunk(int Ordinal, byte[] Vector);
 /// <summary>
 /// <c>EmbeddingSet.PublishEmbeddings</c>: the vectors of one generation in one space, with the output
 /// hash of the text embedded (D-4), and the generation's key, so that step 5 can rank it (P-8)
-/// before its row arrives. Phase 0 carries the vectors in the payload; the data model's transport
-/// blob is phase 1A's.
+/// before its row arrives. The payload carries the vectors; the data model's transport blob is
+/// phase 2's.
 /// </summary>
 public sealed record EmbeddingSetPayload(
     EntityRef Source,

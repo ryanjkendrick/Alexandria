@@ -87,7 +87,7 @@ public sealed record DerivationGenerationRow : ReplicatedRow
 
     public required EntityId ConfigId { get; init; }
 
-    /// <summary>The full SHA-256 of the chunk texts and locations (<see cref="GenerationOutput"/>).</summary>
+    /// <summary>The full SHA-256 of the chunks' texts, heading trails and locations (<see cref="GenerationOutput"/>).</summary>
     public required ContentHash OutputHash { get; init; }
 
     public required SiteId PublishedBySiteId { get; init; }
@@ -123,6 +123,9 @@ public sealed record ChunkRow : ReplicatedRow
 
     /// <summary>The count of the text's tokens under the configuration, which the output hash leaves out.</summary>
     public required int TokenCount { get; init; }
+
+    /// <summary>What the chunk holds, as a publication carries it and the output hash covers it.</summary>
+    public ChunkContent Content => new(Text, Heading, Location, TokenCount);
 
     /// <summary>The row of one chunk of a generation, sharing the coordinates recorded for it.</summary>
     public static ChunkRow Of(EntityId generation, int ordinal, EntityId id, ChunkContent chunk, Coordinates origin)

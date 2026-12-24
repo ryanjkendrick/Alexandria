@@ -120,4 +120,7 @@ public enum RejectionReason
     /// site without that log row (seeded, or pruned) cannot detect it.
     /// </summary>
     CoordinatesReused,
+
+    /// <summary>A publication whose chunks do not give the output hash it carries (D-7, G-3).</summary>
+    WrongOutputHash,
 }
