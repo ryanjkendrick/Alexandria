@@ -31,6 +31,7 @@ internal static class Subjects
     public const string OutputHash = "P1A-1/output-hash";
     public const string OutputHashHeld = "P1A-1/output-hash-held";
     public const string SignInName = "P1A-1/sign-in-name";
+    public const string CredentialHeld = "P1A-1/credential-held";
     public const string AuditClassOfReceipt = "P1A-1/receipt-audit-class";
     public const string IndexFeed = "P1A-1/index-feed";
 
