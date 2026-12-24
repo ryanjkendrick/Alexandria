@@ -407,6 +407,7 @@ public sealed class SandboxSelfTestTests : IDisposable
         _sandbox.Configuration = isFixed ? TestConfiguration.Of("one", "account 0") : OneForEachJob;
         _sandbox.EndsUnseen = true;
         _sandbox.Owner = _ => null;
+        _sandbox.ClaimedOwner = identity => $"account {identity}";
         Assert.Equal("The worker cannot read whom the children of the sandbox run as.", (await RunAsync()).Failure);
 
         // It is there, and cannot be asked.
@@ -417,7 +418,6 @@ public sealed class SandboxSelfTestTests : IDisposable
         _sandbox.EndsUnseen = true;
         var asked = 0;
         _sandbox.Owner = identity => Interlocked.Increment(ref asked) == 1 ? $"account {identity}" : null;
-        _sandbox.ClaimedOwner = identity => $"account {identity}";
         var seen = await RunAsync();
         Assert.True(seen.Passed, seen.Reason);
     }

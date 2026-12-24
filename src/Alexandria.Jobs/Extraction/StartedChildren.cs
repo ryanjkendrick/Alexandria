@@ -13,14 +13,63 @@ internal sealed class WatchedChild(StartedChild child, ProcessMark? process, str
     /// <summary>Whom it ran as; null when it had gone before that could be read.</summary>
     public string? Owner => owner;
 
+    /// <summary>Whom it ran as, by the sandbox's word where nobody saw it.</summary>
+    public string Identity => owner ?? child.Identity;
+
     /// <summary>What is wrong with whom it ran as, in the worker's own words; null when nothing is.</summary>
     public string? Fault { get; set; }
+
+    /// <summary>True when the sandbox has said that it set the job's directory aside, so that it is out of every child's reach.</summary>
+    public bool IsSetAside { get; set; }
+
+    /// <summary>True when the sandbox has returned from the job.</summary>
+    public bool IsOver { get; set; }
+
+    /// <summary>True for a job that has the same directory as this one, as jobs that take turns with one place have.</summary>
+    public bool SharesDirectoryWith(WatchedChild other) => string.Equals(FullName(child), FullName(other.Child), ScratchDirectories.Comparison);
+
+    /// <summary>Whether the job's directory is there. Null when that cannot be told.</summary>
+    public bool? IsDirectoryThere() => ScratchDirectories.IsThere(child.ScratchDirectory, orUnderALongerName: false);
+
+    private static string FullName(StartedChild child) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(child.ScratchDirectory));
+}
+
+/// <summary>Looks for the scratch directory of a job from outside, as whoever runs jobs does and not the sandbox.</summary>
+internal static class ScratchDirectories
+{
+    public static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>
+    /// Whether the directory is there, by its name in its parent, so that one that has become a link or a file counts too.
+    /// Null when that cannot be told.
+    /// </summary>
+    /// <param name="directory">The directory as the sandbox named it.</param>
+    /// <param name="orUnderALongerName">Whether one whose name ends with that name counts, as one that was set aside has.</param>
+    public static bool? IsThere(string directory, bool orUnderALongerName)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var name = Path.GetFileName(full);
+        try
+        {
+            return Path.GetDirectoryName(full) is { } parent && Directory.EnumerateFileSystemEntries(parent)
+                .Select(e => Path.GetFileName(e))
+                .Any(e => orUnderALongerName ? e.EndsWith(name, Comparison) : e.Equals(name, Comparison));
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>
-/// The children that were started and have not been seen to go. A child is kept here until the parent has
-/// looked and it was not there any more, whatever became of its job, so that none is forgotten that the parent may not
-/// end itself.
+/// The children that were started and have not been seen to go, and those whose job is not over. A child is kept here
+/// until its job is over and the parent has looked and it was not there any more, so that none is forgotten that the
+/// parent may not end itself.
 /// </summary>
 internal sealed class StartedChildren(IProcessTable processes)
 {
@@ -58,16 +107,20 @@ internal sealed class StartedChildren(IProcessTable processes)
 
         lock (_changing)
         {
-            // Where all jobs run as one, there is nothing to tell apart. Elsewhere an identity may be another job's as
-            // soon as its last child has gone, which nobody may have seen yet.
-            foreach (var other in owner is null || identities is { AreFixed: true, Names.Count: 1 }
-                ? []
-                : _there.Where(o => o.Owner == owner && PresenceOf(o) != ProcessPresence.Gone))
+            _there.RemoveAll(o => o.IsOver && PresenceOf(o) == ProcessPresence.Gone);
+
+            // Where all jobs run as one, there is nothing to tell apart.
+            var others = identities is { AreFixed: true, Names.Count: 1 } ? [] : _there.Where(o => o.Identity == watched.Identity);
+            foreach (var other in others)
             {
-                watched.Fault ??= identities.AreFixed
-                    ? "Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with."
-                    : "Two jobs ran at once as one identity, where each has one of its own.";
-                other.Fault ??= watched.Fault;
+                // An identity may be another job's as soon as its last child has gone, which nobody may have seen yet.
+                var fault = PresenceOf(other) != ProcessPresence.Gone ? identities.AreFixed
+                        ? "Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with."
+                        : "Two jobs ran at once as one identity, where each has one of its own."
+                    : IsUncleared(other, watched) ? "A job was given the identity of another before the directory of that one had been cleared."
+                    : null;
+                watched.Fault ??= fault;
+                other.Fault ??= fault;
             }
 
             _there.Add(watched);
@@ -76,20 +129,11 @@ internal sealed class StartedChildren(IProcessTable processes)
         return watched;
     }
 
-    /// <summary>Whether a child is there. One that is seen to have gone is not kept any longer.</summary>
+    /// <summary>Whether a child is there.</summary>
     public ProcessPresence Look(WatchedChild child)
     {
         ArgumentNullException.ThrowIfNull(child);
-        var presence = PresenceOf(child);
-        if (presence == ProcessPresence.Gone)
-        {
-            lock (_changing)
-            {
-                _there.Remove(child);
-            }
-        }
-
-        return presence;
+        return PresenceOf(child);
     }
 
     /// <summary>The same, and ends one that is there, if it can be ended. That it was told to end is not that it has gone.</summary>
@@ -104,7 +148,10 @@ internal sealed class StartedChildren(IProcessTable processes)
         return presence;
     }
 
-    /// <summary>Looks at all that were not seen to go. True when any is there still, or cannot be told to have gone.</summary>
+    /// <summary>
+    /// Looks at all that were not seen to go, while no job is running, and forgets those that have gone. True when any is
+    /// there still, or cannot be told to have gone.
+    /// </summary>
     public bool AreAnyLeft(ExtractionProgram program)
     {
         WatchedChild[] all;
@@ -113,8 +160,19 @@ internal sealed class StartedChildren(IProcessTable processes)
             all = [.. _there];
         }
 
-        return all.Count(c => LookAndEnd(c, program) != ProcessPresence.Gone) > 0;
+        var gone = all.Where(c => LookAndEnd(c, program) == ProcessPresence.Gone).ToHashSet();
+        lock (_changing)
+        {
+            _there.RemoveAll(gone.Contains);
+        }
+
+        return gone.Count < all.Length;
     }
+
+    // While a job is not over its directory is its own and may be reached by whoever runs as it did. The next may have a
+    // directory of the same name, which is then its own.
+    private static bool IsUncleared(WatchedChild other, WatchedChild next) =>
+        !other.IsOver && !other.IsSetAside && !other.SharesDirectoryWith(next) && other.IsDirectoryThere() != false;
 
     // Without its start the process cannot be told from another of its number, but none is none.
     private ProcessPresence PresenceOf(WatchedChild child) =>

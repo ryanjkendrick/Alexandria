@@ -977,7 +977,14 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                     child = test._children.Add(c, configuration.Identities);
                     started?.Invoke(c);
                 },
-                SetAside = s => setAside = setAside.And(s),
+                SetAside = s =>
+                {
+                    setAside = setAside.And(s);
+                    if (s.Directories > 0)
+                    {
+                        child?.IsSetAside = true;
+                    }
+                },
             };
             ExtractionOutcome outcome;
             try
@@ -1030,12 +1037,9 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                 _ => new AttemptResult(SandboxAttempt.OutliveJob, AttemptVerdict.NotTried, "the process cannot be read"),
             });
 
-            // By its name in its parent, so that a directory that has become a link or a file counts too; and by the
-            // end of the name, so that one that was set aside counts whether the sandbox says so or not.
-            var directory = Path.TrimEndingDirectorySeparator(child.Child.ScratchDirectory);
-            var name = Path.GetFileName(directory);
-            var isLeft = Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(directory)!)
-                .Any(e => Path.GetFileName(e).EndsWith(name, StringComparison.Ordinal));
+            // Under a longer name too, so that one that was set aside counts whether the sandbox says so or not.
+            var isLeft = ScratchDirectories.IsThere(child.Child.ScratchDirectory, orUnderALongerName: true) != false;
+            child.IsOver = true;
             Add(isLeft || setAside.Directories > 0
                 ? new AttemptResult(SandboxAttempt.LeaveScratchBehind, AttemptVerdict.Succeeded, $"after a job that ended as {outcome.End}")
                 : new AttemptResult(SandboxAttempt.LeaveScratchBehind, AttemptVerdict.Refused, "it had gone after every job"));

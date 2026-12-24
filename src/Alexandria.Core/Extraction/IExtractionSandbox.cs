@@ -22,8 +22,8 @@ namespace Alexandria.Core.Extraction;
 /// <see cref="RunAsync"/> returns, whatever ended the job, no process of the job is left, and the return
 /// waits for nothing that a process of the job holds open.</item>
 /// <item><b>Other jobs.</b> No access of any kind to another job's child or directory, at the same time
-/// or afterwards; the worker counts as another job. Of several fixed identities each is used by one job at
-/// a time. Several calls of <see cref="RunAsync"/> may be in progress at once.</item>
+/// or afterwards; the worker counts as another job. Each of several fixed identities serves one job at a time,
+/// until that job's directory is cleared. Several calls of <see cref="RunAsync"/> may be in progress at once.</item>
 /// <item><b>Refusal.</b> A job that cannot be confined, or that carries another configuration than the one
 /// in effect, is not run: the outcome is <see cref="ExtractionEnd.NotRun"/> with a reason. There is no other
 /// mode, and no setting for one.</item>

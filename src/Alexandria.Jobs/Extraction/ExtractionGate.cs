@@ -201,7 +201,15 @@ public sealed class ExtractionGate : IAsyncDisposable
             Started = c => started.TrySetResult(_children.Add(c, identities)),
 
             // At once, however the job ends and whether anybody still waits for it.
-            SetAside = s => AddSetAside(s, mostSetAside),
+            SetAside = s =>
+            {
+                if (s.Directories > 0 && started.Task is { IsCompletedSuccessfully: true, Result: var c })
+                {
+                    c.IsSetAside = true;
+                }
+
+                AddSetAside(s, mostSetAside);
+            },
         };
         using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = giveUp.Token;
@@ -224,6 +232,11 @@ public sealed class ExtractionGate : IAsyncDisposable
         if (fault is not null)
         {
             Close(fault);
+        }
+
+        if (child is not null && running.IsCompleted)
+        {
+            child.IsOver = true;
         }
 
         if (!isInTime || !running.IsCompletedSuccessfully)

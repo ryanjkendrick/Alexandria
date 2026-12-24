@@ -27,6 +27,9 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     private readonly StubProcesses _processes = new();
     private readonly ExtractionGate _gate;
 
+    // Where the jobs of the tests that need it have their scratch directories.
+    private readonly Lazy<DirectoryInfo> _directories = new(() => Directory.CreateTempSubdirectory("alx-"));
+
     public ExtractionGateTests() => _gate = Gate(TimeSpan.FromSeconds(20));
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
@@ -423,6 +426,54 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_identity_is_free_only_when_the_directory_of_its_last_job_has_been_cleared()
+    {
+        _sandbox.Configuration = _sandbox.Configuration with { Identities = SandboxIdentities.Fixed("one", "two") };
+        await _gate.CheckAsync(Cancellation);
+
+        // Both jobs run as the same, and the child of whichever is first has gone when the other starts.
+        _sandbox.Identity = _ => "one";
+        _processes.Owner = "one";
+        _sandbox.MakeDirectory = (_, child) => Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, $"job-{child}")).FullName;
+
+        // Cleared first, or said to be out of reach.
+        _sandbox.WhileClearing = (_, directory) => Directory.Delete(directory);
+        Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.Completed, o.End));
+        _sandbox.WhileClearing = (job, _) => job.SetAside!(new SetAsideScratch(1, 0));
+        Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.Completed, o.End));
+
+        // The place of a slot: cleared, and made anew for the second job before its child starts.
+        _sandbox.WhileClearing = (_, directory) => Directory.Delete(directory);
+        _sandbox.MakeDirectory = (_, _) => Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, "slot")).FullName;
+        Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.Completed, o.End));
+        Assert.True(_gate.Status.IsEnabled);
+
+        // Freed first, and cleared then.
+        _sandbox.WhileClearing = null;
+        _sandbox.MakeDirectory = (_, child) => Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, $"job-{child}")).FullName;
+        Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.NotRun, o.End));
+        Assert.Equal("A job was given the identity of another before the directory of that one had been cleared.", _gate.Status.Reason);
+
+        // One after the other is as it should be.
+        await _gate.CheckAsync(Cancellation);
+        _sandbox.Until = Task.CompletedTask;
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+
+        async Task<ExtractionOutcome[]> RunTwoAsync()
+        {
+            var release = new TaskCompletionSource();
+            _sandbox.Until = release.Task;
+            var first = ExtractAsync();
+            await UntilAsync(() => _sandbox.Running == 1);
+            var jobs = new[] { first, ExtractAsync() };
+            await UntilAsync(() => _sandbox.Running == 2);
+            release.SetResult();
+            return await Task.WhenAll(jobs);
+        }
+    }
+
+    [Fact]
     public async Task A_child_that_ran_as_another_than_the_sandbox_says_closes_the_gate()
     {
         await _gate.CheckAsync(Cancellation);
@@ -728,6 +779,10 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     {
         _sandbox.Dispose();
         await _gate.DisposeAsync();
+        if (_directories.IsValueCreated)
+        {
+            _directories.Value.Delete(recursive: true);
+        }
     }
 
     private static SandboxConfiguration Named(string name) => TestConfiguration.Of(name);
@@ -813,6 +868,15 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         /// <summary>What the sandbox says of whom a child runs as.</summary>
         public Func<int, string> Identity { get; set; } = _ => "nobody";
 
+        /// <summary>Makes the scratch directory of a job, by the number of its child. Without it there is none.</summary>
+        public Func<ExtractionJob, int, string>? MakeDirectory { get; set; }
+
+        /// <summary>What becomes of the directory while the job has not returned yet and its child may have gone.</summary>
+        public Action<ExtractionJob, string>? WhileClearing { get; set; }
+
+        /// <summary>True for a sandbox that leaves the directories where they are.</summary>
+        public bool LeavesDirectories { get; set; }
+
         /// <summary>What it waits for before it starts a child.</summary>
         public Task BeforeStart { get; set; } = Task.CompletedTask;
 
@@ -834,10 +898,12 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
             await using var given = cancellationToken.Register(_givenUp.Cancel);
             await BeforeStart;
+            var directory = "scratch";
             if (!IsSilent)
             {
                 var child = Child + Interlocked.Increment(ref _children) - 1;
-                job.Started?.Invoke(new StartedChild(child, "scratch", Identity(child)));
+                job.Started?.Invoke(new StartedChild(child, directory = MakeDirectory?.Invoke(job, child) ?? directory, Identity(child)));
+                WhileClearing?.Invoke(job, directory);
             }
 
             Interlocked.Increment(ref _running);
@@ -847,6 +913,11 @@ public sealed class ExtractionGateTests : IAsyncDisposable
             }
             finally
             {
+                if (!LeavesDirectories && System.IO.Directory.Exists(directory))
+                {
+                    System.IO.Directory.Delete(directory);
+                }
+
                 Interlocked.Decrement(ref _running);
             }
 
