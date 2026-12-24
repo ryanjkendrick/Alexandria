@@ -157,7 +157,8 @@ What is left out, and why. None was added to make a run pass; each is listed her
   seed; which vectors, of what text and origin, are compared.
 - The known disagreements in `KnownDisagreements.cs`, each cancelling only lines of the exact shape it
   was reduced to (round three: F47 only; rounds four and five: none; round six: the eleven of "Named
-  excuses" below, the lead's worklist, each to come out when its fix lands).
+  excuses" below, the lead's worklist, each to come out when its fix lands; the four that stand now are in
+  "Phase 1A: the excuses of P1A-1").
 - F104 and F105, left out of histories rather than excused, because each changes what the worlds hold
   afterwards: a publication of embeddings that would write no vector (another text, a source not
   current and live, a generation whose vectors in the space the site holds; decision 52 has both refuse
@@ -1929,6 +1930,68 @@ or set a clock none of the three steps is taken, and all 66 are clean.
 
 *Runs.* The whole of `FixedSeedTests` passes, 358 tests in 571 s, over the budget of 300 s as before; `InstrumentTests`, `LedgerTests`
 and `PlantTests` pass, 131. 104,136 is clean and compared to the end. The seeded faults were not run for this change.
+
+## Phase 1A: the excuses of P1A-1
+
+The reference model shows what P1A-1 (the schema) adds, and the product does not until its engineer has built it. Four known
+disagreements (`KnownDisagreements.cs`) excuse exactly that, and nothing else does. For all four the side that is behind is the
+product, by design, until P1A-1's schema lands. Each is applied only to a line that differs, and only to the shape in the table; every
+other field on the line is compared as before.
+
+| Excuse | Rests on | Covers | Over the fixed set |
+|---|---|---|---|
+| `P1A1-no-sign-in-name-register` | decision 108 (P-10) | a credential: no `SignInName` in the product, a register without a name in the model. Comes out when P1A-1's product lands. | 4 lines in 1 run |
+| `P1A1-no-file-fields-of-a-version` | decision 115 | a document version that is no stub: `BlobHash`, `SizeBytes` and `MediaType` all three missing in the product and all three held by the model, the media type `application/octet-stream`. Comes out when P1A-1's product lands. | 492 lines in 4 runs |
+| `P1A1-no-file-fields-of-an-attachment` | decision 115 | the same three fields of an attachment. Comes out when P1A-1's product lands. | 263 lines in 11 runs |
+| `P1A1-output-hash-of-phase-0` | decisions 109 and 120 (G-3) | an `OutputHash` or `ChunksHash`: the product's is the hash of phase 0, and the model's the new one, of one and the same list of chunks that a history published. Comes out when P1A-1's product lands. | 3,954 lines in 37 runs |
+
+*What they hide.* A product that fills one of the three fields of a file and not the others, fills them with a wrong value, or shows
+a name, is found at once: the product must show nothing for the excuse to apply. The output hash is computed for the excuse by the
+fuzzer itself, before and after, by neither the product's function nor the model's, so a hash of anything else, on either side, is
+found, today's product included. What stays unseen until the product lands: that its hash does not cover headings and locations, which
+is the disagreement itself; a wrong value of the model in the fields of a file (its hash and its size) or in the HLC of the name's
+register, with no product value to hold it against. The specification tests of P1A-1 hold those.
+
+*A change's files.* The change rows are now compared in the files they name as well (`ChangeEnvelope.BlobHashes`, K-5), which no
+comparison showed before. Product and model agree on them, so there is no excuse.
+
+*The running time of an instance that has adopted nothing (K-2; decisions 116 and 120): not excused.* The model no longer stores the
+counter when such an instance stops; the product still does. E11 compares no clock there, so it shows only once the instance, or a
+restore of its backup, has adopted. No fixed history does that with running time passed before the stop. The shape that does is seed
+4,546's (`PlantTests.AdoptedAtAStart`) with 100 seconds more between the restore and the restart of the service: B#2, whose adoption
+was refused for the exhausted counter, adopts at the start, and shows a running time of 1 min 41 s in the product and 1 s in the
+model, in its clocks and in the change rows it stores. A finding of that shape is this one. No excuse was made: a line does not say
+which instance it is of or how long it had run, so one would leave running time uncompared everywhere.
+
+*Tied generations.* Ruling F-6 counts the chunks of a tied generation that a collection removed by the hash of its output, and it
+knew only the product's function. It now takes both hashes (`KnownDisagreements.OutputHashesOf`). Neither the fixed set nor the 56
+seeds below showed this; seven tests of `PlantTests` did.
+
+*Tests.* `KnownDisagreementTests` runs one short history that needs every excuse, without each of them in turn, and with twelve
+wrong values planted in what they cover; each of those is found. It goes with the excuses.
+
+*Seeded faults.* Thirteen whose findings touch attachments, revisions, generations or the running time were run with the excuses in
+place, and all are found: `X-attachment-purge-keeps-its-row`, `G2-the-inactive-configuration-ranks-higher` and
+`G3-the-lower-chunker-ranks-higher` over the fixed set (the seeds the older tables name, 108, 134 and 265, no longer find these
+three), `R-higher-write-loses-a-field` over 108, `G-lower-extractor-ranks-higher` over 115, and `G4-G6`, `G5-G6`, `G8-G6`, `G11-G7`,
+`G12-G5`, `G16-G3`, `G18` and `K3-K2` over the history that catches each. The rest were not run.
+
+*Runs.* `FixedSeedTests` passes, 358 tests in 560 s. Of 56 fresh seeds, 105,001 to 105,056, all are compared to the end with no other
+difference of product and model, and 55 are clean. 105,038 fails in the ledger alone, in the product: at step 158 B#8 has not
+received changes that B#5 and B#6 committed under one incarnation and B#6 holds. It fails the same way on `develop`, without this
+change. It is not traced.
+
+*Owed when P1A-1's product lands.*
+
+- Empty `KnownDisagreements.All`, and remove the four excuses, `NoteOutput` with its call in `WorldRun.BuildAction`, and
+  `KnownDisagreementTests`; F-6 (`Oracle.ChunkCounts`) then needs the new hash alone. The floors test prints how often each excuse was used; one at nought is stale.
+- `WorldRun` gives an embedding set of another text the hash `GenerationOutput.Of`, which changes with the product.
+- Teach the generator what the contract gained, which it does not draw yet because the product's adapter has none of it: the action
+  `StoreRunningTime`, and the properties `SetCredential.SignInName`, `Comment` and `MediaType` of a document's first and later
+  versions, `Summary` of a page's revision, and `MediaType` of an attachment. No step of a history can name them today.
+- Expect one difference the excuse for versions covers today only because the product shows no media type. The payload of the product's
+  version already has one, taken from the file's name (`text/plain` for the `.txt` names the fuzzer gives), where the model has
+  `application/octet-stream` when the write gives none (the contract's words), whatever the file's name. Shown so, it is a finding.
 
 ## Round twenty-one
 

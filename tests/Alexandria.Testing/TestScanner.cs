@@ -4,7 +4,20 @@ using System.Reflection;
 namespace Alexandria.Testing;
 
 /// <summary>One test that names rules or a case, as found by <see cref="TestScanner"/>.</summary>
-public sealed record DeclaredTest(string Location, string? CaseId, IReadOnlyList<string> Rules, string? Phase);
+public sealed record DeclaredTest(string Location, string? CaseId, IReadOnlyList<string> Rules, string? Phase)
+{
+    /// <summary>The subject of a package the test is attached to, or null.</summary>
+    public string? Subject { get; init; }
+
+    /// <summary>The decisions of the log the test names, by number.</summary>
+    public IReadOnlyList<string> Decisions { get; init; } = [];
+
+    /// <summary>Whether the test is marked as asking the product alone (<see cref="ProductOnlyMark"/>).</summary>
+    public bool ProductOnly { get; init; }
+
+    /// <summary>The method xUnit runs, where the test was found by a scan.</summary>
+    public MethodInfo? Method { get; init; }
+}
 
 /// <summary>Something wrong with a catalogue attribute that the scan itself can see.</summary>
 public sealed record ScanProblem(FindingKind Kind, string Message);
@@ -68,7 +81,7 @@ public static class TestScanner
                     }
 
                     tests.AddRange(holder.GetCustomAttributes(inherit: false).OfType<ICatalogueTest>()
-                        .Select(a => new DeclaredTest(location, a.CaseId, a.Rules, a.Phase)));
+                        .Select(a => new DeclaredTest(location, a.CaseId, a.Rules, a.Phase) { Subject = a.Subject, Decisions = a.Decisions, ProductOnly = a.ProductOnly, Method = method }));
                 }
             }
 
@@ -150,10 +163,10 @@ public static class TestScanner
 
         foreach (var instance in method.GetCustomAttributes(inherit: false).OfType<ICatalogueTest>())
         {
-            if (instance.Rules.Count == 0)
+            if (instance.Rules.Count == 0 && instance.Decisions.Count == 0)
             {
                 broken = true;
-                problems.Add(new ScanProblem(FindingKind.NoRules, $"{location} names no rules."));
+                problems.Add(new ScanProblem(FindingKind.NoRules, instance.Subject is null ? $"{location} names no rules." : $"{location} names no rule and no decision."));
             }
         }
 

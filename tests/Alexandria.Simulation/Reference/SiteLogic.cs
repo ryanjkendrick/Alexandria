@@ -232,7 +232,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             body.ToJsonString(),
             new ValueSet<EntityRef>(dependsOn),
             actor,
-            ValueSet<ContentHash>.Empty,
+            Payload.StrOrNull(body, "BlobHash") is { } blob ? new ValueSet<ContentHash>([ContentHash.Parse(blob)]) : ValueSet<ContentHash>.Empty, // K-5: the change names the file it brings.
             false,
             graph,
             purge?.RemovalVersion,
@@ -717,7 +717,8 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "ProjectModelPolicy" => rows.ProjectModelPolicies.TryGetValue(id, out var policy) && (policy.IsRestricted.Hlc == hlc || policy.DefaultProfile.Hlc == hlc),
             "ModelProfileAccess" => rows.ModelProfileAccess.TryGetValue(id, out var access) && access.IsRestricted.Hlc == hlc,
             "LocalCredential" => rows.Credentials.TryGetValue(id, out var c)
-                && (c.PasswordHash.Hlc == hlc || c.IsEnabled.Hlc == hlc || c.IsBreakGlass.Hlc == hlc || c.MustChangePassword.Hlc == hlc),
+                && (c.PasswordHash.Hlc == hlc || c.IsEnabled.Hlc == hlc || c.IsBreakGlass.Hlc == hlc || c.MustChangePassword.Hlc == hlc
+                    || c.SignInName?.Hlc == hlc),
             // R-3, R-8: every relation row, the two entries of R-8 included (decision 75, M57: they were missing, and a copy of a write whose HLC their flag held was
             // recorded as superseded).
             "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" =>

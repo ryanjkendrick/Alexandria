@@ -80,6 +80,12 @@ public sealed record CreateDocument(
     : SiteWrite<DocumentCreated>(Site, Actor)
 {
     public string FolderPath { get; init; } = "/";
+
+    /// <summary>What the person wrote about the first version (<c>DocumentVersion.Comment</c>).</summary>
+    public string? Comment { get; init; }
+
+    /// <summary>The file's media type as its uploader's client gave it (decision 115); null gives <c>application/octet-stream</c>, whatever the file's name.</summary>
+    public string? MediaType { get; init; }
 }
 
 /// <summary>
@@ -131,6 +137,15 @@ public sealed record AddRevision(SiteRef Site, EntityRef Actor, EntityRef Target
 
     /// <summary>For a document version: its file name.</summary>
     public string? FileName { get; init; }
+
+    /// <summary>For a page revision: what the person wrote about it (<c>PageRevision.Summary</c>).</summary>
+    public string? Summary { get; init; }
+
+    /// <summary>For a document version: what the person wrote about it (<c>DocumentVersion.Comment</c>).</summary>
+    public string? Comment { get; init; }
+
+    /// <summary>For a document version: as <see cref="CreateDocument.MediaType"/>.</summary>
+    public string? MediaType { get; init; }
 }
 
 /// <summary>
@@ -138,7 +153,11 @@ public sealed record AddRevision(SiteRef Site, EntityRef Actor, EntityRef Target
 /// Logs: <c>Attachment.Create</c>.
 /// </summary>
 public sealed record AddAttachment(SiteRef Site, EntityRef Actor, EntityRef Page, string FileName, string Content)
-    : SiteWrite<EntityRef>(Site, Actor);
+    : SiteWrite<EntityRef>(Site, Actor)
+{
+    /// <summary>As <see cref="CreateDocument.MediaType"/>.</summary>
+    public string? MediaType { get; init; }
+}
 
 /// <summary>
 /// Deletes a project, page, document or attachment. For a page or document it records the heads

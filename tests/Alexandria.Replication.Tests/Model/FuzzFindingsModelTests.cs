@@ -342,31 +342,7 @@ public sealed class FuzzFindingsModelTests
 
     // ---- 25: G-1 ---------------------------------------------------------------------------------
 
-    [RuleFact("G-1")]
-    public async Task F25_the_output_hash_is_over_big_endian_ordinals_and_lengths()
-    {
-        await using var w = await SpecWorld.TwoSites();
-        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
-        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)))).Value;
-        var chunks = new ValueList<string>(["chunk one", "other two"]);
-
-        var published = await w.ActAssertCommitted(new PublishGeneration(w.A, w.Jobs, revision, page, 1, 1, configuration, chunks));
-
-        var hash = (await w.Registers(w.A)).Generations[published.Value.Generation.Id].OutputHash;
-        using var stream = new MemoryStream();
-        for (var i = 0; i < chunks.Count; i++)
-        {
-            var bytes = System.Text.Encoding.UTF8.GetBytes(chunks[i]);
-            var number = new byte[4];
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(number, i);
-            stream.Write(number);
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(number, bytes.Length);
-            stream.Write(number);
-            stream.Write(bytes);
-        }
-
-        Assert.Equal(ContentHash.FromBytes(System.Security.Cryptography.SHA256.HashData(stream.ToArray())), hash);
-    }
+    // The output hash over big-endian ordinals and lengths. Decision 109 changed the bytes that are hashed, so the test of them is in OutputHashModelTests.
 
     // ---- 26: P-9 ---------------------------------------------------------------------------------
 

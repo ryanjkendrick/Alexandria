@@ -135,7 +135,7 @@ public sealed class RevisionPurgeTests
         foreach (var site in new[] { w.A, w.B })
         {
             var registers = await w.Registers(site);
-            Assert.Equal(versionBefore with { IsStub = true, Content = null, Author = null, FileName = null }, registers.Revisions[v1.Value.Id]);
+            Assert.Equal(versionBefore with { IsStub = true, Content = null, Author = null, FileName = null, BlobHash = null, SizeBytes = null, MediaType = null }, registers.Revisions[v1.Value.Id]);
             Assert.Equal(stub, registers.PurgeSet[v1.Value.Id].Stub);
             Assert.Equal(new ContentProjection(Ids(v0), v0, false, false, false, false), (await w.Projections(site)).Content[document.Id]);
         }

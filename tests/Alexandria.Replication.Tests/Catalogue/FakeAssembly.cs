@@ -48,6 +48,9 @@ public sealed class FakeAssembly
     public FakeAssembly RuleTheory(params string[] rules) =>
         Add(new Spec(typeof(RuleTheoryAttribute), null, rules, null, Host.Concrete, [], false));
 
+    public FakeAssembly SubjectFact(string subject, string[] holds, params (string Name, object Value)[] named) =>
+        Add(new Spec(typeof(SubjectFactAttribute), subject, holds, null, Host.Concrete, named, false));
+
     public Assembly Build()
     {
         var assembly = AssemblyBuilder.DefineDynamicAssembly(

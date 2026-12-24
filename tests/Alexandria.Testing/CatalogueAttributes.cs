@@ -14,6 +14,15 @@ public interface ICatalogueTest : ITraitAttribute
 
     /// <summary>The phase the test demonstrates, or null for a test of rules alone.</summary>
     string? Phase { get; }
+
+    /// <summary>The subject of a package the test belongs to (<see cref="PackageSubject"/>), or null.</summary>
+    string? Subject => null;
+
+    /// <summary>The decisions of the log the test holds the product to, by number.</summary>
+    IReadOnlyList<string> Decisions => [];
+
+    /// <summary>Whether the test asks the product alone, so that a run against the reference model skips it (<see cref="ProductOnlyMark"/>).</summary>
+    bool ProductOnly => false;
 }
 
 /// <summary>
@@ -43,6 +52,16 @@ internal static class CatalogueTraits
     public const string Case = "Case";
     public const string Rule = "Rule";
     public const string Phase = "Phase";
+    public const string Subject = "Subject";
+    public const string Decision = "Decision";
+
+    public static IReadOnlyCollection<KeyValuePair<string, string>> BuildSubject(
+        string subject, IReadOnlyList<string> rules, IReadOnlyList<string> decisions, string? phase) =>
+    [
+        new(Subject, subject),
+        .. Build(null, rules, phase),
+        .. decisions.Select(d => new KeyValuePair<string, string>(Decision, d)),
+    ];
 
     public static IReadOnlyCollection<KeyValuePair<string, string>> Build(
         string? caseId, IReadOnlyList<string> rules, string? phase)
@@ -86,9 +105,12 @@ public sealed class CaseFactAttribute : FactAttribute, ICatalogueTest, IFactAttr
     /// <summary>The phase this test demonstrates. Defaults to 0.</summary>
     public string Phase { get; set; } = "0";
 
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
     // FactAttribute.Skip is not virtual, so the interface xUnit reads it through is re-implemented:
-    // an explicit skip reason if one is set, otherwise the pending reason, otherwise null.
-    string? IFactAttribute.Skip => Skip ?? PendingSkip.ForCurrent(CaseId, Phase);
+    // an explicit skip reason if one is set, otherwise that of a mark, otherwise the pending reason, otherwise null.
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(CaseId, Phase);
 
     /// <inheritdoc />
     public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
@@ -117,9 +139,12 @@ public sealed class CaseTheoryAttribute : TheoryAttribute, ICatalogueTest, IFact
     /// <summary>The phase this test demonstrates. Defaults to 0.</summary>
     public string Phase { get; set; } = "0";
 
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
     // FactAttribute.Skip is not virtual, so the interface xUnit reads it through is re-implemented:
-    // an explicit skip reason if one is set, otherwise the pending reason, otherwise null.
-    string? IFactAttribute.Skip => Skip ?? PendingSkip.ForCurrent(CaseId, Phase);
+    // an explicit skip reason if one is set, otherwise that of a mark, otherwise the pending reason, otherwise null.
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(CaseId, Phase);
 
     /// <inheritdoc />
     public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
@@ -156,4 +181,65 @@ public sealed class RuleTheoryAttribute(params string[] rules) : TheoryAttribute
     /// <inheritdoc />
     public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
         CatalogueTraits.Build(null, Rules, null);
+}
+
+/// <summary>
+/// A fact about something a package builds that is not convergence behaviour, and so has no case: a schema,
+/// a migration, how a file is opened (decision 118). It is attached to a subject of its package and names what
+/// it holds: rules of the rules document, by identifier, and decisions of the log, by number. Skipped while the
+/// subject is on the pending list, and in no other way.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+public sealed class SubjectFactAttribute(string subject, params string[] holds) : FactAttribute, ICatalogueTest, IFactAttribute
+{
+    /// <inheritdoc />
+    public string Subject { get; } = subject;
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> Rules { get; } = PackageSubject.RulesOf(holds);
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> Decisions { get; } = PackageSubject.DecisionsOf(holds);
+
+    /// <summary>The phase of the subject's package.</summary>
+    public string? Phase => PackageSubject.PhaseOf(Subject);
+
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
+    string? ICatalogueTest.CaseId => null;
+
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(Subject, Phase ?? string.Empty);
+
+    /// <inheritdoc />
+    public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
+        CatalogueTraits.BuildSubject(Subject, Rules, Decisions, Phase);
+}
+
+/// <summary>A theory attached to a subject of a package, as <see cref="SubjectFactAttribute"/> is a fact.</summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+public sealed class SubjectTheoryAttribute(string subject, params string[] holds) : TheoryAttribute, ICatalogueTest, IFactAttribute
+{
+    /// <inheritdoc />
+    public string Subject { get; } = subject;
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> Rules { get; } = PackageSubject.RulesOf(holds);
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> Decisions { get; } = PackageSubject.DecisionsOf(holds);
+
+    /// <summary>The phase of the subject's package.</summary>
+    public string? Phase => PackageSubject.PhaseOf(Subject);
+
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
+    string? ICatalogueTest.CaseId => null;
+
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(Subject, Phase ?? string.Empty);
+
+    /// <inheritdoc />
+    public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
+        CatalogueTraits.BuildSubject(Subject, Rules, Decisions, Phase);
 }

@@ -61,3 +61,27 @@
 # Decisions 98 to 100 (C-137 to C-141, and C-131 and C-132 as decision 100 has them) pass in the product's pull
 # request after the model's.
 # Decision 102 (C-142) passes in the product's pull request after the model's.
+
+# P1A-1 (Spec/P1A-1): the subjects of the package (decision 118), each pending as a whole. The subjects
+# whose names end in "held" hold what phase 0 has already; they pass today and are not listed.
+P1A-1/data-model 1A
+P1A-1/output-hash 1A
+P1A-1/files-by-hash 1A
+P1A-1/index-feed 1A
+P1A-1/migrations 1A
+P1A-1/checkpoint 1A
+P1A-1/receipt-audit-class 1A
+P1A-1/running-time 1A
+P1A-1/sign-in-name 1A
+P1A-1/sqlite-file 1A
+P1A-1/writer-queue 1A
+
+# Cases of phase 1A that this package's schema holds only a part of. The tests of P1A-1 hold that part; the
+# line stays until the package named has the rest, though P1A-1 is done.
+# C-149 closes at P1A-4 (whose name it is, the sign-in refused, the report).
+C-149 1A
+# C-150 closes at P1A-5 (the collector, a blob swept without grace, the pins it respects) and P1A-14 (the
+# backup and its lease); the later of the two takes the line out.
+C-150 1A
+# C-151 closes at P1A-14 (a restore and what it does to the sign-in), with P1A-4 (the name).
+C-151 1A

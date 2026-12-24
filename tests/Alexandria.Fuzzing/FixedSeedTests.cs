@@ -4328,6 +4328,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
     public Coverage ModelCoverage { get; } = new();
 
+    /// <summary>How many differing lines each known disagreement excused over the set, and in how many runs.</summary>
+    public SortedDictionary<string, (int Lines, int Runs)> Excused { get; } = new(StringComparer.Ordinal);
+
     public TimeSpan Elapsed { get; private set; }
 
     public async ValueTask InitializeAsync()
@@ -4368,6 +4371,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     {
         Coverage.Add(report.Coverage);
         ModelCoverage.Add(report.ModelCoverage);
+        foreach (var (name, count) in report.Excused)
+        {
+            var (lines, runs) = Excused.GetValueOrDefault(name);
+            Excused[name] = (lines + count, runs + 1);
+        }
+
         return report;
     }
 
@@ -4450,6 +4459,12 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     {
         output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{FixedSeedRuns.Seeds.Length} fixed seeds in {runs.Elapsed.TotalSeconds:0} s"));
         output.WriteLine(runs.Coverage.Describe(Floors.All));
+        foreach (var known in KnownDisagreements.All)
+        {
+            var (lines, histories) = runs.Excused.GetValueOrDefault(known.Name);
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"excused by {known.Name}: {lines} lines in {histories} runs"));
+        }
+
         var below = Floors.All.Where(f => runs.Coverage[f.Key] < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();
         Assert.True(below.Count == 0, "Counters below their floors: " + string.Join("; ", below));
 

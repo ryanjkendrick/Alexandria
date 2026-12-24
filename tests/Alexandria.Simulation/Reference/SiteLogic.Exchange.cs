@@ -141,6 +141,7 @@ internal sealed partial class SiteLogic
             new JsonObject
             {
                 ["Principal"] = Payload.Ref(administrator),
+                ["SignInName"] = null,
                 ["PasswordHash"] = RowIds.PasswordHash("bootstrap"),
                 ["IsEnabled"] = true,
                 ["IsBreakGlass"] = false,
