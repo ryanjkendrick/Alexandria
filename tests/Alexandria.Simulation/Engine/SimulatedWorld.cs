@@ -364,6 +364,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             ExportSeed a => await ExportSeed(a),
             SeedSite a => await SeedSite(a),
             StopInstance a => await StopInstance(a),
+            StoreRunningTime a => await StoreRunningTime(a),
             StartInstance a => await StartInstance(a),
             _ => throw new NotSupportedException($"The engine does not know the action {action.GetType().Name}."),
         };
@@ -413,6 +414,12 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             Record($"recorded the build of {instance}: {Describe(set.Build.Rules)}, unknown [{unknown}]");
         }
 
+        return default;
+    }
+
+    private async Task<Done> StoreRunningTime(StoreRunningTime store)
+    {
+        await RequireRunning(store.Site, nameof(StoreRunningTime)).RequireHost.StoreRunningTime();
         return default;
     }
 

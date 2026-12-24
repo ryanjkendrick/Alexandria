@@ -229,12 +229,36 @@ public sealed record RevisionView(
     public EntityRef? Author { get; init; }
 
     public string? FileName { get; init; }
+
+    /// <summary>What a person wrote about a page revision; null where nothing was, on a stub and on a document version.</summary>
+    public string? Summary { get; init; }
+
+    /// <summary>What a person wrote about a document version; null where nothing was, on a stub and on a page revision.</summary>
+    public string? Comment { get; init; }
+
+    /// <summary>The SHA-256 of the file's bytes, which are the write's content as UTF-8; null on a stub and on a page revision.</summary>
+    public ContentHash? BlobHash { get; init; }
+
+    /// <summary>The number of the file's bytes; null on a stub and on a page revision.</summary>
+    public long? SizeBytes { get; init; }
+
+    /// <summary>The media type the file was given; null on a stub and on a page revision.</summary>
+    public string? MediaType { get; init; }
 }
 
 /// <summary>An attachment's two registers (P-7): the write each holds.</summary>
 public sealed record AttachmentView(EntityRef Attachment, EntityRef Page, Coordinates Origin, AttachmentDelete? Deleted, Hlc? RestoreHlc)
 {
     public string? FileName { get; init; }
+
+    /// <summary>The SHA-256 of the file's bytes, which are the write's content as UTF-8.</summary>
+    public ContentHash? BlobHash { get; init; }
+
+    /// <summary>The number of the file's bytes.</summary>
+    public long? SizeBytes { get; init; }
+
+    /// <summary>The media type the file was given.</summary>
+    public string? MediaType { get; init; }
 }
 
 public sealed record LabelView(EntityRef Label, string Name, Coordinates Origin);

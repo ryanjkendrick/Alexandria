@@ -235,6 +235,8 @@ public sealed partial class ProductSiteHost : ISiteHost
 
     public Task Stop() => _site.Stop();
 
+    public Task StoreRunningTime() => ProductSlice.StoreRunningTime(_site, CancellationToken.None);
+
     public async Task<SiteBootstrap> Initialise()
     {
         var bootstrap = await _site.Initialise();

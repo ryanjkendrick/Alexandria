@@ -93,6 +93,12 @@ public interface ISiteHost : IAsyncDisposable
     /// <summary><see cref="Simulation.RunJob"/>: one pass of the job, to completion.</summary>
     Task<JobReport> RunJob(SiteJob job);
 
+    /// <summary>
+    /// <see cref="Simulation.StoreRunningTime"/>: what the product's timer calls at the interval of K-2. It has a
+    /// body only until every host implements it.
+    /// </summary>
+    Task StoreRunningTime() => throw new SiteHostNotImplementedException(nameof(StoreRunningTime), "P1A-1");
+
     /// <summary><see cref="Simulation.SetBuild"/>: the build this instance runs from now on.</summary>
     Task SetBuild(SiteBuild build);
 

@@ -520,6 +520,14 @@ public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<
 /// <summary>Stops an instance, as a crash or a shutdown does.</summary>
 public sealed record StopInstance(SiteRef Site) : SimulationAction<Done>;
 
+/// <summary>
+/// What a running instance does at the interval of K-2: it stores its running-time counter, in a transaction of
+/// its own, where it has stored nothing for five minutes, and otherwise stores nothing, as it does where it has
+/// adopted no incarnation (decisions 116 and 120). The harness runs no interval of its own, so an instance does
+/// this only when a test says so. What is stored is seen in a backup, which holds the counter as last stored.
+/// </summary>
+public sealed record StoreRunningTime(SiteRef Site) : SimulationAction<Done>;
+
 /// <summary>Starts a stopped instance within the same boot (a service restart with no elapsed downtime).</summary>
 public sealed record StartInstance(SiteRef Site) : SimulationAction<Done>;
 
