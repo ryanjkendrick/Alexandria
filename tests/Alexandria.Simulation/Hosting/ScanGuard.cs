@@ -124,19 +124,19 @@ public static partial class ScanGuard
             "Seq Scan of 6,150 rows, 6 ms.",
             "Operations."),
         Entry(
-            """SELECT p."Id", p."AuthorId", p."CreatedAt", p."Hlc", p."IsStub", p."Markdown", p."MergedFromRevisionIds", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."PageId", p."ParentRevisionId" FROM "PageRevision" AS p""",
+            """SELECT p."Id", p."AuthorId", p."CreatedAt", p."Hlc", p."IsStub", p."Markdown", p."MergedFromRevisionIds", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."PageId", p."ParentRevisionId", p."Summary" FROM "PageRevision" AS p""",
             "PageRevision", [],
             Reprojection("every page revision"),
             "Seq Scan of 467,400 rows, 144 ms.",
             "Operations."),
         Entry(
-            """SELECT d."Id", d."BlobHash", d."CreatedAt", d."DocumentId", d."FileName", d."Hlc", d."IsStub", d."MediaType", d."MergedFromVersionIds", d."OriginIncarnation", d."OriginSequence", d."OriginSiteId", d."ParentVersionId", d."SizeBytes", d."UploaderId" FROM "DocumentVersion" AS d""",
+            """SELECT d."Id", d."BlobHash", d."Comment", d."CreatedAt", d."DocumentId", d."FileName", d."Hlc", d."IsStub", d."MediaType", d."MergedFromVersionIds", d."OriginIncarnation", d."OriginSequence", d."OriginSiteId", d."ParentVersionId", d."SizeBytes", d."UploaderId" FROM "DocumentVersion" AS d""",
             "DocumentVersion", [],
             Reprojection("every document version"),
             "Seq Scan of 49,200 rows, 11 ms.",
             "Operations."),
         Entry(
-            """SELECT a."Id", a."BlobHash", a."DeletedCreatedAt", a."DeletedHlc", a."DeletedOriginIncarnation", a."DeletedOriginSequence", a."DeletedOriginSiteId", a."FileName", a."MediaType", a."OriginIncarnation", a."OriginSequence", a."OriginSiteId", a."PageId", a."RestoreHlc" FROM "Attachment" AS a""",
+            """SELECT a."Id", a."BlobHash", a."DeletedCreatedAt", a."DeletedHlc", a."DeletedOriginIncarnation", a."DeletedOriginSequence", a."DeletedOriginSiteId", a."FileName", a."MediaType", a."OriginIncarnation", a."OriginSequence", a."OriginSiteId", a."PageId", a."RestoreHlc", a."SizeBytes" FROM "Attachment" AS a""",
             "Attachment", [],
             Reprojection("every attachment"),
             "Seq Scan of 30,750 rows, 7 ms.",
