@@ -33,6 +33,7 @@ internal static class Wire
             ["Body"] = change.Payload,
             ["Deps"] = Payload.RefArray(change.Dependencies),
             ["Actor"] = change.ActorId?.Value.ToString("D", CultureInfo.InvariantCulture),
+            ["Blobs"] = new JsonArray([.. change.BlobHashes.Select(b => (JsonNode?)b.ToString())]),
             ["Stub"] = change.IsStub,
             ["Graph"] = change.RevisionGraph is { } graph
                 ? new JsonObject
@@ -98,7 +99,7 @@ internal static class Wire
             (bool)node["Stub"]! ? null : (string?)node["Body"],
             new ValueSet<EntityRef>(((JsonArray)node["Deps"]!).Select(n => Payload.ParseRef((string)n!))),
             node["Actor"] is { } actor ? new EntityId(Guid.Parse((string)actor!)) : null,
-            ValueSet<ContentHash>.Empty,
+            new ValueSet<ContentHash>(((JsonArray)node["Blobs"]!).Select(b => ContentHash.Parse((string)b!))),
             (bool)node["Stub"]!,
             graph,
             node["RV"] is { } removal ? new RemovalVersion((int)removal) : null,

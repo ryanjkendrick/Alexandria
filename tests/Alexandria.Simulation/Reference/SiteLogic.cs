@@ -232,7 +232,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             body.ToJsonString(),
             new ValueSet<EntityRef>(dependsOn),
             actor,
-            ValueSet<ContentHash>.Empty,
+            Payload.StrOrNull(body, "BlobHash") is { } blob ? new ValueSet<ContentHash>([ContentHash.Parse(blob)]) : ValueSet<ContentHash>.Empty, // K-5: the change names the file it brings.
             false,
             graph,
             purge?.RemovalVersion,

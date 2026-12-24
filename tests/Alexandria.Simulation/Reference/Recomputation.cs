@@ -243,6 +243,9 @@ internal static class Recomputation
     /// <summary>R-1: a register holds the value with the highest HLC, whatever the order of arrival.</summary>
     private static Register<T> Put<T>(Register<T> current, T value, Hlc hlc) => hlc > current.Hlc ? new Register<T>(value, hlc) : current;
 
+    /// <summary>The hash of the file a version or an attachment holds; a page revision has none (decision 115).</summary>
+    private static ContentHash? BlobHashOf(JsonObject body) => Payload.StrOrNull(body, "BlobHash") is { } hash ? ContentHash.Parse(hash) : null;
+
     private static Coordinates Contest(Dictionary<EntityRef, Hlc> originHlc, EntityRef entity, Coordinates held, Coordinates incoming, Hlc hlc)
     {
         var winner = LowerOrigin(held, originHlc.TryGetValue(entity, out var known) ? known : null, incoming, hlc);
@@ -425,7 +428,12 @@ internal static class Recomputation
                         {
                             Content = change.EntityType == EntityKind.DocumentVersion ? null : Payload.Str(body, "Content"), // phase 0: the bytes of a version belong to the blob store.
                             Author = change.ActorId is { } actor ? new EntityRef(EntityKind.Principal, actor) : null,
-                            FileName = body["FileName"] is { } fileName ? (string)fileName! : null,
+                            FileName = Payload.StrOrNull(body, "FileName"),
+                            Summary = Payload.StrOrNull(body, "Summary"),
+                            Comment = Payload.StrOrNull(body, "Comment"),
+                            BlobHash = BlobHashOf(body),
+                            SizeBytes = (long?)body["SizeBytes"],
+                            MediaType = Payload.StrOrNull(body, "MediaType"),
                         };
                     }
 
@@ -436,6 +444,9 @@ internal static class Recomputation
                         : new AttachmentView(change.Entity, Payload.Reference(body, "Page"), change.Coordinates, null, null)
                         {
                             FileName = Payload.Str(body, "FileName"),
+                            BlobHash = BlobHashOf(body),
+                            SizeBytes = (long?)body["SizeBytes"],
+                            MediaType = Payload.StrOrNull(body, "MediaType"),
                         };
                     break;
                 case ("Attachment", "Delete"):
@@ -559,7 +570,7 @@ internal static class Recomputation
                         MustChangePassword = Payload.Has(body, "MustChangePassword")
                             ? Put(credential.MustChangePassword, Payload.Flag(body, "MustChangePassword"), hlc)
                             : credential.MustChangePassword,
-                        SignInName = Payload.Has(body, "SignInName") ? Put(credential.SignInName!.Value, (string?)body["SignInName"], hlc) : credential.SignInName,
+                        SignInName = Payload.Has(body, "SignInName") ? Put(credential.SignInName!.Value, Payload.StrOrNull(body, "SignInName"), hlc) : credential.SignInName,
                     };
                     break;
                 case ("AuditEvent", "Create"):

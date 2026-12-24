@@ -25,6 +25,9 @@ internal static class Payload
 
     public static string Str(JsonObject body, string name) => (string)body[name]!;
 
+    /// <summary>A text that a body may leave out.</summary>
+    public static string? StrOrNull(JsonObject body, string name) => (string?)body[name];
+
     public static bool Flag(JsonObject body, string name) => (bool)body[name]!;
 
     public static EntityRef Reference(JsonObject body, string name) => ParseRef((string)body[name]!);

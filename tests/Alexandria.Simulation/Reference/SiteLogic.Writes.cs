@@ -1,5 +1,7 @@
-using System.Text.RegularExpressions;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Alexandria.Simulation.Hosting;
 
 namespace Alexandria.Simulation.Reference;
@@ -252,22 +254,45 @@ internal sealed partial class SiteLogic
             },
             [write.Project, .. write.RequestedParent is { } p ? [p] : Array.Empty<EntityRef>()],
             [page]);
-        var revision = AddFirstRevision(tx, EntityKind.PageRevision, page, write.Text, null);
+        var revision = AddFirstRevision(tx, EntityKind.PageRevision, page, new JsonObject { ["Content"] = write.Text });
         return tx.Done(new PageCreated(page, revision));
     }
 
-    private EntityRef AddFirstRevision(Transaction tx, EntityKind kind, EntityRef owner, string content, string? fileName)
+    private EntityRef AddFirstRevision(Transaction tx, EntityKind kind, EntityRef owner, JsonObject body)
     {
         var id = NewId();
         var revision = new EntityRef(kind, id);
-        var body = new JsonObject { ["Content"] = content };
-        if (fileName is not null)
-        {
-            body["FileName"] = fileName;
-        }
-
         tx.Add(kind, id, OperationKind.AddRevision, body, [owner], [revision, owner], new RevisionGraphFields(owner, null, ValueSet<EntityId>.Empty));
         return revision;
+    }
+
+    /// <summary>
+    /// Decision 115: what a file's row holds of it: its name; the SHA-256 of its bytes, which are the write's content as UTF-8; their number; and the media type it was given,
+    /// or that of bytes nothing is known of, whatever the file's name.
+    /// </summary>
+    private static JsonObject FileBody(string content, string fileName, string? mediaType)
+    {
+        var bytes = Encoding.UTF8.GetBytes(content);
+        return new JsonObject
+        {
+            ["FileName"] = fileName,
+            ["BlobHash"] = ContentHash.FromBytes(SHA256.HashData(bytes)).ToString(),
+            ["SizeBytes"] = (long)bytes.Length,
+            ["MediaType"] = mediaType ?? "application/octet-stream",
+        };
+    }
+
+    /// <summary>What a document version's change holds: its file, and the comment where a person wrote one. The document's own change holds none of it (X-9).</summary>
+    private static JsonObject VersionBody(string content, string fileName, string? mediaType, string? comment)
+    {
+        var body = FileBody(content, fileName, mediaType);
+        body["Content"] = content;
+        if (comment is not null)
+        {
+            body["Comment"] = comment;
+        }
+
+        return body;
     }
 
     private WriteOutcome<Done> UpdatePage(UpdatePage write)
@@ -325,7 +350,7 @@ internal sealed partial class SiteLogic
             new JsonObject { ["ProjectId"] = Payload.Ref(write.Project), ["Title"] = write.Title, ["FolderPath"] = write.FolderPath },
             [write.Project],
             [document]);
-        var version = AddFirstRevision(tx, EntityKind.DocumentVersion, document, write.Content, write.FileName);
+        var version = AddFirstRevision(tx, EntityKind.DocumentVersion, document, VersionBody(write.Content, write.FileName, write.MediaType, write.Comment));
         return tx.Done(new DocumentCreated(document, version));
     }
 
@@ -438,10 +463,12 @@ internal sealed partial class SiteLogic
         var tx = Begin(write.Actor);
         var id = NewId();
         var revision = new EntityRef(kind, id);
-        var body = new JsonObject { ["Content"] = write.Content };
-        if (kind == EntityKind.DocumentVersion)
+        var body = kind == EntityKind.DocumentVersion
+            ? VersionBody(write.Content, write.FileName ?? string.Empty, write.MediaType, write.Comment)
+            : new JsonObject { ["Content"] = write.Content };
+        if (kind == EntityKind.PageRevision && write.Summary is { } summary)
         {
-            body["FileName"] = write.FileName ?? string.Empty;
+            body["Summary"] = summary;
         }
 
         tx.Add(
@@ -473,11 +500,13 @@ internal sealed partial class SiteLogic
         var tx = Begin(write.Actor);
         var id = NewId();
         var attachment = new EntityRef(EntityKind.Attachment, id);
+        var body = FileBody(write.Content, write.FileName, write.MediaType);
+        body["Page"] = Payload.Ref(write.Page);
         tx.Add(
             EntityKind.Attachment,
             id,
             OperationKind.Create,
-            new JsonObject { ["Page"] = Payload.Ref(write.Page), ["FileName"] = write.FileName },
+            body,
             [write.Page],
             [attachment, write.Page]);
         return tx.Done(attachment);
