@@ -38,6 +38,9 @@ rows, never sees or deletes it.
 
 A location names a block and an offset in that block's text. What follows is location scheme 1, and it
 is the same on every platform, because it uses ordinals and nothing that depends on a culture.
+Scheme 0 is no location at all: an empty block id at the start and at the end, the offsets 0 and the
+length of the text, no page and no heading. A chunk made from a bare text, with no extractor behind
+it, carries it, and nothing is read from its block.
 
 | Format | Block | Block id |
 |--------|-------|----------|
