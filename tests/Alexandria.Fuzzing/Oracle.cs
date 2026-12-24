@@ -3230,7 +3230,7 @@ public static partial class Oracle
         /// eighteen, part nine (seed 1213), the held form of a change a forged second write delivered prints as
         /// "form-of-a-forgery": each world's adapter builds that change's payload its own way (the product's a payload of
         /// its own, the model's the original's body with other content), and the form follows the payload; everything
-        /// else of its line is compared.
+        /// else of its line is compared. Since P1A-1 the files a change names (K-5) are compared too.
         /// </summary>
         private static List<string> LogView(ChangeLogState log, Names names, WorldRun world) =>
             [.. log.Changes.Select(c =>
@@ -3248,7 +3248,8 @@ public static partial class Oracle
                     id, Canon.Render(e.Coordinates, names), Canon.Render(e.Hlc, names), Canon.Render(e.CreatedAt, names), Canon.Render(e.Entity, names), e.Type.ToString(),
                     "stub " + Canon.Render(e.IsStub, names), "scope " + Canon.Render(e.PurgeScope, names), "deps " + Canon.Render(e.Dependencies, names),
                     "actor " + Canon.Render(e.ActorId, names), "graph " + Canon.Render(e.RevisionGraph, names), "removal " + Canon.Render(e.RemovalVersion, names),
-                    "root " + Canon.Render(e.PurgeRoot, names), "purged " + Canon.Render(e.PurgedRevision, names), "payload " + (e.Payload is null ? "none" : "held")]);
+                    "root " + Canon.Render(e.PurgeRoot, names), "purged " + Canon.Render(e.PurgedRevision, names), "payload " + (e.Payload is null ? "none" : "held"),
+                    "blobs " + Canon.Render(e.BlobHashes, names)]);
                 var form = world.IsForgedSecondWrite(e.Id) ? "form-of-a-forgery" : c.Form.ToString();
                 return $"{envelope} {form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
             })];
