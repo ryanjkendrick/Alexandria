@@ -26,7 +26,10 @@ public sealed class FileFieldsModelTests
         var right = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, document, version, "right") { FileName = "report.txt" })).Value;
         var merged = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, document, left, "a\u00E9")
         {
-            MergedFrom = new ValueList<EntityRef>([right]), FileName = "report.txt", Comment = "a comment", MediaType = "text/plain",
+            MergedFrom = new ValueList<EntityRef>([right]),
+            FileName = "report.txt",
+            Comment = "a comment",
+            MediaType = "text/plain",
         })).Value;
         var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page, "file.txt", "a\u00E9"))).Value;
         await w.Settle();
