@@ -269,25 +269,12 @@ public static partial class KnownDisagreements
         LoadedPeerView,
         LoadedPeerView);
 
-    // ---- Phase 1A, package P1A-1 (the schema): the model shows it, the product does not until its engineer has built it. ----
-    // It comes out when that part of P1A-1's product lands. The product line must show no value of the field the excuse names, so a
-    // product that fills it, rightly or wrongly, is compared in full again.
-
     /// <summary>
-    /// P1A-1 (P-10, decision 108): the sign-in name's register, which the product does not have. Covers a credential the product
-    /// shows with no such register and the model with one that holds no name.
+    /// The excuses that stand: none, since the last of phase 1A's package P1A-1 came out. Findings 104 (a publication of embeddings
+    /// that writes no vector) and 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold
+    /// afterwards, so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
-    public static KnownDisagreement SignInNameRegister { get; } = new(
-        "P1A1-no-sign-in-name-register",
-        line => InState(line, "Credentials") ? ReplaceOne(NoSignInName(), line, "SignInName=*") : null,
-        line => InState(line, "Credentials") ? ReplaceOne(EmptySignInName(), line, "SignInName=*") : null);
-
-    /// <summary>
-    /// The excuse that stands: that of phase 1A's package P1A-1. Findings 104 (a publication of embeddings that writes no vector) and
-    /// 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold afterwards,
-    /// so they are left out of histories by name instead (WorldRun.Skip), and counted.
-    /// </summary>
-    public static IReadOnlyList<KnownDisagreement> All { get; } = [SignInNameRegister];
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [];
 
     /// <summary>The known disagreements of these names (a reduced test names the excuses its reduction ran with, R8).</summary>
     public static IReadOnlyList<KnownDisagreement> Named(params string[] names)
@@ -296,17 +283,6 @@ public static partial class KnownDisagreements
             .Where(p => p.PropertyType == typeof(KnownDisagreement)).Select(p => (KnownDisagreement)p.GetValue(null)!).ToDictionary(k => k.Name, StringComparer.Ordinal);
         return [.. names.Select(n => known.TryGetValue(n, out var k) ? k : throw new ArgumentException($"No known disagreement is named {n}.", nameof(names)))];
     }
-
-    private static bool InState(string line, string map) => line.StartsWith("State.Registers." + map + "[", StringComparison.Ordinal);
-
-    /// <summary>The line with the one match of the shape replaced; null where there is none, or more than one.</summary>
-    private static string? ReplaceOne(Regex shape, string line, string by) => shape.Count(line) == 1 ? shape.Replace(line, by) : null;
-
-    [GeneratedRegex(@"(?<=[{ ])SignInName=null(?=[,}])")]
-    private static partial Regex NoSignInName();
-
-    [GeneratedRegex(@"(?<=[{ ])SignInName=null@[^,}]+(?=[,}])")]
-    private static partial Regex EmptySignInName();
 
     private static string? LoadedPeerView(string line) =>
         line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)

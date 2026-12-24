@@ -4,11 +4,11 @@ using Alexandria.Simulation;
 namespace Alexandria.Fuzzing;
 
 /// <summary>
-/// Tests of the excuses of P1A-1 (<see cref="KnownDisagreements.All"/>): over one short history each excuses something, and a
-/// value planted in a field it covers, other than the one it was made for, is still found. They go with the excuses, when
-/// P1A-1's product lands.
+/// Tests that the comparison of product and model sees the fields package P1A-1 brought: the register of the sign-in name, the
+/// file of a version and of an attachment, the output hash, and the files a change names. Over one short history, which runs clean,
+/// a wrong value planted in one of them on one side is found. They began as the tests of the excuses for those fields, now out.
 /// </summary>
-public sealed class KnownDisagreementTests(ITestOutputHelper output)
+public sealed class SliceFieldTests(ITestOutputHelper output)
 {
     private static readonly ContentHash Wrong = ContentHash.Parse(new string('a', 64));
 
@@ -28,13 +28,13 @@ public sealed class KnownDisagreementTests(ITestOutputHelper output)
         new ConvergeStep(11),
     ]);
 
-    private async Task<RunReport> Run(IReadOnlyList<KnownDisagreement>? excuses = null, Func<Implementation, ISimulation, ISimulation>? plant = null)
+    private async Task<RunReport> Run(Func<Implementation, ISimulation, ISimulation>? plant = null)
     {
         var report = await Oracle.Run(Slice(), new OracleOptions
         {
             Comparisons = Comparisons.ProductAgainstModel,
             StopAtFirst = true,
-            Excuses = excuses ?? KnownDisagreements.All,
+            Excuses = [],
             Plant = plant,
         });
         output.WriteLine(report.Summary());
@@ -42,20 +42,12 @@ public sealed class KnownDisagreementTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Each_excuse_of_P1A_1_excuses_something_and_the_history_runs_clean()
+    public async Task The_history_runs_clean_to_its_end()
     {
         var report = await Run();
         Assert.False(report.Failed, report.Summary());
         Assert.Null(report.CrossStopped);
-        Assert.All(KnownDisagreements.All, known => Assert.True(report.Excused.GetValueOrDefault(known.Name) > 0, $"{known.Name} excused nothing"));
     }
-
-    public static TheoryData<string> Names => [.. KnownDisagreements.All.Select(k => k.Name)];
-
-    [Theory]
-    [MemberData(nameof(Names))]
-    public async Task Without_one_of_the_excuses_the_history_fails(string name) =>
-        Assert.True((await Run([.. KnownDisagreements.All.Where(k => k.Name != name)])).Failed, $"nothing was found without {name}");
 
     /// <summary>What a side is made to show instead: the side, and what becomes of its registers or of its change rows.</summary>
     private static readonly Dictionary<string, (Implementation Side, Func<RegisterState, RegisterState>? State, Func<ChangeEnvelope, ValueSet<ContentHash>>? Blobs)> Planted = new()
@@ -80,10 +72,10 @@ public sealed class KnownDisagreementTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Plants))]
-    public async Task A_value_the_excuses_were_not_made_for_is_found(string what)
+    public async Task A_wrong_value_on_one_side_is_found(string what)
     {
         var (side, state, blobs) = Planted[what];
-        var report = await Run(plant: (implementation, inner) => implementation != side ? inner : new PlantedWorld(inner)
+        var report = await Run((implementation, inner) => implementation != side ? inner : new PlantedWorld(inner)
         {
             State = state is null ? null : (_, shown) => shown with { Registers = state(shown.Registers) },
             Log = blobs is null ? null : (_, log) => new ChangeLogState(new ValueList<StoredChange>(log.Changes.Select(c => c with { Envelope = Naming(c.Envelope, blobs(c.Envelope)) }))),
