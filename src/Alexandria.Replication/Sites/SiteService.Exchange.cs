@@ -350,7 +350,7 @@ public sealed partial class SiteService
         switch (await Ask(link, new ChunkSetsRequest(_environment.WallClock.GetUtcNow(), wanted), cancellationToken))
         {
             case ChunkSetsAnswer answer:
-                var (obtained, fromBuffer) = await _transactions.Run(new ObtainChunkSets(this, wanted, answer.Served), cancellationToken);
+                var (obtained, fromBuffer) = await _transactions.Run(new ObtainChunkSets(this, wanted, answer.Served ?? []), cancellationToken);
                 return new PullResult(ExchangeOutcome.Completed, [], fromBuffer) { ChunkSetsObtained = obtained };
             case RefusedAnswer refused:
                 return PullResult.Of(await Refused(peer, refused, cancellationToken));

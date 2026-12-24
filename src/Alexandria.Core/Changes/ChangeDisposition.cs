@@ -123,4 +123,10 @@ public enum RejectionReason
 
     /// <summary>A publication whose chunks do not give the output hash it carries (D-7, G-3).</summary>
     WrongOutputHash,
+
+    /// <summary>
+    /// A publication with a chunk that no site publishes: a page below 1, or a negative offset, token count
+    /// or scheme version (D-7).
+    /// </summary>
+    MalformedChunk,
 }
