@@ -13,8 +13,8 @@ namespace Alexandria.Core.Extraction;
 /// <list type="bullet">
 /// <item><b>Files.</b> A scratch directory of the job's own, holding a copy of the input. The child reads
 /// <see cref="ExtractionProgram.Runtime"/>, <see cref="ExtractionProgram.Binaries"/> and that directory,
-/// writes in that directory alone, and can open no other path. The directory is gone when
-/// <see cref="RunAsync"/> returns, however the job ended.</item>
+/// writes in that directory alone, and can open no other path. When <see cref="RunAsync"/> returns, however the
+/// job ended, the directory is gone, or was named before as set aside (<see cref="ExtractionJob.SetAside"/>).</item>
 /// <item><b>Network.</b> None: loopback, sockets in the file system and named endpoints included.</item>
 /// <item><b>Inheritance.</b> Standard output and standard error, standard input closed, the environment
 /// block of the contract and nothing of the worker's, no other handle.</item>
@@ -23,7 +23,7 @@ namespace Alexandria.Core.Extraction;
 /// waits for nothing that a process of the job holds open.</item>
 /// <item><b>Other jobs.</b> No access of any kind to another job's child or directory, at the same time
 /// or afterwards; the worker counts as another job. Each of several fixed identities serves one job at a time,
-/// until that job's directory is cleared. Several calls of <see cref="RunAsync"/> may be in progress at once.</item>
+/// until that job's directory is cleared or named as set aside. Several calls of <see cref="RunAsync"/> may be in progress at once.</item>
 /// <item><b>Refusal.</b> A job that cannot be confined, or that carries another configuration than the one
 /// in effect, is not run: the outcome is <see cref="ExtractionEnd.NotRun"/> with a reason. There is no other
 /// mode, and no setting for one.</item>

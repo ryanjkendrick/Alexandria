@@ -348,6 +348,43 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task What_a_job_sets_aside_in_two_parts_or_says_too_late_is_added()
+    {
+        await _gate.CheckAsync(Cancellation);
+        ExtractionJob? last = null;
+        _sandbox.Instead = job =>
+        {
+            last = job;
+            job.SetAside!(new SetAsideScratch(1, 5));
+            job.SetAside!(new SetAsideScratch(1, 7));
+            return new ExtractionOutcome { End = ExtractionEnd.Completed };
+        };
+        await ExtractAsync();
+        Assert.Equal((true, new SetAsideScratch(2, 12)), (_gate.Status.IsEnabled, _gate.Status.SetAside));
+
+        // After the return, and while a test runs that has its own count.
+        last!.SetAside!(new SetAsideScratch(1, 1));
+        Assert.Equal(new SetAsideScratch(3, 13), _gate.Status.SetAside);
+        _selfTest.SetAside = new SetAsideScratch(1, 10);
+        _selfTest.During = () => last.SetAside!(new SetAsideScratch(1, 2));
+        Assert.Equal((true, new SetAsideScratch(2, 12)), ((await _gate.CheckAsync(Cancellation)).IsEnabled, _gate.Status.SetAside));
+
+        // It counts against the bound like any other, and not again in the next test.
+        _selfTest.SetAside = new SetAsideScratch(3, 10);
+        Assert.StartsWith("More scratch directories could not be removed", (await _gate.CheckAsync(Cancellation)).Reason, StringComparison.Ordinal);
+        _selfTest.During = null;
+        Assert.Equal((true, _selfTest.SetAside), ((await _gate.CheckAsync(Cancellation)).IsEnabled, _gate.Status.SetAside));
+
+        // A test that breaks off has found nothing, so all that was known stays.
+        _selfTest.During = () =>
+        {
+            last.SetAside!(new SetAsideScratch(1, 2));
+            throw new InvalidOperationException();
+        };
+        Assert.Equal((false, new SetAsideScratch(4, 12)), ((await _gate.CheckAsync(Cancellation)).IsEnabled, _gate.Status.SetAside));
+    }
+
+    [Fact]
     public async Task What_a_job_that_was_cancelled_or_broken_off_sets_aside_is_counted_at_once()
     {
         var aside = new SetAsideScratch(1, 5);

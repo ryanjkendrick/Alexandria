@@ -73,6 +73,7 @@ public sealed class ExtractionGate : IAsyncDisposable
     private readonly List<Task> _starting = [];
     private Task<ExtractionStatus>? _test;
     private volatile State _state = new(null, new ExtractionStatus(false, "The sandbox has not been tested yet."));
+    private SetAsideScratch _setAsideDuringTest = SetAsideScratch.None;
     private int _refusals;
     private int _isDisposed;
 
@@ -443,6 +444,7 @@ public sealed class ExtractionGate : IAsyncDisposable
         {
             all = _state.Status.SetAside.And(more);
             _state = _state with { Status = _state.Status with { SetAside = all } };
+            _setAsideDuringTest = _setAsideDuringTest.And(more);
         }
 
         if (all.IsMoreThan(most))
@@ -533,26 +535,35 @@ public sealed class ExtractionGate : IAsyncDisposable
     private async Task<ExtractionStatus> TestAsync(CancellationToken cancellationToken)
     {
         // Closed while the test runs, so that a test cut short leaves it closed and untested.
-        var setAside = Status.SetAside;
-        Set(null, new ExtractionStatus(false, "The sandbox is being tested.") { SetAside = setAside });
+        lock (_changing)
+        {
+            _setAsideDuringTest = SetAsideScratch.None;
+            Set(null, new ExtractionStatus(false, "The sandbox is being tested.") { SetAside = Status.SetAside });
+        }
+
         try
         {
             var tested = new Tested(_sandbox.Configuration, _network.Addresses());
             var result = await _selfTest.RunAsync(_sandbox, cancellationToken).ConfigureAwait(false);
-            setAside = result.SetAside;
-            if (!Covers(tested))
+            var isCovered = Covers(tested);
+            lock (_changing)
             {
-                // Neither what was tested nor what is in effect now is known to hold.
-                return Set(null, Refused("The configuration of the sandbox or the machine's addresses changed during the test.", setAside));
-            }
+                // The test counted all there was, but for what a sandbox said of an earlier job meanwhile.
+                var setAside = result.SetAside.And(_setAsideDuringTest);
+                if (!isCovered)
+                {
+                    // Neither what was tested nor what is in effect now is known to hold.
+                    return Set(null, Refused("The configuration of the sandbox or the machine's addresses changed during the test.", setAside));
+                }
 
-            return Set(tested, !result.Passed ? Refused(result.Reason, setAside)
-                : setAside.IsMoreThan(tested.Sandbox.MostSetAside) ? Refused(TooMuch(setAside), setAside)
-                : new ExtractionStatus(true, result.Reason) { SetAside = setAside });
+                return Set(tested, !result.Passed ? Refused(result.Reason, setAside)
+                    : setAside.IsMoreThan(tested.Sandbox.MostSetAside) ? Refused(TooMuch(setAside), setAside)
+                    : new ExtractionStatus(true, result.Reason) { SetAside = setAside });
+            }
         }
         catch (Exception e) when (!(e is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            return Set(null, Refused($"The sandbox could not be tested ({e.GetType().Name}).", setAside));
+            return Set(null, Refused($"The sandbox could not be tested ({e.GetType().Name}).", Status.SetAside));
         }
     }
 

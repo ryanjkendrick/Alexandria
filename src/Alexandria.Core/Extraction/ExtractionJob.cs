@@ -120,10 +120,16 @@ public sealed record ExtractionJob
     public Action<StartedChild>? Started { get; init; }
 
     /// <summary>
-    /// Called when something of this job could not be removed and was set aside, before
-    /// <see cref="IExtractionSandbox.RunAsync"/> returns or throws. It needs an administrator. It is said here and
-    /// not in the outcome, since a job that is cancelled or broken off has none and may leave as much.
+    /// Called with what this one job could not remove and set aside, out of every child's reach, before
+    /// <see cref="IExtractionSandbox.RunAsync"/> returns or throws and before another job is given the same identity. It
+    /// needs an administrator. It is said here and not in the outcome, since a job that is cancelled or broken off has
+    /// none and may leave as much.
     /// </summary>
+    /// <remarks>
+    /// Once for a job is enough. A second call for the same job adds to the first and does not replace it, so it names only
+    /// what the first did not. A call that comes after the return is counted as well; one that comes while the self-test
+    /// runs is added to what the test finds, and so may count twice until the next test.
+    /// </remarks>
     public Action<SetAsideScratch>? SetAside { get; init; }
 }
 
