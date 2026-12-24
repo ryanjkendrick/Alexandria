@@ -16,22 +16,19 @@ internal static class CallersOf
         .ToDictionary(c => c.Value);
 
     /// <summary>Every member of <paramref name="types"/> that calls, or takes a delegate of, a method that <paramref name="wanted"/> holds of.</summary>
-    public static IReadOnlyList<(string Caller, string Called)> Find(IEnumerable<Type> types, Func<MethodBase, bool> wanted)
+    public static IReadOnlyList<(string Caller, MethodBase Called)> Find(IEnumerable<Type> types, Func<MethodBase, bool> wanted)
     {
         const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
-        var found = new HashSet<(string, string)>();
+        var found = new List<(string, MethodBase)>();
         foreach (var type in types)
         {
             foreach (var method in type.GetMethods(all).Cast<MethodBase>().Concat(type.GetConstructors(all)))
             {
-                foreach (var called in CalledBy(method).Where(wanted))
-                {
-                    found.Add((NameOf(method), $"{Plain(called.DeclaringType!).Name}.{called.Name}"));
-                }
+                found.AddRange(CalledBy(method).Where(wanted).Select(called => (NameOf(method), called)));
             }
         }
 
-        return [.. found.OrderBy(f => f.Item1, StringComparer.Ordinal).ThenBy(f => f.Item2, StringComparer.Ordinal)];
+        return found;
     }
 
     private static IEnumerable<MethodBase> CalledBy(MethodBase method)
