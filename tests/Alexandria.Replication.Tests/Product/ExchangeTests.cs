@@ -578,6 +578,8 @@ public sealed partial class ExchangeTests
 
         public Task CreateSchema(CancellationToken cancellationToken) => inner.CreateSchema(cancellationToken);
 
+        public Task<LogTruncation> TruncateLog(CancellationToken cancellationToken) => inner.TruncateLog(cancellationToken);
+
         public async Task<T> Read<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken)
         {
             var result = await inner.Read(read, cancellationToken);

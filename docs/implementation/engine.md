@@ -835,8 +835,9 @@ unreachable.
 The engine moves each machine's wall clock, boot and two monotonic readings exactly as
 `Semantics.cs` says. Running time (K-2) is the product's to keep, derived from the awake reading
 between a start and the next stop. Every transaction of the service ends through one wrapper of the
-exclusion (`SiteService.KeepingRunTime`): a committing transaction stores the counter at least at
-the running time it ended at, so no running-time reading a site stores (a change's storing, a
+exclusion (`SiteService.KeepingRunTime`), which takes one reading as the transaction is given the
+counter under the lock: a committing transaction stores the counter at least at that reading, not at
+the time it ended at, and everything else it stores takes the same one, so no running-time reading a site stores (a change's storing, a
 buffering, a removal, a holding, an inactivity, a peer's last contact) exceeds the counter it
 stores, and a backup, a seed or a crash never holds a reading above its own counter (since P0-15). The engine guarantees the order: for `RestartService` and
 `Reboot` it calls `Stop`, then moves the clocks, then calls `Start`, so the product never sees the
@@ -845,6 +846,16 @@ only the instances that were running, so a replaced or stopped instance stays do
 from the letter of the `ClockStep` documents on purpose. World time, from which a new instance
 without replacement or with an offset is set, moves only with steps on every instance: after
 named steps alone, a restore without replacement starts at the world's earlier time.
+
+## The queue of SQLite's writers
+
+The writes of one process to a database on SQLite wait in a queue (`SqliteWriterQueue`; decision 112),
+and each takes its turn as its transaction begins. A wait in the queue is bounded by
+`CounterLockTimeout` and can be cancelled. The write at its head then asks for the file's own lock, which
+another process may hold, and that wait is the driver's: it runs every statement synchronously and tries
+again by itself, so the write **cannot be cancelled** there, and holds those behind it for up to the
+connection string's `Default Timeout` (5 s in the web process, 30 s at the command line). Those behind it
+still end at their own bound.
 
 ## Races
 

@@ -157,7 +157,7 @@ public sealed partial class SiteService
 
     /// <summary>
     /// The running time this process measures (K-2): the reading it began from, and the awake time since;
-    /// and since when it has stored none. Several transactions of the process may read and move it at once.
+    /// and at which reading it last stored one. Several transactions of the process may read and move it at once.
     /// </summary>
     private sealed class ProcessRunTime(IMonotonicClock clock, RunningTime persisted)
     {
@@ -177,28 +177,34 @@ public sealed partial class SiteService
 
         /// <summary>
         /// What a transaction reads that found <paramref name="counter"/> under the lock: the greater of the
-        /// two; where the counter is the greater, the process goes on measuring from it.
+        /// two; where the counter is the greater, the process goes on measuring from it. With it, the awake time
+        /// it was taken at, for <see cref="Stored"/>.
         /// </summary>
-        public RunningTime Reading(RunningTime counter)
+        public (RunningTime Reading, TimeSpan Awake) Reading(RunningTime counter)
         {
             lock (_lock)
             {
+                var awake = clock.SinceBootAwake;
                 var own = new RunningTime(_atStart.Elapsed + Since(_awakeAtStart));
                 if (own >= counter)
                 {
-                    return own;
+                    return (own, awake);
                 }
 
-                (_atStart, _awakeAtStart) = (counter, clock.SinceBootAwake);
-                return counter;
+                (_atStart, _awakeAtStart) = (counter, awake);
+                return (counter, awake);
             }
         }
 
-        public void Stored()
+        /// <summary>
+        /// Notes that a reading was stored. The interval runs from when it was taken, and not from the end of
+        /// the transaction that stored it: what a long transaction took is not in the counter.
+        /// </summary>
+        public void Stored(TimeSpan awake)
         {
             lock (_lock)
             {
-                _awakeAtStore = clock.SinceBootAwake;
+                _awakeAtStore = awake > _awakeAtStore ? awake : _awakeAtStore;
             }
         }
 
@@ -234,7 +240,7 @@ public sealed partial class SiteService
             var result = await inner.Run(kept, cancellationToken);
             if (kept.StoresCounter)
             {
-                running?.Stored();
+                running?.Stored(kept.Awake);
             }
 
             return result;
@@ -245,12 +251,15 @@ public sealed partial class SiteService
             /// <summary>Whether the transaction ended with a counter to store, once it has run.</summary>
             public bool StoresCounter { get; private set; }
 
+            /// <summary>The awake time at which the transaction took its reading.</summary>
+            public TimeSpan Awake { get; private set; }
+
             public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => transaction.Prepare(writer, cancellationToken);
 
             public async Task<TransactionEnd<T>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
             {
                 var stored = counter?.RunTime ?? RunningTime.Zero;
-                var reading = running?.Reading(stored) ?? stored;
+                (var reading, Awake) = running?.Reading(stored) ?? (stored, TimeSpan.Zero);
 
                 // Seen by what this call awaits and by nothing outside it: it is gone as the call returns.
                 site._reading.Value = reading;

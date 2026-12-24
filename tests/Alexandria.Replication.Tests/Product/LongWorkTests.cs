@@ -485,6 +485,8 @@ public sealed partial class LongWorkTests
 
         public Task CreateSchema(CancellationToken cancellationToken) => inner.CreateSchema(cancellationToken);
 
+        public Task<LogTruncation> TruncateLog(CancellationToken cancellationToken) => inner.TruncateLog(cancellationToken);
+
         public Task<T> Read<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken) => inner.Read(read, cancellationToken);
 
         public Task<T> ReadConsistent<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken)

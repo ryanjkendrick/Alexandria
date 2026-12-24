@@ -4,5 +4,5 @@
 # The member is written as in the test output, for example System.Guid::NewGuid.
 # The entry-point type of Alexandria.Web, Alexandria.Cli, Alexandria.Inference and
 # Alexandria.SandboxSelfTest may use
-# System.TimeProvider::get_System without a line here. Nothing else is excepted today.
-Alexandria.Infrastructure | Alexandria.Infrastructure.Persistence.EfSiteStore | System.TimeProvider::get_System | The clock of the writer queue's waits where the store's maker gives none, as tests and commands that open a store directly do; it times waits only, and no stored value comes from it.
+# System.TimeProvider::get_System without a line here.
+Alexandria.Infrastructure | Alexandria.Infrastructure.Persistence.EfSiteStore | System.TimeProvider::get_System | The clock of the writer queue's waits where the store's maker gives none, as tests and commands that open a store directly do; it times waits only, and no stored value comes from it. A store made so never repeats a truncation of the log that was blocked, nor warns of one.

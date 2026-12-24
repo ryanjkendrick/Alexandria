@@ -96,7 +96,7 @@ internal sealed class SqliteSequenceAllocator(ISequenceAllocator inner, SqliteWr
             truncating = _truncating;
         }
 
-        await truncating;
+        await truncating.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         if (inner is IAsyncDisposable committer)
         {
             await committer.DisposeAsync();
@@ -112,7 +112,8 @@ internal sealed class SqliteSequenceAllocator(ISequenceAllocator inner, SqliteWr
             {
                 using (turn)
                 {
-                    await before;
+                    // Each is tried whatever became of the one before it.
+                    await before.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                     file.Truncate();
                 }
             });

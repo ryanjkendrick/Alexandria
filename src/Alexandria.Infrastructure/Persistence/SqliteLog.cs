@@ -15,6 +15,8 @@ namespace Alexandria.Infrastructure.Persistence;
 /// When an hour has passed since the first try that was blocked since the last that succeeded, one warning is
 /// logged, and none again until one has succeeded (decisions 120 and 121). Each process counts for itself: it
 /// knows nothing of another's tries, and one that restarts more often than hourly never warns (decision 123).
+/// A warning the log's sink refuses with an exception is tried again with the next try: it reaches nobody, and
+/// fails neither the timer nor a purge.
 /// </para>
 /// </summary>
 /// <param name="settings">Where the database is, and the log a warning is written to.</param>
@@ -61,15 +63,24 @@ internal sealed class SqliteLog(SiteDatabaseSettings settings, TimeProvider? tim
     {
         try
         {
-            if (IsEmpty())
+            if (_path is not null && IsEmpty())
             {
                 return Judge(true);
             }
 
-            using var connection = new SqliteConnection(settings.ConnectionString);
+            // A store that has opened nothing yet does not know where the log is until a connection says; and to
+            // look for the log of a file that is not there makes no file.
+            var beside = new SqliteConnectionStringBuilder(settings.ConnectionString) { Pooling = false };
+            if (beside.Mode == SqliteOpenMode.ReadWriteCreate)
+            {
+                beside.Mode = SqliteOpenMode.ReadWrite;
+            }
+
+            using var connection = new SqliteConnection(beside.ToString());
             connection.Open();
             SqliteConnectionSetup.OnConnection(connection);
-            return Judge(Attempt(connection));
+            _path ??= connection.DataSource + "-wal";
+            return Judge(IsEmpty() || Attempt(connection));
         }
         catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
         {
@@ -89,7 +100,8 @@ internal sealed class SqliteLog(SiteDatabaseSettings settings, TimeProvider? tim
         }
     }
 
-    private bool IsEmpty() => _path is null || new FileInfo(_path) is not { Exists: true, Length: > 0 };
+    /// <summary>Whether the log is empty or not there; not where nothing has said yet where it is.</summary>
+    private bool IsEmpty() => _path is not null && new FileInfo(_path) is not { Exists: true, Length: > 0 };
 
     private static bool Attempt(SqliteConnection connection)
     {
@@ -138,7 +150,20 @@ internal sealed class SqliteLog(SiteDatabaseSettings settings, TimeProvider? tim
             _warned = true;
         }
 
-        settings.Log.Write(InfrastructureEvents.LogNotTruncated, LogValue.Duration(blockedFor));
+        try
+        {
+            settings.Log.Write(InfrastructureEvents.LogNotTruncated, LogValue.Duration(blockedFor));
+        }
+        catch (Exception)
+        {
+            // Whoever tries is a timer's thread, which an exception would end the process from, or a purge that has
+            // committed.
+            lock (_lock)
+            {
+                _warned = false;
+            }
+        }
+
         return LogTruncation.Blocked;
     }
 }

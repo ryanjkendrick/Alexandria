@@ -83,6 +83,7 @@ public class RaceSafetyTests
         var stalled = Assert.IsType<RaceStalledException>(error.InnerException);
         Assert.Contains("neither parked nor ended", stalled.Message, StringComparison.Ordinal);
         Assert.Contains("Schedule so far: ", stalled.Message, StringComparison.Ordinal);
+        Assert.Matches(@"[FS] holds the turn, and [FS] is parked\. The thread pool has \d+ threads, and \d+ work items wait for one\.", stalled.Message);
         Assert.Matches(@"at repetition \d+ \(seed \d+\)", error.Message);
     }
 
