@@ -21,13 +21,14 @@ public sealed class KnownScanTests
         var reads = context.Model.GetEntityTypes()
             .ToDictionary(t => t.GetTableName()!, t => (string)s_whole.MakeGenericMethod(t.ClrType).Invoke(null, [context])!, StringComparer.Ordinal);
 
-        // The others select some columns, by names of their own, or have a condition, or are no reads.
+        // The others select some columns, by names of their own, or are no reads. A condition is the entry's own.
         var known = ScanGuard.KnownScans
-            .Where(k => k.Columns.Count == 0 && k.Shape.StartsWith("SELECT ", StringComparison.Ordinal) && !k.Shape.Contains("\" AS \"", StringComparison.Ordinal))
+            .Where(k => k.Shape.StartsWith("SELECT ", StringComparison.Ordinal) && !k.Shape.Contains("\" AS \"", StringComparison.Ordinal))
             .ToList();
 
         Assert.True(known.Count >= 10, $"Setup: reads of whole rows were expected among the known scans, and {known.Count} were found.");
-        Assert.All(known, k => Assert.Equal(reads[k.Table], k.Shape));
+        Assert.Contains(known, k => k.Shape.Contains(" WHERE ", StringComparison.Ordinal));
+        Assert.All(known, k => Assert.Equal(reads[k.Table], k.Shape.Split(" WHERE ")[0]));
     }
 
     private static string Whole<T>(SiteDbContext context)

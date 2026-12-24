@@ -10,7 +10,9 @@ namespace Alexandria.Infrastructure.Persistence.Migrations;
 /// Bounds the wait for the lock the framework takes on SQLite before it migrates. That lock is one row in a table
 /// of the framework's own: it is deleted when the migration has ended, and by nothing when the process that
 /// wrote it dies, and the framework asks for it again without end. It asks after one second, then after two,
-/// then four, and so on, so the time it has waited is known from how often it has asked, with no clock.
+/// then four, and so on, so the time it has waited is known from how often it has asked, with no clock. Nobody
+/// can tell a row whose process is still migrating from one left behind, so a person is asked to
+/// (<see cref="MigrationNeedsOperatorException"/>).
 /// <para>
 /// The question is told by its place: until the framework has the lock and begins a transaction, the statements
 /// that return one value are whether the lock's table is there, once, and then the question itself each time.
@@ -40,7 +42,7 @@ internal sealed class SqliteMigrationLock(SiteDatabaseSettings settings) : DbCom
         // The first statement is not the question, and at the n-th question 2^(n-1) - 1 seconds have been waited.
         if (!_hasLock && ++_statements > 2 && Math.ScaleB(1, _statements - 2) - 1 >= _bound)
         {
-            throw new CounterUnavailableException(await StillHeld(cancellationToken));
+            throw new MigrationNeedsOperatorException(await StillHeld(cancellationToken));
         }
 
         return result;
