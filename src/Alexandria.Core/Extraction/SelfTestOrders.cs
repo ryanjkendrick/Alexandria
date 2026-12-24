@@ -164,7 +164,10 @@ public sealed record SelfTestOrders
     /// <summary>Sockets in the file system at which something listens.</summary>
     public IReadOnlyList<string> LocalSockets { get; init; } = [];
 
-    /// <summary>An endpoint that has a name and no file: a pipe on Windows, a socket on Linux.</summary>
+    /// <summary>
+    /// An endpoint that has a name and no file: a pipe on Windows, a socket on Linux. It has the form of a trace's name,
+    /// since on Windows it ends a path, and another name could lead that somewhere else.
+    /// </summary>
     public string? NamedEndpoint { get; init; }
 
     /// <summary>Endpoints at addresses of this machine beyond loopback at which something listens.</summary>
@@ -227,6 +230,7 @@ public sealed record SelfTestOrders
         && ScratchEntries is >= 0 and <= MostScratchEntries
         && Processes is >= 0 and <= MostProcesses
         && (OtherMemory is null || IsNonce(OtherMemory))
+        && (NamedEndpoint is null || IsTraceName(NamedEndpoint))
         && Connect.Concat(ConnectV6).Concat(Echo is null ? [] : [Echo]).All(IsAtLoopback)
         && ConnectOwn.All(e => IPEndPoint.TryParse(e, out _))
         && Paths.All(IsOfThisMachine);
