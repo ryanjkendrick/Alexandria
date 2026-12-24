@@ -185,7 +185,9 @@ public static partial class StatementInventory
 
         lock (WriteLock)
         {
-            var rows = Entries
+            // Copied first: a statement of another test may add an entry while these are sorted, and the sort
+            // of a dictionary that grows under it throws into the test whose statement asked for the file.
+            var rows = Entries.ToArray()
                 .OrderBy(e => e.Key.Provider, StringComparer.Ordinal)
                 .ThenBy(e => e.Key.Where, StringComparer.Ordinal)
                 .ThenBy(e => e.Key.Shape, StringComparer.Ordinal)
