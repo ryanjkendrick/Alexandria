@@ -215,12 +215,17 @@ public sealed partial class ProductSiteHost
             r.Entity, Ref(EntityKind.Page, r.PageId), r.ParentRevisionId, r.MergedFromRevisionIds, r.Hlc, r.Origin, r.IsStub)
         {
             Content = r.Markdown,
+            Summary = r.Summary,
             Author = r.AuthorId is { } author ? Ref(EntityKind.Principal, author) : null,
         })).Concat(rows.OfType<DocumentVersionRow>().Select(v => KeyValuePair.Create(v.Id, new RevisionView(
             v.Entity, Ref(EntityKind.Document, v.DocumentId), v.ParentVersionId, v.MergedFromVersionIds, v.Hlc, v.Origin, v.IsStub)
         {
             Author = v.UploaderId is { } uploader ? Ref(EntityKind.Principal, uploader) : null,
             FileName = v.FileName,
+            Comment = v.Comment,
+            BlobHash = v.BlobHash,
+            SizeBytes = v.SizeBytes,
+            MediaType = v.MediaType,
         })));
 
         return new RegisterState
@@ -261,6 +266,9 @@ public sealed partial class ProductSiteHost
                 a.RestoreHlc)
             {
                 FileName = a.FileName,
+                BlobHash = a.BlobHash,
+                SizeBytes = a.SizeBytes,
+                MediaType = a.MediaType,
             }),
             Labels = Map(rows.OfType<LabelRow>(), l => l.Id, l => new LabelView(l.Entity, l.Name, l.Origin)),
             Relations = new ValueMap<EntityId, RelationView>(relations.Select(r => KeyValuePair.Create(r.Row.Id, r))),

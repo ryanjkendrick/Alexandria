@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
@@ -107,26 +109,51 @@ public static class ProductSlice
     // ---- The handlers that take a file, and the lines a person writes about a version (decision 115) -------
 
     public static Task<LocalWriteOutcome<(EntityRef Document, EntityRef Version)>> CreateDocument(
-        SiteService site, EntityRef actor, EntityId project, string title, UploadedFile file, string? comment, CancellationToken cancellationToken) =>
-        throw Missing(nameof(CreateDocument));
+        SiteService site, EntityRef actor, EntityId project, string title, UploadedFile file, string? comment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(file);
+        return site.CreateDocument(actor, project, title, file.FileName, UploadOf(file), "/", comment, cancellationToken);
+    }
 
     /// <summary>Adds a version of a document to its version <paramref name="parent"/>.</summary>
     public static Task<LocalWriteOutcome<EntityRef>> AddVersion(
-        SiteService site, EntityRef actor, EntityId document, EntityId parent, UploadedFile file, string? comment, CancellationToken cancellationToken) =>
-        throw Missing(nameof(AddVersion));
+        SiteService site, EntityRef actor, EntityId document, EntityId parent, UploadedFile file, string? comment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(file);
+        return site.AddVersion(
+            actor, new EntityRef(EntityKind.Document, document), parent, ValueSet<EntityId>.Empty, file.FileName, UploadOf(file), comment, cancellationToken: cancellationToken);
+    }
 
     public static Task<LocalWriteOutcome<EntityRef>> AddAttachment(
-        SiteService site, EntityRef actor, EntityId page, UploadedFile file, CancellationToken cancellationToken) =>
-        throw Missing(nameof(AddAttachment));
+        SiteService site, EntityRef actor, EntityId page, UploadedFile file, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(file);
+        return site.AddAttachment(actor, page, file.FileName, UploadOf(file), cancellationToken);
+    }
+
+    /// <summary>The file whose bytes are a text of the contract as UTF-8, measured as an upload measures them; null, which every handler refuses, for no text.</summary>
+    public static FileUpload FileOf(string? content, string? mediaType = null)
+    {
+        if (content is null)
+        {
+            return null!;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(content);
+        return new FileUpload(ContentHash.FromBytes(SHA256.HashData(bytes)), bytes.Length, mediaType);
+    }
+
+    private static FileUpload UploadOf(UploadedFile file) => new(file.Hash, file.SizeBytes, file.MediaType);
 
     /// <summary>Adds a revision of a page to its revision <paramref name="parent"/>, with the author's line about it, if any.</summary>
     public static Task<LocalWriteOutcome<EntityRef>> AddPageRevision(
         SiteService site, EntityRef actor, EntityId page, EntityId parent, string markdown, string? summary, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(site);
-        return summary is null
-            ? site.AddRevision(actor, new EntityRef(EntityKind.Page, page), parent, ValueSet<EntityId>.Empty, markdown, fileName: null, cancellationToken)
-            : throw Missing(nameof(AddPageRevision));
+        return site.AddRevision(actor, new EntityRef(EntityKind.Page, page), parent, ValueSet<EntityId>.Empty, markdown, summary, cancellationToken);
     }
 
     /// <summary>Gives a principal's local credential a sign-in name, or none, and changes nothing else of it (P-10; decision 108).</summary>

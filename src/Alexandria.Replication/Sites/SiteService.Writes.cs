@@ -46,24 +46,42 @@ public sealed partial class SiteService
         Run(new MoveWrite(_environment, CurrentRunTime, actor.Id, target, project, parent, withDescendants), cancellationToken);
 
     public Task<LocalWriteOutcome<EntityRef>> AddRevision(
-        EntityRef actor, EntityRef target, EntityId parent, ValueSet<EntityId> mergedFrom, string content, string? fileName, CancellationToken cancellationToken = default) =>
-        AddRevision(actor, target, parent, mergedFrom, content, fileName, throughEditor: true, cancellationToken);
+        EntityRef actor, EntityRef page, EntityId parent, ValueSet<EntityId> mergedFrom, string markdown, string? summary, CancellationToken cancellationToken = default) =>
+        AddRevision(actor, page, parent, mergedFrom, markdown, summary, throughEditor: true, cancellationToken);
 
     /// <summary>
-    /// Adds a revision or version; a save <paramref name="throughEditor"/> on an entity this site sees
-    /// as deleted or delete-conflicted also restores it in the same transaction, a save through the
-    /// API never does (P-5).
+    /// Adds a revision to a page, with the author's line about it, if any; a save
+    /// <paramref name="throughEditor"/> on a page this site sees as deleted or delete-conflicted also
+    /// restores it in the same transaction, a save through the API never does (P-5).
     /// </summary>
     public Task<LocalWriteOutcome<EntityRef>> AddRevision(
         EntityRef actor,
-        EntityRef target,
+        EntityRef page,
         EntityId parent,
         ValueSet<EntityId> mergedFrom,
-        string content,
-        string? fileName,
+        string markdown,
+        string? summary,
         bool throughEditor,
         CancellationToken cancellationToken = default) =>
-        Run(new AddRevisionWrite(_environment, CurrentRunTime, actor.Id, target, parent, mergedFrom, content, fileName, throughEditor), cancellationToken);
+        Run(new AddRevisionWrite(_environment, CurrentRunTime, actor.Id, page, parent, mergedFrom, markdown, summary, throughEditor), cancellationToken);
+
+    /// <summary>
+    /// Adds a version to a document, with the uploader's line about it, if any; its file name is its
+    /// parent's when <paramref name="fileName"/> is null. A save <paramref name="throughEditor"/> restores
+    /// a deleted document as <see cref="AddRevision(EntityRef, EntityRef, EntityId, ValueSet{EntityId}, string, string?, bool, CancellationToken)"/>
+    /// restores a page.
+    /// </summary>
+    public Task<LocalWriteOutcome<EntityRef>> AddVersion(
+        EntityRef actor,
+        EntityRef document,
+        EntityId parent,
+        ValueSet<EntityId> mergedFrom,
+        string? fileName,
+        FileUpload file,
+        string? comment,
+        bool throughEditor = true,
+        CancellationToken cancellationToken = default) =>
+        Run(new AddVersionWrite(_environment, CurrentRunTime, actor.Id, document, parent, mergedFrom, fileName, file, comment, throughEditor), cancellationToken);
 
     /// <summary>Deletes a project, page, document or attachment (<c>Delete</c>), recording what this site sees (P-5, P-6, P-7).</summary>
     public Task<LocalWriteOutcome<bool>> Delete(EntityRef actor, EntityRef target, CancellationToken cancellationToken = default) =>
@@ -74,15 +92,22 @@ public sealed partial class SiteService
         Run(new RestoreWrite(_environment, CurrentRunTime, actor.Id, target), cancellationToken);
 
     public Task<LocalWriteOutcome<(EntityRef Document, EntityRef Version)>> CreateDocument(
-        EntityRef actor, EntityId project, string title, string fileName, string content, string folderPath, CancellationToken cancellationToken = default) =>
-        Run(new CreateDocumentWrite(_environment, CurrentRunTime, actor.Id, project, title, fileName, content, folderPath), cancellationToken);
+        EntityRef actor,
+        EntityId project,
+        string title,
+        string fileName,
+        FileUpload file,
+        string folderPath,
+        string? comment,
+        CancellationToken cancellationToken = default) =>
+        Run(new CreateDocumentWrite(_environment, CurrentRunTime, actor.Id, project, title, fileName, file, folderPath, comment), cancellationToken);
 
     public Task<LocalWriteOutcome<bool>> UpdateDocument(
         EntityRef actor, EntityId document, FieldValue<string>? title, FieldValue<string>? folderPath, CancellationToken cancellationToken = default) =>
         Run(new UpdateDocumentWrite(_environment, CurrentRunTime, actor.Id, document, title, folderPath), cancellationToken);
 
-    public Task<LocalWriteOutcome<EntityRef>> AddAttachment(EntityRef actor, EntityId page, string fileName, string content, CancellationToken cancellationToken = default) =>
-        Run(new AddAttachmentWrite(_environment, CurrentRunTime, actor.Id, page, fileName, content), cancellationToken);
+    public Task<LocalWriteOutcome<EntityRef>> AddAttachment(EntityRef actor, EntityId page, string fileName, FileUpload file, CancellationToken cancellationToken = default) =>
+        Run(new AddAttachmentWrite(_environment, CurrentRunTime, actor.Id, page, fileName, file), cancellationToken);
 
     public Task<LocalWriteOutcome<EntityRef>> CreateLabel(EntityRef actor, string name, CancellationToken cancellationToken = default) =>
         Run(new CreateLabelWrite(_environment, CurrentRunTime, actor.Id, name), cancellationToken);

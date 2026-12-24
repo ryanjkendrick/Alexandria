@@ -11,6 +11,7 @@ using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Logging;
 using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Sites;
+using Alexandria.Simulation.Product;
 using Alexandria.Testing;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
@@ -58,11 +59,11 @@ public sealed class MarkerTests
         ("page title, text and position", async d => (d.Page, d.Revision) = await d.Commit(d.A.CreatePage(d.Admin, d.Project.Id, d.Mark(), d.Mark(), null, d.Mark()))),
         ("second page", async d => d.OtherPage = (await d.Commit(d.A.CreatePage(d.Admin, d.Project.Id, d.Mark(), d.Mark(), null, null))).Page),
         ("page new title and position", async d => await d.Commit(d.A.UpdatePage(d.Admin, d.Page.Id, new PageEdit(new(d.Mark()), new(d.Mark()), null)))),
-        ("revision text", async d => d.Revision = await d.Commit(d.A.AddRevision(d.Admin, d.Page, d.Revision.Id, ValueSet<EntityId>.Empty, d.Mark(), null))),
-        ("document title, file name, text and folder", async d => (d.Document, d.Version) = await d.Commit(d.A.CreateDocument(d.Admin, d.Project.Id, d.Mark(), d.Mark(), d.Mark(), d.Mark()))),
-        ("document new version and file name", async d => await d.Commit(d.A.AddRevision(d.Admin, d.Document, d.Version.Id, ValueSet<EntityId>.Empty, d.Mark(), d.Mark()))),
+        ("revision text and summary", async d => d.Revision = await d.Commit(d.A.AddRevision(d.Admin, d.Page, d.Revision.Id, ValueSet<EntityId>.Empty, d.Mark(), d.Mark()))),
+        ("document title, file name, media type, folder and comment", async d => (d.Document, d.Version) = await d.Commit(d.A.CreateDocument(d.Admin, d.Project.Id, d.Mark(), d.Mark(), ProductSlice.FileOf("bytes", d.Mark()), d.Mark(), d.Mark()))),
+        ("document new version, file name, media type and comment", async d => await d.Commit(d.A.AddVersion(d.Admin, d.Document, d.Version.Id, ValueSet<EntityId>.Empty, d.Mark(), ProductSlice.FileOf("bytes", d.Mark()), d.Mark()))),
         ("document new title and folder", async d => await d.Commit(d.A.UpdateDocument(d.Admin, d.Document.Id, new(d.Mark()), new(d.Mark())))),
-        ("attachment file name and content", async d => await d.Commit(d.A.AddAttachment(d.Admin, d.Page.Id, d.Mark(), d.Mark()))),
+        ("attachment file name and media type", async d => await d.Commit(d.A.AddAttachment(d.Admin, d.Page.Id, d.Mark(), ProductSlice.FileOf("bytes", d.Mark())))),
         ("label name", async d => d.Label = await d.Commit(d.A.CreateLabel(d.Admin, d.Mark()))),
         ("principal display name", async d => d.User = await d.Commit(d.A.CreatePrincipal(d.Admin, new PrincipalRequest(PrincipalKind.User, d.Mark())))),
         ("group name", async d => d.Group = await d.Commit(d.A.CreatePrincipal(d.Admin, new PrincipalRequest(PrincipalKind.Group, d.Mark())))),
@@ -96,7 +97,7 @@ public sealed class MarkerTests
             PromptSources = [new PromptSourceRecord(d.Revision, d.Page)],
             Citations = [new CitationRecord(1, d.Revision, d.Page, d.Generation, 0, d.Mark())],
         }))),
-        ("a refused write", async d => Assert.NotNull((await d.A.AddAttachment(d.Admin, new EntityId(Guid.CreateVersion7()), d.Mark(), d.Mark(), Cancel)).Refusal)),
+        ("a refused write", async d => Assert.NotNull((await d.A.AddAttachment(d.Admin, new EntityId(Guid.CreateVersion7()), d.Mark(), ProductSlice.FileOf("bytes", d.Mark()), Cancel)).Refusal)),
         ("a write that throws", async d =>
         {
             var failure = d.Mark();
