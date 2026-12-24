@@ -64,17 +64,13 @@
 
 # P1A-1 (Spec/P1A-1): the subjects of the package (decision 118), each pending as a whole. The subjects
 # whose names end in "held" hold what phase 0 has already; they pass today and are not listed.
-P1A-1/data-model 1A
 P1A-1/output-hash 1A
 P1A-1/files-by-hash 1A
 P1A-1/index-feed 1A
-P1A-1/migrations 1A
 P1A-1/checkpoint 1A
-P1A-1/durable-commits 1A
 P1A-1/receipt-audit-class 1A
 P1A-1/running-time 1A
 P1A-1/sign-in-name 1A
-P1A-1/sqlite-file 1A
 P1A-1/writer-queue 1A
 
 # A subject of a later package whose table is made here: a purge takes the ingestion state of what it purges

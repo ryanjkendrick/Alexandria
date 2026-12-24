@@ -42,7 +42,6 @@ public sealed partial class SiteService
     /// </summary>
     public async Task<SiteBootstrapResult> Initialise(CancellationToken cancellationToken = default)
     {
-        await _store.CreateSchema(cancellationToken);
         StartRunning(RunningTime.Zero);
         return await _transactions.Run(new InitialiseTransaction(this), cancellationToken);
     }

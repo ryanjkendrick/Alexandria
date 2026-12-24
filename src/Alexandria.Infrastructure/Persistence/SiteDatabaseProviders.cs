@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using Alexandria.Core.Logging;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -15,6 +16,14 @@ public enum SequenceMechanism
 
     /// <summary>One committer runs queued transactions one after another, several in one database transaction.</summary>
     SingleCommitter,
+}
+
+/// <summary>What a connection is opened for, which decides the timeouts it starts with on PostgreSQL.</summary>
+public enum ConnectionUse
+{
+    Read,
+    Write,
+    Migrate,
 }
 
 /// <summary>Where a site's database is and how to reach it, as a composition root gives it.</summary>
@@ -112,21 +121,70 @@ public static class SiteDatabaseProviders
 
     public const string PostgreSql = "PostgreSql";
 
+    /// <summary><c>SQLITE_BUSY</c>: another connection has the file's lock.</summary>
+    private const int SqliteBusy = 5;
+
+    /// <summary><c>SQLITE_LOCKED</c>: another connection of a shared cache has the lock.</summary>
+    private const int SqliteLocked = 6;
+
     /// <summary>
-    /// Configures a context's provider. A connection for writers (every write transaction) starts with
+    /// Configures a context's provider, for one use of its connections. A connection for writers (every write
+    /// transaction) starts with
     /// the writer timeouts too; one for readers has the keepalives and the idle-in-transaction limit
     /// only, so that a long consistent read is not cut by a statement timeout meant for writes. The two
     /// connection strings differ, and Npgsql keeps one pool for each string: a process has up to two
     /// pools, each bounded by the connection string's <c>Maximum Pool Size</c>, so the connections it
-    /// may open are twice that, and a server's <c>max_connections</c> must allow both.
+    /// may open are twice that, and a server's <c>max_connections</c> must allow both. A migration's connection
+    /// is of no pool.
     /// </summary>
-    internal static DbContextOptionsBuilder<SiteDbContext> Use(this DbContextOptionsBuilder<SiteDbContext> builder, SiteDatabaseSettings settings, bool forWriters) =>
+    internal static DbContextOptionsBuilder<TContext> Use<TContext>(this DbContextOptionsBuilder<TContext> builder, SiteDatabaseSettings settings, ConnectionUse use)
+        where TContext : DbContext =>
         settings.Provider switch
         {
             Sqlite => builder.UseSqlite(settings.ConnectionString),
-            PostgreSql => builder.UseNpgsql(PostgreSqlConnection(settings, forWriters)),
+            PostgreSql => builder.UseNpgsql(PostgreSqlConnection(settings, use)),
             _ => throw new NotSupportedException($"There is no site database provider named '{settings.Provider}'."),
         };
+
+    /// <summary>
+    /// Whether the settings name a database of SQLite's in a file that connections share through its
+    /// write-ahead log, which is what a site's database is. A database in memory has no log, and does not let a
+    /// reader go on beside a writer.
+    /// </summary>
+    internal static bool IsSqliteFile(SiteDatabaseSettings settings)
+    {
+        if (settings.Provider != Sqlite)
+        {
+            return false;
+        }
+
+        var connection = new SqliteConnectionStringBuilder(settings.ConnectionString);
+        return connection.DataSource.Length > 0
+            && !connection.DataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase)
+            && !connection.DataSource.Contains("mode=memory", StringComparison.OrdinalIgnoreCase)
+            && connection.Mode != SqliteOpenMode.Memory;
+    }
+
+    /// <summary>
+    /// Refuses a file of SQLite's whose connections are to share a cache: they would lock tables against each
+    /// other, a reader and a writer among them, whatever the write-ahead log keeps for the reader.
+    /// </summary>
+    /// <exception cref="ArgumentException">The settings ask for it.</exception>
+    internal static void RefuseSharedCacheOnFile(SiteDatabaseSettings settings)
+    {
+        if (!IsSqliteFile(settings))
+        {
+            return;
+        }
+
+        var connection = new SqliteConnectionStringBuilder(settings.ConnectionString);
+        if (connection.Cache == SqliteCacheMode.Shared || connection.DataSource.Contains("cache=shared", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "A site's database file cannot be opened with a shared cache (Cache=Shared): readers and writers would hold each other off. Leave the setting out.",
+                nameof(settings));
+        }
+    }
 
     /// <summary>
     /// The connection string a PostgreSQL context uses: the given one with TCP keepalives and, as
@@ -136,7 +194,17 @@ public static class SiteDatabaseProviders
     /// settings apply to every statement, the one that takes the counter included, with no SQL of
     /// the product's own to keep in step.
     /// </summary>
-    public static string PostgreSqlConnection(SiteDatabaseSettings settings, bool forWriters)
+    public static string PostgreSqlConnection(SiteDatabaseSettings settings, bool forWriters) =>
+        PostgreSqlConnection(settings, forWriters ? ConnectionUse.Write : ConnectionUse.Read);
+
+    /// <summary>
+    /// As <see cref="PostgreSqlConnection(SiteDatabaseSettings, bool)"/>, for any use. A migration's waits for a
+    /// lock are bounded as a write's are (<c>lock_timeout</c>), and its statements are not, neither by the server
+    /// nor by the driver, whose own bound is 30 seconds: one may alter a large table. It is made once, so its
+    /// connection is not pooled. SQLite needs none of this: the driver's timeout there is the wait for the file's
+    /// lock alone, and no statement that runs is ever cut.
+    /// </summary>
+    public static string PostgreSqlConnection(SiteDatabaseSettings settings, ConnectionUse use)
     {
         var builder = new NpgsqlConnectionStringBuilder(settings.ConnectionString)
         {
@@ -155,10 +223,25 @@ public static class SiteDatabaseProviders
         parameters.Add(Parameter("tcp_keepalives_interval", Seconds(settings.TcpKeepAliveInterval)));
         parameters.Add(Parameter("tcp_keepalives_count", settings.TcpKeepAliveCount));
         parameters.Add(Parameter("tcp_user_timeout", Milliseconds(settings.TcpUserTimeout)));
-        if (forWriters)
+
+        // Durable commits on every connection (decision 122): a commit a power cut took back after the peer
+        // had received its change would be a site that has gone back (I-10). It stands after the caller's own
+        // parameters, because the server takes the last of a name.
+        parameters.Add("-c synchronous_commit=on");
+        if (use != ConnectionUse.Read)
         {
             parameters.Add(Parameter("lock_timeout", Milliseconds(settings.CounterLockTimeout)));
+        }
+
+        if (use == ConnectionUse.Write)
+        {
             parameters.Add(Parameter("statement_timeout", Milliseconds(settings.WriterStatementTimeout)));
+        }
+
+        if (use == ConnectionUse.Migrate)
+        {
+            builder.Pooling = false;
+            builder.CommandTimeout = 0;
         }
 
         builder.Options = string.Join(' ', parameters);
@@ -167,19 +250,17 @@ public static class SiteDatabaseProviders
 
     /// <summary>
     /// Whether an exception, or one it wraps, is the provider's report that a statement waited longer
-    /// than <c>lock_timeout</c> for a lock (SQLSTATE 55P03). The allocators turn it into a
+    /// than <c>lock_timeout</c> for a lock (SQLSTATE 55P03), or, on SQLite, that the database stayed locked for
+    /// as long as the connection waits. The allocators turn it into a
     /// <see cref="Alexandria.Core.Storage.CounterUnavailableException"/> where it ends the statement that takes the counter.
     /// </summary>
     public static bool IsLockTimeout(string provider, Exception exception)
     {
-        if (provider != PostgreSql)
-        {
-            return false;
-        }
-
         for (var e = exception; e is not null; e = e.InnerException)
         {
-            if (e is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
+            if (provider == PostgreSql
+                ? e is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable }
+                : provider == Sqlite && e is SqliteException { SqliteErrorCode: SqliteBusy or SqliteLocked })
             {
                 return true;
             }
@@ -235,10 +316,17 @@ public static class SiteDatabaseProviders
 
     /// <summary>
     /// The isolation of a consistent read: repeatable read on PostgreSQL, which reads one snapshot for
-    /// the whole transaction; SQLite's transactions are serializable whatever is asked.
+    /// the whole transaction. SQLite's transactions are serializable whatever is asked, and what is asked
+    /// says how one begins: the driver begins a transaction deferred for read uncommitted, and immediate
+    /// for every other level. On a file a deferred one sees one state throughout and holds off no writer,
+    /// since the write-ahead log keeps that state for it (decision 112). The driver lets the level mean what it
+    /// says only over a shared cache, which no file has (<see cref="RefuseSharedCacheOnFile"/>); in memory
+    /// the transaction begins immediate.
     /// </summary>
-    internal static IsolationLevel ConsistentReadIsolation(string provider) =>
-        provider == PostgreSql ? IsolationLevel.RepeatableRead : IsolationLevel.Serializable;
+    internal static IsolationLevel ConsistentReadIsolation(SiteDatabaseSettings settings) =>
+        settings.Provider == PostgreSql ? IsolationLevel.RepeatableRead
+        : IsSqliteFile(settings) ? IsolationLevel.ReadUncommitted
+        : IsolationLevel.Serializable;
 
     private static string Parameter(string name, long value) =>
         $"-c {name}={value.ToString(CultureInfo.InvariantCulture)}";

@@ -280,14 +280,7 @@ public sealed class PublishGenerationWrite(
         {
             foreach (var (text, ordinal) in chunks.Select((text, ordinal) => (text, ordinal)))
             {
-                context.Add(new ChunkRow
-                {
-                    Id = DerivedIds.Chunk(held.Id, ordinal),
-                    GenerationId = held.Id,
-                    Ordinal = ordinal,
-                    Text = text,
-                    Origin = held.Origin,
-                });
+                context.Add(ChunkRow.Of(held.Id, ordinal, DerivedIds.Chunk(held.Id, ordinal), ChunkContent.OfText(text), held.Origin));
             }
 
             await context.Hold(record with { ChunksPresent = true, DerivedHash = null, PeerLacksChunks = false });

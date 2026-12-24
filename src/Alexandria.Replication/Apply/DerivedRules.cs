@@ -188,14 +188,8 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
 
     /// <summary>The chunk rows of a publication, which share its coordinates (N-3).</summary>
     public static IEnumerable<ChunkRow> ChunksOf(ChangeEnvelope change, GenerationPayload p) =>
-        p.Chunks.Select((text, ordinal) => new ChunkRow
-        {
-            Id = DerivedIds.Chunk(change.EntityId, ordinal),
-            GenerationId = change.EntityId,
-            Ordinal = ordinal,
-            Text = text,
-            Origin = change.Coordinates,
-        });
+        p.Chunks.Select((text, ordinal) =>
+            ChunkRow.Of(change.EntityId, ordinal, DerivedIds.Chunk(change.EntityId, ordinal), ChunkContent.OfText(text), change.Coordinates));
 
     /// <summary>The record of a generation whose chunks this site now holds: the one kept, or one made now.</summary>
     private static GenerationStoreRow Holding(GenerationStoreRow? record, EntityId generation, EntityRef source, RunningTime runTime) =>

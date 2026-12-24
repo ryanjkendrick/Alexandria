@@ -41,9 +41,29 @@ public sealed record ReceiptRow
 
     public required string Key { get; init; }
 
+    /// <summary>For an audit event, its class, by which retention finds the activity events alone; null for the other kinds.</summary>
+    public AuditClass? AuditClass { get; init; }
+
     public required DateTimeOffset StoredAt { get; init; }
 
     public required RunningTime StoredRunTime { get; init; }
+}
+
+/// <summary>
+/// <c>ChangeLogStart</c>: the last change below the rows this site's log holds of one stream, for each
+/// stream of which it does not hold the first change (K-1, I-10; decision 122), so that an instance
+/// compares there as at a row it holds. Nothing writes it yet.
+/// </summary>
+public sealed record ChangeLogStartRow
+{
+    public required SiteId OriginSite { get; init; }
+
+    public required IncarnationId OriginIncarnation { get; init; }
+
+    public required Sequence Sequence { get; init; }
+
+    /// <summary>Null only where a seed named no change there.</summary>
+    public ChangeId? ChangeId { get; init; }
 }
 
 /// <summary>The keys of receipts, one text per record, never depending on the culture.</summary>

@@ -33,7 +33,7 @@ public sealed class SiteDatabaseProviderTests
 
         Assert.Equal(
             "-c idle_in_transaction_session_timeout=30000 -c tcp_keepalives_idle=5 -c tcp_keepalives_interval=2 " +
-            "-c tcp_keepalives_count=3 -c tcp_user_timeout=10000 -c lock_timeout=5000 -c statement_timeout=30000",
+            "-c tcp_keepalives_count=3 -c tcp_user_timeout=10000 -c synchronous_commit=on -c lock_timeout=5000 -c statement_timeout=30000",
             builder.Options);
         Assert.True(builder.TcpKeepAlive);
         Assert.Equal(5, builder.TcpKeepAliveTime);
@@ -51,6 +51,18 @@ public sealed class SiteDatabaseProviderTests
         Assert.Contains("tcp_user_timeout=10000", options);
         Assert.DoesNotContain("lock_timeout", options);
         Assert.DoesNotContain("statement_timeout", options);
+    }
+
+    [Fact]
+    public void A_migration_waits_for_a_lock_as_a_write_does_runs_a_statement_for_as_long_as_it_takes_and_is_of_no_pool()
+    {
+        var builder = new NpgsqlConnectionStringBuilder(SiteDatabaseProviders.PostgreSqlConnection(Settings(), ConnectionUse.Migrate));
+        Assert.Equal(0, builder.CommandTimeout);
+
+        Assert.Contains("-c synchronous_commit=on", builder.Options);
+        Assert.Contains("-c lock_timeout=5000", builder.Options);
+        Assert.DoesNotContain("statement_timeout", builder.Options);
+        Assert.False(builder.Pooling);
     }
 
     [Fact]
