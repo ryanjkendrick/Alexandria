@@ -70,11 +70,16 @@ P1A-1/files-by-hash 1A
 P1A-1/index-feed 1A
 P1A-1/migrations 1A
 P1A-1/checkpoint 1A
+P1A-1/durable-commits 1A
 P1A-1/receipt-audit-class 1A
 P1A-1/running-time 1A
 P1A-1/sign-in-name 1A
 P1A-1/sqlite-file 1A
 P1A-1/writer-queue 1A
+
+# A subject of a later package whose table is made here: a purge takes the ingestion state of what it purges
+# with it (X-5). P1A-9 writes the rows, and takes the line out.
+P1A-9/ingestion-state 1A
 
 # Cases of phase 1A that this package's schema holds only a part of. The tests of P1A-1 hold that part; the
 # line stays until the package named has the rest, though P1A-1 is done.

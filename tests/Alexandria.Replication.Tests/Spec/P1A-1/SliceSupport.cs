@@ -19,6 +19,7 @@ internal static class Subjects
     public const string DataModelHeld = "P1A-1/data-model-held";
     public const string Migrations = "P1A-1/migrations";
     public const string SqliteFile = "P1A-1/sqlite-file";
+    public const string DurableCommits = "P1A-1/durable-commits";
     public const string WriterQueue = "P1A-1/writer-queue";
     public const string WriterQueueHeld = "P1A-1/writer-queue-held";
     public const string Checkpoint = "P1A-1/checkpoint";
@@ -32,6 +33,9 @@ internal static class Subjects
     public const string SignInName = "P1A-1/sign-in-name";
     public const string AuditClassOfReceipt = "P1A-1/receipt-audit-class";
     public const string IndexFeed = "P1A-1/index-feed";
+
+    /// <summary>Of P1A-9, the package that writes the rows: see <see cref="IngestionStateTests"/>.</summary>
+    public const string IngestionState = "P1A-9/ingestion-state";
 }
 
 /// <summary>A write transaction given as a function, for what no handler does.</summary>
