@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Data;
+using System.Data.Common;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 
 namespace Alexandria.Infrastructure.Tests.OnPostgreSql;
@@ -36,8 +39,36 @@ public sealed class MigrateOnPostgreSqlTests
         await using var database = await StoreDatabase.OpenPostgreSql();
         await Migrate(database.Settings);
         await using var reader = await ReadsTheHistory(database);
+        var sent = new Statements();
 
-        await Migrate(database.Settings).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await Migrate(database.Settings with { Interceptors = [.. database.Settings.Interceptors, sent] }).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+        // The product's own look orders nothing: the database's collation has no say in what is pending.
+        Assert.Contains(sent.Sent, s => s.Contains("\"MigrationId\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(sent.Sent, s => s.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // A newer build's, or another program's: refused in words, and nothing of it changes.
+    [Theory(Skip = PostgreSqlOnly.Reason, SkipUnless = nameof(PostgreSqlOnly.Configured), SkipType = typeof(PostgreSqlOnly))]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_history_with_a_migration_this_build_does_not_have_is_refused(bool newer)
+    {
+        await using var database = await StoreDatabase.OpenPostgreSql();
+        await Migrate(database.Settings);
+        await PostgreSqlOnly.Execute(
+            database,
+            newer
+                ? "INSERT INTO \"__EFMigrationsHistory\" VALUES ('20990101000000_Later', '11.0.0')"
+                : "DROP TABLE \"Change\"; UPDATE \"__EFMigrationsHistory\" SET \"MigrationId\" = '20990101000000_Other'");
+        const string Tables = "SELECT string_agg(tablename, '|' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'";
+        const string Rows = "SELECT string_agg(\"MigrationId\", '|' ORDER BY \"MigrationId\") FROM \"__EFMigrationsHistory\"";
+        var (tables, rows) = (await PostgreSqlOnly.Scalar(database, Tables), await PostgreSqlOnly.Scalar(database, Rows));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Migrate(database.Settings));
+
+        Assert.Contains("20990101000000_", error.Message, StringComparison.Ordinal);
+        Assert.Equal((tables, rows), (await PostgreSqlOnly.Scalar(database, Tables), await PostgreSqlOnly.Scalar(database, Rows)));
     }
 
     // The history is emptied, so that something is pending: the framework then asks for a lock the reader withholds.
@@ -52,7 +83,7 @@ public sealed class MigrateOnPostgreSqlTests
         var error = await Assert.ThrowsAsync<CounterUnavailableException>(
             () => Migrate(database.Settings with { CounterLockTimeout = TimeSpan.FromSeconds(1) }).WaitAsync(TimeSpan.FromSeconds(60), Cancel));
 
-        Assert.Equal(PostgresErrorCodes.LockNotAvailable, Assert.IsType<PostgresException>(error.InnerException).SqlState);
+        Assert.Equal(PostgresErrorCodes.LockNotAvailable, Assert.IsType<PostgresException>(error.GetBaseException()).SqlState);
     }
 
     // The default is the role's in this database alone, which goes before the role's own and the database's, and so
@@ -93,6 +124,18 @@ public sealed class MigrateOnPostgreSqlTests
         await using var store = new EfSiteStore(database.Settings);
 
         Assert.True(await store.CommitsDurably(Cancel));
+    }
+
+    private sealed class Statements : DbCommandInterceptor
+    {
+        public ConcurrentQueue<string> Sent { get; } = new();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Sent.Enqueue(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
     }
 
     private static async Task Migrate(SiteDatabaseSettings settings)
