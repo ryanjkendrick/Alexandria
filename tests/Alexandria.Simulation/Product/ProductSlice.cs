@@ -25,7 +25,7 @@ public sealed record DerivedChunk(string Text, ValueList<string> Heading, int Lo
 public sealed record IndexEvent(string Kind, EntityRef Target);
 
 /// <summary>
-/// What an expunge says of the checkpoint tried after its last transaction (decisions 112, 121 and 123). It has
+/// What an expunge, or a request for a principal's conversations, says of the checkpoint tried after its last transaction (decisions 112, 121 and 123). It has
 /// three values because a truth value would claim, where there is no write-ahead log of SQLite's, what nobody
 /// can: that nothing is left, or that something is.
 /// </summary>
@@ -145,11 +145,15 @@ public static class ProductSlice
 
     /// <summary>
     /// Expunges by the site's own handler, and says whether it committed and what became of the checkpoint that
-    /// follows its last transaction, which the handler's result carries (decisions 112, 120 and 121). No other
-    /// handler reports one (decision 123).
+    /// follows its last transaction, which the handler's result carries (decisions 112, 120 and 121). It
+    /// and <see cref="ExpungeConversationsOf"/> report one, and no other handler does (decision 123).
     /// </summary>
     public static Task<(bool Committed, CheckpointResult Checkpoint)> Expunge(
         SiteService site, EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken) => throw Missing(nameof(Expunge));
+
+    /// <summary>Purges every conversation of a principal that a request names (X-8) by the site's own handler, and says what <see cref="Expunge"/> says.</summary>
+    public static Task<(bool Committed, CheckpointResult Checkpoint)> ExpungeConversationsOf(
+        SiteService site, EntityRef actor, ConversationRequest request, string reason, CancellationToken cancellationToken) => throw Missing(nameof(ExpungeConversationsOf));
 
     // ---- Derived data -----------------------------------------------------------------------------
 

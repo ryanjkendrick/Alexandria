@@ -98,21 +98,27 @@ public sealed class CheckpointTests
         await Eventually(async () => !await Holds(file, Marker), () => "The purged text is still in the file or its log.");
     }
 
-    [SubjectFact(Subjects.Checkpoint, "X-7", "112", "120", ProductOnly = true)]
-    public async Task The_handler_says_that_its_checkpoint_truncated_the_log()
+    // Two handlers report the result, those an operator reads it from (decision 123): the expunge, and the request
+    // for every conversation of a principal.
+    [SubjectTheory(Subjects.Checkpoint, "X-7", "X-8", "112", "120", "123", ProductOnly = true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_handler_says_that_its_checkpoint_truncated_the_log(bool conversations)
     {
         await using var world = await World.Create();
-        Assert.Equal((true, CheckpointResult.Truncated), await world.Expunge());
+        Assert.Equal((true, CheckpointResult.Truncated), await (conversations ? world.ExpungeConversations() : world.Expunge()));
         Assert.Equal(0, world.Site.File.LogLength);
     }
 
     // The result speaks for the checkpoint after the command's last transaction, which is the audit event's: one
     // that succeeds then leaves nothing of the earlier transactions either, and one that is blocked then leaves
     // what they wrote, whatever became of the tries before it (decision 121).
-    [SubjectTheory(Subjects.Checkpoint, "X-4", "X-7", "112", "120", "121", ProductOnly = true)]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task The_result_of_an_expunge_of_two_speaks_for_the_checkpoint_after_its_last_transaction(bool blockedAtFirst)
+    [SubjectTheory(Subjects.Checkpoint, "X-4", "X-7", "X-8", "112", "120", "121", "123", ProductOnly = true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task The_result_of_a_purge_of_two_speaks_for_the_checkpoint_after_its_last_transaction(bool blockedAtFirst, bool conversations)
     {
         var commits = new Commits();
         await using var world = await World.Create(commits);
@@ -126,7 +132,7 @@ public sealed class CheckpointTests
             commits.At(1, () => world.Block().GetAwaiter().GetResult());
         }
 
-        var outcome = await world.Expunge(both: true);
+        var outcome = await (conversations ? world.ExpungeConversations() : world.Expunge(both: true));
 
         Assert.True(commits.Count >= 3, $"Setup: two purges and an audit event were expected to commit, and {commits.Count} transactions did.");
         Assert.Equal((true, blockedAtFirst ? CheckpointResult.Truncated : CheckpointResult.Blocked), outcome);
@@ -305,7 +311,11 @@ public sealed class CheckpointTests
         var project = (await site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
         var (page, _) = (await site.CreatePage(administrator, project.Id, "Page", Marker, null, null, Cancel)).AssertCommitted();
 
+        (await site.CreateConversation(administrator, ConversationKind.General, "Conversation", null, Cancel)).AssertCommitted();
         Assert.Equal((true, CheckpointResult.NotApplicable), await ProductSlice.Expunge(site, administrator, [page], "asked for", Cancel));
+        Assert.Equal(
+            (true, CheckpointResult.NotApplicable),
+            await ProductSlice.ExpungeConversationsOf(site, administrator, new ConversationRequest(administrator.Id), "asked for", Cancel));
         for (var minute = 0; minute < 125; minute++)
         {
             time.Advance(TimeSpan.FromMinutes(1));
@@ -359,12 +369,22 @@ public sealed class CheckpointTests
             var project = (await site.Site.CreateProject(site.Administrator, "project", "Project", Cancel)).AssertCommitted();
             var (page, _) = (await site.Site.CreatePage(site.Administrator, project.Id, "Page", LongText, null, null, Cancel)).AssertCommitted();
             var (other, _) = (await site.Site.CreatePage(site.Administrator, project.Id, "Other", LongText, null, null, Cancel)).AssertCommitted();
+            for (var i = 0; i < 2; i++)
+            {
+                var conversation = (await site.Site.CreateConversation(site.Administrator, ConversationKind.General, "Conversation", null, Cancel)).AssertCommitted();
+                (await site.Site.AddMessage(site.Administrator, new MessageRequest(conversation.Id, MessageRole.User, LongText), Cancel)).AssertCommitted();
+            }
+
             commits?.Begin();
             return new World(site, time, log, await site.File.Another(), await site.File.Another(), [page, other]);
         }
 
         public Task<(bool Committed, CheckpointResult Checkpoint)> Expunge(bool both = false) =>
             ProductSlice.Expunge(site.Site, site.Administrator, both ? pages : pages[..1], "asked for", Cancel);
+
+        /// <summary>The request for every conversation of the administrator, who has two (X-8).</summary>
+        public Task<(bool Committed, CheckpointResult Checkpoint)> ExpungeConversations() =>
+            ProductSlice.ExpungeConversationsOf(site.Site, site.Administrator, new ConversationRequest(site.Administrator.Id), "asked for", Cancel);
 
         /// <summary>Opens a read transaction on the state the file has now, which no checkpoint may truncate the log under.</summary>
         public async Task Block()
