@@ -957,8 +957,8 @@ this rule): a rejected change is a fault or a forgery.
 4. dependencies (D-1).
 
 Only then is the change applied by its own rule. A received publication is rejected by its own rule, after
-step 4, where a text in it holds what R-9 refuses or its chunks do not give the output hash it
-carries (G-3). The site's clock moves with every change that has passed
+step 4, where a text in it holds what R-9 refuses, a chunk in it has not the form G-3 gives, or
+its chunks do not give the output hash it carries (G-3). The site's clock moves with every change that has passed
 step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and as
 superseded only when it alters nothing; so the losing creation of a relation row whose write still
 wins the register is applied. An update whose HLC equals the one a field it writes already holds is
@@ -1391,11 +1391,17 @@ the recorded publisher and coordinates follow it, and change only when the later
 winner (D-7, N-3). The output hash covers everything a chunk holds that the generation's identifier
 does not already fix: its text, its heading trail and its location, chunk by chunk in ordinal order,
 in the byte encoding that the data model gives. A chunk's token count follows from its text and the
-configuration (G-1, G-2) and is not covered. A local publication in which a chunk's text, a heading
+configuration (G-1, G-2) and is not covered, so the hash does not vouch for it: a receiver stores
+the count the publication carries. A chunk has a form, whatever its location scheme: the scheme's
+version and the token count are 0 or more, and at each end of the location the page, where there
+is one, is 1 or more and the offset is 0 or more. A later scheme gives no meaning to a page of 0
+or to a negative number, so that a build which does not know the scheme can still judge the form.
+A local publication with a chunk that has not this form is refused as invalid and stores nothing. A local publication in which a chunk's text, a heading
 or a block identifier holds what R-9 refuses is refused as invalid and stores nothing. The refusal
 is an answer that no further attempt changes, so the job that published is failed at once and not
-tried again. A received publication whose chunks do not give the hash it carries is rejected and
-reported (D-7), and nothing of it is stored. The source is then not found by search at this site
+tried again. A received publication whose chunks do not give the hash it carries, or in which a chunk has not
+that form, is rejected and reported (D-7), and nothing of it is stored: no generation and no chunk,
+while the change itself stays in the log as every rejected change does. The source is then not found by search at this site
 until its origin publishes a newer generation. A release that changes what the hash covers therefore
 changes the payload with it, by a new member or a new operation, so that an older build waits for
 its upgrade (D-9) and rejects nothing.
