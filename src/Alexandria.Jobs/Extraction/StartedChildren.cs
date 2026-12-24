@@ -2,8 +2,8 @@ using Alexandria.Core.Extraction;
 
 namespace Alexandria.Jobs.Extraction;
 
-/// <summary>A child as the parent saw it when it started.</summary>
-internal sealed class WatchedChild(StartedChild child, ProcessMark? process, string? owner)
+/// <summary>A child as the parent saw it when it started, and the job it is of.</summary>
+internal sealed class WatchedChild(Guid job, StartedChild child, ProcessMark? process, string? owner)
 {
     public StartedChild Child => child;
 
@@ -31,39 +31,22 @@ internal sealed class WatchedChild(StartedChild child, ProcessMark? process, str
     /// <summary>True when the sandbox has returned from the job.</summary>
     public bool IsOver { get; set; }
 
-    /// <summary>True when a later job has the same directory, so that one that is there need not be this job's.</summary>
-    public bool IsDirectoryReused { get; set; }
-
-    /// <summary>True for a job that has the same directory as this one, as jobs that take turns with one place have.</summary>
-    public bool SharesDirectoryWith(WatchedChild other) => string.Equals(FullName(child), FullName(other.Child), ScratchDirectories.Comparison);
-
-    /// <summary>Whether the job's directory is there. Null when that cannot be told.</summary>
-    /// <param name="orUnderALongerName">Whether one whose name ends with its name counts, as one that was set aside has.</param>
-    public bool? IsDirectoryThere(bool orUnderALongerName = false) => ScratchDirectories.IsThere(child.ScratchDirectory, orUnderALongerName);
-
-    private static string FullName(StartedChild child) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(child.ScratchDirectory));
-}
-
-/// <summary>Looks for the scratch directory of a job from outside, as whoever runs jobs does and not the sandbox.</summary>
-internal static class ScratchDirectories
-{
-    public static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    /// <summary>
+    /// The job's identifier ends the name of its directory. So no other job's is ever taken for it, and one that was set
+    /// aside under a longer name is still known.
+    /// </summary>
+    public bool IsDirectoryNamedAfterJob => IsOfJob(Path.TrimEndingDirectorySeparator(child.ScratchDirectory));
 
     /// <summary>
-    /// Whether the directory is there, by its name in its parent, so that one that has become a link or a file counts too.
-    /// Null when that cannot be told.
+    /// Whether the job's directory is there, under its name or a longer one: by the names in its parent, so that one that
+    /// has become a link or a file counts too. Null when that cannot be told.
     /// </summary>
-    /// <param name="directory">The directory as the sandbox named it.</param>
-    /// <param name="orUnderALongerName">Whether one whose name ends with that name counts, as one that was set aside has.</param>
-    public static bool? IsThere(string directory, bool orUnderALongerName)
+    public bool? IsDirectoryThere()
     {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        var name = Path.GetFileName(full);
         try
         {
-            return Path.GetDirectoryName(full) is { } parent && Directory.EnumerateFileSystemEntries(parent)
-                .Select(e => Path.GetFileName(e))
-                .Any(e => orUnderALongerName ? e.EndsWith(name, Comparison) : e.Equals(name, Comparison));
+            return Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(child.ScratchDirectory))) is { } parent
+                && Directory.EnumerateFileSystemEntries(parent).Any(IsOfJob);
         }
         catch (DirectoryNotFoundException)
         {
@@ -74,6 +57,8 @@ internal static class ScratchDirectories
             return null;
         }
     }
+
+    private bool IsOfJob(string path) => Path.GetFileName(path).EndsWith(job.ToString("N"), StringComparison.Ordinal);
 }
 
 /// <summary>
@@ -86,14 +71,14 @@ internal sealed class StartedChildren(IProcessTable processes)
     private readonly List<WatchedChild> _there = [];
     private readonly Lock _changing = new();
 
-    /// <summary>Looks at a child that has just started: which process it is, and whether it runs as whom it may.</summary>
-    public WatchedChild Add(StartedChild child, SandboxIdentities identities)
+    /// <summary>Looks at a child that has just started: which process it is, and whether it runs as whom it may, in a directory of its job.</summary>
+    public WatchedChild Add(Guid job, StartedChild child, SandboxIdentities identities)
     {
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(identities);
         var process = processes.Mark(child.ProcessId);
         var owner = processes.OwnerOf(child.ProcessId);
-        var watched = new WatchedChild(child, process, owner);
+        var watched = new WatchedChild(job, child, process, owner);
 
         // One that had gone already is no reason to doubt the sandbox: a child may end as fast as it likes.
         if (owner is null)
@@ -115,14 +100,14 @@ internal sealed class StartedChildren(IProcessTable processes)
                 : null;
         }
 
+        if (!watched.IsDirectoryNamedAfterJob)
+        {
+            watched.Fault ??= "The sandbox named a scratch directory for a job whose name does not end with the job's identifier.";
+        }
+
         lock (_changing)
         {
             _there.RemoveAll(o => o.IsOver && PresenceOf(o) == ProcessPresence.Gone);
-
-            foreach (var other in _there.Where(watched.SharesDirectoryWith))
-            {
-                other.IsDirectoryReused = true;
-            }
 
             // Where all jobs run as one, there is nothing to tell apart.
             var others = identities is { AreFixed: true, Names.Count: 1 } ? [] : _there.Where(o => o.Identity == watched.Identity);
@@ -132,7 +117,7 @@ internal sealed class StartedChildren(IProcessTable processes)
                 var fault = PresenceOf(other) != ProcessPresence.Gone ? identities.AreFixed
                         ? "Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with."
                         : "Two jobs ran at once as one identity, where each has one of its own."
-                    : IsUncleared(other, watched) ? "A job was given the identity of another before the directory of that one had been cleared."
+                    : IsUncleared(other) ? "A job was given the identity of another before the directory of that one had been cleared."
                     : null;
                 watched.Fault ??= fault;
                 other.Fault ??= fault;
@@ -184,10 +169,8 @@ internal sealed class StartedChildren(IProcessTable processes)
         return gone.Count < all.Length;
     }
 
-    // While a job is not over its directory is its own and may be reached by whoever runs as it did. The next may have a
-    // directory of the same name, which is then its own.
-    private static bool IsUncleared(WatchedChild other, WatchedChild next) =>
-        !other.IsOver && !other.IsSetAside && !other.SharesDirectoryWith(next) && other.IsDirectoryThere() != false;
+    // While a job is not over its directory is its own and may be reached by whoever runs as it did.
+    private static bool IsUncleared(WatchedChild other) => !other.IsOver && !other.IsSetAside && other.IsDirectoryThere() != false;
 
     // Without its start the process cannot be told from another of its number, but none is none.
     private ProcessPresence PresenceOf(WatchedChild child)

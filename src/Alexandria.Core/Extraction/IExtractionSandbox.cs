@@ -11,7 +11,8 @@ namespace Alexandria.Core.Extraction;
 /// <remarks>
 /// What an implementation must provide for every job, clause by clause of the contract:
 /// <list type="bullet">
-/// <item><b>Files.</b> A scratch directory of the job's own, holding a copy of the input. The child reads
+/// <item><b>Files.</b> A scratch directory of the job's own, made for it under a name that ends with the job's
+/// identifier as 32 digits, and holding a copy of the input. The child reads
 /// <see cref="ExtractionProgram.Runtime"/>, <see cref="ExtractionProgram.Binaries"/> and that directory,
 /// writes in that directory alone, and can open no other path. When <see cref="RunAsync"/> returns, however the
 /// job ended, the directory is gone, or was named before as set aside (<see cref="ExtractionJob.SetAside"/>).</item>

@@ -320,6 +320,23 @@ public sealed class SandboxSelfTestTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sandbox_that_does_not_name_a_scratch_directory_after_its_job_does_not_pass()
+    {
+        // One place for all, one for each turn whose name says nothing, and one that has the identifier elsewhere.
+        Func<ExtractionJob, string>[] others = [_ => "slot", _ => Guid.CreateVersion7().ToString("N"), job => $"{job.Id:N}-1", job => Path.Combine($"{job.Id:N}", "scratch")];
+        foreach (var other in others)
+        {
+            _sandbox.ClaimedDirectory = job => Path.Combine(Path.GetDirectoryName(_sandbox.ScratchOf(job))!, other(job));
+            var result = await RunAsync();
+            Assert.False(result.Passed);
+            Assert.Equal("The sandbox named a scratch directory for a job whose name does not end with the job's identifier.", result.Failure);
+        }
+
+        _sandbox.ClaimedDirectory = null;
+        Assert.True((await RunAsync()).Passed);
+    }
+
+    [Fact]
     public async Task A_scratch_directory_that_is_set_aside_in_silence_was_left_behind_too()
     {
         _sandbox.SetsAsideInSilence = true;

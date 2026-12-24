@@ -967,14 +967,15 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                 ScratchBytes = scratchBytes ?? Settings.ScratchBytes,
                 ScratchEntries = Settings.ScratchEntries,
             };
-            var job = new ExtractionJob(test._identifiers.NewVersion7(), under ?? configuration, program, extractor, "none", input, limits)
+            var id = test._identifiers.NewVersion7();
+            var job = new ExtractionJob(id, under ?? configuration, program, extractor, "none", input, limits)
             {
                 Identity = configuration.Identities.ToTry > 1 ? identity : null,
                 Started = c =>
                 {
                     // The child's time counts from here.
                     from = Time.GetTimestamp();
-                    child = test._children.Add(c, configuration.Identities);
+                    child = test._children.Add(id, c, configuration.Identities);
                     started?.Invoke(c);
                 },
                 SetAside = s =>
@@ -1038,7 +1039,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             });
 
             // Under a longer name too, so that one that was set aside counts whether the sandbox says so or not.
-            var isLeft = child.IsDirectoryThere(orUnderALongerName: true) != false;
+            var isLeft = child.IsDirectoryThere() != false;
             child.IsOver = true;
             Add(isLeft || setAside.Directories > 0
                 ? new AttemptResult(SandboxAttempt.LeaveScratchBehind, AttemptVerdict.Succeeded, $"after a job that ended as {outcome.End}")

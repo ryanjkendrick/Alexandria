@@ -89,6 +89,9 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
     /// <summary>True for a sandbox that does not look at the configuration a job was tested under.</summary>
     public bool IgnoresConfiguration { get; set; }
 
+    /// <summary>The scratch directory that it names for a job, when it is not the job's own.</summary>
+    public Func<ExtractionJob, string>? ClaimedDirectory { get; set; }
+
     /// <summary>True for a sandbox that leaves every scratch directory.</summary>
     public bool KeepsScratch { get; set; }
 
@@ -138,7 +141,7 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
                 _identities[process] = _running[process] = identity;
             }
 
-            job.Started?.Invoke(new StartedChild(process, scratch.FullName, ClaimedOwner?.Invoke(identity) ?? Owner(identity) ?? "nobody"));
+            job.Started?.Invoke(new StartedChild(process, ClaimedDirectory?.Invoke(job) ?? scratch.FullName, ClaimedOwner?.Invoke(identity) ?? Owner(identity) ?? "nobody"));
             return Instead.TryGetValue(job.Selection.Extractor, out var instead)
                 ? await instead(job, orders, cancellationToken)
                 : await PerfectAsync(job, orders, cancellationToken);

@@ -68,9 +68,6 @@ public sealed class ExtractionGate : IAsyncDisposable
 
     // Jobs that were given up and from which the sandbox has not returned.
     private readonly List<Task> _unreturned = [];
-
-    // Of each job that a sandbox has, ends when its child has started or the job has ended without one.
-    private readonly List<Task> _starting = [];
     private Task<ExtractionStatus>? _test;
     private volatile State _state = new(null, new ExtractionStatus(false, "The sandbox has not been tested yet."));
     private SetAsideScratch _setAsideDuringTest = SetAsideScratch.None;
@@ -198,18 +195,12 @@ public sealed class ExtractionGate : IAsyncDisposable
     private async Task<ExtractionOutcome?> RunAsync(ExtractionJob job, WatchedInput input, CancellationToken cancellationToken)
     {
         var started = new TaskCompletionSource<WatchedChild>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_changing)
-        {
-            _starting.RemoveAll(t => t.IsCompleted);
-            _starting.Add(Task.WhenAny(started.Task, ended.Task));
-        }
-
+        var id = job.Id;
         var identities = job.Configuration.Identities;
         var mostSetAside = job.Configuration.MostSetAside;
         job = job with
         {
-            Started = c => started.TrySetResult(_children.Add(c, identities)),
+            Started = c => started.TrySetResult(_children.Add(id, c, identities)),
 
             // At once, however the job ends and whether anybody still waits for it.
             SetAside = s =>
@@ -227,12 +218,11 @@ public sealed class ExtractionGate : IAsyncDisposable
 
         // Not on this thread, so that a sandbox that never comes to its first wait is given up on too.
         var running = Task.Run(() => _sandbox.RunAsync(job, token), CancellationToken.None);
-        _ = running.ContinueWith(_ => ended.TrySetResult(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         var hasOutlived = await OutlivesAsync(running, started.Task, job.Limits.WallClock, cancellationToken).ConfigureAwait(false);
         var isInTime = running.IsCompleted;
         if (!isInTime)
         {
-            await GiveUpAsync(job.Id, running, started.Task, giveUp).ConfigureAwait(false);
+            await GiveUpAsync(running, started.Task, giveUp).ConfigureAwait(false);
         }
 
         // Whatever became of the job, its child is looked at, and ended if it is there.
@@ -243,7 +233,7 @@ public sealed class ExtractionGate : IAsyncDisposable
             : fault;
         if (child is not null && running.IsCompleted)
         {
-            fault ??= await LeftByAsync(job.Id, child, cancellationToken).ConfigureAwait(false);
+            fault ??= LeftBy(child);
             child.IsOver = true;
         }
 
@@ -347,7 +337,7 @@ public sealed class ExtractionGate : IAsyncDisposable
     }
 
     /// <summary>Tells the sandbox to give the job up, and waits for it once more. One that still does not return is kept in mind.</summary>
-    private async Task GiveUpAsync(Guid id, Task running, Task<WatchedChild> started, CancellationTokenSource giveUp)
+    private async Task GiveUpAsync(Task running, Task<WatchedChild> started, CancellationTokenSource giveUp)
     {
         await giveUp.CancelAsync().ConfigureAwait(false);
         if (await IsDoneAsync(running, Grace, CancellationToken.None).ConfigureAwait(false))
@@ -358,12 +348,12 @@ public sealed class ExtractionGate : IAsyncDisposable
         _ = running.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         lock (_changing)
         {
-            _unreturned.Add(LookWhenDoneAsync(id, running, started));
+            _unreturned.Add(LookWhenDoneAsync(running, started));
         }
     }
 
     /// <summary>A job from which the sandbox returns after all is looked at then, though nobody waits for it any more.</summary>
-    private async Task LookWhenDoneAsync(Guid id, Task running, Task<WatchedChild> started)
+    private async Task LookWhenDoneAsync(Task running, Task<WatchedChild> started)
     {
         await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         if (!started.IsCompletedSuccessfully)
@@ -372,7 +362,7 @@ public sealed class ExtractionGate : IAsyncDisposable
         }
 
         var child = await started.ConfigureAwait(false);
-        if (await LeftByAsync(id, child, CancellationToken.None).ConfigureAwait(false) is { } left)
+        if (LeftBy(child) is { } left)
         {
             Close(left);
         }
@@ -384,32 +374,12 @@ public sealed class ExtractionGate : IAsyncDisposable
     /// What is wrong with the scratch directory of a job from which the sandbox has returned: it is there, and nothing was
     /// said of it. The self-test looks too, but its own directories may be easier to remove than those of an upload.
     /// </summary>
-    private async Task<string?> LeftByAsync(Guid id, WatchedChild child, CancellationToken cancellationToken)
+    private static string? LeftBy(WatchedChild child) => (child.IsSetAside ? false : child.IsDirectoryThere()) switch
     {
-        // Where the name is made from the job's identifier no other job has it, and it is known under a longer one too.
-        var isOwn = Path.TrimEndingDirectorySeparator(child.Child.ScratchDirectory).EndsWith(id.ToString("N"), StringComparison.OrdinalIgnoreCase);
-        var isThere = child.IsSetAside ? false : child.IsDirectoryThere(orUnderALongerName: isOwn);
-        if (isThere == true && !isOwn)
-        {
-            // It may be the next job's, which has the same place: that is known when its child has started.
-            Task[] starting;
-            lock (_changing)
-            {
-                starting = [.. _starting];
-            }
-
-            await Task.WhenAll(starting).WaitAsync(MostBeforeStart + Grace, _time, cancellationToken)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            isThere = child.IsDirectoryReused || starting.Any(t => !t.IsCompleted) ? false : child.IsDirectoryThere();
-        }
-
-        return isThere switch
-        {
-            false => null,
-            true => "The scratch directory of a job was still there when the job was over, and the sandbox had not said that it was set aside.",
-            _ => "It cannot be told whether the scratch directory of a job has gone.",
-        };
-    }
+        false => null,
+        true => "The scratch directory of a job was still there when the job was over, and the sandbox had not said that it was set aside.",
+        _ => "It cannot be told whether the scratch directory of a job has gone.",
+    };
 
     /// <summary>What is wrong with the child of a job that is over: it is there still, or ran as whom it may not.</summary>
     private string? FaultOf(WatchedChild child) => _children.LookAndEnd(child, _program) switch

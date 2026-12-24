@@ -563,40 +563,18 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_directory_that_the_next_job_made_anew_is_not_left_by_the_last()
+    public async Task A_directory_that_is_not_named_after_its_job_closes_the_gate_though_it_is_cleared()
     {
         await _gate.CheckAsync(Cancellation);
-        var slot = Path.Combine(_directories.Value.FullName, "slot");
-        _sandbox.MakeDirectory = (_, _) => Directory.CreateDirectory(slot).FullName;
+        _sandbox.MakeDirectory = (_, _) => Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, "slot")).FullName;
+        Assert.Equal((ExtractionEnd.NotRun, ExtractionGate.NotExtracted), ((await ExtractAsync()).End, (await ExtractAsync()).Reason));
+        Assert.Equal((false, "The sandbox named a scratch directory for a job whose name does not end with the job's identifier."), (_gate.Status.IsEnabled, _gate.Status.Reason));
 
-        // The next job is given the place as the first returns, and its child has not started yet.
-        var starts = new TaskCompletionSource();
-        var ends = new TaskCompletionSource();
-        Task<ExtractionOutcome>? next = null;
-        _sandbox.Instead = _ =>
-        {
-            _sandbox.Instead = null;
-            _sandbox.BeforeStart = starts.Task;
-            _sandbox.Until = ends.Task;
-            next = ExtractAsync();
-            SpinWait.SpinUntil(() => _sandbox.Waiting == 1, TimeSpan.FromSeconds(20));
-            Directory.CreateDirectory(slot);
-            return new ExtractionOutcome { End = ExtractionEnd.Completed };
-        };
-        var first = ExtractAsync();
-        await Task.Delay(100, Cancellation);
-        var hasWaited = !first.IsCompleted;
-        starts.SetResult();
-        var end = (await first).End;
-        var isEnabled = _gate.Status.IsEnabled;
-
-        // And with nobody after it, it is what the job left.
-        _sandbox.LeavesDirectories = true;
-        ends.SetResult();
-        var nextEnd = (await next!).End;
-        Assert.Equal((true, ExtractionEnd.Completed, true), (hasWaited, end, isEnabled));
-        Assert.Equal(ExtractionEnd.NotRun, nextEnd);
-        Assert.Equal(LeftBehind, _gate.Status.Reason);
+        // More before the identifier is as good as none.
+        await _gate.CheckAsync(Cancellation);
+        _sandbox.MakeDirectory = MakeNumbered;
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+        Assert.True(_gate.Status.IsEnabled);
     }
 
     [Fact]
@@ -608,7 +586,7 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         // Both jobs run as the same, and the child of whichever is first has gone when the other starts.
         _sandbox.Identity = _ => "one";
         _processes.Owner = "one";
-        _sandbox.MakeDirectory = (_, child) => Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, $"job-{child}")).FullName;
+        _sandbox.MakeDirectory = MakeNumbered;
 
         // Cleared first, or said to be out of reach.
         _sandbox.WhileClearing = (_, directory) => Directory.Delete(directory);
@@ -616,15 +594,10 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         _sandbox.WhileClearing = (job, _) => job.SetAside!(new SetAsideScratch(1, 0));
         Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.Completed, o.End));
 
-        // The place of a slot: cleared, and made anew for the second job before its child starts.
-        _sandbox.WhileClearing = (_, directory) => Directory.Delete(directory);
-        _sandbox.MakeDirectory = (_, _) => Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, "slot")).FullName;
-        Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.Completed, o.End));
         Assert.True(_gate.Status.IsEnabled);
 
         // Freed first, and cleared then.
         _sandbox.WhileClearing = null;
-        _sandbox.MakeDirectory = (_, child) => Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, $"job-{child}")).FullName;
         Assert.All(await RunTwoAsync(), o => Assert.Equal(ExtractionEnd.NotRun, o.End));
         Assert.Equal("A job was given the identity of another before the directory of that one had been cleared.", _gate.Status.Reason);
 
@@ -975,6 +948,9 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
     private string MakeOwn(ExtractionJob job, int child) => Directory.CreateDirectory(OwnOf(job)).FullName;
 
+    private string MakeNumbered(ExtractionJob job, int child) =>
+        Directory.CreateDirectory(Path.Combine(_directories.Value.FullName, $"job-{child}-{job.Id:N}")).FullName;
+
     private static Func<ExtractionJob, ExtractionOutcome> SetsAside(Func<ExtractionOutcome> then) => job =>
     {
         job.SetAside!(new SetAsideScratch(1, 5));
@@ -1022,7 +998,6 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         private readonly CancellationTokenSource _givenUp = new();
         private int _children;
         private int _running;
-        private int _waiting;
 
         /// <summary>Cancelled with the first job that is.</summary>
         public CancellationToken GivenUp => _givenUp.Token;
@@ -1063,9 +1038,6 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
         public int Running => _running;
 
-        /// <summary>The jobs whose child has not started.</summary>
-        public int Waiting => _waiting;
-
         public System.Collections.Concurrent.ConcurrentQueue<ExtractionJob> Ran { get; } = [];
 
         public Task<SandboxReadiness> PrepareAsync(CancellationToken cancellationToken) => Task.FromResult(SandboxReadiness.Ready);
@@ -1079,10 +1051,8 @@ public sealed class ExtractionGateTests : IAsyncDisposable
             }
 
             await using var given = cancellationToken.Register(_givenUp.Cancel);
-            Interlocked.Increment(ref _waiting);
             await BeforeStart;
-            Interlocked.Decrement(ref _waiting);
-            var directory = "scratch";
+            var directory = Path.Combine("scratch", job.Id.ToString("N"));
             if (!IsSilent)
             {
                 var child = Child + Interlocked.Increment(ref _children) - 1;

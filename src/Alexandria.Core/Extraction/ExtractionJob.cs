@@ -51,9 +51,9 @@ public sealed record ExtractionLimits
 /// <summary>A child that has started: what the self-test needs to look for it itself, and to point one job at another.</summary>
 /// <param name="ProcessId">The child's process as this machine numbers it, whatever number the child sees.</param>
 /// <param name="ScratchDirectory">
-/// The job's scratch directory as the worker sees it, who looks for it there when the job is over. Where the
-/// job's identifier as 32 digits ends its name, the worker knows at once whose it is; otherwise only when no other job can
-/// have made it anew.
+/// The job's scratch directory as the worker sees it. Its name ends with the job's identifier as 32 digits in small
+/// letters (<see cref="ExtractionJob.Id"/>), and no two jobs have the same. The worker looks for it by that ending when the job
+/// is over, and one that is named otherwise closes extraction.
 /// </param>
 /// <param name="Identity">
 /// Whom the child runs as, in the system's own terms and as seen from outside: on Linux the number of the user, on
