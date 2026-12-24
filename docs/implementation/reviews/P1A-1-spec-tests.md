@@ -1,5 +1,14 @@
 # Review of the specification tests of P1A-1
 
+> **What became of this review.** The findings were ruled on as decision 123. The tests were changed in
+> pull request 196 and the rules and the data model in pull request 195. Two things in the text below did
+> not stand. Ruling d said that a received change with such a character is unreadable and waits (D-9); the
+> reading of the documents change overturned that twice, and the rule as merged (R-9) applies such a change
+> with the character replaced and reports it, and rejects a publication. Finding 12 said that only the
+> expunge reports a checkpoint's result; the request for every conversation of a principal reports it too.
+> The parts of pull request 192 that this review did not read, the model's tests and the fuzzer's changes,
+> have had no reader of their own; the hosted run of the seeded faults at that head found every fault.
+
 Read at commit `b454e16` (pull request 192), against the brief, the decisions 107 to 122, the data model
 and the rules. Nothing was built or run. What is said of behaviour is read from the source; where a run
 would settle a point, the end of the document says which.
