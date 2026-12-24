@@ -446,7 +446,9 @@ retention). A seed is:
    every other incarnation **and the exporter's own `SiteCounter` value for its own current
    incarnation**, since the export contains the effect of every change the exporter made up to that
    point. Without the latter the new site's cursor for the exporter's stream would start at 0 and
-   fail the pruned-history check at once. A seed export is deliberately not the same artefact as a
+   fail the pruned-history check at once. Each cursor names the change it stands at, from the
+   exporter's log start (K-1) where the exporter has pruned that row, and becomes the log start of
+   the stream at the new site. A seed export is deliberately not the same artefact as a
    backup, because a backup contains the peer's site-local state (its tokens, settings, hosts, jobs
    and keys), none of which may be copied into another site.
 2. Restore of that export at the new site, with a fresh `SiteId` (new site) or a fresh
@@ -580,7 +582,9 @@ sites.
   ranges, and the sync cycle can be rate-limited per peer for slow links.
 - **The change log** is kept until the peer has acknowledged it and a minimum age has passed
   (K-1). A peer that is unreachable for longer than the retention window must be re-seeded, which
-  the dashboard warns about well in advance.
+  the dashboard warns about well in advance. Pruning keeps, for each stream, the identifier of the
+  last change it removed (`ChangeLogStart`), so that a peer that stands exactly there can still be
+  told apart from one that holds another change at that sequence (I-10).
 - **Ages** for anything that removes data must pass on two clocks (K-2). On the wall clock the
   age is measured from the latest of three timestamps, so a wrong timestamp can only delay a
   removal: by the origin's wall clock alone, a delete stamped while that clock had jumped backward
@@ -620,7 +624,16 @@ sites.
   been received and asks for confirmation. Afterwards the peer's replication requests are refused
   with a distinct answer, on which the peer fences itself read-only and alerts, so that its users
   do not go on writing into a stream nobody pulls. It returns by re-registration while the
-  pruned-history check still passes, and otherwise only by being seeded.
+  pruned-history check still passes, and otherwise only by being seeded, or by seeding this site
+  from it. Which of the two is a question to ask first, since the seeded one loses what it alone
+  holds: see [the backup
+  document](backup-and-disaster-recovery.md#site-put-back-without-the-restore-tool). Registering it
+  again asks for that where this site has pruned changes the peer may lack: it is refused until
+  their number is acknowledged (K-4). Registering it again starts it with no report, so alerts and
+  decisions that read one wait for the next exchange (K-4). Where either site was put back to an
+  earlier state meanwhile and the two have parted, that exchange shows something: that the site has
+  gone back, or, where the changes that would show it are pruned, only pruned history, which does
+  not say so (I-10).
 
 ## Compatibility between versions
 

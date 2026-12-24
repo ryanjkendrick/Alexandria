@@ -25,6 +25,11 @@ public class LoggingRulesTests
     // The one type that calls the framework's logging.
     private const string Adapter = "Alexandria.Infrastructure.Logging.LoggerProductLog";
 
+    // The program of the sandbox self-test is exempt from the rule on the console, and from that alone. It is the
+    // fixture that a sandbox confines, and no part of the running product: it has no log, and reports to its parent by its
+    // streams and its exit code, which are what it is there to try (ADR-0015).
+    private const string SelfTestProgram = "Alexandria.SandboxSelfTest";
+
     // What a value of an event may be made from. A string is not among them: text is content.
     private static readonly Type[] ValueSources =
     [
@@ -49,12 +54,15 @@ public class LoggingRulesTests
     private static bool Declares(string type, string member) =>
         member == ".ctor" && type is "Alexandria.Core.Logging.ProductEvent" or "Alexandria.Core.Logging.RecordedRoute";
 
+    private static bool IsOfTheSelfTest(CallSite call) => call.Assembly == SelfTestProgram && call.Declaring == "System.Console";
+
     [Fact]
     public void Nothing_under_src_logs_but_through_the_one_way()
     {
         var outside = SourceAssemblies.AllOrFail()
             .SelectMany(a => IlScanner.CallSites(a.Path, Writes))
             .Where(c => c.Type != Adapter)
+            .Where(c => !IsOfTheSelfTest(c))
             .Select(c => $"{c.Assembly}: {c.Type} ({c.Method}) calls {c.Declaring}::{c.Member}; declare an event and write it to IProductLog.");
 
         Assert.Empty(outside);

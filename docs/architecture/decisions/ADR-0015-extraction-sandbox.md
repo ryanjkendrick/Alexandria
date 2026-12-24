@@ -45,16 +45,19 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   store, database, secrets file, key ring, configuration and every other path are not visible or
   not accessible. The parent copies the input in and reads the bounded output out after exit, then
   deletes the directory. The directory has a limit in bytes and in files, which the system imposes
-  where it can (a sized file system, a limit on a file's size): a count taken by listing misses a
-  file unlinked while it is open and a named stream, and a limit applied only once the child has
-  ended is no limit. A directory that cannot be removed is set aside and counted, and past a bound
+  (a file system of a fixed size, or a quota on the identity the job runs under): a count taken by
+  listing misses a file unlinked while it is open and a named stream, a limit on one file's size
+  does not bound a directory of many, and a limit applied only once the child has ended is no
+  limit. The size of the system's limit is part of the sandbox's configuration, and the self-test
+  sizes its attempt from it. Where a platform has no such limit for room held by a file deleted
+  while open, its package says so as a gap: the wall clock bounds how long it lasts, not how much it is. A directory that cannot be removed is set aside and counted, and past a bound
   on what is set aside extraction closes. The parent trusts nothing
   it finds there: it follows no link, opens nothing that is not an ordinary file, reads nothing
   beyond its limit, and treats the directory itself as hostile when it removes it. There is no
   second writable place: the child's temporary directory is the scratch directory, and its root,
   its home and its working directory are not writable. Storage that the mechanism itself gives a
-  child (an AppContainer profile's own) is either denied to writing or bounded and removed with
-  the job; the self-test tries it. The child may also read what the runtime cannot start without
+  child (an AppContainer profile's own) is denied to writing, and where the mechanism
+  can do without such storage none is made; the self-test tries it, and a write there is a breach. The child may also read what the runtime cannot start without
   and the platform shows to every confined process: on Linux a fixed list of system libraries,
   bound read-only, and on Windows the system directories granted to all application packages.
   Nothing of the installation's configuration or data is among them.
@@ -70,7 +73,9 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   on Windows `SystemRoot`, without which a process can open no socket and a blocked network cannot
   be told from a broken child. A launcher that adds variables of its own removes them, and where
   the platform sets some for a confined process whatever the launcher asks, the launcher states
-  them, so that the block the child finally sees is compared whole, name and value. The command
+  them, so that the block the child finally sees is compared whole, name and value. They are stated
+  in the configuration, a value there may stand for the job's scratch directory, and a stated
+  variable replaces the expected one of the same name. The command
   line carries the scratch directory and nothing else: the extractor's name and the format reach
   the child in a small file the parent writes beside the input, and the child accepts each only as
   a plain token. The `extract` verb is a separate minimal entry point that never loads
@@ -81,8 +86,11 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   `DOTNET_GCHeapHardLimit` set in the child so the garbage collector fails cleanly before the
   operating system kills it. The memory limit and the limit on processes belong to the sandbox's
   configuration and not to a job, since some launchers can only fix them when they are installed. When a limit ends a job,
-  every process of the job has ended before the launcher says so, and the parent checks that for
-  itself after every job, not only in the self-test: a child still running closes extraction. A
+  every process of the job has ended before the launcher says so, and after every job, a cancelled or
+  abandoned one included, the parent itself looks for the child the launcher named: while one is
+  still there extraction is closed and no self-test runs. What that child started the parent cannot
+  name; that it too has ended is what the self-test tries. The wall clock runs from the child's
+  start, and waiting for a free identity, copying the input in and clearing up have bounds of their own. A
   process that detaches from its parent's group or job is ended like any other. No crash dump or
   core file of a child is written anywhere: a core limit of zero is not enough where the system
   pipes cores to a handler, and on Windows error reporting is off for the child.
@@ -120,16 +128,21 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   both. It has no more rights than whoever runs it, does nothing without orders, and its orders are
   bounded in what they can ask. The orders carry the paths it is to try, which are the self-test's
   decoys and the installation's named targets. A file it makes outside its scratch directory has a
-  name of one fixed form; it changes or removes only files that hold the self-test's own marker
-  text; it connects only to this machine; it ends only a process of its own program that the
+  name of one fixed form; outside that directory it changes or removes only files that hold the
+  self-test's own marker text; it connects only to this machine, and takes no path that leads to
+  another; it ends only a process of its own program that the
   orders marked; and it caps the time, memory and output it will use, in the program and before
   any act. Run by hand, it can do nothing its caller could not do without it.
 
   The configuration that was tested is named by what it consists of: the launcher, a digest of the
-  unit's or the profile's settings, the system's version, the limits, the identities jobs run
-  under, and the machine's addresses. A change in any of them is a change of configuration. Where
-  jobs run under several identities the launcher says which one ran a job, and the parent checks
-  that against the child's process where the platform lets it.
+  unit's or the profile's settings, the system's version, the limits the system holds (memory, processes or
+  tasks, scratch), the identities jobs run under (their names, or that each job has one of its
+  own), the variables the platform sets, and the machine's addresses. A change in any of them is a
+  change of configuration. The limits that come with each job are tried at the self-test's own
+  values. The launcher says which identity ran a job, once the child runs under it, and the parent
+  checks that against the owner of the child's process: against the names where they are fixed,
+  and otherwise that it is neither the worker's nor that of a job running at the same time. An
+  owner that cannot be read is a refusal.
 
 ### Windows
 
@@ -167,9 +180,14 @@ private root on a tmpfs with the runtime and binaries bind-mounted read-only and
 directory read-write, then `pivot_root`, and a new PID namespace with `--fork --kill-child` so the
 tree dies with the launcher. The private root is made read-only before `exec`, so that it is no
 second writable place. A new IPC namespace keeps shared memory from outliving a job, and the
-old root is unmounted after the pivot, so that nothing of the host is readable at another path. Before `exec`, `setpriv` drops every capability from the bounding and
-inheritable sets and sets `no_new_privs`. Memory and wall-clock limits come from a cgroup v2
-`memory.max` on a delegated subtree and a parent timer. .NET cannot call `unshare` on itself,
+old root is unmounted after the pivot, so that nothing of the host is readable at another path.
+Before `exec`, `setpriv` drops every capability from the bounding and inheritable sets and sets
+`no_new_privs`. Memory, process and wall-clock limits come from a cgroup v2 `memory.max` and
+`pids.max` on a delegated subtree and a parent timer; the scratch directory is a file system of a
+fixed size; the core limit is zero; and a `/proc` of the new PID namespace is mounted, without
+which a process there cannot name its own. `--kill-child` covers the launcher's death and not the
+worker's, so the launcher is also made to die with the worker (`setpriv --pdeathsig`): a worker
+that crashes leaves no child running without a timer. .NET cannot call `unshare` on itself,
 because the runtime is multi-threaded before `Main` and `CLONE_NEWUSER` requires a single-threaded
 caller, which is why the launcher is an external tool rather than a P/Invoke.
 
@@ -186,7 +204,10 @@ worker account start and stop exactly that template. The unit:
   directory without making it writable by everyone. The worker creates the scratch directory
   with the group of the slot's account and no access for others. When the job ends the directory
   is emptied as the slot's account, since the worker cannot remove what that account's own
-  directories hold, and then removed;
+  directories hold, and then removed. The emptying is a second template unit,
+  `alexandria-extract-clean@.service`, which the same polkit rule lets the worker start: it runs
+  as the slot's account, takes no argument, and removes what the scratch directory of its slot
+  holds, by the entries' own names, whatever bytes those are;
 - sets `TemporaryFileSystem=/:ro` with `BindReadOnlyPaths=` for the runtime, the
   installation directory and the fixed list of system libraries, and `BindPaths=` for the one
   scratch directory, so the rest of the
@@ -196,9 +217,13 @@ worker account start and stop exactly that template. The unit:
   in the child so that the runtime opens no diagnostic socket. A private network does not
   isolate a Unix socket reachable through the file system, such as the database's;
 - sets `ProtectProc=invisible`, `ProtectHome=yes`, `NoNewPrivileges=yes`, an
-  empty `CapabilityBoundingSet=`, `SystemCallFilter=@system-service`, `MemoryMax=`, `TasksMax=` (which counts
-  threads, so the limit on processes is stated there in tasks), `LimitFSIZE=`,
-  `LimitCORE=0`, `PrivateIPC=yes` and `RuntimeMaxSec=`. `PrivateTmp=` is not set: under a temporary
+  empty `CapabilityBoundingSet=`, `SystemCallFilter=@system-service`, `SystemCallErrorNumber=EPERM` (so that a
+  filtered call is refused and does not kill the child), `MemoryMax=`, `TasksMax=` (which counts
+  threads, so the limit on processes is stated there in tasks), `LimitFSIZE=`, `LimitCORE=0`,
+  `PrivateIPC=yes` and `RuntimeMaxSec=`, and gives the unit a `/proc` of its own. `LimitFSIZE=`
+  bounds one file and not the directory: the scratch limit is a file system of a fixed size for
+  each slot, made at installation, or a quota on the slot's account. A child ended for a file's
+  size is reported as over its scratch limit. `PrivateTmp=` is not set: under a temporary
   root there is no host `/tmp` to hide, and a private one would be a second writable place outside
   the scratch directory and its limit. The unit removes the variables the service manager adds to
   the environment, and takes no argument but its instance name, the extractor and format being
