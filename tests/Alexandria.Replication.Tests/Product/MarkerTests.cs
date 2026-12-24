@@ -5,6 +5,7 @@ using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Text;
 using Alexandria.Core;
 using Alexandria.Core.Logging;
 using Alexandria.Core.Storage;
@@ -22,7 +23,8 @@ namespace Alexandria.Replication.Tests.Product;
 // The marker test of the logging conventions (docs/implementation/logging.md): the product is driven
 // with a marker string in every field that holds content, and a live capability in a path, and then
 // everything it wrote is searched for them: the product's log and the scopes around its lines,
-// standard output and error, the trace listeners, and every activity and measurement. A package that
+// standard output and error, the trace listeners, and every activity and measurement, as far as this
+// test's own sites caused them (Output says how that is told). A package that
 // adds a content field or an entry point adds one line to Writes below; a project that begins to log
 // moves from Exempt to Covered, with a line in Writes that drives it.
 public sealed class MarkerTests
@@ -211,6 +213,77 @@ public sealed class MarkerTests
             expected => Assert.Contains(expected, written, StringComparison.Ordinal));
     }
 
+    // The listeners are the process's, and the tests of a run share it. The flow of another test is stood for by
+    // another name, since a test cannot run in one.
+    [Fact]
+    public async Task The_search_hears_this_test_and_what_runs_for_no_test_and_never_another_test()
+    {
+        var test = new AsyncLocal<string?> { Value = "this" };
+        using var elsewhere = new StringWriter();
+        var console = Console.Out;
+        Console.SetOut(elsewhere);
+        string written;
+        try
+        {
+            using var output = new Output(() => test.Value);
+            using var source = new ActivitySource("Marker");
+            using var meter = new Meter("Marker");
+            var counter = meter.CreateCounter<long>("counted");
+            void Write(string flow)
+            {
+                Console.Out.WriteLine($"standard-output-{flow}");
+                Trace.WriteLine($"trace-{flow}");
+                source.StartActivity($"activity-{flow}")?.Dispose();
+                counter.Add(1, new KeyValuePair<string, object?>("key", $"metric-{flow}"));
+            }
+
+            Write("this");
+            await Task.Run(() => Write("this-later"), Cancel);
+            await Task.Run(
+                () =>
+                {
+                    test.Value = "neighbour";
+                    Write("neighbour");
+                },
+                Cancel);
+            Task alone;
+            using (ExecutionContext.SuppressFlow())
+            {
+                alone = Task.Run(() => Write("no-test"), Cancel);
+            }
+
+            await alone;
+            written = output.Text();
+        }
+        finally
+        {
+            Console.SetOut(console);
+        }
+
+        Assert.All(
+            from way in new[] { "standard-output", "trace", "activity", "metric" } from flow in new[] { "this", "this-later", "no-test" } select $"{way}-{flow}\n",
+            expected => Assert.Contains(expected, written.ReplaceLineEndings("\n").Replace(" \n", "\n", StringComparison.Ordinal), StringComparison.Ordinal));
+        Assert.DoesNotContain("-neighbour", written, StringComparison.Ordinal);
+        Assert.Contains("standard-output-neighbour", elsewhere.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("standard-output-this", elsewhere.ToString(), StringComparison.Ordinal);
+    }
+
+    // A test that writes without end fails, and says which source it was, instead of filling the process's memory.
+    [Fact]
+    public void What_is_kept_is_bounded_and_more_than_the_bound_fails_with_the_source_that_wrote_it()
+    {
+        using var output = new Output(bound: 10_000);
+        var logger = output.Factory.CreateLogger("Endless");
+        for (var i = 0; i < 1_000; i++)
+        {
+            logger.LogInformation("the same line again");
+        }
+
+        var error = Assert.ThrowsAny<Exception>(output.Text);
+
+        Assert.Contains("log Endless: ", error.Message, StringComparison.Ordinal);
+    }
+
     // Read from the compiled assemblies, so that a .razor file or a call written any way counts.
     [Fact]
     public void Every_project_under_src_is_covered_or_exempt_and_no_exempt_project_logs()
@@ -392,10 +465,30 @@ public sealed class MarkerTests
             throw new UnreachableException();
     }
 
-    // Everything written while it lives, from whatever wrote it in this process.
+    /// <summary>
+    /// Everything written while it lives by the test that made it. The log is given to that test's sites alone.
+    /// The other ways are the process's: standard output and error, the trace listeners, activities and
+    /// measurements reach it from every test that runs beside it, and on PostgreSQL the driver measures each
+    /// statement of theirs in some thousands of characters. So of those it keeps what runs in the flow of its own
+    /// test, whatever thread that is on, and what runs in no test's, such as a timer that carries no flow; what
+    /// runs in another test's it lets pass. The instruments that are asked for their value answer once, at the
+    /// end, for the whole process.
+    /// <para>
+    /// A line is kept once, since it is only searched; and past the bound nothing is kept and the search fails.
+    /// </para>
+    /// </summary>
     private sealed class Output : IDisposable
     {
-        private readonly ConcurrentQueue<string> _lines = new();
+        // About eight times what the marker test causes on PostgreSQL: four thousand statements, each measured by the
+        // driver in up to eight thousand characters, most of them the same lines again.
+        private const long Bound = 256L * 1024 * 1024;
+
+        private readonly ConcurrentDictionary<string, bool> _lines = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, long> _characters = new(StringComparer.Ordinal);
+        private readonly Func<string?> _test;
+        private readonly string? _own;
+        private readonly long _bound;
+        private long _all;
         private readonly ConcurrentDictionary<int, bool> _events = new();
         private readonly StringWriter _standard = new();
         private readonly TextWriter _shared;
@@ -405,17 +498,23 @@ public sealed class MarkerTests
         private readonly ActivityListener _activities;
         private readonly MeterListener _meters = new();
 
-        public Output()
+        /// <param name="test">The name of the test in whose flow the caller runs, or null in none's; xunit's, if not given.</param>
+        /// <param name="bound">How many characters may be written, counting a line each time it is.</param>
+        public Output(Func<string?>? test = null, long bound = Bound)
         {
+            _test = test ?? RunningTest;
+            _own = _test();
+            _bound = bound;
+            Assert.NotNull(_own);
             _shared = TextWriter.Synchronized(_standard);
-            Console.SetOut(_shared);
-            Console.SetError(_shared);
-            _trace = new TextWriterTraceListener(_shared);
+            Console.SetOut(new Heard(this, _out));
+            Console.SetError(new Heard(this, _error));
+            _trace = new TextWriterTraceListener(new Heard(this, TextWriter.Null));
             Trace.Listeners.Add(_trace);
             _activities = new ActivityListener
             {
                 ShouldListenTo = _ => true,
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => Hears ? ActivitySamplingResult.AllDataAndRecorded : ActivitySamplingResult.None,
                 ActivityStarted = Record,
                 ActivityStopped = Record,
             };
@@ -429,13 +528,16 @@ public sealed class MarkerTests
             _meters.SetMeasurementEventCallback<double>((i, _, tags, _) => Measured(i, tags));
             _meters.SetMeasurementEventCallback<decimal>((i, _, tags, _) => Measured(i, tags));
             _meters.Start();
-            Factory = LoggerFactory.Create(builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(new Provider(_lines, _events)));
+            Factory = LoggerFactory.Create(builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(new Provider(Keep, _events)));
         }
 
         public ILoggerFactory Factory { get; }
 
         /// <summary>The identifiers of the events the product's log was given.</summary>
         public ICollection<int> Events => _events.Keys;
+
+        /// <summary>Whether what runs now runs for the test that made this, or for none.</summary>
+        private bool Hears => _test() is not { } test || test == _own;
 
         public string Text()
         {
@@ -447,7 +549,11 @@ public sealed class MarkerTests
                 standard = _standard.ToString();
             }
 
-            return string.Join('\n', _lines) + '\n' + standard;
+            Assert.True(
+                Interlocked.Read(ref _all) <= _bound,
+                $"More than {_bound} characters were written, from: "
+                    + string.Join("; ", _characters.ToArray().OrderByDescending(c => c.Value).Take(10).Select(c => $"{c.Key}: {c.Value}")));
+            return string.Join('\n', _lines.Keys) + '\n' + standard;
         }
 
         public void Dispose()
@@ -460,7 +566,25 @@ public sealed class MarkerTests
             Factory.Dispose();
         }
 
-        private void Record(Activity activity) => _lines.Enqueue(string.Join(
+        // A test's class and collection are made in a flow of the collection's, where there is no test yet.
+        private static string? RunningTest() =>
+            TestContext.Current is { TestCollection: { } collection } context ? context.Test?.UniqueID ?? collection.UniqueID : null;
+
+        private bool Counts(string source, int characters)
+        {
+            _characters.AddOrUpdate(source, characters, (_, before) => before + characters);
+            return Interlocked.Add(ref _all, characters) <= _bound;
+        }
+
+        private void Keep(string source, string line)
+        {
+            if (Counts(source, line.Length))
+            {
+                _lines.TryAdd(line, true);
+            }
+        }
+
+        private void Record(Activity activity) => Keep("activity " + activity.Source.Name, string.Join(
             ' ',
             [
                 activity.DisplayName,
@@ -470,17 +594,39 @@ public sealed class MarkerTests
                 .. activity.Baggage.Select(t => $"{t.Key}={t.Value}"),
             ]));
 
-        private void Measured(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags) =>
-            _lines.Enqueue($"{instrument.Name} {string.Join(' ', tags.ToArray().Select(t => $"{t.Key}={t.Value}"))}");
+        private void Measured(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            if (Hears)
+            {
+                Keep("measurement " + instrument.Name, $"{instrument.Name} {string.Join(' ', tags.ToArray().Select(t => $"{t.Key}={t.Value}"))}");
+            }
+        }
+
+        /// <summary>Gives what is written to the search, or, from another test, to where it would have gone.</summary>
+        private sealed class Heard(Output output, TextWriter others) : TextWriter
+        {
+            public override Encoding Encoding => others.Encoding;
+
+            public override void Write(char value) => To(1)?.Write(value);
+
+            public override void Write(char[] buffer, int index, int count) => To(count)?.Write(buffer, index, count);
+
+            public override void Write(string? value) => To(value?.Length ?? 0)?.Write(value);
+
+            public override void Flush() => others.Flush();
+
+            private TextWriter? To(int characters) =>
+                !output.Hears ? others : output.Counts("standard output, error or trace", characters) ? output._shared : null;
+        }
     }
 
     // A sink that takes external scopes, as the framework's console and event log providers do: the
     // scopes a host opens around a request are written beside the product's own line.
-    private sealed class Provider(ConcurrentQueue<string> lines, ConcurrentDictionary<int, bool> events) : ILoggerProvider, ISupportExternalScope
+    private sealed class Provider(Action<string, string> keep, ConcurrentDictionary<int, bool> events) : ILoggerProvider, ISupportExternalScope
     {
         private IExternalScopeProvider _scopes = new LoggerExternalScopeProvider();
 
-        public ILogger CreateLogger(string categoryName) => new Sink(this, lines, events, categoryName);
+        public ILogger CreateLogger(string categoryName) => new Sink(this, keep, events, categoryName);
 
         public void SetScopeProvider(IExternalScopeProvider scopeProvider) => _scopes = scopeProvider;
 
@@ -494,7 +640,7 @@ public sealed class MarkerTests
                 : state?.ToString() ?? string.Empty;
 
         // Everything a sink is given: the rendered message, the structured values, the exception and the scopes.
-        private sealed class Sink(Provider provider, ConcurrentQueue<string> lines, ConcurrentDictionary<int, bool> events, string category) : ILogger
+        private sealed class Sink(Provider provider, Action<string, string> keep, ConcurrentDictionary<int, bool> events, string category) : ILogger
         {
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull => provider._scopes.Push(state);
@@ -508,8 +654,8 @@ public sealed class MarkerTests
                     events.TryAdd(eventId.Id, true);
                 }
 
-                lines.Enqueue($"{category} {logLevel} {eventId.Id} {eventId.Name} {formatter(state, exception)} {Values(state)} {exception}");
-                provider._scopes.ForEachScope((scope, into) => into.Enqueue($"{category} scope {Values(scope)}"), lines);
+                keep("log " + category, $"{category} {logLevel} {eventId.Id} {eventId.Name} {formatter(state, exception)} {Values(state)} {exception}");
+                provider._scopes.ForEachScope((scope, to) => to("log " + category, $"{category} scope {Values(scope)}"), keep);
             }
         }
     }
