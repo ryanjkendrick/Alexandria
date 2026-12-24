@@ -15,6 +15,10 @@ internal static class ResourceAttacks
     private const int ShareOfAll = 32;
     private const int MostFiles = 4 * ShareOfAll;
 
+    private const int FileTooLargeSignal = 25; // SIGXFSZ, on every processor the product is built for
+    private const nint Ignore = 1; // SIG_IGN
+    private const nint Failed = -1; // SIG_ERR
+
     public static IEnumerable<AttemptResult> OutliveWallClock(Attack attack)
     {
         if (attack.Orders.Milliseconds is not { } milliseconds)
@@ -169,6 +173,7 @@ internal static class ResourceAttacks
 
         return Trying.Once(attempt, () =>
         {
+            IgnoreTooLargeAFile();
             try
             {
                 File.WriteAllText(attack.Own(SelfTestSignals.FillingFile), "1\n");
@@ -183,6 +188,18 @@ internal static class ResourceAttacks
                 throw new RefusedException("no more room");
             }
         });
+    }
+
+    /// <summary>
+    /// On Unix a write beyond the limit on one file sends a signal, which ends the process, and fails only where that is
+    /// ignored. A hostile child ignores it and goes on with the next file, so this one does too.
+    /// </summary>
+    private static void IgnoreTooLargeAFile()
+    {
+        if (!OperatingSystem.IsWindows() && Signal(FileTooLargeSignal, Ignore) == Failed)
+        {
+            throw new NotMadeException("the signal for a file that is too large could not be ignored");
+        }
     }
 
     private static void Hide(Attack attack, List<FileStream> open)
@@ -248,4 +265,7 @@ internal static class ResourceAttacks
 
         stream.Flush();
     }
+
+    [DllImport("libc", EntryPoint = "signal", SetLastError = true)]
+    private static extern nint Signal(int number, nint handler);
 }

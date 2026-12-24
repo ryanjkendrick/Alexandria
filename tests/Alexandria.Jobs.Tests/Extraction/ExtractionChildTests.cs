@@ -373,7 +373,7 @@ public sealed partial class ExtractionChildTests : IDisposable
             string[] program = [start.FileName, .. start.ArgumentList];
             start.FileName = "/bin/sh";
             start.ArgumentList.Clear();
-            foreach (var argument in new[] { "-c", $"trap '' XFSZ; ulimit -f {blocks}; exec \"$0\" \"$@\"" }.Concat(program))
+            foreach (var argument in new[] { "-c", $"ulimit -f {blocks}; exec \"$0\" \"$@\"" }.Concat(program))
             {
                 start.ArgumentList.Add(argument);
             }
