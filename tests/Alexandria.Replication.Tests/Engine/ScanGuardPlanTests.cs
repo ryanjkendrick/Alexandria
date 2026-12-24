@@ -142,4 +142,23 @@ public sealed class SqlOrderingIndexWalkTests
         Assert.NotEmpty(SqlOrderingGuard.Offences([otherwise], types));
         Assert.False(SqlOrderingGuard.IsIndexWalk(SqlOrderingGuard.IndexWalks.Keys.First() + "; SELECT 1"));
     }
+
+    // The text is the framework's, with its line ends, as a run on PostgreSQL recorded it.
+    [Fact]
+    public void The_frameworks_read_of_its_own_history_is_let_through_by_its_whole_shape_and_no_other_read_of_it_is()
+    {
+        const string Read = "SELECT \"MigrationId\", \"ProductVersion\"\nFROM \"__EFMigrationsHistory\"\nORDER BY \"MigrationId\";";
+        var types = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal) { ["MigrationId"] = new HashSet<string> { "character varying" } };
+        Assert.Single(SqlOrderingGuard.FrameworkReads);
+
+        Assert.Empty(SqlOrderingGuard.Offences([Read], types));
+
+        Assert.All(
+            [
+                "SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\"",
+                Read.Replace(";", " DESC;", StringComparison.Ordinal),
+                Read + " SELECT max(\"MigrationId\") FROM \"__EFMigrationsHistory\"",
+            ],
+            other => Assert.NotEmpty(SqlOrderingGuard.Offences([other], types)));
+    }
 }

@@ -57,6 +57,7 @@ public sealed class SiteDatabaseProviderTests
     public void A_migration_waits_for_a_lock_as_a_write_does_runs_a_statement_for_as_long_as_it_takes_and_is_of_no_pool()
     {
         var builder = new NpgsqlConnectionStringBuilder(SiteDatabaseProviders.PostgreSqlConnection(Settings(), ConnectionUse.Migrate));
+        Assert.Equal(0, builder.CommandTimeout);
 
         Assert.Contains("-c synchronous_commit=on", builder.Options);
         Assert.Contains("-c lock_timeout=5000", builder.Options);

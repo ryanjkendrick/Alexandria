@@ -1,9 +1,14 @@
 using System.Data.Common;
 using System.Globalization;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
+using Alexandria.Infrastructure.Persistence.Migrations;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Alexandria.Infrastructure.Tests;
 
@@ -41,7 +46,7 @@ public sealed class MigrateSqliteTests
             if (held && !tables.Contains("Change"))
             {
                 refused++;
-                var error = await Assert.ThrowsAsync<CounterUnavailableException>(() => Migrate(copy).WaitAsync(TimeSpan.FromSeconds(60), Cancel));
+                var error = await Assert.ThrowsAsync<MigrationNeedsOperatorException>(() => Migrate(copy).WaitAsync(TimeSpan.FromSeconds(60), Cancel));
                 Assert.Contains($"DELETE FROM \"{Lock}\"", error.Message, StringComparison.Ordinal);
                 Assert.Contains(await Query(copy, $"SELECT \"Timestamp\" FROM \"{Lock}\"") ?? "no row", error.Message, StringComparison.Ordinal);
                 Assert.Equal(tables, await Schema(copy));
@@ -95,6 +100,114 @@ public sealed class MigrateSqliteTests
         Assert.Contains("Change", await Schema(directory.Database));
     }
 
+    // The first is told that it may try again, since another process had the file; what it left behind is a person's
+    // from then on, however often it is tried.
+    [Fact]
+    public async Task A_migration_that_loses_the_file_after_it_wrote_its_lock_needs_a_person_from_the_second_try_on()
+    {
+        using var directory = new Files();
+        await using (var loses = new LosesTheFile(directory.Database))
+        {
+            await Assert.ThrowsAsync<CounterUnavailableException>(() => Migrate(directory.Database, loses).WaitAsync(TimeSpan.FromSeconds(60), Cancel));
+            Assert.True(loses.Lost, "Setup: the file was expected to be taken as the migration's first transaction began.");
+        }
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var error = await Assert.ThrowsAsync<MigrationNeedsOperatorException>(() => Migrate(directory.Database).WaitAsync(TimeSpan.FromSeconds(60), Cancel));
+            Assert.Contains($"DELETE FROM \"{Lock}\"", error.Message, StringComparison.Ordinal);
+        }
+
+        await Query(directory.Database, $"DELETE FROM \"{Lock}\"");
+        await Migrate(directory.Database);
+        Assert.Contains("Change", await Schema(directory.Database));
+    }
+
+    // A newer build's, with a migration after ours, or another program's, with none of ours and tables of its own.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_history_with_a_migration_this_build_does_not_have_is_refused_and_the_file_keeps_every_byte(bool newer)
+    {
+        using var directory = new Files();
+        if (newer)
+        {
+            await Migrate(directory.Database);
+        }
+        else
+        {
+            await Query(directory.Database, "CREATE TABLE \"Notes\" (\"Text\" TEXT); CREATE TABLE \"__EFMigrationsHistory\" (\"MigrationId\" TEXT NOT NULL PRIMARY KEY, \"ProductVersion\" TEXT NOT NULL)");
+        }
+
+        await Query(directory.Database, "INSERT INTO \"__EFMigrationsHistory\" VALUES ('20990101000000_Other', '11.0.0')");
+        var before = await File.ReadAllBytesAsync(directory.Database, Cancel);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Migrate(directory.Database));
+
+            Assert.Contains("20990101000000_Other", error.Message, StringComparison.Ordinal);
+            Assert.Equal(before, await File.ReadAllBytesAsync(directory.Database, Cancel));
+        }
+    }
+
+    // A power cut in the middle of a write to a file with a rollback journal, as every file has before its switch to
+    // the write-ahead log. It is made as a kill makes it: the cache is so small that the transaction's pages, and the
+    // journal of what they were, reach the disk before it ends, and both files are copied then.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_file_with_a_journal_to_roll_back_is_left_as_it_is_and_the_error_says_what_to_do(bool foreign)
+    {
+        using var directory = new Files();
+        var file = directory.Database + ".cut";
+        await Query(directory.Database, foreign ? "PRAGMA journal_mode = delete; CREATE TABLE \"Notes\" (\"Text\" TEXT)" : "PRAGMA journal_mode = delete; PRAGMA user_version = 1");
+        await using (var writer = await Another(directory.Database, "PRAGMA cache_size = 1; PRAGMA cache_spill = 1; BEGIN IMMEDIATE"))
+        {
+            await using var command = writer.CreateCommand();
+            command.CommandText = "CREATE TABLE \"Cut\" (\"Text\" TEXT); INSERT INTO \"Cut\" WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) SELECT hex(randomblob(500)) FROM n";
+            await command.ExecuteNonQueryAsync(Cancel);
+            await Copied(directory.Database, file);
+            await Copied(directory.Database + "-journal", file + "-journal");
+        }
+
+        var before = (await File.ReadAllBytesAsync(file, Cancel), await File.ReadAllBytesAsync(file + "-journal", Cancel));
+
+        var error = await Assert.ThrowsAsync<MigrationNeedsOperatorException>(() => Migrate(file));
+
+        Assert.Contains("journal", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before.Item1, await File.ReadAllBytesAsync(file, Cancel));
+        Assert.Equal(before.Item2, await File.ReadAllBytesAsync(file + "-journal", Cancel));
+
+        // What the message says to do: a read by a connection that may write.
+        Assert.Equal(foreign ? ["Notes"] : [], await Schema(file));
+        if (foreign)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Migrate(file));
+        }
+        else
+        {
+            await Migrate(file);
+            Assert.Contains("Change", await Schema(file));
+        }
+    }
+
+    // Until the first release a baseline is replaced in place, and its name with it: a database made before then holds
+    // a migration this build does not have, and is refused in words instead of failing at some statement later. From
+    // the first release on the baseline and its name stand as they are, and this test goes.
+    [Theory]
+    [InlineData(SiteDatabaseProviders.Sqlite, "SqliteBaseline")]
+    [InlineData(SiteDatabaseProviders.PostgreSql, "PostgreSqlBaseline")]
+    public void The_name_of_a_baseline_ends_with_the_hash_of_its_script(string provider, string type)
+    {
+        var script = SiteMigrations.BaselineScript(provider).ReplaceLineEndings("\n");
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(script)))[..12];
+
+        var name = typeof(SiteMigrations).Assembly.GetType($"{typeof(SiteMigrations).Namespace}.{type}")!.GetCustomAttribute<MigrationAttribute>()!.Id;
+
+        Assert.Equal($"00000000000001_Baseline_{hash}", name);
+    }
+
     // Decision 123: refused before anything is written to it. Whoever reads a file that has a write-ahead log makes
     // the log's own files beside it, and one that can only read cannot take them away: they are empty.
     [Theory]
@@ -135,11 +248,18 @@ public sealed class MigrateSqliteTests
         Assert.Contains("shared cache", error.Message, StringComparison.Ordinal);
     }
 
-    private static async Task Migrate(string path, DbCommandInterceptor? interceptor = null, int timeout = 1)
+    private static async Task Migrate(string path, IInterceptor? interceptor = null, int timeout = 1)
     {
         var connection = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = timeout }.ToString();
         await using var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection) { Interceptors = interceptor is null ? [] : [interceptor] });
         await store.Migrate(Cancel);
+    }
+
+    private static async Task Copied(string from, string to)
+    {
+        await using var read = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        await using var written = File.Create(to);
+        await read.CopyToAsync(written, Cancel);
     }
 
     private static async Task<SqliteConnection> Another(string path, string begin)
@@ -208,6 +328,23 @@ public sealed class MigrateSqliteTests
             Copy();
             return ValueTask.FromResult(result);
         }
+    }
+
+    /// <summary>Another process that takes the file as the migration's first transaction begins, and keeps it until it is disposed.</summary>
+    private sealed class LosesTheFile(string path) : DbTransactionInterceptor, IAsyncDisposable
+    {
+        private SqliteConnection? _other;
+
+        public bool Lost => _other is not null;
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            _other ??= await Another(path, "BEGIN IMMEDIATE");
+            return result;
+        }
+
+        public ValueTask DisposeAsync() => _other?.DisposeAsync() ?? ValueTask.CompletedTask;
     }
 
     private sealed class Files : IDisposable

@@ -48,11 +48,20 @@ public sealed class ScanGuardTests
 
     /// <summary>The indexes of the model that no statement under the counter needs, and why each is there.</summary>
     /// <remarks>
-    /// None. P0-19, part 3 removed the one there was, IX_GenerationStore_Source: no statement of the whole suite,
-    /// on either database, read the store records of generations by their source, and every write of the table
-    /// kept it up to date.
+    /// Those the schema of the slice declares for readers that later packages write (P1A-1): an entry moves to
+    /// the list above with the first statement under the counter that needs it. P0-19, part 3 removed one that
+    /// nothing was to read, IX_GenerationStore_Source: no statement of the whole suite, on either database, read
+    /// the store records of generations by their source, and every write of the table kept it up to date.
     /// </remarks>
-    public static readonly IReadOnlyDictionary<string, string> NotNeededUnderTheCounter = new Dictionary<string, string>(StringComparer.Ordinal);
+    public static readonly IReadOnlyDictionary<string, string> NotNeededUnderTheCounter = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["IX_BlobPin_BlobHash"] = "What pins a blob, which the collector of blobs asks before it removes one (K-5). No package writes a pin yet.",
+        ["IX_Job_Status_RunAfterRunTime"] = "The next job that is due, which the runner of jobs asks for. Nothing queues a job in the database yet.",
+        ["IX_LocalCredential_SignInName"] = "The account a sign-in name belongs to, at sign-in and where a name is given (P-10). Nothing writes a name yet.",
+        ["IX_Receipt_Kind_AuditClass_StoredAt"] = "The activity events past their period, without the administrative ones (K-3), by their receipts. Retention still reads the receipts by their kind alone, which the table's key serves too.",
+        ["IX_Session_PrincipalId"] = "The sessions of one principal, to end them all. Nothing opens a session yet.",
+        ["IX_Session_SecretHash"] = "The session of a request, by the hash of its secret, and that no two have one. Nothing opens a session yet.",
+    };
 
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
     public async Task Each_index_a_statement_under_the_counter_needs_is_one_whose_absence_the_guard_reports()
