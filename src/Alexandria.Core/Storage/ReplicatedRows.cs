@@ -134,6 +134,9 @@ public sealed record LocalCredentialRow : ReplicatedRow, IContestedRow
 
     public required EntityId PrincipalId { get; init; }
 
+    /// <summary>The name its person signs in by, in lower case; null where nobody signs in to it by a name (P-10).</summary>
+    public string? SignInName { get; init; }
+
     public required string PasswordHash { get; init; }
 
     public required bool IsEnabled { get; init; }

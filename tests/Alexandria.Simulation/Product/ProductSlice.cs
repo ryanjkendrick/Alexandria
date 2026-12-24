@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
+using Alexandria.Infrastructure.Persistence.Migrations;
 using Alexandria.Replication.Sites;
 using Alexandria.Simulation.Hosting;
 
@@ -54,10 +55,14 @@ public static class ProductSlice
     /// migrations is refused with <see cref="InvalidOperationException"/>, which says so, and is left as it was
     /// (decision 123).
     /// </summary>
-    public static Task Migrate(EfSiteStore store, CancellationToken cancellationToken) => throw Missing(nameof(Migrate));
+    public static Task Migrate(EfSiteStore store, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return store.Migrate(cancellationToken);
+    }
 
     /// <summary>The checked-in create script that the baseline migration of a provider (<see cref="SiteDatabaseProviders"/>) runs, as it is checked in (decision 113).</summary>
-    public static string BaselineScript(string provider) => throw Missing(nameof(BaselineScript));
+    public static string BaselineScript(string provider) => SiteMigrations.BaselineScript(provider);
 
     /// <summary>
     /// A store that takes the time from <paramref name="time"/> wherever it waits or tries again: the queue of
@@ -77,7 +82,11 @@ public static class ProductSlice
     /// PostgreSQL server runs with <c>fsync</c> off, which is not supported (decision 122); true on SQLite, whose
     /// setting is the connection's own. What the start does with the answer is not asked here.
     /// </summary>
-    public static Task<bool> ServerCommitsDurably(EfSiteStore store, CancellationToken cancellationToken) => throw Missing(nameof(ServerCommitsDurably));
+    public static Task<bool> ServerCommitsDurably(EfSiteStore store, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return store.CommitsDurably(cancellationToken);
+    }
 
     /// <summary>
     /// Appends events to the index feed in one write transaction of the site, in their order, by the one method

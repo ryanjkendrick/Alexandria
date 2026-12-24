@@ -263,7 +263,7 @@ public sealed partial class SiteService
                 {
                     foreach (var (text, ordinal) in set.Chunks.Select((text, ordinal) => (text, ordinal)))
                     {
-                        context.Add(new ChunkRow { Id = DerivedIds.Chunk(row.Id, ordinal), GenerationId = row.Id, Ordinal = ordinal, Text = text, Origin = row.Origin });
+                        context.Add(ChunkRow.Of(row.Id, ordinal, DerivedIds.Chunk(row.Id, ordinal), ChunkContent.OfText(text), row.Origin));
                     }
 
                     await context.Hold(record with { ChunksPresent = true, DerivedHash = null, PeerLacksChunks = false });

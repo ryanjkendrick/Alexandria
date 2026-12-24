@@ -423,7 +423,10 @@ public interface ISequenceAllocator
 /// <summary>One site's database as the product's procedures see it.</summary>
 public interface ISiteStore
 {
-    /// <summary>Creates the schema in an empty database.</summary>
+    /// <summary>
+    /// Creates the schema in an empty database from the model, with no history of migrations: for tests and
+    /// tools, which make many. The product never calls it: the host migrates before it opens a site (decision 123).
+    /// </summary>
     Task CreateSchema(CancellationToken cancellationToken);
 
     /// <summary>Reads outside any transaction, as observations do; each read sees what is committed then.</summary>

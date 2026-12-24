@@ -33,7 +33,7 @@ public sealed class SiteDatabaseProviderTests
 
         Assert.Equal(
             "-c idle_in_transaction_session_timeout=30000 -c tcp_keepalives_idle=5 -c tcp_keepalives_interval=2 " +
-            "-c tcp_keepalives_count=3 -c tcp_user_timeout=10000 -c lock_timeout=5000 -c statement_timeout=30000",
+            "-c tcp_keepalives_count=3 -c tcp_user_timeout=10000 -c synchronous_commit=on -c lock_timeout=5000 -c statement_timeout=30000",
             builder.Options);
         Assert.True(builder.TcpKeepAlive);
         Assert.Equal(5, builder.TcpKeepAliveTime);

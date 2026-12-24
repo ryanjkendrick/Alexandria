@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using Alexandria.Core.Logging;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -120,13 +121,34 @@ public static class SiteDatabaseProviders
     /// pools, each bounded by the connection string's <c>Maximum Pool Size</c>, so the connections it
     /// may open are twice that, and a server's <c>max_connections</c> must allow both.
     /// </summary>
-    internal static DbContextOptionsBuilder<SiteDbContext> Use(this DbContextOptionsBuilder<SiteDbContext> builder, SiteDatabaseSettings settings, bool forWriters) =>
+    internal static DbContextOptionsBuilder<TContext> Use<TContext>(this DbContextOptionsBuilder<TContext> builder, SiteDatabaseSettings settings, bool forWriters)
+        where TContext : DbContext =>
         settings.Provider switch
         {
             Sqlite => builder.UseSqlite(settings.ConnectionString),
             PostgreSql => builder.UseNpgsql(PostgreSqlConnection(settings, forWriters)),
             _ => throw new NotSupportedException($"There is no site database provider named '{settings.Provider}'."),
         };
+
+    /// <summary>
+    /// Whether the settings name a database of SQLite's in a file that connections share through its
+    /// write-ahead log, which is what a site's database is. A database in memory has no log, and neither
+    /// it nor a cache shared between connections lets a reader go on beside a writer.
+    /// </summary>
+    internal static bool IsSqliteFile(SiteDatabaseSettings settings)
+    {
+        if (settings.Provider != Sqlite)
+        {
+            return false;
+        }
+
+        var connection = new SqliteConnectionStringBuilder(settings.ConnectionString);
+        return connection.DataSource.Length > 0
+            && !connection.DataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase)
+            && !connection.DataSource.Contains("mode=memory", StringComparison.OrdinalIgnoreCase)
+            && connection.Mode != SqliteOpenMode.Memory
+            && connection.Cache != SqliteCacheMode.Shared;
+    }
 
     /// <summary>
     /// The connection string a PostgreSQL context uses: the given one with TCP keepalives and, as
@@ -155,6 +177,11 @@ public static class SiteDatabaseProviders
         parameters.Add(Parameter("tcp_keepalives_interval", Seconds(settings.TcpKeepAliveInterval)));
         parameters.Add(Parameter("tcp_keepalives_count", settings.TcpKeepAliveCount));
         parameters.Add(Parameter("tcp_user_timeout", Milliseconds(settings.TcpUserTimeout)));
+
+        // Durable commits on every connection (decision 122): a commit a power cut took back after the peer
+        // had received its change would be a site that has gone back (I-10). It stands after the caller's own
+        // parameters, because the server takes the last of a name.
+        parameters.Add("-c synchronous_commit=on");
         if (forWriters)
         {
             parameters.Add(Parameter("lock_timeout", Milliseconds(settings.CounterLockTimeout)));
@@ -235,10 +262,17 @@ public static class SiteDatabaseProviders
 
     /// <summary>
     /// The isolation of a consistent read: repeatable read on PostgreSQL, which reads one snapshot for
-    /// the whole transaction; SQLite's transactions are serializable whatever is asked.
+    /// the whole transaction. SQLite's transactions are serializable whatever is asked, and what is asked
+    /// says how one begins: the driver begins a transaction deferred for read uncommitted, and immediate
+    /// for every other level. On a file a deferred one sees one state throughout and holds off no writer,
+    /// since the write-ahead log keeps that state for it (decision 112). The driver lets the level mean what it
+    /// says only over a shared cache, which <see cref="IsSqliteFile"/> leaves out; there, and in memory,
+    /// the transaction begins immediate.
     /// </summary>
-    internal static IsolationLevel ConsistentReadIsolation(string provider) =>
-        provider == PostgreSql ? IsolationLevel.RepeatableRead : IsolationLevel.Serializable;
+    internal static IsolationLevel ConsistentReadIsolation(SiteDatabaseSettings settings) =>
+        settings.Provider == PostgreSql ? IsolationLevel.RepeatableRead
+        : IsSqliteFile(settings) ? IsolationLevel.ReadUncommitted
+        : IsolationLevel.Serializable;
 
     private static string Parameter(string name, long value) =>
         $"-c {name}={value.ToString(CultureInfo.InvariantCulture)}";

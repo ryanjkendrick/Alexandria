@@ -14,10 +14,22 @@ namespace Alexandria.Infrastructure.Persistence;
 /// by the database (N-1). Every column of a replicated table is mapped with its role for the rules
 /// (<see cref="ColumnRole"/>), which <see cref="SiteModel"/> reads back for the schema checks; and
 /// every removal of a replicated row is recorded with its cause as the context saves. A projected
-/// column (P-1) is a shadow property of its table, absent from the row record.
+/// column (P-1) is a shadow property of its table, absent from the row record. The migrator alone uses
+/// a type derived from this one for each provider, which keeps the two sets of migrations apart.
 /// </summary>
-public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbContext(options)
+public class SiteDbContext : DbContext
 {
+    public SiteDbContext(DbContextOptions<SiteDbContext> options)
+        : base(options)
+    {
+    }
+
+    /// <summary>For the migrator's two contexts, each with options of its own type.</summary>
+    private protected SiteDbContext(DbContextOptions options)
+        : base(options)
+    {
+    }
+
     /// <summary>The tables holding replicated rows, by row type, in the order a seed lists them.</summary>
     internal static readonly IReadOnlyList<Type> ReplicatedRowTypes =
     [
@@ -133,6 +145,9 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         configurationBuilder.Properties<ValueList<EntityId>>().HaveConversion<JsonConverter<ValueList<EntityId>>>();
         configurationBuilder.Properties<ValueList<PromptSourceRecord>>().HaveConversion<JsonConverter<ValueList<PromptSourceRecord>>>();
         configurationBuilder.Properties<ValueList<CitationRecord>>().HaveConversion<JsonConverter<ValueList<CitationRecord>>>();
+        configurationBuilder.Properties<ValueList<string>>().HaveConversion<JsonConverter<ValueList<string>>>();
+        configurationBuilder.Properties<ChunkLocation>().HaveConversion<JsonConverter<ChunkLocation>>();
+        configurationBuilder.Properties<UnregisteredPeerReport>().HaveConversion<JsonConverter<UnregisteredPeerReport>>();
         configurationBuilder.Properties<ValueList<PeerIncarnation>>().HaveConversion<JsonConverter<ValueList<PeerIncarnation>>>();
         configurationBuilder.Properties<ValueList<PartedStream>>().HaveConversion<JsonConverter<ValueList<PartedStream>>>();
         configurationBuilder.Properties<ValueList<WaitingChange>>().HaveConversion<JsonConverter<ValueList<WaitingChange>>>();
@@ -217,6 +232,9 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(c => c.GenerationId).Role(ColumnRole.Reference);
             e.Property(c => c.Ordinal).Role(ColumnRole.History);
             e.Property(c => c.Text).Role(ColumnRole.History);
+            e.Property(c => c.Heading).Role(ColumnRole.History);
+            e.Property(c => c.Location).Role(ColumnRole.History);
+            e.Property(c => c.TokenCount).Role(ColumnRole.History);
             e.HasIndex(c => c.GenerationId);
         });
         Replicated<EmbeddingRow>(modelBuilder, "Embedding", v => v.Id, RowIdentity.Derived, e =>
@@ -323,7 +341,19 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         {
             e.ToTable("Receipt");
             e.HasKey(r => new { r.Kind, r.Key });
+
+            // Retention reads the activity events past their period, without the administrative ones.
+            e.HasIndex(r => new { r.Kind, r.AuditClass, r.StoredAt });
         });
+        modelBuilder.Entity<ChangeLogStartRow>(e =>
+        {
+            e.ToTable("ChangeLogStart");
+            e.HasKey(s => new { s.OriginSite, s.OriginIncarnation });
+            e.Property(s => s.OriginSite).HasColumnName("OriginSiteId");
+        });
+        SignIn(modelBuilder);
+        FilesAndJobs(modelBuilder);
+        Indexes(modelBuilder);
 
         // Derived data as one site keeps it (R-7, G-6, G-7).
         modelBuilder.Entity<GenerationStoreRow>(e =>
@@ -343,6 +373,71 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         {
             e.ToTable("DueEmbedding");
             e.HasKey(d => new { d.Source, d.SpaceId });
+        });
+    }
+
+    /// <summary>The sessions open at this site, and the state of signing in to each local account here (R-6).</summary>
+    private static void SignIn(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SessionRow>(e =>
+        {
+            e.ToTable("Session");
+            e.HasKey(s => s.Id);
+            e.HasIndex(s => s.SecretHash).IsUnique();
+            e.HasIndex(s => s.PrincipalId);
+        });
+        modelBuilder.Entity<LocalLoginStateRow>(e =>
+        {
+            e.ToTable("LocalLoginState");
+            e.HasKey(s => s.PrincipalId);
+        });
+    }
+
+    /// <summary>The index over the blob store with what pins a blob (K-5), the backups, and the work queue.</summary>
+    private static void FilesAndJobs(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<BlobRow>(e =>
+        {
+            e.ToTable("Blob");
+            e.HasKey(b => b.Hash);
+        });
+        modelBuilder.Entity<BlobPinRow>(e =>
+        {
+            e.ToTable("BlobPin");
+            e.HasKey(p => new { p.OwnerKind, p.OwnerId, p.BlobHash });
+            e.HasIndex(p => p.BlobHash);
+        });
+        modelBuilder.Entity<BackupRecordRow>(e =>
+        {
+            e.ToTable("BackupRecord");
+            e.HasKey(b => b.Id);
+        });
+        modelBuilder.Entity<JobRow>(e =>
+        {
+            e.ToTable("Job");
+            e.HasKey(j => j.Id);
+            e.HasIndex(j => new { j.Status, j.RunAfterRunTime });
+        });
+    }
+
+    /// <summary>The ingestion of each source, and the feed the in-memory indexes read.</summary>
+    private static void Indexes(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<IngestionStateRow>(e =>
+        {
+            e.ToTable("IngestionState");
+            e.HasKey(s => s.Source);
+        });
+        modelBuilder.Entity<IndexChangeRow>(e =>
+        {
+            e.ToTable("IndexChange");
+            e.HasKey(c => c.Sequence);
+            e.Property(c => c.Sequence).ValueGeneratedNever();
+        });
+        modelBuilder.Entity<IndexCursorRow>(e =>
+        {
+            e.ToTable("IndexCursor");
+            e.HasKey(c => c.Consumer);
         });
     }
 
@@ -377,6 +472,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         Replicated<LocalCredentialRow>(modelBuilder, "LocalCredential", c => c.PrincipalId, RowIdentity.KeyedByOwner, e =>
         {
             e.Property(c => c.PrincipalId).Role(ColumnRole.Key);
+            e.Property(c => c.SignInName).Role(ColumnRole.Register);
             e.Property(c => c.PasswordHash).Role(ColumnRole.Register);
             e.Property(c => c.IsEnabled).Role(ColumnRole.Register);
             e.Property(c => c.IsBreakGlass).Role(ColumnRole.Register);
@@ -384,6 +480,9 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(c => c.FieldHlcs).Role(ColumnRole.FieldClocks);
             e.Property(c => c.UpdatedHlc).Role(ColumnRole.FieldClocks);
             e.Property(c => c.OriginHlc).Role(ColumnRole.Coordinates);
+
+            // Not unique: two sites apart can give one name to two accounts, and whose it is is computed (P-10).
+            e.HasIndex(c => c.SignInName);
         });
         Replicated<RoleAssignmentRow>(modelBuilder, "RoleAssignment", r => r.Id, RowIdentity.Derived, e =>
         {
@@ -499,6 +598,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(r => r.CreatedAt).Role(ColumnRole.History);
             e.Property(r => r.Hlc).Role(ColumnRole.History);
             e.Property(r => r.Markdown).Role(ColumnRole.History);
+            e.Property(r => r.Summary).Role(ColumnRole.History);
             e.Property(r => r.IsStub).Role(ColumnRole.StubFlag);
             e.HasIndex(r => r.PageId);
         });
@@ -530,6 +630,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(v => v.FileName).Role(ColumnRole.History);
             e.Property(v => v.MediaType).Role(ColumnRole.History);
             e.Property(v => v.SizeBytes).Role(ColumnRole.History);
+            e.Property(v => v.Comment).Role(ColumnRole.History);
             e.Property(v => v.UploaderId).Role(ColumnRole.Reference);
             e.Property(v => v.CreatedAt).Role(ColumnRole.History);
             e.Property(v => v.Hlc).Role(ColumnRole.History);
@@ -544,6 +645,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(a => a.BlobHash).Role(ColumnRole.History);
             e.Property(a => a.FileName).Role(ColumnRole.History);
             e.Property(a => a.MediaType).Role(ColumnRole.History);
+            e.Property(a => a.SizeBytes).Role(ColumnRole.History);
             e.Property(a => a.DeletedHlc).Role(ColumnRole.Register);
             e.Property(a => a.DeletedOriginSite).HasColumnName("DeletedOriginSiteId").Role(ColumnRole.Coordinates);
             e.Property(a => a.DeletedOriginIncarnation).Role(ColumnRole.Coordinates);

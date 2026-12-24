@@ -1,7 +1,9 @@
 using System.Data;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Infrastructure.Persistence.Migrations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Infrastructure.Persistence;
 
@@ -16,19 +18,19 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     private readonly DbContextOptions<SiteDbContext> _readerOptions;
     private readonly DbContextOptions<SiteDbContext> _writerOptions;
     private readonly IsolationLevel _consistentRead;
+    private readonly SiteDatabaseSettings _settings;
+    private readonly IReadOnlyList<IInterceptor> _interceptors;
 
     public EfSiteStore(SiteDatabaseSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        _readerOptions = new DbContextOptionsBuilder<SiteDbContext>()
-            .Use(settings, forWriters: false)
-            .AddInterceptors(settings.Interceptors)
-            .Options;
-        _writerOptions = new DbContextOptionsBuilder<SiteDbContext>()
-            .Use(settings, forWriters: true)
-            .AddInterceptors(settings.Interceptors)
-            .Options;
-        _consistentRead = SiteDatabaseProviders.ConsistentReadIsolation(settings.Provider);
+        _settings = settings;
+        _interceptors = settings.Provider == SiteDatabaseProviders.Sqlite
+            ? [new SqliteConnectionInterceptor(SiteDatabaseProviders.IsSqliteFile(settings)), .. settings.Interceptors]
+            : settings.Interceptors;
+        _readerOptions = Options<SiteDbContext>(forWriters: false);
+        _writerOptions = Options<SiteDbContext>(forWriters: true);
+        _consistentRead = SiteDatabaseProviders.ConsistentReadIsolation(settings);
         Transactions = settings.Mechanism switch
         {
             SequenceMechanism.RowLock => new RowLockSequenceAllocator(NewWriterContext, settings.Provider, settings.Log),
@@ -43,6 +45,42 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     public ValueTask DisposeAsync() =>
         Transactions is IAsyncDisposable committer ? committer.DisposeAsync() : ValueTask.CompletedTask;
 
+    /// <summary>
+    /// Brings the database to the current schema by the provider's checked-in migrations (decision 113),
+    /// as a host or the command does before it opens a site: no procedure of the site makes a schema.
+    /// Migrating again changes nothing. A database that has tables and no history of migrations is of no
+    /// build this one knows: it is refused, and left as it was.
+    /// </summary>
+    public async Task Migrate(CancellationToken cancellationToken)
+    {
+        // Under a reader's settings: what bounds a statement of a write is not meant for one that alters a table.
+        await using SiteDbContext context = _settings.Provider == SiteDatabaseProviders.Sqlite
+            ? new SqliteMigrationContext(Options<SqliteMigrationContext>(forWriters: false))
+            : new PostgreSqlMigrationContext(Options<PostgreSqlMigrationContext>(forWriters: false));
+        await SiteMigrations.Apply(context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the database flushes a commit to the disk before it answers (decision 122): false for a
+    /// PostgreSQL server that runs with <c>fsync</c> off, which no setting of a connection makes up for and
+    /// which is not supported. On SQLite the setting is the connection's own, and every connection has it.
+    /// What to do with the answer is the host's.
+    /// </summary>
+    public async Task<bool> CommitsDurably(CancellationToken cancellationToken)
+    {
+        if (_settings.Provider != SiteDatabaseProviders.PostgreSql)
+        {
+            return true;
+        }
+
+        await using var context = NewContext();
+        return await PostgreSqlServer.Fsync(context.Database, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates the schema from the model in an empty database, with no history of migrations: for tests,
+    /// which make many. The product migrates (<see cref="Migrate"/>).
+    /// </summary>
     public async Task CreateSchema(CancellationToken cancellationToken)
     {
         await using var context = NewContext();
@@ -120,6 +158,10 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     private static async Task<List<object>> LoadAll<T>(SiteDbContext context, CancellationToken cancellationToken)
         where T : class =>
         [.. await context.Set<T>().ToListAsync(cancellationToken)];
+
+    private DbContextOptions<TContext> Options<TContext>(bool forWriters)
+        where TContext : DbContext =>
+        new DbContextOptionsBuilder<TContext>().Use(_settings, forWriters).AddInterceptors(_interceptors).Options;
 
     private SiteDbContext NewContext() => new(_readerOptions);
 

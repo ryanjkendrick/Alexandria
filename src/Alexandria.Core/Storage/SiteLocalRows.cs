@@ -23,6 +23,9 @@ public sealed record SiteCounter
     /// <summary>The sequence the next change of the current incarnation takes; 1 for the first (I-1).</summary>
     public required Sequence NextSequence { get; init; }
 
+    /// <summary>The sequence the next event of the index feed takes; 1 for the first. It runs on through an adoption.</summary>
+    public Sequence NextIndexSequence { get; init; } = new(1);
+
     /// <summary>The site's HLC: the last it stamped or observed (T-3).</summary>
     public Hlc? LastHlc { get; init; }
 
@@ -75,6 +78,9 @@ public sealed record SiteCounter
 
     /// <summary>The persisted running-time counter of K-2, as at the last write or stop.</summary>
     public required RunningTime RunTime { get; init; }
+
+    /// <summary>The fencing token of the one web process a site runs (ADR-0001); null while none has started.</summary>
+    public Guid? WebInstanceId { get; init; }
 
     /// <summary>The stream this instance writes, once it has adopted an incarnation.</summary>
     public OriginStream? Stream => Incarnation is { } incarnation ? new OriginStream(Site, incarnation) : null;
@@ -288,6 +294,13 @@ public sealed record SiteStateRow
     public bool OpenDegradedIfUnreachable { get; init; }
 
     /// <summary>
+    /// For a restore: the operator's choice to keep the site's tokens, host approvals and passwords.
+    /// Kept from the load until the restore ends, because the audit event of the reset is written only
+    /// with the adoption.
+    /// </summary>
+    public bool KeepSiteCredentials { get; init; }
+
+    /// <summary>
     /// For a restore that rejoins: its peer could not be reached at the adoption, so no high-water
     /// mark could be captured; the restore opens degraded on the acknowledgement, or captures the
     /// mark when completing it reaches the peer.
@@ -394,6 +407,14 @@ public sealed record SiteStateRow
     /// another kind ends it and lifts nothing.
     /// </summary>
     public bool LastAnsweredDeregisteredWithoutPeerRow { get; init; }
+
+    /// <summary>
+    /// K-1 for a site that holds no row for the peer that answered it (decision 122): the last answer of
+    /// that peer, with the peer and the instance that gave it, from which the alert of pruned history is
+    /// judged as it is from <see cref="ReplicationPeerRow.LastReportedIncarnations"/>. Null until one is
+    /// kept. Nothing writes it yet.
+    /// </summary>
+    public UnregisteredPeerReport? LastReportedIncarnationsWithoutPeerRow { get; init; }
 
     /// <summary>Why the adoption that follows a load was refused, while the site stays loaded and not adopted.</summary>
     public StampRefusal? AdoptionRefusal { get; init; }
@@ -546,6 +567,12 @@ public sealed record ReplicationPeerRow
 /// other changes of, from somewhere at or below <paramref name="Sequence"/> on, the lowest it told of.
 /// </summary>
 public sealed record PartedStream(SiteId Peer, OriginStream Stream, Sequence Sequence);
+
+/// <summary>
+/// K-1 (decision 122): what a peer that this site has not registered last reported of the incarnations it
+/// knows, and the incarnation its instance writes under, as its answer named it.
+/// </summary>
+public sealed record UnregisteredPeerReport(SiteId Peer, IncarnationId AnsweredBy, ValueList<PeerIncarnation> Incarnations);
 
 /// <summary>A change a peer named as held in its buffer for a missing dependency (I-10, decision 106).</summary>
 public sealed record WaitingChange(Coordinates Coordinates, ChangeId Change);

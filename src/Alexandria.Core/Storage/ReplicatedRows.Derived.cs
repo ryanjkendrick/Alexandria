@@ -116,6 +116,31 @@ public sealed record ChunkRow : ReplicatedRow
 
     public required string Text { get; init; }
 
+    /// <summary>The heading trail, outermost first; empty where there is none.</summary>
+    public required ValueList<string> Heading { get; init; }
+
+    public required ChunkLocation Location { get; init; }
+
+    /// <summary>The count of the text's tokens under the configuration, which the output hash leaves out.</summary>
+    public required int TokenCount { get; init; }
+
+    /// <summary>The row of one chunk of a generation, sharing the coordinates recorded for it.</summary>
+    public static ChunkRow Of(EntityId generation, int ordinal, EntityId id, ChunkContent chunk, Coordinates origin)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        return new ChunkRow
+        {
+            Id = id,
+            GenerationId = generation,
+            Ordinal = ordinal,
+            Text = chunk.Text,
+            Heading = chunk.Heading,
+            Location = chunk.Location,
+            TokenCount = chunk.TokenCount,
+            Origin = origin,
+        };
+    }
+
     public override EntityRef Entity => new(EntityKind.Chunk, Id);
 }
 

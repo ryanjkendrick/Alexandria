@@ -66,7 +66,7 @@ public sealed record PageRow : ReplicatedRow
 /// <c>PageRevision</c>: immutable (R-5). Its parent and merged-from edges form the revision graph
 /// (P-4, D-3). A purged revision keeps a stub row (X-6) while its page is not purged: its identifier,
 /// page, edges, HLC and coordinates, marked by <see cref="IsStub"/>, and nothing else; the text, the
-/// author and the creation time are gone.
+/// summary, the author and the creation time are gone.
 /// </summary>
 public sealed record PageRevisionRow : ReplicatedRow
 {
@@ -88,13 +88,16 @@ public sealed record PageRevisionRow : ReplicatedRow
     /// <summary>The text; null on a stub.</summary>
     public string? Markdown { get; init; }
 
+    /// <summary>The author's line about the revision; null where none was given, and on a stub.</summary>
+    public string? Summary { get; init; }
+
     /// <summary>The mark of a stub row (X-6).</summary>
     public bool IsStub { get; init; }
 
     public override EntityRef Entity => new(EntityKind.PageRevision, Id);
 
     /// <summary>The stub a purge leaves of this revision (X-6): what X-6 lists, and nothing else.</summary>
-    public PageRevisionRow AsStub() => this with { AuthorId = null, CreatedAt = null, Markdown = null, IsStub = true };
+    public PageRevisionRow AsStub() => this with { AuthorId = null, CreatedAt = null, Markdown = null, Summary = null, IsStub = true };
 
     /// <summary>The stub row of a purged revision, from the stub its purge carries (X-6).</summary>
     public static PageRevisionRow StubOf(RevisionStub stub)
@@ -162,7 +165,7 @@ public sealed record DocumentRow : ReplicatedRow
 /// <summary>
 /// <c>DocumentVersion</c>: immutable (R-5); its bytes are a blob named by its hash. A purged version
 /// keeps a stub row as a revision does (X-6): identifier, document, edges, HLC and coordinates, and
-/// no blob, file name, media type, size, uploader or creation time.
+/// no blob, file name, media type, size, comment, uploader or creation time.
 /// </summary>
 public sealed record DocumentVersionRow : ReplicatedRow
 {
@@ -186,6 +189,9 @@ public sealed record DocumentVersionRow : ReplicatedRow
     /// <summary>The size of the version's bytes, a property of the immutable blob and not a count (R-6); null on a stub.</summary>
     public long? SizeBytes { get; init; }
 
+    /// <summary>The uploader's line about the version; null where none was given, and on a stub.</summary>
+    public string? Comment { get; init; }
+
     public EntityId? UploaderId { get; init; }
 
     /// <summary>The origin's creation time; null on a stub.</summary>
@@ -205,6 +211,7 @@ public sealed record DocumentVersionRow : ReplicatedRow
         FileName = null,
         MediaType = null,
         SizeBytes = null,
+        Comment = null,
         UploaderId = null,
         CreatedAt = null,
         IsStub = true,
@@ -243,6 +250,9 @@ public sealed record AttachmentRow : ReplicatedRow
     public required string FileName { get; init; }
 
     public required string MediaType { get; init; }
+
+    /// <summary>The size of the attachment's bytes, a property of the immutable blob and not a count (R-6).</summary>
+    public long SizeBytes { get; init; }
 
     /// <summary>The HLC of the delete the register holds, the highest; null while none.</summary>
     public Hlc? DeletedHlc { get; init; }

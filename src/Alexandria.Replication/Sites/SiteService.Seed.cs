@@ -145,7 +145,6 @@ public sealed partial class SiteService
     {
         ArgumentNullException.ThrowIfNull(peer);
         var document = SeedDocument.FromBytes(seed);
-        await _store.CreateSchema(cancellationToken);
         StartRunning(RunningTime.Zero);
         await _transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
         return await Adopt(peer, cancellationToken);
