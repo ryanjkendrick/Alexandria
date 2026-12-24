@@ -49,10 +49,10 @@ consequences of the decision itself.
 - Every write on a site passes through one counter lock, so that sequence and HLC follow commit
   order (T-1, T-2). The lock has limits and a write-rate target tested on PostgreSQL in phase 0,
   with a single-committer design as the fallback.
-- Time is handled without ever rewriting a timestamp (T-3 to T-8), and a site that goes back in
-  time through a restore or a seed becomes a new incarnation with the old one fenced (I-1 to I-8).
-- State is registers, grow-only sets and immutable history, with removal as a value on a row that
-  is kept (R-1 to R-8); everything structural is a projection (P-1 to P-9). Replicated cross-row
+- Time is handled without ever rewriting a timestamp (T-3 to T-8), and a site that goes back in time
+  through a restore or a seed becomes a new incarnation with the old one fenced (I-1 to I-10).
+- State is registers, grow-only sets and immutable history, with removal as a value on a row that is
+  kept (R-1 to R-9); everything structural is a projection (P-1 to P-10). Replicated cross-row
   references are not database foreign keys (N-5), and page URLs are id-based so that no slug
   projection is needed ([ADR-0014](ADR-0014-id-based-page-urls.md)).
 - Changes declare dependencies and are buffered until those exist, because per-origin order does

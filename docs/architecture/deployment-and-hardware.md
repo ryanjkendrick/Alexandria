@@ -264,7 +264,10 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
 
 A PostgreSQL server for the product runs with `fsync` on, which is its default. A server with it off
 is not supported: a power cut could take back commits that the other site has already received (rule
-I-10 in [convergence-rules.md](convergence-rules.md)).
+I-10 in [convergence-rules.md](convergence-rules.md)). The web process, the worker and the commands
+that write to the database ask the server for it when they start, and refuse to go on where the
+answer is not `on`, naming the setting. It is asked at the start only, so a server changed while
+they run is found at the next start.
 
 ## Ports (defaults)
 
@@ -281,8 +284,10 @@ I-10 in [convergence-rules.md](convergence-rules.md)).
 - Releases follow semantic versioning. Replication is compatible across one minor version so sites
   can be upgraded one at a time; unknown change types are buffered, never dropped (see the
   replication document).
-- Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at
-  start-up when enabled.
+- Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at start-up
+  when enabled. A new site needs one of the two as well: the schema must be there before the site is
+  initialised or its seed is loaded, because neither makes one. A database that has tables and no
+  history of migrations is refused.
 - Extractor and chunker changes carry version numbers and a chunking-configuration change creates a
   new content-addressed configuration that an administrator makes active; after an upgrade
   the ingestion job re-processes affected content in the background, and the previous generation

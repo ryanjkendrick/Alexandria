@@ -23,6 +23,10 @@ Design points:
   conversation created at either site references one identity; on reconnection the duplicate
   `Create` changes are idempotent. `Realm` is the canonical domain name, so the provider namespace
   is the same at every site. Group principals also store their SID.
+- A name that the directory gives is cleaned before it is stored (rule R-9): what the two databases
+  cannot both keep becomes U+FFFD. The cleaned name is the one compared with the stored name, so that
+  a synchronisation does not write it again each cycle. An identifier is never changed, and one that
+  would need it is refused.
 - Multi-domain forests: the LDAP provider is configured per domain (or against a global catalogue
   for lookups), and `tokenGroups` SIDs from trusted domains are resolved through the configured
   domain list. Users from untrusted domains cannot log in.

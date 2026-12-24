@@ -63,7 +63,7 @@ scope of its own never travels in another change's payload (X-9):
 | `Payload` | JSON with the new state (for `Update`, the changed fields each with its own HLC) |
 | `Dependencies` | Identifiers of entities this change requires to exist, live or tombstoned (the project of a new page, the parent page, the parents of a revision, the heads a delete observed, the source version of a chunk generation). Dependencies always name entities, never changes (N-4): a `PublishEmbeddings` is judged against the state of rows (D-4) |
 | `ActorId` | Who did it; empty on the purge that is an owner's deletion of their own conversation |
-| `BlobHashes` | Blobs the change references (document bytes, and the vector arrays of `PublishEmbeddings`); must be present before the change is applied, and are treated as live by the collector while the change sits in the buffer |
+| `BlobHashes` | Blobs the change references (document bytes and, from phase 2 on, the vector arrays of `PublishEmbeddings`, which until then travel in the payload and are not named here); must be present before the change is applied, and are treated as live by the collector while the change sits in the buffer |
 | `IsStub` | Set when the payload was removed because an entity in the scope is purged (rule X-2). A stub is a no-op wherever it is received; a `Purge` is never one |
 | `RemovalVersion`, `PurgeRoot` | Empty unless the change is a `Purge`: the removal version its origin implements for the entity type (D-9), and the root of the purged entity, on which the purge takes its lock |
 
@@ -214,10 +214,10 @@ second site exists is orderable when replication is enabled.
 
 #### Incarnations and fencing
 
-A site that is restored from a backup, or re-seeded, would otherwise re-issue sequence numbers
-that its peer has already applied, and the peer would silently never pull the new changes. Rules
-I-1 to I-8 in [convergence-rules.md](convergence-rules.md#incarnations) prevent that. The reasons
-behind the less obvious ones:
+A site that is restored from a backup, or re-seeded, would otherwise re-issue sequence numbers that
+its peer has already applied, and the peer would silently never pull the new changes. Rules I-1 to
+I-10 in [convergence-rules.md](convergence-rules.md#incarnations) prevent that. The reasons behind
+the less obvious ones:
 
 - **Random, not incremented (I-1).** Restoring the same backup twice produces two distinct
   incarnations, and nothing inside the snapshot needs to be trusted to be unique.
@@ -292,10 +292,11 @@ has caught up on B's stream. Rules D-1 to D-10 in
 [convergence-rules.md](convergence-rules.md#dependencies-and-apply) cover this. In outline:
 
 - Each change is judged in a **fixed order** (D-7): the purge check, then clock skew, then an
-  unknown type or removal version, then dependencies, and only then is it applied by its own rule.
-  Before that a change is admitted or turned away: one above a fence is rejected, and one
-  already held is skipped. A change moves the site's clock only once it has passed the skew
-  check (T-3), so a no-op stamped far ahead cannot carry the receiver past the skew bound.
+  unknown type or removal version, then dependencies, and only then is it applied by its own rule. A
+  text that no site may store is replaced as the payload is read, and reported (R-9). Before it is
+  judged a change is admitted or turned away: one above a fence is rejected, and one already held is
+  skipped. A change moves the site's clock only once it has passed the skew check (T-3), so a no-op
+  stamped far ahead cannot carry the receiver past the skew bound.
 - A change is **buffered** until what it names exists, live, tombstoned or purged (D-1, D-2).
   Graph edges are dependencies, so a projection is never computed over a partial graph (D-3).
 - An embedding set is judged against the state of rows, never against a change identifier
@@ -512,20 +513,20 @@ Directory group *principals* are created through a replicated `Create` (idempote
 are derived, N-2), so a `ProjectMembership` that names a group can always be satisfied at the peer.
 
 Derived data replicates as immutable **derivation generations** (`PublishGeneration`) and
-**embedding sets** (`PublishEmbeddings`, one change per generation and embedding space, whose
-vector array travels as a blob named in `BlobHashes` rather than as JSON in the payload), described
-in [document-pipeline.md](document-pipeline.md#derivation-generations). Embeddings are keyed by an
-immutable embedding-space identity; the set of spaces each site serves is an attribute of that
-site's own `Site` row, written in the same transaction as the site's cut-over or retirement of a
-space, and re-asserted from the site's own local state with a fresh HLC after a restore (a peer's
-newer register value must not describe what the restored site serves). It is a hint for the
+**embedding sets** (`PublishEmbeddings`, one change per generation and embedding space, whose vector
+array travels, from phase 2 on, as a blob named in `BlobHashes` rather than as JSON in the payload),
+described in [document-pipeline.md](document-pipeline.md#derivation-generations). Embeddings are
+keyed by an immutable embedding-space identity; the set of spaces each site serves is an attribute
+of that site's own `Site` row, written in the same transaction as the site's cut-over or retirement
+of a space, and re-asserted from the site's own local state with a fresh HLC after a restore (a
+peer's newer register value must not describe what the restored site serves). It is a hint for the
 embedding reconciler, not a promise (G-7). Three rules keep derived data convergent whatever the
 arrival order: one text per generation, chosen by origin (G-3); embedding sets judged against
-generation rows in a fixed order (D-4); and one vector per chunk and space, chosen by origin
-(G-4). Derived rows are a cache that each site keeps by its own predicate, so what is claimed to
-converge is the selection for current sources, not the set of rows retained for superseded ones
-(G-6). **Rendered views** of documents (reading-view HTML, extracted images) are site-local
-derived data, produced on demand at each site; they are not replicated.
+generation rows in a fixed order (D-4); and one vector per chunk and space, chosen by origin (G-4).
+Derived rows are a cache that each site keeps by its own predicate, so what is claimed to converge
+is the selection for current sources, not the set of rows retained for superseded ones (G-6).
+**Rendered views** of documents (reading-view HTML, extracted images) are site-local derived data,
+produced on demand at each site; they are not replicated.
 
 ## Conflict handling
 
@@ -638,8 +639,8 @@ sites.
 ## Compatibility between versions
 
 Replication is compatible across one minor version so sites can be upgraded one at a time. The
-rules that make this true: unknown payload fields are ignored; a change with an unknown
-`EntityType` or `Operation` is **buffered, never dropped** (D-9), without stalling the received
+rules that make this true: a change whose payload carries a field the build does not know, or
+whose `EntityType` or `Operation` it does not know, is **buffered, never dropped** (D-9), without stalling the received
 cursor, and applied once the site is upgraded; the protocol version is exchanged on every pull and
 a mismatch beyond one minor version pauses replication with an alert rather than guessing.
 
