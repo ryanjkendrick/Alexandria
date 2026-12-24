@@ -26,7 +26,7 @@ namespace Alexandria.Replication.Tests.Product;
 // test's own sites caused them (Output says how that is told). A package that
 // adds a content field or an entry point adds one line to Writes below; a project that begins to log
 // moves from Exempt to Covered, with a line in Writes that drives it.
-public sealed class MarkerTests
+public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixture<MarkerTests.MadeForTheClass>
 {
     // Every project under src is in one of the two lists. A covered project's events must each be
     // raised here, or be named in Unraised with the reason this test cannot raise it.
@@ -142,6 +142,13 @@ public sealed class MarkerTests
             await write(drive);
         }
 
+        // From inside a transaction of each site, where the product's own statements are sent.
+        a.Transactions.At(1, () => WriteByEachFilteredWay("a-write-at-the-site"));
+        var last = (await a.Site.CreateLabel(administrator, "last", Cancel)).AssertCommitted();
+        b.Transactions.At(1, () => WriteByEachFilteredWay("a-pull-at-the-peer"));
+        await b.PullFrom(a);
+        Assert.Contains(await b.Read(r => r.All<LabelRow>(Cancel)), l => l.Id == last.Id);
+
         // The content host is not built yet (P1A-11): its request is stood for here, a capability in
         // the path, and content in the failure.
         marks.Current = "the request for content";
@@ -152,6 +159,10 @@ public sealed class MarkerTests
 
         // Had nothing reached the search, it would find nothing.
         Assert.Contains(RecordedPath.Identify(capability), written, StringComparison.Ordinal);
+
+        // Nor would it by a way that is not the log's, if the sites' work ran where the search takes it for another test's.
+        AssertHeard(written, "a-write-at-the-site");
+        AssertHeard(written, "a-pull-at-the-peer");
         var found = marks.All.Where(m => written.Contains(m.Value, StringComparison.OrdinalIgnoreCase)).Select(m => m.Where).ToList();
         Assert.True(found.Count == 0, "Content or a capability was written, from: " + string.Join("; ", found));
 
@@ -213,42 +224,43 @@ public sealed class MarkerTests
     }
 
     // The listeners are the process's, and the tests of a run share it. The flow of another test is stood for by
-    // another name, since a test cannot run in one.
+    // another name, since a test cannot run in one. A listener of somebody else's asks for every activity, so that
+    // the other test's is made, and is offered to the search.
     [Fact]
     public async Task The_search_hears_this_test_and_what_runs_for_no_test_and_never_another_test()
     {
-        var test = new AsyncLocal<string?> { Value = "this" };
+        var flow = new AsyncLocal<Flow> { Value = new("collection", "test") };
         using var elsewhere = new StringWriter();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == Marker,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+        };
+        ActivitySource.AddActivityListener(listener);
         var console = Console.Out;
         Console.SetOut(elsewhere);
         string written;
         try
         {
-            using var output = new Output(() => test.Value);
-            using var source = new ActivitySource("Marker");
-            using var meter = new Meter("Marker");
-            var counter = meter.CreateCounter<long>("counted");
-            void Write(string flow)
-            {
-                Console.Out.WriteLine($"standard-output-{flow}");
-                Trace.WriteLine($"trace-{flow}");
-                source.StartActivity($"activity-{flow}")?.Dispose();
-                counter.Add(1, new KeyValuePair<string, object?>("key", $"metric-{flow}"));
-            }
-
-            Write("this");
-            await Task.Run(() => Write("this-later"), Cancel);
-            await Task.Run(
+            using var output = new Output(() => flow.Value);
+            Task WriteAs(Flow writer, string what) => Task.Run(
                 () =>
                 {
-                    test.Value = "neighbour";
-                    Write("neighbour");
+                    flow.Value = writer;
+                    WriteByEachFilteredWay(what);
                 },
                 Cancel);
+
+            WriteByEachFilteredWay("own");
+            await Task.Run(() => WriteByEachFilteredWay("later"), Cancel);
+            await WriteAs(new("collection", null), "fixture");
+            await WriteAs(new("collection", "second test"), "neighbour");
+            await WriteAs(new("second collection", "second test"), "stranger");
+            await WriteAs(new("second collection", null), "strange-fixture");
             Task alone;
             using (ExecutionContext.SuppressFlow())
             {
-                alone = Task.Run(() => Write("no-test"), Cancel);
+                alone = Task.Run(() => WriteByEachFilteredWay("nobody"), Cancel);
             }
 
             await alone;
@@ -259,28 +271,80 @@ public sealed class MarkerTests
             Console.SetOut(console);
         }
 
+        Assert.All(["own", "later", "fixture", "nobody"], what => AssertHeard(written, what));
         Assert.All(
-            from way in new[] { "standard-output", "trace", "activity", "metric" } from flow in new[] { "this", "this-later", "no-test" } select $"{way}-{flow}\n",
-            expected => Assert.Contains(expected, written.ReplaceLineEndings("\n").Replace(" \n", "\n", StringComparison.Ordinal), StringComparison.Ordinal));
-        Assert.DoesNotContain("-neighbour", written, StringComparison.Ordinal);
-        Assert.Contains("standard-output-neighbour", elsewhere.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("standard-output-this", elsewhere.ToString(), StringComparison.Ordinal);
+            ["-neighbour", "-stranger", "-strange-fixture"],
+            what =>
+            {
+                Assert.DoesNotContain(what, written, StringComparison.Ordinal);
+                Assert.Contains("standard-output" + what, elsewhere.ToString(), StringComparison.Ordinal);
+            });
+        Assert.DoesNotContain("standard-output-own", elsewhere.ToString(), StringComparison.Ordinal);
+    }
+
+    // The same of xunit's own flows: this test's, and that of a fixture, in which the class's collection makes what
+    // its tests share before any of them runs.
+    [Fact]
+    public void What_a_fixture_makes_is_heard_by_its_tests_and_a_capture_a_fixture_makes_hears_them()
+    {
+        var test = Flow.Running();
+        Assert.Equal(TestContext.Current.Test!.UniqueID, test.Test);
+        Assert.Equal(TestContext.Current.TestCollection!.UniqueID, test.Collection);
+        Assert.NotEqual(test.Collection, test.Test);
+        Assert.Equal(test with { Test = null }, made.RunsIn);
+
+        using (var output = new Output())
+        {
+            ExecutionContext.Run(made.Context, _ => WriteByEachFilteredWay("in-the-fixture"), null);
+            AssertHeard(output.Text(), "in-the-fixture");
+        }
+
+        Output? shared = null;
+        ExecutionContext.Run(made.Context, _ => shared = new Output(), null);
+        using (shared)
+        {
+            WriteByEachFilteredWay("in-the-test");
+            AssertHeard(shared!.Text(), "in-the-test");
+        }
     }
 
     // A test that writes without end fails, and says which source it was, instead of filling the process's memory.
-    [Fact]
-    public void What_is_kept_is_bounded_and_more_than_the_bound_fails_with_the_source_that_wrote_it()
+    [Theory]
+    [InlineData("log Endless")]
+    [InlineData("standard output, error or trace")]
+    [InlineData("activity Marker")]
+    [InlineData("measurement counted")]
+    public void What_is_kept_is_bounded_and_more_than_the_bound_fails_with_the_source_that_wrote_it(string source)
     {
-        using var output = new Output(bound: 10_000);
+        const int Bound = 10_000;
+        using var output = new Output(bound: Bound);
         var logger = output.Factory.CreateLogger("Endless");
+        using var activities = new ActivitySource(Marker);
+        using var meter = new Meter(Marker);
+        var counter = meter.CreateCounter<long>("counted");
         for (var i = 0; i < 1_000; i++)
         {
-            logger.LogInformation("the same line again");
+            var line = $"line {i} of a thousand, each another";
+            switch (source)
+            {
+                case "log Endless":
+                    logger.LogInformation("{Line}", line);
+                    break;
+                case "activity Marker":
+                    activities.StartActivity(line)?.Dispose();
+                    break;
+                case "measurement counted":
+                    counter.Add(1, new KeyValuePair<string, object?>("key", line));
+                    break;
+                default:
+                    Console.Out.WriteLine(line);
+                    break;
+            }
         }
 
+        Assert.InRange(output.Kept, Bound / 4, Bound);
         var error = Assert.ThrowsAny<Exception>(output.Text);
-
-        Assert.Contains("log Endless: ", error.Message, StringComparison.Ordinal);
+        Assert.Contains(source + ": ", error.Message, StringComparison.Ordinal);
     }
 
     // Read from the compiled assemblies, so that a .razor file or a call written any way counts.
@@ -297,6 +361,24 @@ public sealed class MarkerTests
         Assert.All(Exempt, e => Assert.Empty(LoggingCalls(AssemblyPath(e.Project)).Select(call => $"{e.Project} calls {call}: move it to Covered.")));
         Assert.All(Covered, project => Assert.NotEmpty(LoggingCalls(AssemblyPath(project))));
     }
+
+    private const string Marker = "Marker";
+
+    /// <summary>Writes <paramref name="what"/> by every way that reaches the search from the whole process.</summary>
+    private static void WriteByEachFilteredWay(string what)
+    {
+        Console.Out.WriteLine($"standard-output-{what}");
+        Console.Error.WriteLine($"standard-error-{what}");
+        Trace.WriteLine($"trace-{what}");
+        using var source = new ActivitySource(Marker);
+        source.StartActivity($"activity-{what}")?.Dispose();
+        using var meter = new Meter(Marker);
+        meter.CreateCounter<long>("counted").Add(1, new KeyValuePair<string, object?>("key", $"measurement-{what}"));
+    }
+
+    private static void AssertHeard(string written, string what) => Assert.All(
+        ["standard-output", "standard-error", "trace", "activity", "measurement"],
+        way => Assert.Contains($"{way}-{what}", written, StringComparison.Ordinal));
 
     private static string AssemblyPath(string project)
     {
@@ -465,12 +547,38 @@ public sealed class MarkerTests
     }
 
     /// <summary>
+    /// For which test the code that asks is run: the collection and the test, by xunit's identifiers, which its
+    /// context carries to whatever the test starts. There is no test yet where a collection makes a fixture, and
+    /// neither where nothing of a test's is carried.
+    /// </summary>
+    private readonly record struct Flow(string? Collection, string? Test)
+    {
+        public static Flow Running() => new(TestContext.Current.TestCollection?.UniqueID, TestContext.Current.Test?.UniqueID);
+
+        /// <summary>
+        /// Whether what runs in <paramref name="other"/> is this one's or nobody's. A fixture's is that of each test
+        /// of its collection, which run one after another.
+        /// </summary>
+        public bool Hears(Flow other) =>
+            other.Collection is null || (other.Collection == Collection && (other.Test is null || Test is null || other.Test == Test));
+    }
+
+    /// <summary>What a fixture of this class runs in, kept for the tests.</summary>
+    public sealed class MadeForTheClass
+    {
+        public ExecutionContext Context { get; } = ExecutionContext.Capture()!;
+
+        /// <summary>The <see cref="Flow"/>, as an object since that type is the class's own.</summary>
+        internal object RunsIn { get; } = Flow.Running();
+    }
+
+    /// <summary>
     /// Everything written while it lives by the test that made it. The log is given to that test's sites alone.
     /// The other ways are the process's: standard output and error, the trace listeners, activities and
     /// measurements reach it from every test that runs beside it, and on PostgreSQL the driver measures each
     /// statement of theirs in some thousands of characters. So of those it keeps what runs in the flow of its own
-    /// test, whatever thread that is on, and what runs in no test's, such as a timer that carries no flow; what
-    /// runs in another test's it lets pass. The instruments that are asked for their value answer once, at the
+    /// test, whatever thread that is on, or of a fixture of its collection, and what runs in no test's, such as a
+    /// timer that carries no flow; what runs in another test's it lets pass (<see cref="Flow"/>). The instruments that are asked for their value answer once, at the
     /// end, for the whole process.
     /// <para>
     /// A line is kept once, since it is only searched; and past the bound nothing is kept and the search fails.
@@ -484,8 +592,8 @@ public sealed class MarkerTests
 
         private readonly ConcurrentDictionary<string, bool> _lines = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, long> _characters = new(StringComparer.Ordinal);
-        private readonly Func<string?> _test;
-        private readonly string? _own;
+        private readonly Func<Flow> _running;
+        private readonly Flow _own;
         private readonly long _bound;
         private long _all;
         private readonly ConcurrentDictionary<int, bool> _events = new();
@@ -497,14 +605,14 @@ public sealed class MarkerTests
         private readonly ActivityListener _activities;
         private readonly MeterListener _meters = new();
 
-        /// <param name="test">The name of the test in whose flow the caller runs, or null in none's; xunit's, if not given.</param>
+        /// <param name="running">Whose flow the caller runs in; xunit's, if not given.</param>
         /// <param name="bound">How many characters may be written, counting a line each time it is.</param>
-        public Output(Func<string?>? test = null, long bound = Bound)
+        public Output(Func<Flow>? running = null, long bound = Bound)
         {
-            _test = test ?? RunningTest;
-            _own = _test();
+            _running = running ?? Flow.Running;
+            _own = _running();
             _bound = bound;
-            Assert.NotNull(_own);
+            Assert.NotNull(_own.Collection);
             _shared = TextWriter.Synchronized(_standard);
             Console.SetOut(new Heard(this, _out));
             Console.SetError(new Heard(this, _error));
@@ -535,8 +643,19 @@ public sealed class MarkerTests
         /// <summary>The identifiers of the events the product's log was given.</summary>
         public ICollection<int> Events => _events.Keys;
 
-        /// <summary>Whether what runs now runs for the test that made this, or for none.</summary>
-        private bool Hears => _test() is not { } test || test == _own;
+        /// <summary>How many characters are kept.</summary>
+        public long Kept
+        {
+            get
+            {
+                lock (_shared)
+                {
+                    return _lines.Keys.Sum(l => (long)l.Length) + _standard.GetStringBuilder().Length;
+                }
+            }
+        }
+
+        private bool Hears => _own.Hears(_running());
 
         public string Text()
         {
@@ -565,10 +684,6 @@ public sealed class MarkerTests
             Factory.Dispose();
         }
 
-        // A test's class and collection are made in a flow of the collection's, where there is no test yet.
-        private static string? RunningTest() =>
-            TestContext.Current is { TestCollection: { } collection } context ? context.Test?.UniqueID ?? collection.UniqueID : null;
-
         private bool Counts(string source, int characters)
         {
             _characters.AddOrUpdate(source, characters, (_, before) => before + characters);
@@ -583,15 +698,21 @@ public sealed class MarkerTests
             }
         }
 
-        private void Record(Activity activity) => Keep("activity " + activity.Source.Name, string.Join(
-            ' ',
-            [
-                activity.DisplayName,
-                activity.StatusDescription,
-                .. activity.TagObjects.Select(t => $"{t.Key}={t.Value}"),
-                .. activity.Events.Select(e => $"{e.Name} {string.Join(' ', e.Tags.Select(t => $"{t.Key}={t.Value}"))}"),
-                .. activity.Baggage.Select(t => $"{t.Key}={t.Value}"),
-            ]));
+        private void Record(Activity activity)
+        {
+            if (Hears)
+            {
+                Keep("activity " + activity.Source.Name, string.Join(
+                    ' ',
+                    [
+                        activity.DisplayName,
+                        activity.StatusDescription,
+                        .. activity.TagObjects.Select(t => $"{t.Key}={t.Value}"),
+                        .. activity.Events.Select(e => $"{e.Name} {string.Join(' ', e.Tags.Select(t => $"{t.Key}={t.Value}"))}"),
+                        .. activity.Baggage.Select(t => $"{t.Key}={t.Value}"),
+                    ]));
+            }
+        }
 
         private void Measured(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
         {
