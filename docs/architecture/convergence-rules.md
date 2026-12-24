@@ -63,13 +63,13 @@ A local creation of such a row at a site that already holds it writes what diffe
 else: nothing where nothing differs, as for a label, and an update of the registers that differ,
 as for a directory principal created again under another display name.
 
-When two sites create one such row, a field that is a register merges as a register (R-1) where a
-creation wrote it (R-2), and every other field of the creation follows the creation from the lowest
-site id, where the row's own rule does not say otherwise (G-3 for a generation, G-4 for a vector). A
-space's probe vectors, which each creator computes independently, are such a field. One site can
-also create a row twice, under two of its incarnations, as when a restored site creates again what
-its earlier incarnation created after the backup: between two creations from one site, the one with
-the lowest HLC wins.
+When two sites create one such row, a field that is a register merges as a register (R-1), and a
+creation that did not write it has no say in it (R-2); every field that is not a register follows
+the creation from the lowest site id, where the row's own rule does not say otherwise (G-3 for a
+generation, G-4 for a vector). A space's probe vectors, which each creator computes independently,
+are such a field. One site can also create a row twice, under two of its incarnations, as when a
+restored site creates again what its earlier incarnation created after the backup: between two
+creations from one site, the one with the lowest HLC wins.
 
 **N-3. Rows record origin coordinates.** Every replicated row created by a change of its own records
 the coordinates of that change. Rows published as a set, the chunks of a generation and the vectors
@@ -580,7 +580,8 @@ again after a higher one has overwritten it cannot be told from a losing write, 
 superseded too, so "replayed" is not a complete record of replays. The register therefore holds the
 requested value with the highest HLC whatever the arrival order. A local update that sets no field
 changes nothing and writes no change: it succeeds, as creating a directory principal again under the
-name it has does (N-2).
+name it has does (N-2). So does a local creation of a project's model policy or of a credential that
+gives no value.
 
 **R-2. Independent fields have independent clocks.** Where fields of a row are merged separately,
 each has its own HLC (`FieldHlcs`) and R-1 applies per field. The creation of a row that another
@@ -668,7 +669,8 @@ Derived data is the exception, because its text is bound to a hash (G-3, G-8) an
 A received publication that holds one is rejected and reported (D-7); an embedding set may wait for
 it, which holds no watermark (D-4). A rejected publication is applied in no form, and the log keeps
 it as it came, so that every site that is served it judges the same text. In the log such a
-character is an escape of the payload's JSON, which both databases can store.
+character is an escape of the payload's JSON, which both databases can store, the payload being kept
+as text.
 
 The load of a seed replaces such a character in a row in the same way, and names the row. The chunks
 of a generation of which one holds it are not stored, nor the vectors on them, and neither is a
@@ -919,10 +921,11 @@ A change that was admitted and that its own rule rejects, for whatever reason (a
 fault, or a publication for its text, its form or its hash), is stored in the log with that
 disposition, and is from then on a change of its stream as any other: the cursor and the watermark
 pass it, it is acknowledged, pruned and served (K-1, I-7), and the site that receives it judges it
-for itself. What is turned away at admission is in no log and is served by nobody: where its
-coordinates are held under another identifier, the change that holds them is what stands in the log
-and is served there. A row above the received cursor of its stream is no part of the stream: it is
-not served, and does not count as where the stream is served from.
+for itself. A change rejected at admission is not stored in this site's log and is not served from
+it: where its coordinates are held under another identifier, the change that holds them is what
+stands in the log and is served. A row above the received cursor of its stream, or above the last
+sequence written where the stream is the site's own, is no part of the stream: it is not served, and
+does not count as where the stream is served from.
 
 A change buffered for a missing dependency is judged again when what it waits for arrives, in the
 batch that brings it and not only at the next exchange, so that the applied watermark is held back
@@ -1025,10 +1028,10 @@ later.
 buffered without stalling the received cursor and applied once the site is upgraded. So is a change
 of a known type whose payload the receiver's build cannot read, or whose payload carries a member
 that build does not know: it is a change the build does not know how to apply, and applying it in
-part would leave the two sites different on what was skipped. A publication or an embedding set that
-can be read and contradicts itself is not such a change: it is rejected (D-7). A release may
-therefore add a member to a payload without a new operation; older builds wait. A payload with a
-text that R-9 refuses is not such a change: it is read with the characters replaced (R-9). A `Purge`
+part would leave the two sites different on what was skipped. A release may therefore add a member
+to a payload without a new operation; older builds wait. A publication or an embedding set that can
+be read and contradicts itself is not such a change: it is rejected (D-7). A payload with a text
+that R-9 refuses is not such a change: it is read with the characters replaced (R-9). A `Purge`
 carries the **removal version** its origin implements for the entity type, and a receiver that
 implements a lower one treats it as an unknown operation: it is buffered whole and never applied in
 part. Writes the receiver accepts to that entity meanwhile are removed when the purge is applied.
@@ -1246,11 +1249,14 @@ its quoted text, **whenever the citation arrives**: a citation's quoted text is 
 exactly when its source, or the page or document the source belongs to, is in the purge set there,
 and the payload of a change that carries such a citation loses that quoted text too. The payloads of
 the entity's remaining change-log rows, the purge's own excepted (X-2), are replaced by stubs, so
-sequences stay gap-free (T-1) and no peer or seed is sent the content again. A change in the buffer
-that has the entity in its purge scope becomes a stub and leaves the buffer, so nothing waits for
-what the purge removed and the applied watermark is not held back (D-5); it is recorded as a no-op
-for a purged entity, since it arrived whole. Its blobs become unreferenced and pass through the
-collector (K-5).
+sequences stay gap-free (T-1) and no peer or seed is sent the content again. One change escapes
+this: a received publication or embedding set whose scope does not name its source, or the page or
+document the source belongs to, is rejected (D-7), and a purge of what the scope leaves out does not
+find it, so its payload stays in the log, and is served from it, until K-1 prunes the row. A change
+in the buffer that has the entity in its purge scope becomes a stub and leaves the buffer, so
+nothing waits for what the purge removed and the applied watermark is not held back (D-5); it is
+recorded as a no-op for a purged entity, since it arrived whole. Its blobs become unreferenced and
+pass through the collector (K-5).
 
 **X-6. A single revision, version or attachment may be purged.** Only an expunge does this:
 retention purges whole pages, documents and projects (X-3), so a purge record of a revision, a
@@ -1434,12 +1440,15 @@ any change is that its own rule rejects. This site then has of the source what i
 older generation goes on answering, and a source that has none is not found by search here. The site
 may publish that generation itself, as any site may that holds no row of it, and where it had done
 so already its row stands. The two sites' rows of the generation may then differ for as long as the
-source is kept, and neither the claim of G-6 nor that of N-3 is made of a generation that a site has
-rejected. The alert of the rejection stands and names the generation, and the remedy is that of G-8:
-the fault is mended at the origin and the tool-chain version raised, and selection agrees again once
-the newer generation has arrived. A release that changes what the hash covers therefore changes the
-payload with it, by a new member or a new operation, so that an older build waits for its upgrade
-(D-9) and rejects nothing.
+source is kept, and the claim of N-3 is not made of a generation that a site has rejected, nor that
+of G-6 of its source while that generation is the lexically active one at either site. The alert of
+the rejection stands and names the generation, and the remedy is that of G-8: the fault is mended at
+the origin and the tool-chain version raised, and selection agrees again once the newer generation
+has arrived. Where the site's own row holds another hash, the origin's embedding sets for that
+generation wait there under step 9 of D-4 until the newer one is embedded, and hold that site's
+pruning of the stream meanwhile (K-1). A release that changes what the hash covers therefore changes
+the payload with it, by a new member or a new operation, so that an older build waits for its
+upgrade (D-9) and rejects nothing.
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -1559,25 +1568,28 @@ under the recorded hash, asks its peer for the generation's chunk set, which the
 what it holds matches the row's hash. A served set that has a null in it, or a chunk without the
 form of G-3, is not stored and counts as one the peer has not supplied. The load of a seed judges
 the chunk set of each generation it carries in the same way: where a chunk has not the form of G-3,
-a null stands where a value must be, or the chunks do not give the hash the row records, the row is
-loaded, neither the chunks nor the vectors on them are stored, the load names the generation, and
-the site holds it as one whose chunks it lacks. A generation for which the seed carries no chunk,
-because the exporter had collected them (G-6), is at no fault and is not named. The restore of a
-backup judges nothing of the kind: it puts back the site's own rows as they were. If no site can
-supply chunks with the recorded hash, which a site knows only once it holds none itself, its own
-derivation has given another hash and its peer, asked, has not supplied them, the source has no
-active generation of that identity, an alert names it, and the remedy is the one G-3 already calls
-for: the extraction difference is fixed and the tool-chain version raised, which gives a new
-generation identifier under which the source is derived afresh. Until then a cut-over waits for the
-source as for any embeddable one (G-5), and the alert is what tells an administrator why. The alert
-stands only while that generation is the lexically active one of its source: a newer generation,
-which is the remedy, ends it, as it ends the alert of G-3. A site never holds chunks of one text
-under a row that records another, and never applies vectors to chunks it does not hold (D-4). The
-origin site of a source derives and publishes its generations in the ordinary course; any other site
-may derive one as well, and publish it where it holds no row of it (G-3), and derives where this
-rule or step 9 of D-4 asks it to. None of this overrides G-3: the origin site of a source publishes
-its own derivation even when a row from another site is already there, its publication replaces that
-one, and it stores its chunks under the hash the row then records.
+a text in it holds what R-9 refuses, a null stands where a value must be, or the chunks do not give
+the hash the row records, the row is loaded, neither the chunks nor the vectors on them are stored,
+the load names the generation, and the site holds it as one whose chunks it lacks, and for the
+lexically active generation of a current source gets them back as this rule says. A generation for
+which the seed carries no chunk is at no fault and is not named: a seed carries chunks for the
+lexically active generation of a current source alone, and only where the exporter holds them; and
+one whose output is empty has none to carry, and is held as G-6 says. The restore of a backup judges
+nothing of the kind: it puts back the site's own rows as they were. If no site can supply chunks
+with the recorded hash, which a site knows only once it holds none itself, its own derivation has
+given another hash and its peer, asked, has not supplied them, the source has no active generation
+of that identity, an alert names it, and the remedy is the one G-3 already calls for: the extraction
+difference is fixed and the tool-chain version raised, which gives a new generation identifier under
+which the source is derived afresh. Until then a cut-over waits for the source as for any embeddable
+one (G-5), and the alert is what tells an administrator why. The alert stands only while that
+generation is the lexically active one of its source: a newer generation, which is the remedy, ends
+it, as it ends the alert of G-3. A site never holds chunks of one text under a row that records
+another, and never applies vectors to chunks it does not hold (D-4). The origin site of a source
+derives and publishes its generations in the ordinary course; any other site may derive one as well,
+and publish it where it holds no row of it (G-3), and derives where this rule or step 9 of D-4 asks
+it to. None of this overrides G-3: the origin site of a source publishes its own derivation even
+when a row from another site is already there, its publication replaces that one, and it stores its
+chunks under the hash the row then records.
 
 ## Retention and removal
 
@@ -2070,11 +2082,11 @@ named after the rules it exercises.
 | C-164 | A restored site has heard a report of its peer's current incarnation, deregisters the peer and registers it again. An older instance of the peer asks first, and has received more than the fence of a retired stream of the site whose incarnation it does not know. The site admits nothing of it and raises no alert of a parted stream until the peer's current incarnation has reported again and the older one has shown the same once more. Where the older instance shows another change at one sequence, the alert is raised at once | I-10, K-4 | 1A |
 | C-165 | A site deregisters its peer, writes, and prunes its own stream by age past what the peer last acknowledged. Registering the peer again is refused with the number of changes of its own streams that it no longer holds above that acknowledgement, until the request acknowledges that number and no other, as it stands then. It is refused so whether or not the site was put back meanwhile. Where retention has purged as well, the refusal gives both numbers and the request acknowledges both. A refused registration changes nothing, the peer's row included. The same at a site that was restored after its peer acknowledged 900 changes of its stream and after that stream was pruned to 1000: the stream is retired and its log start is 1000, the row still gives 900, and the number is 100, not 1000. It is not refused for this where nothing was pruned above what the peer acknowledged, nor at a first registration | K-4, K-1 | 1A |
 | C-166 | A title, a page's text, a comment, a setting and the reason of an expunge, each with U+0000 and each with half a surrogate pair, are refused as invalid, and nothing is written, at a site on either database; so is a publication that holds one in a chunk's text or heading. A received change whose payload holds one is applied with the character replaced by U+FFFD and reported, the same on both databases: a new title of a page both sites hold, and the creation of a document, whose first version then applies too. The applied watermark passes them, and nothing waits. A title written again at its origin with a good text is the same at both sites. A received purge whose reason holds one removes its entity and is reported. A received publication that holds one is rejected and reported, and the changes after it arrive and apply. A seed with such a title loads with the character replaced, and the load names the row | R-9, D-7, D-5, D-1, G-3, X-1 | 1A |
-| C-167 | A site rejects three changes of one stream by their own rules: a second write to a revision, the creation of a page it holds under other coordinates, and a publication whose chunks do not give its hash; one of them is the lowest it holds of the stream and one the last. It acknowledges the stream to its end. The origin, restored from a backup taken before them, is served all three with the rest of the stream, without a gap, judges each for itself and opens. Once acknowledged and past the minimum age they are pruned as any other. A change that was turned away because its coordinates are held under another identifier is served to nobody: the change that holds them is | D-5, D-7, I-7, K-1, R-9 | 1A |
+| C-167 | A site rejects three changes of one stream by their own rules: a second write to a revision, the creation of a page it holds under other coordinates, and a publication whose chunks do not give its hash; one of them is the lowest it holds of the stream and one the last. It acknowledges the stream to its end. The origin, restored from a backup taken before them, is served all three with the rest of the stream, without a gap, judges each for itself and opens. Once acknowledged and past the minimum age they are pruned as any other. A change that was turned away because its coordinates are held under another identifier is not served on by the site that turned it away: the change that holds them is | D-5, D-7, I-7, K-1, R-9 | 1A |
 | C-168 | A seeded site holds a generation whose publication catch-up replays, and the copy that arrives has a chunk whose text is not what the hash was taken of; the same with a chunk without its form and with a text that R-9 refuses. Each is rejected and reported and not skipped as a replay, and the row, its coordinates, its chunks and its vectors stay as they were. The same copy gives the same answer at a site that holds no row of the generation and at one that holds a row of its own publishing | D-7, G-3, R-9 | 1A |
 | C-169 | A publication by the origin of a source is rejected at the other site for its hash. An older generation of the source goes on answering there, and a source without one is not found. The other site then publishes that generation itself, and in the other order has published it before the rejected one arrives: its row stands and the source is found by it. The origin's row stays its own, the alert of the rejection stands and names the generation, and nothing is claimed of the two rows. Once the origin publishes a newer generation both sites select it, with the same output | G-3, G-8, G-6, N-3 | 1A |
-| C-170 | A seed that carries, for each of several generations, a chunk set with one fault: a page of 0, a negative token count, a null where a value must be, a text that does not give the hash; each with vectors on its chunks. Each row is loaded, none of the chunks nor of the vectors is, and the load names each generation and no other, not one whose chunks the exporter had collected. The site obtains or derives the chunks as for any generation whose chunks it lacks. A backup with the same rows is restored as it is and names none | G-8, G-3, I-9 | 1A |
-| C-171 | Two sites, while apart, each create the model policy of one project: one restricts the project and says nothing of a default profile, the other names a default profile and says nothing of a restriction. In both orders of the HLCs and in both orders of delivery the project is restricted at both sites and has that default profile. Where the other creation says that the project is not restricted, that is a write as any other, and the higher HLC decides | R-2, N-2, R-1 | 1A |
-| C-172 | Two sites, while apart, each create the credential of one local account. One gives a password and says nothing else, the other disables the account and gives no password: in both orders of the HLCs and of delivery the account is disabled at both, with that password. The same where the other marks the account as a break-glass one, and where it asks for the password to be changed: the mark and the request stand at both beside the password | R-2, N-2, R-3 | 1A |
+| C-170 | A seed that carries, for each of several generations, a chunk set with one fault: a page of 0, a negative token count, a null where a value must be, a text that R-9 refuses, a text that does not give the hash; each with vectors on its chunks. Each row is loaded, none of the chunks nor of the vectors is, and the load names each generation and no other, not one of a superseded source, nor one whose chunks the exporter did not hold, nor one whose output is empty. The site obtains or derives the chunks as for any generation whose chunks it lacks. A backup with the same rows is restored as it is and names none | G-8, G-3, G-6, I-9, R-9 | 1A |
+| C-171 | Two sites, while apart, each create the model policy of one project: one restricts the project and says nothing of a default profile, the other names a default profile and says nothing of a restriction. In both orders of the HLCs and in both orders of delivery the project is restricted at both sites and has that default profile. Where the other creation says that the project is not restricted, that is a write as any other, and the higher HLC decides. A creation that gives neither value writes nothing and succeeds | R-2, N-2, R-1 | 1A |
+| C-172 | Two sites, while apart, each create the credential of one local account. One gives a password and says nothing else, the other disables the account and gives no password: in both orders of the HLCs and of delivery the account is disabled at both, with that password. The same where the other marks the account as a break-glass one, and where it asks for the password to be changed: the mark and the request stand at both beside the password. A creation that gives no value, or no sign-in name and nothing else, writes nothing and succeeds | R-2, N-2, R-3 | 1A |
 | C-173 | A principal of a directory is created and disabled at one site, and is created for the first time at the other, while apart, by a directory entry that is not disabled. In both orders of the HLCs and of delivery it is disabled at both, until a site that holds the row finds that the directory says otherwise and writes it | R-2, N-2, R-3 | 1A |
 | C-174 | A received publication whose purge scope leaves out its source, one whose scope leaves out the page or document it gives for the source, and one whose identifier is not what its source, versions and configuration give; an embedding set whose scope leaves out its source, one whose identifier is not what its generation and space give, and one that names another generation than its source, versions and configuration give, each of them also where the set would otherwise wait for its generation. Each is rejected and reported, stores nothing, and lets the applied watermark pass; the changes after it apply. A publication and a set with a null where a value must be wait as unknown | D-7, D-4, D-9, X-9, N-2 | 1A |

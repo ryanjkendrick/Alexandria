@@ -262,9 +262,10 @@ result therefore cannot restore an old project assignment after a move.
 
 ### Re-ingestion and embedding-space migration
 
-Re-ingestion is triggered when an extractor or chunker version changes (a new generation for
-every current revision) or when the embedding model changes (a new embedding space). It is
-throttled so that a change on a large corpus progresses in the background.
+Re-ingestion is triggered when an extractor or chunker version changes (a new generation for every
+current revision, derived by its origin site in the ordinary course) or when the embedding model
+changes (a new embedding space). It is throttled so that a change on a large corpus progresses in
+the background.
 
 An embedding-space migration needs the old space to keep answering queries for days. That is only
 possible if an instance keeps serving the **old** model for query embeddings, so the pool
