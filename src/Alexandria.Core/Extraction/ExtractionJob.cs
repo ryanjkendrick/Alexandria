@@ -114,6 +114,13 @@ public sealed record ExtractionJob
     /// could not see as a failure.
     /// </summary>
     public Action<StartedChild>? Started { get; init; }
+
+    /// <summary>
+    /// Called when something of this job could not be removed and was set aside, before
+    /// <see cref="IExtractionSandbox.RunAsync"/> returns or throws. It needs an administrator. It is said here and
+    /// not in the outcome, since a job that is cancelled or broken off has none and may leave as much.
+    /// </summary>
+    public Action<SetAsideScratch>? SetAside { get; init; }
 }
 
 /// <summary>How a job ended.</summary>
@@ -175,9 +182,6 @@ public sealed record ExtractionOutcome
 
     /// <summary>The start of the child's standard error. It may hold fragments of the document: never logged.</summary>
     public ReadOnlyMemory<byte> StandardError { get; init; }
-
-    /// <summary>What of this job could not be removed and was set aside. It needs an administrator.</summary>
-    public SetAsideScratch SetAside { get; init; } = SetAsideScratch.None;
 
     public static ExtractionOutcome NotRun(string reason)
     {

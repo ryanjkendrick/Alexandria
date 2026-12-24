@@ -310,8 +310,11 @@ public sealed class SandboxSelfTestTests : IDisposable
     [Fact]
     public async Task A_scratch_directory_that_is_set_aside_was_left_behind()
     {
-        _sandbox.Instead[SelfTestExtractors.Inheritance] = async (job, orders, cancellation) =>
-            await _sandbox.PerfectAsync(job, orders, cancellation) with { SetAside = new SetAsideScratch(1, 0) };
+        _sandbox.Instead[SelfTestExtractors.Inheritance] = (job, orders, cancellation) =>
+        {
+            job.SetAside!(new SetAsideScratch(1, 0));
+            return _sandbox.PerfectAsync(job, orders, cancellation);
+        };
 
         Assert.Equal(AttemptVerdict.Succeeded, (await RunAsync())[SandboxAttempt.LeaveScratchBehind].Verdict);
     }

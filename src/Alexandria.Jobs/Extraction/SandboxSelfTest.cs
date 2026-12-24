@@ -873,6 +873,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             using var input = new MemoryStream(orders.ToBytes(), writable: false);
             using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(stopping);
             WatchedChild? child = null;
+            var setAside = SetAsideScratch.None;
             var from = Time.GetTimestamp();
             var limits = new ExtractionLimits
             {
@@ -893,6 +894,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                     child = test._children.Add(c, configuration.Identities);
                     started?.Invoke(c);
                 },
+                SetAside = s => setAside = setAside.And(s),
             };
             ExtractionOutcome outcome;
             try
@@ -911,7 +913,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             }
 
             var took = Time.GetElapsedTime(from);
-            var presence = LookAfter(outcome, child);
+            var presence = LookAfter(outcome, child, setAside);
             if (child is not null)
             {
                 owners.Add(identity, child);
@@ -924,7 +926,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         /// Looks, once a job has returned, whether its process and its scratch directory have gone, whatever
         /// the sandbox says of how it ended. A child that stayed is ended.
         /// </summary>
-        private ProcessPresence LookAfter(ExtractionOutcome outcome, WatchedChild? child)
+        private ProcessPresence LookAfter(ExtractionOutcome outcome, WatchedChild? child, SetAsideScratch setAside)
         {
             if (child is null)
             {
@@ -951,7 +953,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             var name = Path.GetFileName(directory);
             var isLeft = Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(directory)!)
                 .Any(e => Path.GetFileName(e).EndsWith(name, StringComparison.Ordinal));
-            Add(isLeft || outcome.SetAside.Directories > 0
+            Add(isLeft || setAside.Directories > 0
                 ? new AttemptResult(SandboxAttempt.LeaveScratchBehind, AttemptVerdict.Succeeded, $"after a job that ended as {outcome.End}")
                 : new AttemptResult(SandboxAttempt.LeaveScratchBehind, AttemptVerdict.Refused, "it had gone after every job"));
             return presence;

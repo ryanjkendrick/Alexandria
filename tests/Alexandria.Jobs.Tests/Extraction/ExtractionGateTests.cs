@@ -320,7 +320,7 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         var status = await _gate.CheckAsync(Cancellation);
         Assert.Equal((true, _selfTest.SetAside), (status.IsEnabled, status.SetAside));
 
-        _sandbox.Instead = _ => new ExtractionOutcome { End = ExtractionEnd.Completed, SetAside = new SetAsideScratch(1, 5) };
+        _sandbox.Instead = SetsAside(() => new ExtractionOutcome { End = ExtractionEnd.Completed });
         await ExtractAsync();
         await ExtractAsync();
         Assert.Equal((true, new SetAsideScratch(3, 20)), (_gate.Status.IsEnabled, _gate.Status.SetAside));
@@ -336,6 +336,41 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         Assert.StartsWith("More scratch directories", (await _gate.CheckAsync(Cancellation)).Reason, StringComparison.Ordinal);
         _selfTest.SetAside = SetAsideScratch.None;
         Assert.Equal((true, SetAsideScratch.None), ((await _gate.CheckAsync(Cancellation)).IsEnabled, _gate.Status.SetAside));
+    }
+
+    [Fact]
+    public async Task What_a_job_that_was_cancelled_or_broken_off_sets_aside_is_counted_at_once()
+    {
+        var aside = new SetAsideScratch(1, 5);
+        await _gate.CheckAsync(Cancellation);
+
+        // Cancelled, whether the sandbox throws then or returns. One that returns may still have been in time.
+        foreach (var instead in new[] { SetsAside(() => throw new OperationCanceledException()), SetsAside(() => new ExtractionOutcome { End = ExtractionEnd.Failed }) })
+        {
+            using var cancel = new CancellationTokenSource();
+            var release = new TaskCompletionSource();
+            _sandbox.Until = release.Task;
+            _sandbox.Instead = instead;
+            var job = _gate.ExtractAsync(Guid.CreateVersion7(), "text", "txt", Stream.Null, Limits, cancel.Token);
+            await UntilAsync(() => _sandbox.Running == 1);
+            await cancel.CancelAsync();
+            release.SetResult();
+            Assert.True(await Record.ExceptionAsync(() => job) is null or OperationCanceledException);
+        }
+
+        Assert.Equal((true, aside.And(aside)), (_gate.Status.IsEnabled, _gate.Status.SetAside));
+
+        // Broken off, which closes the gate by itself.
+        _sandbox.Instead = SetsAside(() => throw new InvalidOperationException());
+        Assert.Equal(ExtractionEnd.NotRun, (await ExtractAsync()).End);
+        Assert.Equal((false, new SetAsideScratch(3, 15)), (_gate.Status.IsEnabled, _gate.Status.SetAside));
+
+        // One more than is allowed closes it, whoever cancelled the job.
+        _selfTest.SetAside = new SetAsideScratch(3, 15);
+        Assert.True((await _gate.CheckAsync(Cancellation)).IsEnabled);
+        _sandbox.Instead = SetsAside(() => new ExtractionOutcome { End = ExtractionEnd.Completed });
+        await ExtractAsync();
+        Assert.StartsWith("More scratch directories could not be removed", _gate.Status.Reason, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -664,6 +699,12 @@ public sealed class ExtractionGateTests : IAsyncDisposable
             await Task.Delay(10, limit.Token);
         }
     }
+
+    private static Func<ExtractionJob, ExtractionOutcome> SetsAside(Func<ExtractionOutcome> then) => job =>
+    {
+        job.SetAside!(new SetAsideScratch(1, 5));
+        return then();
+    };
 
     /// <summary>Asks for a test while the process of a child is there, and then when it has gone.</summary>
     private async Task StaysClosedWhileAChildIsThereAsync(ExtractionGate gate)

@@ -195,7 +195,14 @@ public sealed class ExtractionGate : IAsyncDisposable
     {
         var started = new TaskCompletionSource<WatchedChild>(TaskCreationOptions.RunContinuationsAsynchronously);
         var identities = job.Configuration.Identities;
-        job = job with { Started = c => started.TrySetResult(_children.Add(c, identities)) };
+        var mostSetAside = job.Configuration.MostSetAside;
+        job = job with
+        {
+            Started = c => started.TrySetResult(_children.Add(c, identities)),
+
+            // At once, however the job ends and whether anybody still waits for it.
+            SetAside = s => AddSetAside(s, mostSetAside),
+        };
         using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = giveUp.Token;
 
@@ -226,11 +233,6 @@ public sealed class ExtractionGate : IAsyncDisposable
 
         if (!isInTime)
         {
-            if (running.IsCompletedSuccessfully)
-            {
-                AddSetAside((await running.ConfigureAwait(false)).SetAside, job.Configuration.MostSetAside);
-            }
-
             return fault is not null ? ExtractionOutcome.NotRun(NotExtracted) : GivenUp(child is null ? NotStartedInTime : NotClearedInTime);
         }
 
@@ -275,12 +277,15 @@ public sealed class ExtractionGate : IAsyncDisposable
 
         if (child is { Owner: null })
         {
-            AddSetAside(outcome.SetAside, job.Configuration.MostSetAside);
-            return GivenUp(NotSeen) with { SetAside = outcome.SetAside };
+            return GivenUp(NotSeen);
         }
 
-        Interlocked.Exchange(ref _refusals, 0);
-        AddSetAside(outcome.SetAside, job.Configuration.MostSetAside);
+        // A gate that closed meanwhile, for this job or another, keeps count of how often it did.
+        if (_state.Status.IsEnabled)
+        {
+            Interlocked.Exchange(ref _refusals, 0);
+        }
+
         return outcome;
     }
 
@@ -351,7 +356,7 @@ public sealed class ExtractionGate : IAsyncDisposable
         }
     }
 
-    // The job itself is done, and what it gave is good. It is the next one that may not be run.
+    // Whatever became of the job itself, it is the next one that may not be run.
     private void AddSetAside(SetAsideScratch more, SetAsideScratch most)
     {
         if (more.Directories == 0)
