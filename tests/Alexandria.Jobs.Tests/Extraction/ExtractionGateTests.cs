@@ -561,15 +561,17 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         };
         var first = ExtractAsync();
         await Task.Delay(100, Cancellation);
-        Assert.False(first.IsCompleted);
+        var hasWaited = !first.IsCompleted;
         starts.SetResult();
-        Assert.Equal(ExtractionEnd.Completed, (await first).End);
-        Assert.True(_gate.Status.IsEnabled);
+        var end = (await first).End;
+        var isEnabled = _gate.Status.IsEnabled;
 
         // And with nobody after it, it is what the job left.
         _sandbox.LeavesDirectories = true;
         ends.SetResult();
-        Assert.Equal(ExtractionEnd.NotRun, (await next!).End);
+        var nextEnd = (await next!).End;
+        Assert.Equal((true, ExtractionEnd.Completed, true), (hasWaited, end, isEnabled));
+        Assert.Equal(ExtractionEnd.NotRun, nextEnd);
         Assert.Equal(LeftBehind, _gate.Status.Reason);
     }
 
