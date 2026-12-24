@@ -33,15 +33,6 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
             {
                 Unregistered = true,
             }),
-        ["s105131-a-credential-for-a-group"] = new(
-            "The model writes a credential on a group, to be changed: a credential belongs to a user (the lead's ruling), and the product refuses it as invalid. This says clean once the model does too. The two creations are one principal, a group (N-2).",
-            ["outcome differs at outcome.Changes", "State differs at State.Registers.Credentials", "Replication differs at Replication.LastHlc", "Log differs at ?1"],
-            new History(105131UL, true,
-            [
-                new CreatePrincipalStep(15, "B", "u15", "DirectoryGroup", "Sam", "ext0"),
-                new CreatePrincipalStep(16, "B", "u16", "DirectoryUser", "Pat", "ext0"),
-                new SetCredentialStep(81, "B", "u16", null, null, false, null),
-            ])),
     };
 
     public static TheoryData<string> Names => [.. s_known.Keys];
