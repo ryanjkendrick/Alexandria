@@ -294,9 +294,9 @@ public static class Floors
         // instance of the other site answers; met once by s105038-the-newest-fenced-beside-a-restore-left-to-f8.
         [Oracle.OlderWithNoPeerAnswering] = 1,
 
-        // Seed 105,038: a newest instance the ledger does not judge, retired while no instance of its peer is open; met once by the same
-        // history and by each of the two of ruling F-8 below.
-        [Ledger.RetiredWhereNoPeerAnswers] = 3,
+        // Seed 105,038: a change held only at the site of the instance judged, which is retired while no instance of its peer is open; the
+        // same history, one change.
+        [Ledger.RetiredWhereNoPeerAnswers] = 1,
 
         // Round eighteen, part twelve (ruling F-6, seed 1466): removals of the rows of tied generations a chunk collection
         // removed, left out of the comparison of the record of removals; the fixed set does not reach it.

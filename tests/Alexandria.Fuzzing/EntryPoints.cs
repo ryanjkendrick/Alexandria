@@ -102,7 +102,11 @@ public sealed class EntryPoints
 
             ran++;
             clean += report.Failed ? 0 : 1;
-            if (report.CrossStopped is null)
+            if (report.CrossStopped is null && report.EndedAt is { } endedAt)
+            {
+                stopped.Add($"seed {history.Seed} at step {endedAt} (the run ended with {report.Findings.Count} finding(s))");
+            }
+            else if (report.CrossStopped is null)
             {
                 toTheEnd++;
             }

@@ -98,10 +98,11 @@ public sealed class Ledger
     public const string NotAskedReportedByGoneBack = "Ledger held by an older instance the newest may not ask (I-10), reported by GoneBack";
 
     /// <summary>
-    /// Seed 105,038 (ruling F-8): a newest instance that is retired while no instance of the other site is open. No exchange reaches
-    /// it, and the instances of its own site never exchange with it, so what they hold is not owed to it.
+    /// Seed 105,038 (ruling F-8): a change that only instances of the site of the instance judged hold and answer with, where that
+    /// instance, the newest, is retired and no instance of the other site is open. Instances of one site never exchange, and nobody else
+    /// could pass the change on, so it is not owed. Everything else is judged there as anywhere.
     /// </summary>
-    public const string RetiredWhereNoPeerAnswers = "Excluded ledger: a newest instance not judged, retired while no instance of its peer is open";
+    public const string RetiredWhereNoPeerAnswers = "Excluded ledger: a change held only at its own site, by an instance that answers, where the instance judged is retired and no instance of its peer is open";
 
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
@@ -366,14 +367,6 @@ public sealed class Ledger
                 continue;
             }
 
-            // Seed 105,038: retired, it is given nothing by its own site, and nobody of the other site answers it.
-            if (seen.Replication.ReadOnly is ReadOnlyReason.IncarnationRetired
-                && !_seen.Any(kv => kv.Key.Name != site.Name && kv.Value.Replication.Mode is SiteMode.Open or SiteMode.OpenDegraded))
-            {
-                coverage.Count(RetiredWhereNoPeerAnswers);
-                continue;
-            }
-
             findings.AddRange(await JudgeAt(site, seen, newest, await PartedAlerts(site, newest), step, coverage));
         }
 
@@ -539,6 +532,10 @@ public sealed class Ledger
             var gone = Classify(noted, site, seen, holding, newest, parted, prunedNamed);
             switch (gone.Kind)
             {
+                case Gone.Answering when replication.ReadOnly is ReadOnlyReason.IncarnationRetired && gone.Holders.All(h => h.Name == site.Name)
+                    && !_seen.Any(kv => kv.Key.Name != site.Name && kv.Value.Replication.Mode is SiteMode.Open or SiteMode.OpenDegraded):
+                    coverage.Count(RetiredWhereNoPeerAnswers);
+                    break;
                 case Gone.Answering:
                     Find("a committed change not received while an instance that answers holds it", $"{Describe(c)}, committed by {noted.Writer}; held by {string.Join(", ", gone.Holders)}");
                     break;
