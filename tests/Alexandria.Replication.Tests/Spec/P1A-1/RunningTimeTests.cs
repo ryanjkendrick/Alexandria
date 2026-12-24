@@ -1,12 +1,14 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
-using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Product;
+using Alexandria.Replication.Tests.Spec.Support;
+using Alexandria.Simulation;
 using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Product;
 using Alexandria.Testing;
+using AuditClass = Alexandria.Core.Storage.AuditClass;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
 
@@ -19,13 +21,16 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // comparison under the lock removed, so that a transaction takes its own process's reading, the counter falls
 // from 1:00:00 to 0:00:00 in the first and the second test and the rows of the third carry 0:00:00; with
 // "goes on measuring from it" removed, the fourth stands still at 1:00:00.
+//
+// The contract's world has one process to an instance, so it cannot ask what two do to one database; what one
+// process does it can, and those tests go through it.
 public sealed class RunningTimeTests
 {
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
+    [SubjectFact(Subjects.RunningTime, "K-2", "116", ProductOnly = true)]
     public async Task The_counter_does_not_fall_when_the_process_that_is_behind_commits_last()
     {
         await using var site = await DirectSite.Create();
@@ -38,7 +43,7 @@ public sealed class RunningTimeTests
         Assert.Equal(Hour, await Counter(site));
     }
 
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
+    [SubjectFact(Subjects.RunningTime, "K-2", "116", ProductOnly = true)]
     public async Task The_counter_does_not_fall_when_the_process_that_is_behind_is_stopped()
     {
         await using var site = await DirectSite.Create();
@@ -50,7 +55,7 @@ public sealed class RunningTimeTests
         Assert.Equal(Hour, await Counter(site));
     }
 
-    [SubjectFact(Subjects.RunningTime, "K-2", "K-3", "116")]
+    [SubjectFact(Subjects.RunningTime, "K-2", "K-3", "116", ProductOnly = true)]
     public async Task Every_row_the_process_that_is_behind_writes_carries_the_greater_reading()
     {
         await using var site = await DirectSite.Create();
@@ -68,7 +73,7 @@ public sealed class RunningTimeTests
         Assert.Equal(Hour, receipt!.StoredRunTime.Elapsed);
     }
 
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
+    [SubjectFact(Subjects.RunningTime, "K-2", "116", ProductOnly = true)]
     public async Task A_process_that_has_read_a_higher_counter_goes_on_measuring_from_it()
     {
         await using var site = await DirectSite.Create();
@@ -85,7 +90,7 @@ public sealed class RunningTimeTests
     }
 
     // "No reading a site stores exceeds the counter it stores", whichever of the two wrote it.
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
+    [SubjectFact(Subjects.RunningTime, "K-2", "116", ProductOnly = true)]
     public async Task No_row_holds_a_reading_above_the_counter_after_any_commit_of_either()
     {
         await using var site = await DirectSite.Create();
@@ -99,40 +104,8 @@ public sealed class RunningTimeTests
         }
     }
 
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
-    public async Task A_process_that_has_stored_nothing_for_five_minutes_stores_the_counter_when_called()
-    {
-        await using var site = await DirectSite.Create();
-        await site.Site.Initialise(Cancel);
-        var stored = await Counter(site);
-        site.Clock.Advance(TimeSpan.FromMinutes(5));
-
-        await ProductSlice.StoreRunningTime(site.Site, Cancel);
-
-        Assert.Equal(stored + TimeSpan.FromMinutes(5), await Counter(site));
-    }
-
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
-    public async Task A_process_that_stored_something_in_the_last_five_minutes_stores_nothing_when_called()
-    {
-        await using var site = await DirectSite.Create();
-        var administrator = (await site.Site.Initialise(Cancel)).Administrator;
-        site.Clock.Advance(TimeSpan.FromMinutes(4));
-        (await site.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
-        var stored = await Counter(site);
-        site.Clock.Advance(TimeSpan.FromMinutes(4));
-
-        // Eight minutes after the first store and four after the last: the interval runs from the last.
-        await ProductSlice.StoreRunningTime(site.Site, Cancel);
-        Assert.Equal(stored, await Counter(site));
-
-        site.Clock.Advance(TimeSpan.FromMinutes(2));
-        await ProductSlice.StoreRunningTime(site.Site, Cancel);
-        Assert.Equal(stored + TimeSpan.FromMinutes(6), await Counter(site));
-    }
-
     // What the other process has stored is not this one's: each stores at least every five minutes.
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
+    [SubjectFact(Subjects.RunningTime, "K-2", "116", ProductOnly = true)]
     public async Task Another_process_that_stored_does_not_count_for_this_one()
     {
         await using var site = await DirectSite.Create();
@@ -149,37 +122,70 @@ public sealed class RunningTimeTests
         Assert.Equal(Hour + TimeSpan.FromMinutes(7), await Counter(site));
     }
 
-    [SubjectFact(Subjects.RunningTime, "K-2", "116")]
-    public async Task An_instance_that_has_adopted_no_incarnation_stores_nothing_when_called()
+    // ---- One process, through the contract -------------------------------------------------------------
+
+    // The interval runs from the last store, which is the write's, four minutes after the site's own start; at
+    // five minutes exactly the store is due (decision 120).
+    [SubjectTheory(Subjects.RunningTime, "K-2", "116", "120")]
+    [InlineData(4, false)]
+    [InlineData(5, true)]
+    [InlineData(6, true)]
+    public async Task The_counter_is_stored_at_the_interval_where_nothing_was_stored_for_five_minutes(int minutes, bool due)
     {
-        var (a, b, _) = await DirectSite.CreatePair();
-        await using var first = a;
-        await using var second = b;
-        await using var restored = await a.Backup();
-        using var interruption = new CancellationTokenSource();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => restored.Site.RestoreBackup(
-            new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true), new Interrupted(interruption), interruption.Token));
-        var stored = await restored.Read(r => r.Counter(Cancel));
-        Assert.True(stored is { Incarnation: null }, "Setup: the restored instance was expected to have adopted no incarnation.");
-        restored.Clock.Advance(Hour);
+        await using var w = await SpecWorld.TwoSites();
+        await w.Elapse(TimeSpan.FromMinutes(4));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "project", "Project"));
+        var stored = await Reading(w, w.A);
+        await w.Elapse(TimeSpan.FromMinutes(minutes));
 
-        await ProductSlice.StoreRunningTime(restored.Site, Cancel);
+        await w.Act(new StoreRunningTime(w.A));
 
-        Assert.Equal(stored, await restored.Read(r => r.Counter(Cancel)));
+        Assert.Equal(due ? stored + TimeSpan.FromMinutes(minutes) : stored, await Stored(w, w.A));
+    }
+
+    // The seed's adoption is refused, since nothing corroborates the clock (T-5), so the instance has adopted no
+    // incarnation.
+    [SubjectFact(Subjects.RunningTime, "K-2", "T-5", "116")]
+    public async Task An_instance_that_has_adopted_no_incarnation_stores_nothing_at_the_interval()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with
+        {
+            Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]),
+        });
+        var export = await w.ExportSeed(w.A);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, w.B);
+        var seeded = await w.Act(new SeedSite(export, w.B) { StopBeforeReplay = true });
+        Assert.True(seeded.Incarnation is null, "Setup: the adoption was expected to be refused.");
+        var stored = await Reading(w, seeded.Instance);
+        await w.Elapse(Hour);
+        Assert.Equal(stored + Hour, await Reading(w, seeded.Instance));
+
+        await w.Act(new StoreRunningTime(seeded.Instance));
+
+        Assert.Equal(stored, await Stored(w, seeded.Instance));
     }
 
     [SubjectFact(Subjects.RunningTimeHeld, "K-2", "116")]
     public async Task A_refused_write_stores_no_running_time()
     {
-        await using var site = await DirectSite.Create();
-        var administrator = (await site.Site.Initialise(Cancel)).Administrator;
-        var stored = await Counter(site);
-        site.Clock.Advance(TimeSpan.FromMinutes(3));
+        await using var w = await SpecWorld.TwoSites();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "project", "Project"));
+        var stored = await Reading(w, w.A);
+        await w.Elapse(TimeSpan.FromMinutes(3));
 
-        var outcome = await site.Site.CreateProject(administrator, "not a key", "Name", Cancel);
+        Assert.False((await w.Act(new CreateProject(w.A, w.Admin, "not a key", "Name"))).IsCommitted);
 
-        Assert.False(outcome.IsCommitted);
-        Assert.Equal(stored, await Counter(site));
+        Assert.Equal(stored, await Stored(w, w.A));
+    }
+
+    private static async Task<TimeSpan> Reading(SpecWorld w, SiteRef instance) => (await w.Replication(instance)).Clocks.RunningTime.Elapsed;
+
+    /// <summary>The counter as the instance last stored it, which a restore of its backup starts from.</summary>
+    private static async Task<TimeSpan> Stored(SpecWorld w, SiteRef instance)
+    {
+        var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(instance)) { StopBeforeReplay = true });
+        return await Reading(w, restored.Instance);
     }
 
     /// <summary>The site's web process, an hour after its start and its last store, and a tool that has just started: the tool is an hour behind.</summary>
@@ -196,16 +202,6 @@ public sealed class RunningTimeTests
         await tool.Start(Cancel);
         Assert.Equal(TimeSpan.Zero, await Counter(site));
         return (web, tool, administrator);
-    }
-
-    /// <summary>A peer whose first request interrupts the restore that makes it, so that the instance stays loaded and adopts nothing.</summary>
-    private sealed class Interrupted(CancellationTokenSource source) : IPeerLink
-    {
-        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
-        {
-            await source.CancelAsync();
-            throw new OperationCanceledException(source.Token);
-        }
     }
 
     private static async Task<TimeSpan> Counter(DirectSite site) => (await site.Read(r => r.Counter(Cancel)))!.RunTime.Elapsed;

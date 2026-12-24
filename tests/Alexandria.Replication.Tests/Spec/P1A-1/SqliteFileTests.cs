@@ -18,7 +18,7 @@ public sealed class SqliteFileTests
 
     // A file made by VACUUM INTO, as a backup is, does not have the write-ahead log. The store sets it once,
     // before its first read, whatever that read is.
-    [SubjectTheory(Subjects.SqliteFile, "112")]
+    [SubjectTheory(Subjects.SqliteFile, "112", ProductOnly = true)]
     [InlineData("read")]
     [InlineData("consistent read")]
     [InlineData("write")]
@@ -51,7 +51,7 @@ public sealed class SqliteFileTests
 
     // Both settings belong to the connection, so they are read back on the store's own, at every statement
     // the store sends: pooled connections, taken again after another use, and new ones.
-    [SubjectTheory(Subjects.SqliteFile, "112")]
+    [SubjectTheory(Subjects.SqliteFile, "112", ProductOnly = true)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Every_connection_of_the_store_deletes_securely_and_keeps_no_log_file(bool pooling)
@@ -84,7 +84,7 @@ public sealed class SqliteFileTests
     // "Consistent reads open a deferred transaction, which under the write-ahead log sees one state throughout
     // and holds off no writer." A race: the proof is the immediate transaction put back, with which the write
     // waits for the read, that waits for the write, and the test fails at its time limit.
-    [SubjectFact(Subjects.SqliteFile, "112")]
+    [SubjectFact(Subjects.SqliteFile, "112", ProductOnly = true)]
     public async Task A_consistent_read_holds_off_no_writer_and_sees_one_state_throughout()
     {
         await using var site = await FileSite.Create();
@@ -105,7 +105,7 @@ public sealed class SqliteFileTests
     }
 
     // The other way round: a read made while a writer holds the file waits for nothing and sees what was committed.
-    [SubjectFact(Subjects.SqliteFile, "112")]
+    [SubjectFact(Subjects.SqliteFile, "112", ProductOnly = true)]
     public async Task A_consistent_read_does_not_wait_for_a_writer()
     {
         await using var site = await FileSite.Create();

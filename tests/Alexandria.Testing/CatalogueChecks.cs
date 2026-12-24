@@ -4,7 +4,8 @@ namespace Alexandria.Testing;
 
 /// <summary>
 /// The checks that tie the tests to the rules document and, where a test is attached to a subject of a
-/// package, to the decision log. With no log given, no decision exists.
+/// package, to the decision log. With no log given, no decision exists. Given what makes the contract's world of
+/// sites, they also hold the mark of a test that asks the product alone to what the test does (decision 121).
 /// </summary>
 public static class CatalogueChecks
 {
@@ -14,8 +15,9 @@ public static class CatalogueChecks
         IEnumerable<Assembly> assemblies,
         PendingList pending,
         GateList gate,
-        DecisionLog? decisions = null) =>
-        Run(catalogue, TestScanner.Scan(assemblies), pending, gate, decisions);
+        DecisionLog? decisions = null,
+        Func<MemberInfo, bool>? contractWorld = null) =>
+        Run(catalogue, TestScanner.Scan(assemblies), pending, gate, decisions, contractWorld);
 
     /// <summary>Runs the checks over tests already found.</summary>
     public static CheckReport Run(
@@ -23,8 +25,9 @@ public static class CatalogueChecks
         IReadOnlyList<DeclaredTest> tests,
         PendingList pending,
         GateList gate,
-        DecisionLog? decisions = null) =>
-        Run(catalogue, new ScanResult(tests, []), pending, gate, decisions);
+        DecisionLog? decisions = null,
+        Func<MemberInfo, bool>? contractWorld = null) =>
+        Run(catalogue, new ScanResult(tests, []), pending, gate, decisions, contractWorld);
 
     /// <summary>Runs the checks over a scan.</summary>
     public static CheckReport Run(
@@ -32,7 +35,8 @@ public static class CatalogueChecks
         ScanResult scan,
         PendingList pending,
         GateList gate,
-        DecisionLog? decisions = null)
+        DecisionLog? decisions = null,
+        Func<MemberInfo, bool>? contractWorld = null)
     {
         var tests = scan.Tests;
         var log = decisions ?? DecisionLog.Empty;
@@ -69,6 +73,21 @@ public static class CatalogueChecks
             if (test.Subject is not null && PackageSubject.PhaseOf(test.Subject) is null)
             {
                 Fail(FindingKind.UnknownSubject, $"{test.Location} names subject {test.Subject}; a subject is 'package/subject', as P1A-1/sqlite-file.");
+            }
+
+            // The mark is true both ways: no marked test uses the contract's world, which the model could answer for,
+            // and no test of a subject passes for one compared with the model when it asks the product alone.
+            if (contractWorld is not null && test.Method is not null && (test.ProductOnly || test.Subject is not null))
+            {
+                var world = TestReach.Find(test.Method, contractWorld);
+                if (test.ProductOnly && world is not null)
+                {
+                    Fail(FindingKind.ProductOnlyReachesTheWorld, $"{test.Location} is marked as asking the product alone and reaches the contract's world of sites: {world}.");
+                }
+                else if (!test.ProductOnly && world is null)
+                {
+                    Fail(FindingKind.ProductOnlyNotMarked, $"{test.Location} reaches no world of the contract, so the reference model never answers it; mark it ProductOnly.");
+                }
             }
 
             if (test.CaseId is null)
@@ -140,6 +159,15 @@ public static class CatalogueChecks
             }
         }
 
+        // A case is convergence behaviour, which the model answers: the mark may stand on a case that waits, never on one that is closed.
+        foreach (var group in tests.Where(t => t.CaseId is not null && t.Phase is not null).GroupBy(t => (CaseId: t.CaseId!, Phase: t.Phase!)))
+        {
+            if (group.All(t => t.ProductOnly) && !pending.IsPending(group.Key.CaseId, group.Key.Phase))
+            {
+                Fail(FindingKind.CaseProductOnly, $"Case {group.Key.CaseId} phase {group.Key.Phase} is not pending, and every test of it asks the product alone.");
+            }
+        }
+
         // Gate findings: failures for enforced phases, reported for the others. Withdrawn rules and
         // cases are required by nothing.
         var running = tests.Where(t => (t.CaseId ?? t.Subject) is not { } id || !pending.IsPending(id, t.Phase ?? "0")).ToList();
@@ -180,6 +208,6 @@ public static class CatalogueChecks
             }
         }
 
-        return new CheckReport(catalogue.Rules.Count, catalogue.Cases.Count, tests.Count, findings, gate);
+        return new CheckReport(catalogue.Rules.Count, catalogue.Cases.Count, tests.Count, findings, gate, tests.Count(t => t.ProductOnly));
     }
 }

@@ -12,7 +12,7 @@ public class CatalogueMetaTests
     public void Tests_cover_the_rules_document_as_far_as_the_gate_requires()
     {
         var catalogue = RuleCatalogue.Load();
-        var report = CatalogueChecks.Run(catalogue, TestAssemblies.All, PendingList.Load(), GateList.Load(), DecisionLog.Load());
+        var report = CatalogueChecks.Run(catalogue, TestAssemblies.All, PendingList.Load(), GateList.Load(), DecisionLog.Load(), Catalogue.ContractWorld.Holds);
 
         var summary = report.Summarise();
         TestContext.Current.TestOutputHelper?.WriteLine(summary);

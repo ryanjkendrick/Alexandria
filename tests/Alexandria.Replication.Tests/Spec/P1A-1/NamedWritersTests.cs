@@ -21,7 +21,7 @@ public sealed class NamedWritersTests
 
     private static readonly Assembly[] Product = [typeof(ISiteWriter).Assembly, typeof(EfSiteStore).Assembly, typeof(SiteService).Assembly];
 
-    [SubjectFact(Subjects.NamedWritersHeld, "D-1", "I-9", "I-3", "I-5", "G-5", "G-6", "G-8", "K-3", "P-1", "P-9", "111")]
+    [SubjectFact(Subjects.NamedWritersHeld, "D-1", "I-9", "I-3", "I-5", "G-5", "G-6", "G-8", "K-3", "P-1", "P-9", "111", ProductOnly = true)]
     public void Nothing_but_the_one_path_and_the_named_writers_writes_a_replicated_table()
     {
         var found = Callers(Product.SelectMany(a => a.GetTypes()));
@@ -30,12 +30,12 @@ public sealed class NamedWritersTests
         Assert.True(found.SequenceEqual(permitted), string.Join(Environment.NewLine, differences));
     }
 
-    [SubjectFact(Subjects.NamedWritersHeld, "111")]
+    [SubjectFact(Subjects.NamedWritersHeld, "111", ProductOnly = true)]
     public void Every_line_of_the_list_gives_its_rule() =>
         Assert.All(Lines(), l => Assert.True(l.Split('|') is [_, var why] && why.Trim().Length > 0, $"No rule or decision: {l}"));
 
     // The proof: each planted handler writes a row and logs no change, by another way, and each is seen.
-    [SubjectFact(Subjects.NamedWritersHeld, "111")]
+    [SubjectFact(Subjects.NamedWritersHeld, "111", ProductOnly = true)]
     public void A_handler_that_writes_a_row_and_logs_no_change_is_seen()
     {
         var planted = Callers(typeof(PlantedHandlers).GetNestedTypes(BindingFlags.NonPublic).Append(typeof(PlantedHandlers)));

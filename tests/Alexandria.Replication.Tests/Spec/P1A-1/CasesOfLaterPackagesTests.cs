@@ -10,15 +10,15 @@ public sealed class CasesOfLaterPackagesTests
 {
     // Closed by P1A-5 (the collector, the condemnation without grace, the pins it respects) and P1A-14 (the
     // backup's steps and lease, the backup given up and refused when it resumes).
-    [CaseFact("C-150", "K-5", "K-2", "X-7", Phase = "1A")]
+    [CaseFact("C-150", "K-5", "K-2", "X-7", Phase = "1A", ProductOnly = true)]
     public void C150_the_steps_and_leases_of_a_backup_its_pins_and_a_condemned_blob_have_their_columns_on_both_clocks() =>
         AssertColumns(
             ("BackupRecord", "Step", false),
             ("BackupRecord", "StartedAt", false),
             ("BackupRecord", "StartedRunTime", false),
-            ("BackupRecord", "LeaseExpiresRunTime", null),
-            ("BlobPin", "ExpiresAt", null),
-            ("BlobPin", "ExpiresRunTime", null),
+            ("BackupRecord", "LeaseExpiresRunTime", false),
+            ("BlobPin", "ExpiresAt", false),
+            ("BlobPin", "ExpiresRunTime", false),
             ("Blob", "CondemnedAt", true),
             ("Blob", "CondemnedRunTime", true),
             ("Blob", "WithoutGrace", false),
@@ -26,7 +26,7 @@ public sealed class CasesOfLaterPackagesTests
 
     // Closed by P1A-14 (the restore that resets, the adoption's audit event, the console's writes under
     // maintenance, the opening that waits for a password and a name) with P1A-4 (whose name it is).
-    [CaseFact("C-151", "I-9", "K-4", "P-10", "T-6", Phase = "1A")]
+    [CaseFact("C-151", "I-9", "K-4", "P-10", "T-6", Phase = "1A", ProductOnly = true)]
     public void C151_the_reset_of_a_password_the_name_and_the_operators_choice_have_their_columns() =>
         AssertColumns(
             ("LocalLoginState", "RequireReset", false),

@@ -18,7 +18,7 @@ public sealed partial class MigrationTests
 
     private static bool PostgreSql => TestDatabases.OnPostgreSql;
 
-    [SubjectFact(Subjects.Migrations, "N-5", "113")]
+    [SubjectFact(Subjects.Migrations, "N-5", "113", ProductOnly = true)]
     public async Task A_migrated_database_is_the_one_the_model_describes()
     {
         await using var created = await TestDatabases.Provider.Create();
@@ -34,7 +34,7 @@ public sealed partial class MigrationTests
         Assert.Equal(expected, await RawDatabase.Catalogue(migrated.ConnectionString, PostgreSql));
     }
 
-    [SubjectFact(Subjects.Migrations, "113")]
+    [SubjectFact(Subjects.Migrations, "113", ProductOnly = true)]
     public async Task One_baseline_is_recorded_and_migrating_again_changes_nothing()
     {
         await using var database = await TestDatabases.Provider.Create();
@@ -51,7 +51,7 @@ public sealed partial class MigrationTests
         Assert.Equal(catalogue, await RawDatabase.Catalogue(database.ConnectionString, PostgreSql));
     }
 
-    [SubjectFact(Subjects.Migrations, "113")]
+    [SubjectFact(Subjects.Migrations, "113", ProductOnly = true)]
     public async Task A_site_runs_on_a_migrated_database_and_migrating_it_again_keeps_what_it_holds()
     {
         await using var site = await DirectSite.Create();
@@ -67,7 +67,7 @@ public sealed partial class MigrationTests
     }
 
     // The proof is a column added to the model: the script it gives is then another than the one checked in.
-    [SubjectTheory(Subjects.Migrations, "113")]
+    [SubjectTheory(Subjects.Migrations, "113", ProductOnly = true)]
     [InlineData(SiteDatabaseProviders.Sqlite)]
     [InlineData(SiteDatabaseProviders.PostgreSql)]
     public void The_checked_in_script_is_the_one_the_model_gives_now(string provider)
@@ -89,7 +89,7 @@ public sealed partial class MigrationTests
 
     // The product migrates; only a test creates the schema from the model. Read in the source, so that every
     // project under src is covered, those this project does not reference among them.
-    [SubjectFact(Subjects.Migrations, "113")]
+    [SubjectFact(Subjects.Migrations, "113", ProductOnly = true)]
     public void Nothing_in_the_product_creates_the_schema_without_the_migrations()
     {
         var calls = Directory.EnumerateFiles(RepoLayout.Source, "*.cs", SearchOption.AllDirectories)

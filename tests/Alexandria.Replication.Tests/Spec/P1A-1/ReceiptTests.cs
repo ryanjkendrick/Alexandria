@@ -15,7 +15,7 @@ public sealed class ReceiptTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    [SubjectTheory(Subjects.AuditClassOfReceipt, "K-2", "K-3", "115")]
+    [SubjectTheory(Subjects.AuditClassOfReceipt, "K-2", "K-3", "115", ProductOnly = true)]
     [InlineData("local")]
     [InlineData("received")]
     [InlineData("seeded")]
@@ -47,7 +47,7 @@ public sealed class ReceiptTests
         }
     }
 
-    [SubjectFact(Subjects.AuditClassOfReceipt, "K-2", "115")]
+    [SubjectFact(Subjects.AuditClassOfReceipt, "K-2", "115", ProductOnly = true)]
     public async Task The_receipt_of_a_delete_record_has_no_class()
     {
         await using var w = await SliceWorld.Create();
@@ -62,7 +62,7 @@ public sealed class ReceiptTests
     }
 
     // A site keeps such a receipt of a message that reaches it redacted already, here in a seed.
-    [SubjectFact(Subjects.AuditClassOfReceipt, "X-7", "D-10", "115")]
+    [SubjectFact(Subjects.AuditClassOfReceipt, "X-7", "D-10", "115", ProductOnly = true)]
     public async Task The_receipt_of_a_redacted_message_has_no_class()
     {
         await using var w = await SliceWorld.Create();

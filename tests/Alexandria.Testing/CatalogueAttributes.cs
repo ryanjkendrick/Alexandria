@@ -20,6 +20,9 @@ public interface ICatalogueTest : ITraitAttribute
 
     /// <summary>The decisions of the log the test holds the product to, by number.</summary>
     IReadOnlyList<string> Decisions => [];
+
+    /// <summary>Whether the test asks the product alone, so that a run against the reference model skips it (<see cref="ProductOnlyMark"/>).</summary>
+    bool ProductOnly => false;
 }
 
 /// <summary>
@@ -102,9 +105,12 @@ public sealed class CaseFactAttribute : FactAttribute, ICatalogueTest, IFactAttr
     /// <summary>The phase this test demonstrates. Defaults to 0.</summary>
     public string Phase { get; set; } = "0";
 
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
     // FactAttribute.Skip is not virtual, so the interface xUnit reads it through is re-implemented:
-    // an explicit skip reason if one is set, otherwise the pending reason, otherwise null.
-    string? IFactAttribute.Skip => Skip ?? PendingSkip.ForCurrent(CaseId, Phase);
+    // an explicit skip reason if one is set, otherwise that of a mark, otherwise the pending reason, otherwise null.
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(CaseId, Phase);
 
     /// <inheritdoc />
     public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
@@ -133,9 +139,12 @@ public sealed class CaseTheoryAttribute : TheoryAttribute, ICatalogueTest, IFact
     /// <summary>The phase this test demonstrates. Defaults to 0.</summary>
     public string Phase { get; set; } = "0";
 
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
     // FactAttribute.Skip is not virtual, so the interface xUnit reads it through is re-implemented:
-    // an explicit skip reason if one is set, otherwise the pending reason, otherwise null.
-    string? IFactAttribute.Skip => Skip ?? PendingSkip.ForCurrent(CaseId, Phase);
+    // an explicit skip reason if one is set, otherwise that of a mark, otherwise the pending reason, otherwise null.
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(CaseId, Phase);
 
     /// <inheritdoc />
     public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
@@ -195,9 +204,12 @@ public sealed class SubjectFactAttribute(string subject, params string[] holds) 
     /// <summary>The phase of the subject's package.</summary>
     public string? Phase => PackageSubject.PhaseOf(Subject);
 
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
     string? ICatalogueTest.CaseId => null;
 
-    string? IFactAttribute.Skip => Skip ?? PendingSkip.ForCurrent(Subject, Phase ?? string.Empty);
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(Subject, Phase ?? string.Empty);
 
     /// <inheritdoc />
     public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>
@@ -220,9 +232,12 @@ public sealed class SubjectTheoryAttribute(string subject, params string[] holds
     /// <summary>The phase of the subject's package.</summary>
     public string? Phase => PackageSubject.PhaseOf(Subject);
 
+    /// <inheritdoc />
+    public bool ProductOnly { get; set; }
+
     string? ICatalogueTest.CaseId => null;
 
-    string? IFactAttribute.Skip => Skip ?? PendingSkip.ForCurrent(Subject, Phase ?? string.Empty);
+    string? IFactAttribute.Skip => Skip ?? ProductOnlyMark.ForCurrent(ProductOnly) ?? PendingSkip.ForCurrent(Subject, Phase ?? string.Empty);
 
     /// <inheritdoc />
     public IReadOnlyCollection<KeyValuePair<string, string>> GetTraits() =>

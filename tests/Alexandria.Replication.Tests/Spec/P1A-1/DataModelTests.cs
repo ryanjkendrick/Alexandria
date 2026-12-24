@@ -49,7 +49,7 @@ public sealed class DataModelTests
     // "RejectedChange: the change's coordinates", which the row gives in words and not as fields.
     private static readonly string[] RejectedChangeCoordinates = ["OriginSiteId", "OriginIncarnation", "Sequence"];
 
-    [SubjectFact(Subjects.DataModel, "N-3", "R-7", "107", "108", "109", "110", "114", "115")]
+    [SubjectFact(Subjects.DataModel, "N-3", "R-7", "107", "108", "109", "110", "114", "115", ProductOnly = true)]
     public void Every_table_and_field_of_the_document_that_the_slice_needs_is_in_the_model_and_nothing_else_is()
     {
         var document = DataModelDocument.Load();
@@ -82,7 +82,7 @@ public sealed class DataModelTests
             $"The model is not the document:{Environment.NewLine}{string.Join(Environment.NewLine, differences.Order(StringComparer.Ordinal))}");
     }
 
-    [SubjectFact(Subjects.DataModelHeld, "110", "115")]
+    [SubjectFact(Subjects.DataModelHeld, "110", "115", ProductOnly = true)]
     public void What_is_listed_as_out_of_the_slice_is_in_the_document_and_not_in_the_model()
     {
         var document = DataModelDocument.Load();
@@ -95,7 +95,7 @@ public sealed class DataModelTests
         Assert.Empty(fields);
     }
 
-    [SubjectFact(Subjects.DataModel, "R-7", "107", "110", "114", "115")]
+    [SubjectFact(Subjects.DataModel, "R-7", "107", "110", "114", "115", ProductOnly = true)]
     public void Each_table_is_replicated_or_site_local_as_the_document_says_and_the_change_log_is_neither()
     {
         var document = DataModelDocument.Load();
@@ -113,7 +113,7 @@ public sealed class DataModelTests
 
     // N-1: a UUID v7 made at the origin; N-2: an identifier derived from what the row is or relates, or the
     // row keyed by what it belongs to. The slice adds no replicated table, so these are phase 0's.
-    [SubjectFact(Subjects.DataModelHeld, "N-1", "N-2")]
+    [SubjectFact(Subjects.DataModelHeld, "N-1", "N-2", ProductOnly = true)]
     public void Each_replicated_row_is_identified_as_the_document_says()
     {
         var expected = new Dictionary<RowIdentity, string[]>
@@ -134,7 +134,7 @@ public sealed class DataModelTests
         }
     }
 
-    [SubjectTheory(Subjects.DataModel, "K-5", "107", "110", "114", "115")]
+    [SubjectTheory(Subjects.DataModel, "K-5", "107", "110", "114", "115", ProductOnly = true)]
     [InlineData("Session", "Id")]
     [InlineData("LocalLoginState", "PrincipalId")]
     [InlineData("Blob", "Hash")]
@@ -153,7 +153,7 @@ public sealed class DataModelTests
         }
     }
 
-    [SubjectTheory(Subjects.DataModel, "P-10", "K-5", "107", "108", "114", "115")]
+    [SubjectTheory(Subjects.DataModel, "P-10", "K-5", "107", "108", "114", "115", ProductOnly = true)]
     [InlineData("Session", true, "SecretHash")]
     [InlineData("Session", false, "PrincipalId")]
     [InlineData("LocalCredential", false, "SignInName")]
@@ -170,7 +170,7 @@ public sealed class DataModelTests
         }
     }
 
-    [SubjectTheory(Subjects.DataModel, "108", "109", "114", "115")]
+    [SubjectTheory(Subjects.DataModel, "108", "109", "114", "115", "121", ProductOnly = true)]
     [InlineData("LocalCredential", "SignInName", true)]
     [InlineData("DocumentVersion", "Comment", true)]
     [InlineData("PageRevision", "Summary", true)]
@@ -185,6 +185,9 @@ public sealed class DataModelTests
     [InlineData("Blob", "CondemnedAt", true)]
     [InlineData("Blob", "CondemnedRunTime", true)]
     [InlineData("Blob", "SweepingAt", true)]
+    [InlineData("BlobPin", "ExpiresAt", false)]
+    [InlineData("BlobPin", "ExpiresRunTime", false)]
+    [InlineData("BackupRecord", "LeaseExpiresRunTime", false)]
     public void Each_new_field_may_be_null_exactly_where_the_decisions_say(string table, string column, bool nullable)
     {
         foreach (var model in BothModels())
@@ -194,7 +197,7 @@ public sealed class DataModelTests
     }
 
     // A lease, a wait and an age are compared with the counter (K-2, K-5), so each is stored as the counter is.
-    [SubjectTheory(Subjects.DataModel, "K-2", "K-5", "114", "116")]
+    [SubjectTheory(Subjects.DataModel, "K-2", "K-5", "114", "116", ProductOnly = true)]
     [InlineData("Blob", "CondemnedRunTime")]
     [InlineData("BlobPin", "ExpiresRunTime")]
     [InlineData("Job", "LeaseExpiresRunTime")]
@@ -209,7 +212,7 @@ public sealed class DataModelTests
         }
     }
 
-    [SubjectFact(Subjects.DataModelHeld, "N-5")]
+    [SubjectFact(Subjects.DataModelHeld, "N-5", ProductOnly = true)]
     public void No_reference_between_rows_is_a_foreign_key()
     {
         foreach (var model in BothModels())
@@ -220,7 +223,7 @@ public sealed class DataModelTests
     }
 
     // "No array columns or other provider-only types in the core model; vectors and HLC maps are stored as binary or JSON."
-    [SubjectFact(Subjects.DataModelHeld, "R-2", "110")]
+    [SubjectFact(Subjects.DataModelHeld, "R-2", "110", ProductOnly = true)]
     public void No_column_has_a_type_only_one_provider_has()
     {
         string[] forbidden = ["[]", "vector", "hstore", "range"];

@@ -38,6 +38,15 @@ public enum FindingKind
     /// <summary>A test names a decision that is not in the log.</summary>
     UnknownDecision,
 
+    /// <summary>A test is marked as asking the product alone and reaches the contract's world of sites.</summary>
+    ProductOnlyReachesTheWorld,
+
+    /// <summary>A test of a subject reaches no world of the contract and is not marked as asking the product alone.</summary>
+    ProductOnlyNotMarked,
+
+    /// <summary>A case is not pending and every test of it asks the product alone, so that the reference model never answers it.</summary>
+    CaseProductOnly,
+
     /// <summary>A rule is due at a phase and has no test that is not pending.</summary>
     RuleWithoutTest,
 
@@ -73,7 +82,8 @@ public sealed class CheckReport(
     int casesRead,
     int testsFound,
     IReadOnlyList<Finding> findings,
-    GateList gate)
+    GateList gate,
+    int productOnly = 0)
 {
     /// <summary>Rules in the document.</summary>
     public int RulesRead { get; } = rulesRead;
@@ -83,6 +93,9 @@ public sealed class CheckReport(
 
     /// <summary>Tests found that name rules or a case.</summary>
     public int TestsFound { get; } = testsFound;
+
+    /// <summary>Tests marked as asking the product alone, which a run against the reference model skips (decision 121).</summary>
+    public int ProductOnly { get; } = productOnly;
 
     /// <summary>Every finding.</summary>
     public IReadOnlyList<Finding> Findings { get; } = findings;
@@ -98,6 +111,7 @@ public sealed class CheckReport(
     {
         var text = new StringBuilder();
         text.AppendLine($"{RulesRead} rules and {CasesRead} cases read; {TestsFound} tests name rules, a case or a subject.");
+        text.AppendLine($"{ProductOnly} tests ask the product alone; a run against the reference model skips them.");
         text.AppendLine($"Gate enforced for: {(gate.Phases.Count == 0 ? "no phase" : string.Join(", ", gate.Phases))}.");
         text.AppendLine($"{Failures.Count} failures, {Reported.Count} reported.");
         foreach (var phase in Phases.All)

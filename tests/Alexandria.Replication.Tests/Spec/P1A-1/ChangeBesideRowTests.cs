@@ -43,7 +43,7 @@ public sealed class ChangeBesideRowTests
 
     public static TheoryData<string> Names => new(Handlers.Keys);
 
-    [SubjectTheory(Subjects.ChangeBesideRowHeld, "N-3", "111")]
+    [SubjectTheory(Subjects.ChangeBesideRowHeld, "N-3", "111", ProductOnly = true)]
     [MemberData(nameof(Names))]
     public async Task A_handler_commits_its_rows_and_their_changes_together(string handler)
     {
@@ -51,7 +51,7 @@ public sealed class ChangeBesideRowTests
         await w.AssertRowsAndChangesTogether(Handlers[handler]);
     }
 
-    [SubjectTheory(Subjects.ChangeBesideRowHeld, "T-1", "111")]
+    [SubjectTheory(Subjects.ChangeBesideRowHeld, "T-1", "111", ProductOnly = true)]
     [MemberData(nameof(Names))]
     public async Task A_handler_that_fails_leaves_neither_row_nor_change(string handler)
     {

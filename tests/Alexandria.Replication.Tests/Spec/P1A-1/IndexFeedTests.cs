@@ -29,7 +29,7 @@ public sealed class IndexFeedTests
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    [SubjectFact(Subjects.IndexFeed, "110")]
+    [SubjectFact(Subjects.IndexFeed, "110", ProductOnly = true)]
     public async Task Events_are_appended_in_order_from_one_with_their_kind_and_target()
     {
         await using var site = await Initialised();
@@ -48,7 +48,7 @@ public sealed class IndexFeedTests
         Assert.Equal([$"{events.Count + 1}"], await NextIndexSequence(site));
     }
 
-    [SubjectFact(Subjects.IndexFeed, "T-1", "110")]
+    [SubjectFact(Subjects.IndexFeed, "T-1", "110", ProductOnly = true)]
     public async Task A_transaction_that_rolls_back_leaves_no_event_and_no_gap()
     {
         await using var site = await Initialised();
@@ -66,7 +66,7 @@ public sealed class IndexFeedTests
     // The sequence is taken under the lock the change sequence is taken under, so that commit order is
     // sequence order. A race: the proof is to take the sequence before the lock (read the counter's field in
     // Prepare), after which two appends take one number, and one of them fails or a number is missing.
-    [SubjectFact(Subjects.IndexFeed, "T-1", "110")]
+    [SubjectFact(Subjects.IndexFeed, "T-1", "110", ProductOnly = true)]
     public async Task Appends_made_at_once_take_one_unbroken_run_of_sequences_each()
     {
         const int Writers = 8;
@@ -84,7 +84,7 @@ public sealed class IndexFeedTests
     }
 
     // Decision 116: a site-local write takes no sequence and no HLC.
-    [SubjectFact(Subjects.IndexFeed, "T-2", "110", "116")]
+    [SubjectFact(Subjects.IndexFeed, "T-2", "110", "116", ProductOnly = true)]
     public async Task An_append_takes_no_change_sequence_and_no_HLC_and_logs_no_change()
     {
         await using var site = await Initialised();
@@ -98,7 +98,7 @@ public sealed class IndexFeedTests
         Assert.Equal(changes, (await site.Read(r => r.Changes(Cancel))).Count);
     }
 
-    [SubjectFact(Subjects.IndexFeed, "I-9", "R-7", "110")]
+    [SubjectFact(Subjects.IndexFeed, "I-9", "R-7", "110", ProductOnly = true)]
     public async Task A_seed_carries_no_event_and_the_seeded_site_starts_its_own_feed_at_one()
     {
         await using var w = await SliceWorld.Create();

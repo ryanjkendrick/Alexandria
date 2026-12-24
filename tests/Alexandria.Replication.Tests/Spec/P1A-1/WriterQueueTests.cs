@@ -23,7 +23,7 @@ public sealed class WriterQueueTests
 
     // A race, whose proof is the queue removed: the second write then waits for the file itself, by the driver's
     // default timeout of one second here, and fails while the first still holds it.
-    [SubjectFact(Subjects.WriterQueue, "T-1", "112")]
+    [SubjectFact(Subjects.WriterQueue, "T-1", "112", ProductOnly = true)]
     public async Task Two_writers_of_one_process_are_queued_and_neither_fails()
     {
         await using var site = await FileSite.Create(f => Settings(f, bound: TimeSpan.FromSeconds(50), defaultTimeout: 1));
@@ -42,7 +42,7 @@ public sealed class WriterQueueTests
         Assert.True(await first);
     }
 
-    [SubjectFact(Subjects.WriterQueue, "112")]
+    [SubjectFact(Subjects.WriterQueue, "112", ProductOnly = true)]
     public async Task Writers_are_served_in_the_order_they_came()
     {
         await using var site = await FileSite.Create(f => Settings(f, bound: TimeSpan.FromSeconds(50)));
@@ -67,7 +67,7 @@ public sealed class WriterQueueTests
         Assert.Equal(Enumerable.Range(0, 12), order);
     }
 
-    [SubjectFact(Subjects.WriterQueue, "112")]
+    [SubjectFact(Subjects.WriterQueue, "112", ProductOnly = true)]
     public async Task A_writer_that_waits_longer_than_the_bound_fails_with_the_retryable_error_and_leaves_the_queue()
     {
         await using var site = await FileSite.Create(f => Settings(f, bound: TimeSpan.FromSeconds(1)));
@@ -81,7 +81,7 @@ public sealed class WriterQueueTests
         Assert.True(await site.Write(_ => Task.CompletedTask).WaitAsync(Limit, Cancel));
     }
 
-    [SubjectFact(Subjects.WriterQueue, "112")]
+    [SubjectFact(Subjects.WriterQueue, "112", ProductOnly = true)]
     public async Task A_writer_that_is_cancelled_leaves_the_queue_at_once_and_is_in_nobodys_way()
     {
         await using var site = await FileSite.Create(f => Settings(f, bound: TimeSpan.FromSeconds(50)));
@@ -111,7 +111,7 @@ public sealed class WriterQueueTests
         Assert.False(ran);
     }
 
-    [SubjectFact(Subjects.WriterQueueHeld, "112")]
+    [SubjectFact(Subjects.WriterQueueHeld, "112", ProductOnly = true)]
     public async Task A_writer_that_fails_is_in_nobodys_way()
     {
         await using var site = await FileSite.Create();
@@ -124,7 +124,7 @@ public sealed class WriterQueueTests
 
     // "One that starts a second write from inside its own transaction is refused at once, as the single committer
     // refuses it", which is with InvalidOperationException: it is a fault of the program and not to be tried again.
-    [SubjectFact(Subjects.WriterQueue, "112")]
+    [SubjectFact(Subjects.WriterQueue, "112", ProductOnly = true)]
     public async Task A_write_started_inside_a_write_is_refused_at_once()
     {
         await using var site = await FileSite.Create(f => Settings(f, bound: TimeSpan.FromSeconds(50)));
@@ -143,7 +143,7 @@ public sealed class WriterQueueTests
     }
 
     // The proof: with the pause removed, the second write fails after the second its bound allows.
-    [SubjectFact(Subjects.WriterQueue, "112")]
+    [SubjectFact(Subjects.WriterQueue, "112", ProductOnly = true)]
     public async Task While_a_backup_holds_the_queue_the_bound_does_not_run()
     {
         await using var site = await FileSite.Create(f => Settings(f, bound: TimeSpan.FromSeconds(1)));
@@ -171,7 +171,7 @@ public sealed class WriterQueueTests
     // ---- Two processes on one file (question 9) ----------------------------------------------------------
 
     // BEGIN IMMEDIATE: the write lock is held from the start of the transaction, before anything is read.
-    [SubjectFact(Subjects.WriterQueueHeld, "T-1", "112")]
+    [SubjectFact(Subjects.WriterQueueHeld, "T-1", "112", ProductOnly = true)]
     public async Task A_write_transaction_holds_the_file_from_its_start()
     {
         await using var site = await FileSite.Create();
@@ -187,7 +187,7 @@ public sealed class WriterQueueTests
 
     // The wait is the driver's default timeout and ends in the one retryable error, on a connection the pool has
     // used before as on a new one: set by the pragma alone, the driver would go on for its own thirty seconds.
-    [SubjectTheory(Subjects.WriterQueue, "112")]
+    [SubjectTheory(Subjects.WriterQueue, "112", ProductOnly = true)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_write_refused_the_file_by_another_process_ends_in_the_retryable_error_at_the_busy_timeout(bool usedBefore)
@@ -214,7 +214,7 @@ public sealed class WriterQueueTests
         Assert.True(await site.Write(_ => Task.CompletedTask).WaitAsync(Limit, Cancel));
     }
 
-    [SubjectFact(Subjects.WriterQueueHeld, "112")]
+    [SubjectFact(Subjects.WriterQueueHeld, "112", ProductOnly = true)]
     public async Task A_write_that_gets_the_file_from_another_process_within_the_busy_timeout_commits()
     {
         await using var site = await FileSite.Create();
