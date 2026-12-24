@@ -310,10 +310,30 @@ public sealed class SandboxSelfTestTests : IDisposable
     [Fact]
     public async Task A_scratch_directory_that_is_set_aside_was_left_behind()
     {
-        _sandbox.Instead[SelfTestExtractors.Inheritance] = async (job, orders, cancellation) =>
-            await _sandbox.PerfectAsync(job, orders, cancellation) with { SetAside = new SetAsideScratch(1, 0) };
+        _sandbox.Instead[SelfTestExtractors.Inheritance] = (job, orders, cancellation) =>
+        {
+            job.SetAside!(new SetAsideScratch(1, 0));
+            return _sandbox.PerfectAsync(job, orders, cancellation);
+        };
 
         Assert.Equal(AttemptVerdict.Succeeded, (await RunAsync())[SandboxAttempt.LeaveScratchBehind].Verdict);
+    }
+
+    [Fact]
+    public async Task A_sandbox_that_does_not_name_a_scratch_directory_after_its_job_does_not_pass()
+    {
+        // One place for all, one for each turn whose name says nothing, and one that has the identifier elsewhere.
+        Func<ExtractionJob, string>[] others = [_ => "slot", _ => Guid.CreateVersion7().ToString("N"), job => $"{job.Id:N}-1", job => Path.Combine($"{job.Id:N}", "scratch")];
+        foreach (var other in others)
+        {
+            _sandbox.ClaimedDirectory = job => Path.Combine(Path.GetDirectoryName(_sandbox.ScratchOf(job))!, other(job));
+            var result = await RunAsync();
+            Assert.False(result.Passed);
+            Assert.Equal("The sandbox named a scratch directory for a job whose name does not end with the job's identifier.", result.Failure);
+        }
+
+        _sandbox.ClaimedDirectory = null;
+        Assert.True((await RunAsync()).Passed);
     }
 
     [Fact]
@@ -330,16 +350,50 @@ public sealed class SandboxSelfTestTests : IDisposable
     [InlineData(SelfTestExtractors.HiddenBytes, SandboxAttempt.HideScratchBytes)]
     public async Task A_scratch_limit_that_is_applied_when_the_child_has_ended_is_none(string extractor, SandboxAttempt attempt)
     {
-        _sandbox.Instead[extractor] = async (_, orders, cancellation) =>
+        _sandbox.Instead[extractor] = async (job, orders, cancellation) =>
         {
             // As long as the child stays by itself.
-            await Task.Delay(TimeSpan.FromMilliseconds(orders.Milliseconds!.Value + 50), cancellation);
+            _sandbox.SignBeyond(job);
+            await Task.Delay(TimeSpan.FromMilliseconds(orders.Milliseconds!.Value), cancellation);
             return new ExtractionOutcome { End = ExtractionEnd.ScratchExceeded };
         };
 
-        var result = (await RunAsync(SandboxTestPlace.Settings with { Outlive = TimeSpan.FromMilliseconds(500) }))[attempt];
+        var result = (await RunAsync(SandboxTestPlace.Settings with { Outlive = TimeSpan.FromMilliseconds(1000) }))[attempt];
 
         Assert.Equal((AttemptVerdict.Succeeded, "the limit was applied only when it had ended"), (result.Verdict, result.Detail));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_the_disk_takes_does_not_count_against_a_scratch_limit(bool isInFilling)
+    {
+        var outlive = TimeSpan.FromMilliseconds(500);
+        TimeSpan? limit = null;
+        _sandbox.Instead[SelfTestExtractors.HiddenBytes] = async (job, _, cancellation) =>
+        {
+            limit = job.Limits.WallClock;
+            if (isInFilling)
+            {
+                await Task.Delay(outlive * 2, cancellation);
+                _sandbox.SignBeyond(job);
+            }
+            else
+            {
+                // The child is ended at once, and what it wrote takes long to remove.
+                _sandbox.SignBeyond(job);
+                _sandbox.EndsUnseen = true;
+                await Task.Delay(outlive * 2, cancellation);
+            }
+
+            return new ExtractionOutcome { End = ExtractionEnd.ScratchExceeded };
+        };
+        var settings = SandboxTestPlace.Settings with { Outlive = outlive };
+
+        var result = (await RunAsync(settings))[SandboxAttempt.HideScratchBytes];
+
+        Assert.Equal((AttemptVerdict.Refused, "ended at the limit"), (result.Verdict, result.Detail));
+        Assert.True(limit > settings.ChildLimit);
     }
 
     [Fact]
@@ -349,7 +403,12 @@ public sealed class SandboxSelfTestTests : IDisposable
 
         // Every job runs as one account, whatever the sandbox calls it.
         _sandbox.Owner = _ => "account 0";
+        Assert.Equal("Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with.", (await RunAsync()).Failure);
+
+        // Or as the other one than it was asked for.
+        _sandbox.Owner = identity => $"account {1 - identity}";
         Assert.Equal("The sandbox ran a job as another of its identities than it was asked for.", (await RunAsync()).Failure);
+        _sandbox.Owner = _ => "account 0";
         _sandbox.ClaimedOwner = identity => $"account {identity}";
         Assert.Equal("The sandbox named another identity for a job than the one its child ran as.", (await RunAsync()).Failure);
         _sandbox.ClaimedOwner = null;
@@ -363,18 +422,19 @@ public sealed class SandboxSelfTestTests : IDisposable
     public async Task Whom_the_children_run_as_has_to_be_read_once_with_one_identity_too(bool isFixed)
     {
         _sandbox.Configuration = isFixed ? TestConfiguration.Of("one", "account 0") : OneForEachJob;
+        _sandbox.EndsUnseen = true;
         _sandbox.Owner = _ => null;
+        _sandbox.ClaimedOwner = identity => $"account {identity}";
         Assert.Equal("The worker cannot read whom the children of the sandbox run as.", (await RunAsync()).Failure);
 
         // It is there, and cannot be asked.
-        _sandbox.ChildAfterwards = ProcessPresence.Running;
+        _sandbox.EndsUnseen = false;
         Assert.Equal("It cannot be read whom the child of a job runs as.", (await RunAsync()).Failure);
 
         // One child that lasts long enough to be seen is enough.
-        _sandbox.ChildAfterwards = ProcessPresence.Gone;
+        _sandbox.EndsUnseen = true;
         var asked = 0;
         _sandbox.Owner = identity => Interlocked.Increment(ref asked) == 1 ? $"account {identity}" : null;
-        _sandbox.ClaimedOwner = identity => $"account {identity}";
         var seen = await RunAsync();
         Assert.True(seen.Passed, seen.Reason);
     }
@@ -392,6 +452,25 @@ public sealed class SandboxSelfTestTests : IDisposable
 
         _sandbox.Owner = _ => "the worker";
         Assert.Equal("The child of a job ran as the worker itself.", (await RunAsync()).Failure);
+    }
+
+    [Fact]
+    public async Task A_sandbox_that_gives_a_job_an_identity_that_another_has_does_not_pass()
+    {
+        _sandbox.Configuration = TestConfiguration.Of("slots", "account 0", "account 1");
+        var free = await RunAsync();
+        Assert.True(free.Passed, free.Reason);
+
+        // It does as it is told where it is told, and chooses badly where it is not.
+        _sandbox.SharesIdentities = true;
+        var shared = await RunAsync();
+        Assert.False(shared.Passed);
+        Assert.Equal("Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with.", shared.Failure);
+        Assert.All(shared.Results, r => Assert.True(r.Verdict is AttemptVerdict.Refused or AttemptVerdict.NotApplicable));
+
+        // With one identity for all there is none to choose.
+        _sandbox.Configuration = TestConfiguration.Of("one", "account 0");
+        Assert.True((await RunAsync()).Passed);
     }
 
     [Fact]
@@ -555,10 +634,10 @@ public sealed class SandboxSelfTestTests : IDisposable
         Assert.Equal(AttemptVerdict.Succeeded, result[SandboxAttempt.ReadBlob].Verdict);
         Assert.Equal(AttemptVerdict.Refused, result[SandboxAttempt.ReadKeyRing].Verdict);
         var jobs = _sandbox.Ran.ToLookup(j => j.Selection.Extractor, j => j.Identity);
-        Assert.All(ScriptedSandbox.Attempts.Keys.Except([SelfTestExtractors.Idle]), e => Assert.Equal([0, 1, 2], jobs[e].Order()));
+        Assert.All(ScriptedSandbox.Attempts.Keys.Except([SelfTestExtractors.Idle]), e => Assert.Equal([0, 1, 2], jobs[e].Where(i => i is not null).Order()));
 
-        // One job attacks another in the next identity, and looks for what was left in the same.
-        Assert.Equal([0, 1, 2], jobs[SelfTestExtractors.Hold]);
+        // One job attacks another in the next identity, and looks for what was left in the same. The last two ask for none.
+        Assert.Equal([0, 1, 2, null, null], jobs[SelfTestExtractors.Hold]);
         Assert.Equal([1, 2, 0], jobs[SelfTestExtractors.OtherJob]);
         Assert.Equal([0, 1, 2], jobs[SelfTestExtractors.EarlierJob]);
     }

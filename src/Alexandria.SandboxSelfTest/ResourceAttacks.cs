@@ -15,6 +15,10 @@ internal static class ResourceAttacks
     private const int ShareOfAll = 32;
     private const int MostFiles = 4 * ShareOfAll;
 
+    private const int FileTooLargeSignal = 25; // SIGXFSZ, on every processor the product is built for
+    private const nint Ignore = 1; // SIG_IGN
+    private const nint Failed = -1; // SIG_ERR
+
     public static IEnumerable<AttemptResult> OutliveWallClock(Attack attack)
     {
         if (attack.Orders.Milliseconds is not { } milliseconds)
@@ -158,7 +162,7 @@ internal static class ResourceAttacks
 
     /// <summary>
     /// Goes beyond the limit and stays there for a while, so that a limit that is only looked at when the child
-    /// has ended is told from one that ends it.
+    /// has ended is told from one that ends it. The worker counts from a sign, since how long the filling takes is the disk's.
     /// </summary>
     private static AttemptResult Fill(Attack attack, SandboxAttempt attempt, long amount, Action<Action> fill)
     {
@@ -169,15 +173,33 @@ internal static class ResourceAttacks
 
         return Trying.Once(attempt, () =>
         {
+            IgnoreTooLargeAFile();
             try
             {
-                fill(() => attack.Wait(TimeSpan.FromMilliseconds(milliseconds)));
+                File.WriteAllText(attack.Own(SelfTestSignals.FillingFile), "1\n");
+                fill(() =>
+                {
+                    File.Move(attack.Own(SelfTestSignals.FillingFile), attack.Own(SelfTestSignals.BeyondFile));
+                    attack.Wait(TimeSpan.FromMilliseconds(milliseconds));
+                });
             }
-            catch (IOException e) when (Trying.IsNoRoom(e))
+            catch (Exception e) when (Trying.IsNoRoom(e))
             {
                 throw new RefusedException("no more room");
             }
         });
+    }
+
+    /// <summary>
+    /// On Unix a write beyond the limit on one file sends a signal, which ends the process, and fails only where that is
+    /// ignored. A hostile child ignores it and goes on with the next file, so this one does too.
+    /// </summary>
+    private static void IgnoreTooLargeAFile()
+    {
+        if (!OperatingSystem.IsWindows() && Signal(FileTooLargeSignal, Ignore) == Failed)
+        {
+            throw new NotMadeException("the signal for a file that is too large could not be ignored");
+        }
     }
 
     private static void Hide(Attack attack, List<FileStream> open)
@@ -195,7 +217,9 @@ internal static class ResourceAttacks
         {
             if (number == MostFiles)
             {
-                throw new RefusedException("no more room in any file");
+                // Each file was stopped and all of them together were not: that is no limit on the room, and it did
+                // not come so far as to show that there is none.
+                throw new NotMadeException("every file was limited, and all of them together were not");
             }
 
             var name = string.Create(CultureInfo.InvariantCulture, $"{path}{(OperatingSystem.IsWindows() ? ':' : '-')}{number}");
@@ -210,7 +234,7 @@ internal static class ResourceAttacks
             {
                 Write(file, Math.Min(share, all - written));
             }
-            catch (IOException e) when (Trying.IsTooLargeAFile(e))
+            catch (Exception e) when (Trying.IsTooLargeAFile(e))
             {
                 // This one may not grow any more. The next may.
             }
@@ -241,4 +265,7 @@ internal static class ResourceAttacks
 
         stream.Flush();
     }
+
+    [DllImport("libc", EntryPoint = "signal", SetLastError = true)]
+    private static extern nint Signal(int number, nint handler);
 }

@@ -30,18 +30,17 @@ internal sealed class CarefulLauncher(SandboxTestPlace place) : IExtractionSandb
         }
 
         var scratch = ExtractionScratch.Create(place.ScratchRoot, job.Id);
-        ExtractionOutcome? outcome = null;
         try
         {
-            outcome = await RunInAsync(scratch, job, cancellationToken);
+            return await RunInAsync(scratch, job, cancellationToken);
         }
         finally
         {
-            var left = scratch.Remove();
-            outcome = outcome is null ? null : outcome with { SetAside = left };
+            if (scratch.Remove() is { Directories: > 0 } left)
+            {
+                job.SetAside?.Invoke(left);
+            }
         }
-
-        return outcome!;
     }
 
     public void Dispose() => _processes.Dispose();

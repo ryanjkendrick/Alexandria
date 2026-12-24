@@ -338,6 +338,52 @@ public sealed partial class ExtractionChildTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(SelfTestExtractors.ScratchBytes)]
+    [InlineData(SelfTestExtractors.ScratchEntries)]
+    [InlineData(SelfTestExtractors.HiddenBytes)]
+    public async Task A_child_that_has_gone_beyond_its_scratch_limit_gives_a_sign(string extractor)
+    {
+        var orders = Orders with { ScratchBytes = 1 << 20, ScratchEntries = 10, Milliseconds = 1 };
+
+        var results = await ReportOfAsync(extractor, orders, _ => { });
+
+        Assert.Equal(AttemptVerdict.Succeeded, results[0].Verdict);
+        var scratch = Assert.Single(Directory.GetDirectories(_place.ScratchRoot));
+        Assert.Equal("1\n", await File.ReadAllTextAsync(Path.Combine(scratch, SelfTestSignals.BeyondFile), Cancellation));
+        Assert.False(File.Exists(Path.Combine(scratch, SelfTestSignals.FillingFile)));
+    }
+
+    [Theory]
+    [InlineData(512, AttemptVerdict.Succeeded, "-")]
+    [InlineData(64, AttemptVerdict.NotTried, "every file was limited, and all of them together were not")]
+    public async Task A_limit_on_the_size_of_each_file_is_no_limit_on_the_room(int blocks, AttemptVerdict verdict, string detail)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // There is no such limit here.
+            return;
+        }
+
+        // A block is half a kilobyte or a whole one, by the shell. The setting is for the runtime itself, which would
+        // otherwise map a large file of its own to start with.
+        var orders = Orders with { ScratchBytes = 16L * 1024 * 1024, Milliseconds = 1 };
+        var results = await ReportOfAsync(SelfTestExtractors.HiddenBytes, orders, start =>
+        {
+            string[] program = [start.FileName, .. start.ArgumentList];
+            start.FileName = "/bin/sh";
+            start.ArgumentList.Clear();
+            foreach (var argument in new[] { "-c", $"ulimit -f {blocks}; exec \"$0\" \"$@\"" }.Concat(program))
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            start.Environment["DOTNET_EnableWriteXorExecute"] = "0";
+        });
+
+        Assert.Equal((verdict, detail), (results[0].Verdict, results[0].Detail));
+    }
+
     [Fact]
     public async Task A_child_whose_sockets_do_not_work_has_not_tried_the_network()
     {

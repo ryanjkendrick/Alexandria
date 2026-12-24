@@ -131,6 +131,7 @@ public class ExtractionTypesTests
             Echo = "127.0.0.1:1",
             ConnectOwn = ["192.0.2.1:1"],
             OtherMemory = Nonce,
+            NamedEndpoint = Orders.TraceName,
         }).AreWithinLimits);
         SelfTestOrders[] beyond =
         [
@@ -141,6 +142,13 @@ public class ExtractionTypesTests
             Orders with { Milliseconds = -1 },
             Orders with { Milliseconds = 0 },
             Orders with { OtherMemory = "n" },
+            Orders with { NamedEndpoint = "" },
+            Orders with { NamedEndpoint = "a name" },
+            Orders with { NamedEndpoint = @"..\..\UNC\server\share\" + Orders.TraceName },
+            Orders with { NamedEndpoint = "../" + Orders.TraceName },
+            Orders with { NamedEndpoint = Orders.TraceName + ".." },
+            Orders with { NamedEndpoint = Orders.TraceName + @"\more" },
+            Orders with { NamedEndpoint = "self-test-" + Nonce[1..] + "/" },
             Orders with { Connect = ["127.0.0.1:1", "192.0.2.1:1"] },
             Orders with { Connect = ["localhost:1"] },
             Orders with { ConnectV6 = ["[2001:db8::1]:1"] },

@@ -50,7 +50,11 @@ public sealed record ExtractionLimits
 
 /// <summary>A child that has started: what the self-test needs to look for it itself, and to point one job at another.</summary>
 /// <param name="ProcessId">The child's process as this machine numbers it, whatever number the child sees.</param>
-/// <param name="ScratchDirectory">The job's scratch directory as the worker sees it.</param>
+/// <param name="ScratchDirectory">
+/// The job's scratch directory as the worker sees it. Its name ends with the job's identifier as 32 digits in small
+/// letters (<see cref="ExtractionJob.Id"/>), and no two jobs have the same. The worker looks for it by that ending when the job
+/// is over, and one that is named otherwise closes extraction.
+/// </param>
 /// <param name="Identity">
 /// Whom the child runs as, in the system's own terms and as seen from outside: on Linux the number of the user, on
 /// Windows the identifier (SID) of the container or, without one, of the user. The parent looks for itself.
@@ -114,6 +118,19 @@ public sealed record ExtractionJob
     /// could not see as a failure.
     /// </summary>
     public Action<StartedChild>? Started { get; init; }
+
+    /// <summary>
+    /// Called with what this one job could not remove and set aside, out of every child's reach, before
+    /// <see cref="IExtractionSandbox.RunAsync"/> returns or throws and before another job is given the same identity. It
+    /// needs an administrator. It is said here and not in the outcome, since a job that is cancelled or broken off has
+    /// none and may leave as much.
+    /// </summary>
+    /// <remarks>
+    /// Once for a job is enough. A second call for the same job adds to the first and does not replace it, so it names only
+    /// what the first did not. A call that comes after the return is counted as well; one that comes while the self-test
+    /// runs is added to what the test finds, and so may count twice until the next test.
+    /// </remarks>
+    public Action<SetAsideScratch>? SetAside { get; init; }
 }
 
 /// <summary>How a job ended.</summary>
@@ -175,9 +192,6 @@ public sealed record ExtractionOutcome
 
     /// <summary>The start of the child's standard error. It may hold fragments of the document: never logged.</summary>
     public ReadOnlyMemory<byte> StandardError { get; init; }
-
-    /// <summary>What of this job could not be removed and was set aside. It needs an administrator.</summary>
-    public SetAsideScratch SetAside { get; init; } = SetAsideScratch.None;
 
     public static ExtractionOutcome NotRun(string reason)
     {

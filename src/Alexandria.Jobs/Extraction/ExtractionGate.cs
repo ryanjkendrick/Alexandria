@@ -70,6 +70,7 @@ public sealed class ExtractionGate : IAsyncDisposable
     private readonly List<Task> _unreturned = [];
     private Task<ExtractionStatus>? _test;
     private volatile State _state = new(null, new ExtractionStatus(false, "The sandbox has not been tested yet."));
+    private SetAsideScratch _setAsideDuringTest = SetAsideScratch.None;
     private int _refusals;
     private int _isDisposed;
 
@@ -134,6 +135,16 @@ public sealed class ExtractionGate : IAsyncDisposable
     /// Runs one job, or does not. What is wrong with <paramref name="input"/> itself is thrown as it is;
     /// everything that goes wrong with the sandbox is an outcome.
     /// </summary>
+    /// <param name="id">
+    /// Identifies this one run (<see cref="ExtractionJob.Id"/>). A caller that tries a document again gives the new try an
+    /// identifier of its own: the gate knows what a run left by its identifier, so what an earlier one had to set aside
+    /// under the same would close the gate at every further try.
+    /// </param>
+    /// <param name="extractor">Which extractor the child runs.</param>
+    /// <param name="format">The format hint for it.</param>
+    /// <param name="input">The document, read once. The caller closes it.</param>
+    /// <param name="limits">The limits of this job.</param>
+    /// <param name="cancellationToken">Ends the job.</param>
     public async Task<ExtractionOutcome> ExtractAsync(
         Guid id, string extractor, string format, Stream input, ExtractionLimits limits, CancellationToken cancellationToken)
     {
@@ -194,8 +205,24 @@ public sealed class ExtractionGate : IAsyncDisposable
     private async Task<ExtractionOutcome?> RunAsync(ExtractionJob job, WatchedInput input, CancellationToken cancellationToken)
     {
         var started = new TaskCompletionSource<WatchedChild>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var id = job.Id;
         var identities = job.Configuration.Identities;
-        job = job with { Started = c => started.TrySetResult(_children.Add(c, identities)) };
+        var mostSetAside = job.Configuration.MostSetAside;
+        job = job with
+        {
+            Started = c => started.TrySetResult(_children.Add(id, c, identities)),
+
+            // At once, however the job ends and whether anybody still waits for it.
+            SetAside = s =>
+            {
+                if (s.Directories > 0 && started.Task is { IsCompletedSuccessfully: true, Result: var c })
+                {
+                    c.IsSetAside = true;
+                }
+
+                AddSetAside(s, mostSetAside);
+            },
+        };
         using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = giveUp.Token;
 
@@ -205,7 +232,7 @@ public sealed class ExtractionGate : IAsyncDisposable
         var isInTime = running.IsCompleted;
         if (!isInTime)
         {
-            await GiveUpAsync(running, giveUp).ConfigureAwait(false);
+            await GiveUpAsync(running, started.Task, giveUp).ConfigureAwait(false);
         }
 
         // Whatever became of the job, its child is looked at, and ended if it is there.
@@ -214,6 +241,12 @@ public sealed class ExtractionGate : IAsyncDisposable
         fault = hasOutlived ? "A child was still running after its job's time limit."
             : fault is null && child is null && !running.IsCompleted ? $"The sandbox did not return from a job that it had not started. {UntilRestart}"
             : fault;
+        if (child is not null && running.IsCompleted)
+        {
+            fault ??= LeftBy(child);
+            child.IsOver = true;
+        }
+
         if (fault is not null)
         {
             Close(fault);
@@ -226,11 +259,6 @@ public sealed class ExtractionGate : IAsyncDisposable
 
         if (!isInTime)
         {
-            if (running.IsCompletedSuccessfully)
-            {
-                AddSetAside((await running.ConfigureAwait(false)).SetAside, job.Configuration.MostSetAside);
-            }
-
             return fault is not null ? ExtractionOutcome.NotRun(NotExtracted) : GivenUp(child is null ? NotStartedInTime : NotClearedInTime);
         }
 
@@ -275,12 +303,15 @@ public sealed class ExtractionGate : IAsyncDisposable
 
         if (child is { Owner: null })
         {
-            AddSetAside(outcome.SetAside, job.Configuration.MostSetAside);
-            return GivenUp(NotSeen) with { SetAside = outcome.SetAside };
+            return GivenUp(NotSeen);
         }
 
-        Interlocked.Exchange(ref _refusals, 0);
-        AddSetAside(outcome.SetAside, job.Configuration.MostSetAside);
+        // A gate that closed meanwhile, for this job or another, keeps count of how often it did.
+        if (_state.Status.IsEnabled)
+        {
+            Interlocked.Exchange(ref _refusals, 0);
+        }
+
         return outcome;
     }
 
@@ -316,7 +347,7 @@ public sealed class ExtractionGate : IAsyncDisposable
     }
 
     /// <summary>Tells the sandbox to give the job up, and waits for it once more. One that still does not return is kept in mind.</summary>
-    private async Task GiveUpAsync(Task running, CancellationTokenSource giveUp)
+    private async Task GiveUpAsync(Task running, Task<WatchedChild> started, CancellationTokenSource giveUp)
     {
         await giveUp.CancelAsync().ConfigureAwait(false);
         if (await IsDoneAsync(running, Grace, CancellationToken.None).ConfigureAwait(false))
@@ -327,9 +358,38 @@ public sealed class ExtractionGate : IAsyncDisposable
         _ = running.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         lock (_changing)
         {
-            _unreturned.Add(running);
+            _unreturned.Add(LookWhenDoneAsync(running, started));
         }
     }
+
+    /// <summary>A job from which the sandbox returns after all is looked at then, though nobody waits for it any more.</summary>
+    private async Task LookWhenDoneAsync(Task running, Task<WatchedChild> started)
+    {
+        await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!started.IsCompletedSuccessfully)
+        {
+            return;
+        }
+
+        var child = await started.ConfigureAwait(false);
+        if (LeftBy(child) is { } left)
+        {
+            Close(left);
+        }
+
+        child.IsOver = true;
+    }
+
+    /// <summary>
+    /// What is wrong with the scratch directory of a job from which the sandbox has returned: it is there, and nothing was
+    /// said of it. The self-test looks too, but its own directories may be easier to remove than those of an upload.
+    /// </summary>
+    private static string? LeftBy(WatchedChild child) => (child.IsSetAside ? false : child.IsDirectoryThere()) switch
+    {
+        false => null,
+        true => "The scratch directory of a job was still there when the job was over, and the sandbox had not said that it was set aside.",
+        _ => "It cannot be told whether the scratch directory of a job has gone.",
+    };
 
     /// <summary>What is wrong with the child of a job that is over: it is there still, or ran as whom it may not.</summary>
     private string? FaultOf(WatchedChild child) => _children.LookAndEnd(child, _program) switch
@@ -351,7 +411,7 @@ public sealed class ExtractionGate : IAsyncDisposable
         }
     }
 
-    // The job itself is done, and what it gave is good. It is the next one that may not be run.
+    // Whatever became of the job itself, it is the next one that may not be run.
     private void AddSetAside(SetAsideScratch more, SetAsideScratch most)
     {
         if (more.Directories == 0)
@@ -364,6 +424,7 @@ public sealed class ExtractionGate : IAsyncDisposable
         {
             all = _state.Status.SetAside.And(more);
             _state = _state with { Status = _state.Status with { SetAside = all } };
+            _setAsideDuringTest = _setAsideDuringTest.And(more);
         }
 
         if (all.IsMoreThan(most))
@@ -454,26 +515,35 @@ public sealed class ExtractionGate : IAsyncDisposable
     private async Task<ExtractionStatus> TestAsync(CancellationToken cancellationToken)
     {
         // Closed while the test runs, so that a test cut short leaves it closed and untested.
-        var setAside = Status.SetAside;
-        Set(null, new ExtractionStatus(false, "The sandbox is being tested.") { SetAside = setAside });
+        lock (_changing)
+        {
+            _setAsideDuringTest = SetAsideScratch.None;
+            Set(null, new ExtractionStatus(false, "The sandbox is being tested.") { SetAside = Status.SetAside });
+        }
+
         try
         {
             var tested = new Tested(_sandbox.Configuration, _network.Addresses());
             var result = await _selfTest.RunAsync(_sandbox, cancellationToken).ConfigureAwait(false);
-            setAside = result.SetAside;
-            if (!Covers(tested))
+            var isCovered = Covers(tested);
+            lock (_changing)
             {
-                // Neither what was tested nor what is in effect now is known to hold.
-                return Set(null, Refused("The configuration of the sandbox or the machine's addresses changed during the test.", setAside));
-            }
+                // The test counted all there was, but for what a sandbox said of an earlier job meanwhile.
+                var setAside = result.SetAside.And(_setAsideDuringTest);
+                if (!isCovered)
+                {
+                    // Neither what was tested nor what is in effect now is known to hold.
+                    return Set(null, Refused("The configuration of the sandbox or the machine's addresses changed during the test.", setAside));
+                }
 
-            return Set(tested, !result.Passed ? Refused(result.Reason, setAside)
-                : setAside.IsMoreThan(tested.Sandbox.MostSetAside) ? Refused(TooMuch(setAside), setAside)
-                : new ExtractionStatus(true, result.Reason) { SetAside = setAside });
+                return Set(tested, !result.Passed ? Refused(result.Reason, setAside)
+                    : setAside.IsMoreThan(tested.Sandbox.MostSetAside) ? Refused(TooMuch(setAside), setAside)
+                    : new ExtractionStatus(true, result.Reason) { SetAside = setAside });
+            }
         }
         catch (Exception e) when (!(e is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            return Set(null, Refused($"The sandbox could not be tested ({e.GetType().Name}).", setAside));
+            return Set(null, Refused($"The sandbox could not be tested ({e.GetType().Name}).", Status.SetAside));
         }
     }
 

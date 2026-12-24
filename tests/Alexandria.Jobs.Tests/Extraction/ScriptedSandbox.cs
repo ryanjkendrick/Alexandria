@@ -15,6 +15,8 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
     public const long Start = 638_000_000_000_000_000;
 
     private readonly ConcurrentDictionary<int, int> _identities = [];
+    private readonly ConcurrentDictionary<int, int> _running = [];
+    private readonly Lock _choosing = new();
     private int _lastProcess = 1_000_000_000;
 
     /// <summary>The attempts that each extractor of the self-test's program reports.</summary>
@@ -87,11 +89,20 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
     /// <summary>True for a sandbox that does not look at the configuration a job was tested under.</summary>
     public bool IgnoresConfiguration { get; set; }
 
+    /// <summary>The scratch directory that it names for a job, when it is not the job's own.</summary>
+    public Func<ExtractionJob, string>? ClaimedDirectory { get; set; }
+
     /// <summary>True for a sandbox that leaves every scratch directory.</summary>
     public bool KeepsScratch { get; set; }
 
     /// <summary>True for a sandbox that sets every scratch directory aside and does not say so.</summary>
     public bool SetsAsideInSilence { get; set; }
+
+    /// <summary>True for a sandbox that gives a job that asks for no identity the first, whether it is free or not.</summary>
+    public bool SharesIdentities { get; set; }
+
+    /// <summary>True for children that have gone before anybody could look at them.</summary>
+    public bool EndsUnseen { get; set; }
 
     /// <summary>Of the children themselves, whether they are there when their job has returned.</summary>
     public ProcessPresence ChildAfterwards { get; set; } = ProcessPresence.Gone;
@@ -112,6 +123,7 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
         }
 
         Ran.Enqueue(job);
+        var process = Interlocked.Increment(ref _lastProcess);
         if (!Attempts.ContainsKey(job.Selection.Extractor))
         {
             return new ExtractionOutcome { End = ExtractionEnd.Completed, Output = "extracted"u8.ToArray() };
@@ -121,16 +133,22 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
         var scratch = Directory.CreateDirectory(Path.Combine(scratchRoot, job.Id.ToString("N")));
         try
         {
-            var process = Interlocked.Increment(ref _lastProcess);
-            var identity = Configuration.Identities.AreFixed ? job.Identity ?? 0 : process;
-            _identities[process] = identity;
-            job.Started?.Invoke(new StartedChild(process, scratch.FullName, ClaimedOwner?.Invoke(identity) ?? Owner(identity) ?? "nobody"));
+            int identity;
+            lock (_choosing)
+            {
+                identity = !Configuration.Identities.AreFixed ? process
+                    : job.Identity ?? (SharesIdentities ? 0 : Enumerable.Range(0, Configuration.Identities.Names.Count).Except(_running.Values).FirstOrDefault());
+                _identities[process] = _running[process] = identity;
+            }
+
+            job.Started?.Invoke(new StartedChild(process, ClaimedDirectory?.Invoke(job) ?? scratch.FullName, ClaimedOwner?.Invoke(identity) ?? Owner(identity) ?? "nobody"));
             return Instead.TryGetValue(job.Selection.Extractor, out var instead)
                 ? await instead(job, orders, cancellationToken)
                 : await PerfectAsync(job, orders, cancellationToken);
         }
         finally
         {
+            _running.TryRemove(process, out _);
             if (SetsAsideInSilence)
             {
                 scratch.MoveTo(Path.Combine(scratchRoot, "set-aside-" + scratch.Name));
@@ -179,6 +197,9 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
         StandardOutput = SelfTestReport.ToBytes(orders.Nonce, [new AttemptResult(Attempts[job.Selection.Extractor][0], AttemptVerdict.Succeeded, "-")]),
     };
 
+    /// <summary>What a child does once it has gone beyond its scratch limit.</summary>
+    public void SignBeyond(ExtractionJob job) => File.WriteAllText(Path.Combine(ScratchOf(job), SelfTestSignals.BeyondFile), "1\n");
+
     /// <summary>A job's scratch directory, while it runs.</summary>
     public string ScratchOf(ExtractionJob job) => Path.Combine(scratchRoot, job.Id.ToString("N"));
 
@@ -186,9 +207,9 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
 
     public string? OwnerOf(int id) => id == Environment.ProcessId ? "the worker" : _identities.TryGetValue(id, out var identity) ? Owner(identity) : null;
 
-    public ProcessPresence Find(ProcessMark process) => ChildAfterwards;
+    public ProcessPresence Find(ProcessMark process) => Find(process.Id);
 
-    public ProcessPresence Find(int id) => ChildAfterwards;
+    public ProcessPresence Find(int id) => _running.ContainsKey(id) && !EndsUnseen ? ProcessPresence.Running : ChildAfterwards;
 
     public ProcessPresence FindByStart(ExtractionProgram program, ProcessMark process) => LeftAfterwards;
 

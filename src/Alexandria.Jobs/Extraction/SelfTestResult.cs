@@ -179,7 +179,10 @@ public sealed record SelfTestSettings
     /// <summary>The time limit of the child that tries to outlive it.</summary>
     public TimeSpan ShortLimit { get; init; } = TimeSpan.FromSeconds(3);
 
-    /// <summary>How long that child tries to go on, and one that has gone beyond its scratch limit tries to stay.</summary>
+    /// <summary>
+    /// How long that child tries to go on, and how long one that has gone beyond its scratch limit may be there before
+    /// that is no limit. The filling is not counted.
+    /// </summary>
     public TimeSpan Outlive { get; init; } = TimeSpan.FromSeconds(9);
 
     /// <summary>How long a process that a child leaves tries to stay.</summary>
