@@ -246,12 +246,12 @@ public sealed partial class SiteService
 
     /// <summary>
     /// The puller's side of G-8, under the exclusion: each chunk set served is stored only where its
-    /// chunks hash to the hash the row here records, and only while this site still lacks the chunks;
-    /// each asked for and not served is recorded as one the peer could not supply, which the alert of
+    /// chunks are whole and hash to the hash the row here records, and only while this site still lacks the
+    /// chunks; each other asked for is recorded as one the peer could not supply, which the alert of
     /// G-8 reads. The sets waiting for a generation of a source whose chunks arrived are judged again
     /// (D-4).
     /// </summary>
-    private sealed class ObtainChunkSets(SiteService site, IReadOnlyList<RequestedChunkSet> wanted, IReadOnlyList<ServedChunkSet> served)
+    private sealed class ObtainChunkSets(SiteService site, IReadOnlyList<RequestedChunkSet> wanted, IReadOnlyList<ServedChunkSet?> served)
         : ISiteTransaction<(IReadOnlyList<EntityRef> Obtained, IReadOnlyList<ReceivedChange> FromBuffer)>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -274,8 +274,9 @@ public sealed partial class SiteService
                     continue;
                 }
 
-                var set = served.FirstOrDefault(s => s.Generation == row.Id);
-                if (set is not null && set.OutputHash == row.OutputHash && GenerationOutput.OfChunks(set.Chunks) == row.OutputHash)
+                var set = served.FirstOrDefault(s => s?.Generation == row.Id);
+                if (set is { Chunks: not null } && set.OutputHash == row.OutputHash && set.Chunks.All(ChunkContent.IsWhole)
+                    && GenerationOutput.OfChunks(set.Chunks) == row.OutputHash)
                 {
                     foreach (var (chunk, ordinal) in set.Chunks.Select((chunk, ordinal) => (chunk, ordinal)))
                     {
