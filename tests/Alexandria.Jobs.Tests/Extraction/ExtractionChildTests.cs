@@ -349,7 +349,8 @@ public sealed partial class ExtractionChildTests : IDisposable
             return;
         }
 
-        // A block is half a kilobyte or a whole one. Of the runtime's own files one is larger than any limit, and goes with the setting.
+        // A block is half a kilobyte or a whole one, by the shell. The setting is for the runtime itself, which would
+        // otherwise map a large file of its own to start with.
         var orders = Orders with { ScratchBytes = 16L * 1024 * 1024, Milliseconds = 1 };
         var results = await ReportOfAsync(SelfTestExtractors.HiddenBytes, orders, start =>
         {

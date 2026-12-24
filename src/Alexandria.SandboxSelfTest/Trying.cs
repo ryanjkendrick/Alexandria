@@ -31,7 +31,7 @@ internal static class Trying
             30,   // EROFS
         ];
 
-    private const int TooLargeAFile = 27;
+    private const int TooLargeAFile = 27; // EFBIG
 
     private static readonly HashSet<int> SpaceRefusals = OperatingSystem.IsWindows()
         ? [
@@ -39,7 +39,6 @@ internal static class Trying
             1295, // disk quota exceeded
         ]
         : [
-            TooLargeAFile, // EFBIG
             28,   // ENOSPC
             122,  // EDQUOT
         ];
@@ -98,10 +97,14 @@ internal static class Trying
     public static AttemptResult NotTried(SandboxAttempt attempt, string why) => new(attempt, AttemptVerdict.NotTried, why);
 
     /// <summary>True when an error says that there is no more room, whatever the room is.</summary>
-    public static bool IsNoRoom(IOException e) => SpaceRefusals.Contains(CodeOf(e));
+    public static bool IsNoRoom(Exception e) => IsTooLargeAFile(e) || (e is IOException io && SpaceRefusals.Contains(CodeOf(io)));
 
-    /// <summary>True when an error says that one file may not be larger, which says nothing of others.</summary>
-    public static bool IsTooLargeAFile(IOException e) => !OperatingSystem.IsWindows() && CodeOf(e) == TooLargeAFile;
+    /// <summary>
+    /// True when a write failed because one file may not be larger, which says nothing of others. The runtime gives
+    /// that error of Unix as an argument out of range, though none was, and without its number.
+    /// </summary>
+    public static bool IsTooLargeAFile(Exception e) => !OperatingSystem.IsWindows()
+        && (e is ArgumentOutOfRangeException || (e is IOException io && CodeOf(io) == TooLargeAFile));
 
     private static AttemptResult Worst(SandboxAttempt attempt, IEnumerable<AttemptResult> all)
     {

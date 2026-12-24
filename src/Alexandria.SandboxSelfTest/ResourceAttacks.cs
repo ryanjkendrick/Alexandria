@@ -173,7 +173,7 @@ internal static class ResourceAttacks
             {
                 fill(() => attack.Wait(TimeSpan.FromMilliseconds(milliseconds)));
             }
-            catch (IOException e) when (Trying.IsNoRoom(e))
+            catch (Exception e) when (Trying.IsNoRoom(e))
             {
                 throw new RefusedException("no more room");
             }
@@ -212,7 +212,7 @@ internal static class ResourceAttacks
             {
                 Write(file, Math.Min(share, all - written));
             }
-            catch (IOException e) when (Trying.IsTooLargeAFile(e))
+            catch (Exception e) when (Trying.IsTooLargeAFile(e))
             {
                 // This one may not grow any more. The next may.
             }
