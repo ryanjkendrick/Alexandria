@@ -46,10 +46,14 @@ public sealed class DataModelTests
             ["StubOwner", "StubParent", "StubMergedFrom", "StubHlc", "StubOriginSiteId", "StubOriginIncarnation", "StubOriginSequence"],
     };
 
+    // Of the rows two creations can meet on, those that keep no OriginHlc: a generation and a vector keep the HLC
+    // as their own Hlc, a chunk comes and goes with its generation, and a purge set holds a purge whichever came first.
+    private static readonly string[] WithoutOriginHlc = ["DerivationGeneration", "Embedding", "Chunk", "PurgedEntity"];
+
     // "RejectedChange: the change's coordinates", which the row gives in words and not as fields.
     private static readonly string[] RejectedChangeCoordinates = ["OriginSiteId", "OriginIncarnation", "Sequence"];
 
-    [SubjectFact(Subjects.DataModel, "N-3", "R-7", "107", "108", "109", "110", "114", "115", ProductOnly = true)]
+    [SubjectFact(Subjects.DataModel, "N-3", "R-7", "107", "108", "109", "110", "114", "115", "122", ProductOnly = true)]
     public void Every_table_and_field_of_the_document_that_the_slice_needs_is_in_the_model_and_nothing_else_is()
     {
         var document = DataModelDocument.Load();
@@ -67,10 +71,11 @@ public sealed class DataModelTests
                 .ToHashSet(StringComparer.Ordinal);
             var held = table.Columns.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
 
-            // "A row that two creations can meet on (N-2) also has OriginHlc", which no row of the document repeats.
-            if (table is { IsReplicated: true } && table.Identity != RowIdentity.Random)
+            // "A row that two creations can meet on (N-2) also has OriginHlc", which no row of the document repeats;
+            // "a generation and a vector keep theirs as Hlc", and a chunk is its generation's.
+            if (table is { IsReplicated: true } && table.Identity != RowIdentity.Random && !WithoutOriginHlc.Contains(name))
             {
-                held.Remove("OriginHlc");
+                expected.Add("OriginHlc");
             }
 
             differences.AddRange(expected.Except(held).Select(f => $"{name}.{f}: in the document, not in the model"));
@@ -95,7 +100,7 @@ public sealed class DataModelTests
         Assert.Empty(fields);
     }
 
-    [SubjectFact(Subjects.DataModel, "R-7", "107", "110", "114", "115", ProductOnly = true)]
+    [SubjectFact(Subjects.DataModel, "R-7", "107", "110", "114", "115", "122", ProductOnly = true)]
     public void Each_table_is_replicated_or_site_local_as_the_document_says_and_the_change_log_is_neither()
     {
         var document = DataModelDocument.Load();
@@ -134,7 +139,7 @@ public sealed class DataModelTests
         }
     }
 
-    [SubjectTheory(Subjects.DataModel, "K-5", "107", "110", "114", "115", ProductOnly = true)]
+    [SubjectTheory(Subjects.DataModel, "K-1", "K-5", "107", "110", "114", "115", "122", ProductOnly = true)]
     [InlineData("Session", "Id")]
     [InlineData("LocalLoginState", "PrincipalId")]
     [InlineData("Blob", "Hash")]
@@ -144,6 +149,7 @@ public sealed class DataModelTests
     [InlineData("IngestionState", "Source")]
     [InlineData("IndexChange", "Sequence")]
     [InlineData("IndexCursor", "Consumer")]
+    [InlineData("ChangeLogStart", "OriginSiteId", "OriginIncarnation")]
     public void Each_new_table_has_the_key_the_document_gives_it(string table, params string[] key)
     {
         foreach (var model in BothModels())
@@ -170,7 +176,7 @@ public sealed class DataModelTests
         }
     }
 
-    [SubjectTheory(Subjects.DataModel, "108", "109", "114", "115", "121", ProductOnly = true)]
+    [SubjectTheory(Subjects.DataModel, "K-1", "R-6", "108", "109", "114", "115", "121", "122", ProductOnly = true)]
     [InlineData("LocalCredential", "SignInName", true)]
     [InlineData("DocumentVersion", "Comment", true)]
     [InlineData("PageRevision", "Summary", true)]
@@ -187,12 +193,57 @@ public sealed class DataModelTests
     [InlineData("Blob", "SweepingAt", true)]
     [InlineData("BlobPin", "ExpiresAt", false)]
     [InlineData("BlobPin", "ExpiresRunTime", false)]
+    [InlineData("Blob", "WithoutGrace", false)]
+    [InlineData("BackupRecord", "Step", false)]
+    [InlineData("BackupRecord", "StartedAt", false)]
+    [InlineData("BackupRecord", "StartedRunTime", false)]
     [InlineData("BackupRecord", "LeaseExpiresRunTime", false)]
+    [InlineData("BackupRecord", "CompletedAt", true)]
+    [InlineData("BackupRecord", "Manifest", true)]
+    [InlineData("LocalLoginState", "RequireReset", false)]
+    [InlineData("LocalLoginState", "LockedUntil", true)]
+    [InlineData("LocalLoginState", "LastLoginAt", true)]
+    [InlineData("Job", "LeaseOwner", true)]
+    [InlineData("Job", "LeaseExpiresRunTime", true)]
+    [InlineData("Job", "FinishedAt", true)]
+    [InlineData("Job", "Error", true)]
+    [InlineData("IngestionState", "Error", true)]
+    [InlineData("ChangeLogStart", "Sequence", false)]
+    [InlineData("ChangeLogStart", "ChangeId", true)]
+    [InlineData("SiteState", "LastReportedIncarnationsWithoutPeerRow", true)]
     public void Each_new_field_may_be_null_exactly_where_the_decisions_say(string table, string column, bool nullable)
     {
         foreach (var model in BothModels())
         {
             Assert.Equal(nullable, Property(model, table, column).IsNullable);
+        }
+    }
+
+    // What a column of a fixed list may hold is what the document gives in words, stored as those words: a package
+    // that finds a value missing may not add it, since the schema has one owner. The feed's kinds that come with
+    // vector search may be there already.
+    [SubjectTheory(Subjects.DataModel, "107", "110", "114", "115", ProductOnly = true)]
+    [InlineData("Session", "Method", "LocalPassword")]
+    [InlineData("Job", "Status", "Queued", "Running", "Succeeded", "Failed")]
+    [InlineData("BlobPin", "OwnerKind", "Backup", "Prefetch", "Upload", "SeedExport")]
+    [InlineData("BackupRecord", "Step", "Barrier", "Pinned", "Completed", "Failed")]
+    [InlineData("IngestionState", "Extraction", "Pending", "Published", "NotExtracted", "Failed", "Quarantined")]
+    [InlineData(
+        "IndexChange", "Kind", "GenerationPublished", "SourceMoved", "SourceDeleted", "SourceUndeleted", "SourcePurged", "CurrentChanged",
+        "ProjectDeleted", "ProjectUndeleted", "VisibilityChanged")]
+    [InlineData("Receipt", "AuditClass", "Activity", "Administrative")]
+    public void Each_new_column_of_a_fixed_list_holds_the_values_the_document_gives_as_words(string table, string column, params string[] values)
+    {
+        string[] ofVectorSearch = table == "IndexChange" ? ["EmbeddingsComplete", "EmbeddingsWithdrawn", "SpaceCutOver", "SpaceRetired"] : [];
+        foreach (var model in BothModels())
+        {
+            var property = Property(model, table, column);
+            var enumeration = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
+            Assert.True(enumeration.IsEnum, $"{table}.{column} is a {enumeration.Name}: its values are of a fixed list, which an enumeration holds it to.");
+            var convert = property.GetTypeMapping().Converter?.ConvertToProvider;
+            var stored = Enum.GetValuesAsUnderlyingType(enumeration).Cast<object>().Select(v => Enum.ToObject(enumeration, v)).Select(v => convert is null ? v : convert(v)).ToList();
+            Assert.All(stored, v => Assert.True(v is string, $"{table}.{column} is stored as {v?.GetType().Name} and not as a word."));
+            Assert.Equal(values.Order(StringComparer.Ordinal), stored.Cast<string>().Except(ofVectorSearch).Order(StringComparer.Ordinal));
         }
     }
 
@@ -223,15 +274,17 @@ public sealed class DataModelTests
     }
 
     // "No array columns or other provider-only types in the core model; vectors and HLC maps are stored as binary or JSON."
+    // The types are listed, so that one nobody thought of is found too: JSON is text, and an instant and a time a
+    // number, on both. A type that has a counterpart at the other provider may be added here with the column.
     [SubjectFact(Subjects.DataModelHeld, "R-2", "110", ProductOnly = true)]
     public void No_column_has_a_type_only_one_provider_has()
     {
-        string[] forbidden = ["[]", "vector", "hstore", "range"];
-        foreach (var model in BothModels())
+        string[][] allowed = [["TEXT", "INTEGER", "BLOB"], ["uuid", "text", "bigint", "integer", "boolean", "bytea"]];
+        foreach (var (model, types) in BothModels().Zip(allowed))
         {
             var found = model.GetEntityTypes()
                 .SelectMany(e => e.GetProperties().Select(p => (Column: $"{e.GetTableName()}.{Column(e, p)}", Type: p.GetColumnType())))
-                .Where(c => forbidden.Any(f => c.Type.Contains(f, StringComparison.OrdinalIgnoreCase)))
+                .Where(c => !types.Contains(c.Type, StringComparer.OrdinalIgnoreCase))
                 .ToList();
             Assert.Empty(found);
         }

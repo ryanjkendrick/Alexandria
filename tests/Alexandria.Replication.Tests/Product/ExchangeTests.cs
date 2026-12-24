@@ -454,7 +454,9 @@ public sealed partial class ExchangeTests
         public static async Task<Instance> Create(SiteId site, string name, int seed)
         {
             var databases = TestDatabases.Provider;
-            return On(databases, await databases.Create(), site, name, seed);
+            var instance = On(databases, await databases.Create(), site, name, seed);
+            await instance.Store.CreateSchema(Cancel);
+            return instance;
         }
 
         private static Instance On(ISiteDatabaseProvider databases, SiteDatabase database, SiteId site, string name, int seed)

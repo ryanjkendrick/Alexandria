@@ -287,7 +287,7 @@ internal sealed partial class SiteLogic
     {
         var body = FileBody(content, fileName, mediaType);
         body["Content"] = content;
-        if (comment is not null)
+        if (!string.IsNullOrWhiteSpace(comment)) // decision 123: an empty or blank comment is none.
         {
             body["Comment"] = comment;
         }
@@ -466,9 +466,9 @@ internal sealed partial class SiteLogic
         var body = kind == EntityKind.DocumentVersion
             ? VersionBody(write.Content, write.FileName ?? string.Empty, write.MediaType, write.Comment)
             : new JsonObject { ["Content"] = write.Content };
-        if (kind == EntityKind.PageRevision && write.Summary is { } summary)
+        if (kind == EntityKind.PageRevision && !string.IsNullOrWhiteSpace(write.Summary)) // decision 123: an empty or blank summary is none.
         {
-            body["Summary"] = summary;
+            body["Summary"] = write.Summary;
         }
 
         tx.Add(
@@ -709,9 +709,9 @@ internal sealed partial class SiteLogic
         name = name?.ToLowerInvariant();
 
         // P-10: "A local write of the name a credential already holds writes nothing", also where another holds it too (C-149); another field written beside it is written, and
-        // the name's register keeps its HLC. The rule says this of a name, so taking a name from an account that has none is a write as any other.
+        // the name's register keeps its HLC. Decision 123: nor does a write of no name over no name write anything, since its HLC could take away the name given at the other site.
         var held = rows.Credentials.GetValueOrDefault(write.Principal.Id);
-        var writesName = write.SignInName.IsSet && (name is null || held?.SignInName?.Value != name);
+        var writesName = write.SignInName.IsSet && held?.SignInName?.Value != name;
 
         // P-10: "A local write of a name that another credential held at the site already holds is refused as invalid, whichever of them the name belongs to", enabled or not.
         if (writesName && name is not null && rows.Credentials.Values.Any(c => c.SignInName?.Value == name))

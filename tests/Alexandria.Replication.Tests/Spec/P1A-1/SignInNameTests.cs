@@ -1,6 +1,8 @@
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
+using Alexandria.Replication.Tests.Product;
 using Alexandria.Simulation;
+using Alexandria.Simulation.Product;
 using Alexandria.Testing;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
@@ -12,6 +14,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // contract, so the reference model answers them too once it has the register.
 public sealed class SignInNameTests
 {
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
     // ---- C-149: what the registers hold of it ---------------------------------------------------------
 
     // Closed by P1A-4, which computes the holder in the product, refuses the other's sign-in and reports it.
@@ -20,8 +24,20 @@ public sealed class SignInNameTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task C149_one_name_given_at_two_sites_apart_stands_on_both_rows_and_both_sites_hold_the_registers_its_holder_is_computed_from(
-        bool nameAtAFirst, bool deliveredToAFirst)
+    public Task C149_one_name_given_at_two_sites_apart_stands_on_both_rows_and_both_sites_hold_the_registers_its_holder_is_computed_from(
+        bool nameAtAFirst, bool deliveredToAFirst) => OneNameGivenAtTwoSitesApart(nameAtAFirst, deliveredToAFirst);
+
+    // The same steps under this package's subject: what they ask is the registers, which are done with it, and the
+    // case stays pending until P1A-4.
+    [SubjectTheory(Subjects.SignInName, "P-10", "R-2", "D-8", "108")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public Task One_name_given_at_two_sites_apart_stands_on_both_rows_at_both_sites(bool nameAtAFirst, bool deliveredToAFirst) =>
+        OneNameGivenAtTwoSitesApart(nameAtAFirst, deliveredToAFirst);
+
+    private static async Task OneNameGivenAtTwoSitesApart(bool nameAtAFirst, bool deliveredToAFirst)
     {
         await using var w = await SpecWorld.TwoSites();
         var one = await Account(w, w.A, "One");
@@ -166,6 +182,107 @@ public sealed class SignInNameTests
         await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, account) { SignInName = again, MustChangePassword = true });
         Assert.Equal(before, (await w.Registers(w.A)).Credentials[account.Id].SignInName);
     }
+
+    // Of two credentials that hold one name, each may be given it again: neither register changes, so there is
+    // nothing to refuse, and a form that saves the account's other fields goes through.
+    [SubjectTheory(Subjects.SignInName, "P-10", "D-8", "108", "123")]
+    [InlineData("reader")]
+    [InlineData("READER")]
+    public async Task A_contested_name_written_again_by_either_credential_that_holds_it_writes_nothing_and_succeeds(string again)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var one = await Account(w, w.A, "One");
+        var two = await Account(w, w.A, "Two");
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await Name(w, w.A, one, "reader");
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        await Name(w, w.B, two, "reader");
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        var before = (await w.Registers(w.A)).Credentials;
+        await w.Elapse(TimeSpan.FromSeconds(1));
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            foreach (var account in new[] { one, two })
+            {
+                Assert.Empty((await w.ActAssertCommitted(new SetCredential(site, w.Admin, account) { SignInName = again })).Changes);
+            }
+        }
+
+        // With another field beside it, that field is written and both names keep their HLCs.
+        await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, two) { SignInName = again, MustChangePassword = true });
+        await w.Settle();
+        await AssertHolders(w, ("reader", one));
+        var after = (await w.Registers(w.A)).Credentials;
+        Assert.Equal((before[one.Id].SignInName, before[two.Id].SignInName), (after[one.Id].SignInName, after[two.Id].SignInName));
+    }
+
+    [SubjectTheory(Subjects.SignInName, "P-10", "108", "123")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_write_of_no_name_over_no_name_writes_nothing(bool hadOne)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var account = await Account(w, w.A, "One");
+        if (hadOne)
+        {
+            await Name(w, w.A, account, "reader");
+            await Name(w, w.A, account, null);
+        }
+
+        Assert.Null(await NameAt(w, w.A, account));
+        var before = (await w.Registers(w.A)).Credentials[account.Id].SignInName;
+        await w.Elapse(TimeSpan.FromSeconds(1));
+
+        Assert.Empty((await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, account) { SignInName = Edit<string?>.To(null) })).Changes);
+        await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, account) { SignInName = Edit<string?>.To(null), MustChangePassword = true });
+
+        Assert.Equal(before, (await w.Registers(w.A)).Credentials[account.Id].SignInName);
+    }
+
+    // Why: with a later HLC, no name at one site would take away the name given at the other a moment before.
+    [SubjectFact(Subjects.SignInName, "P-10", "R-1", "123")]
+    public async Task A_name_given_at_one_site_stands_though_the_other_writes_no_name_over_none_later()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var account = await Account(w, w.A, "One");
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await Name(w, w.A, account, "reader");
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        await w.ActAssertCommitted(new SetCredential(w.B, w.Admin, account) { SignInName = Edit<string?>.To(null), MustChangePassword = true });
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+
+        Assert.Equal(("reader", "reader"), (await NameAt(w, w.A, account), await NameAt(w, w.B, account)));
+    }
+
+    // The change beside the row (goal 4 of the brief), for the one handler that writes the name. The product alone:
+    // a fault within a transaction and the rows as they are stored are not the contract's to show.
+    [SubjectFact(Subjects.SignInName, "N-3", "108", "111", ProductOnly = true)]
+    public async Task The_handler_commits_the_name_and_its_change_together()
+    {
+        await using var w = await Named();
+        await w.AssertRowsAndChangesTogether(GiveName);
+    }
+
+    [SubjectFact(Subjects.SignInName, "T-1", "108", "111", ProductOnly = true)]
+    public async Task The_handler_that_fails_leaves_neither_the_name_nor_its_change()
+    {
+        await using var w = await Named();
+        await w.AssertNeitherAfterAFault(GiveName);
+    }
+
+    private static async Task<SliceWorld> Named()
+    {
+        var w = await SliceWorld.Create();
+        (await ProductSlice.SetPassword(w.Site, w.Administrator, w.User.Id, "a-test-value-only", Cancel)).AssertCommitted();
+        return w;
+    }
+
+    private static async Task<bool> GiveName(SliceWorld w) => (await ProductSlice.SetSignInName(w.Site, w.Administrator, w.User.Id, "reader", Cancel)).IsCommitted;
 
     // ---- The register ---------------------------------------------------------------------------------
 

@@ -747,8 +747,9 @@ rise and not the code's fall**; and an **empty hash**, which the bootstrap write
 **Proposed answer.** The **signature** changes here, the **check** in P1A-5.
 
 - *Here:* `CreateDocument`, `AddRevision` for a document and `AddAttachment` take a hash, a size and a
-  media type in place of a text, and guess nothing. The harness's adapter does the measuring and the
-  guessing that the handlers do now.
+  media type in place of a text, and guess nothing. The harness's adapter does the measuring that
+  the handlers do now, and nobody guesses: where a write gives no media type it is
+  `application/octet-stream` (decision 123).
 - *P1A-5:* in the same transaction, under the counter, the handler requires the `Blob` row and that it is
   not being swept, clears its condemnation, and otherwise refuses with a reason of its own,
   `BlobMissing`; the endpoint stores the bytes again and retries. The adapter then writes a blob row
@@ -821,6 +822,7 @@ does not wait. **What changes.** Nothing.
 | `BackupRecord` | site-local | P1A-5 (the barrier), P1A-14 |
 | `IngestionState` | site-local | P1A-9, P1A-13 |
 | `IndexChange`, `IndexCursor` | site-local | P1A-10 |
+| `ChangeLogStart` | site-local | 1A, by decision 122 |
 
 **In: fields**
 
@@ -832,10 +834,13 @@ does not wait. **What changes.** Nothing.
 | `PageRevision`, `Attachment` | `Summary`; `SizeBytes` | none; with the same change of payloads (question 21) |
 | `SiteCounter` | `NextIndexSequence`; `WebInstanceId` (identifier, may be null) | P1A-10; P1A-12 |
 | `SiteState` | `KeepSiteCredentials` | P1A-14 |
+| `SiteState` | `LastReportedIncarnationsWithoutPeerRow` (may be null) | 1A, by decision 122 |
 | `Receipt` | `AuditClass` | none; the gate gave it here |
 
 **In: behaviour.** The three parts of an SQLite file's opening, the queue, deferred consistent reads, the
-checkpoint after a purge, the migrations, the handlers by hash.
+checkpoint after a purge, the migrations, the handlers by hash. And, 1A by decision 122, commits that are
+durable: `synchronous=FULL` on every connection to SQLite, `synchronous_commit` on as a startup parameter
+of every connection to PostgreSQL, and the check of the server's `fsync` at the start.
 
 **Out.** The full-text index (P1A-10, by exception to "one owner"); everything about a source address,
 `GroupMembership`, `UserProfile`, `PersonalAccessToken`, `SiteSetting`, `RenderedArtifact`, the group's SID

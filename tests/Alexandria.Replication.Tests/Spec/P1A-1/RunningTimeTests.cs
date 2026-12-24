@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
+using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Product;
 using Alexandria.Replication.Tests.Spec.Support;
@@ -19,8 +20,9 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // The race these tests stand for is of two processes; here the order is fixed by the test, because what
 // matters is which of the two commits last and not how close they are. The engineer's proof: with the
 // comparison under the lock removed, so that a transaction takes its own process's reading, the counter falls
-// from 1:00:00 to 0:00:00 in the first and the second test and the rows of the third carry 0:00:00; with
-// "goes on measuring from it" removed, the fourth stands still at 1:00:00.
+// from 1:00:00 to 0:00:00 in the first and the second test and the rows of the third and the pull carry 0:00:00;
+// with "goes on measuring from it" removed, the one that goes on stands still at 1:00:00. To see the pull fail
+// alone, correct only the readings of local writes: what the receiver stores then carries 0:00:00.
 //
 // The contract's world has one process to an instance, so it cannot ask what two do to one database; what one
 // process does it can, and those tests go through it.
@@ -71,6 +73,69 @@ public sealed class RunningTimeTests
         Assert.All(changes, c => Assert.Equal(Hour, c.StoredRunTime.Elapsed));
         var receipt = await site.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(written.Id), Cancel));
         Assert.Equal(Hour, receipt!.StoredRunTime.Elapsed);
+    }
+
+    // The rule is of every reading a transaction takes, not of local writes: what the receiver stores of a page, a
+    // delete, an audit event, a generation and a change that waits, and the peer's last success. One too low makes
+    // a row look older than it is, and it is removed before K-2 allows it.
+    [SubjectFact(Subjects.RunningTime, "K-2", "K-3", "G-7", "116", ProductOnly = true)]
+    public async Task Every_row_the_process_that_is_behind_receives_carries_the_greater_reading()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        var project = (await a.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var (deleted, _) = (await a.Site.CreatePage(administrator, project.Id, "Deleted", "Text", null, null, Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        var (page, revision) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var delete = Assert.Single((await a.Site.Delete(administrator, deleted, Cancel)).Changes);
+        var written = (await a.Site.WriteAuditEvent(administrator, AuditClass.Activity, "looked", null, Cancel)).AssertCommitted();
+        var configuration = (await a.Site.CreateChunkingConfiguration(administrator, new ChunkingSettingsRequest("words", 100, 120, 10), Cancel)).AssertCommitted();
+        var generation = (await ProductSlice.PublishGeneration(a.Site, administrator, revision, page, configuration.Id, ["one"], Cancel)).AssertCommitted().Generation;
+        var waiting = Assert.Single((await a.Site.CreateLabel(administrator, "Label", Cancel)).Changes);
+
+        // An hour after the web process of B stored the counter last, the tool starts from it, and the web process stores.
+        var tool = Tool(b);
+        var expected = await Counter(b) + Hour;
+        b.Clock.Advance(Hour);
+        await tool.Start(Cancel);
+        (await b.Site.CreateProject(administrator, "web", "Web", Cancel)).AssertCommitted();
+        Assert.Equal(expected, await Counter(b));
+        var before = (await b.Read(r => r.Changes(Cancel))).Select(c => c.Id).ToHashSet();
+
+        // The label's change names a page that is nowhere, and so waits for it.
+        var absent = new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("01900000-0000-7000-8000-0000000d0001")));
+        var link = new Rewriting(new DirectLink(a.Site, DirectSite.SiteB), c => c.Id == waiting.Id ? c with { Dependencies = new ValueSet<EntityRef>([.. c.Dependencies, absent]) } : c);
+        Assert.Equal(ExchangeOutcome.Completed, (await tool.Pull(DirectSite.SiteA, link, Cancel)).Outcome);
+
+        var received = (await b.Read(r => r.Changes(Cancel))).Where(c => !before.Contains(c.Id)).ToList();
+        Assert.Superset(new HashSet<EntityId> { page.Id, deleted.Id, written.Id, generation.Id }, received.Select(c => c.EntityId).ToHashSet());
+        Assert.All(received, c => Assert.Equal((c.EntityType, expected), (c.EntityType, c.StoredRunTime.Elapsed)));
+        var ofDelete = await b.Read(r => r.Receipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(deleted, delete.Coordinates), Cancel));
+        var ofEvent = await b.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(written.Id), Cancel));
+        Assert.Equal((expected, expected), (ofDelete!.StoredRunTime.Elapsed, ofEvent!.StoredRunTime.Elapsed));
+        var buffered = Assert.Single(await b.Read(r => r.Buffer(Cancel)));
+        Assert.Equal((waiting.Id, expected), (buffered.ChangeId, buffered.BufferedRunTime.Elapsed));
+        Assert.Equal(expected, (await b.Read(r => r.GenerationStore(generation.Id, Cancel)))!.HeldSinceRunTime.Elapsed);
+        Assert.Equal(expected, Assert.Single(await b.Read(r => r.Peers(Cancel))).LastSuccessRunTime?.Elapsed);
+        Assert.Equal(expected, await Counter(b));
+    }
+
+    // A site-local write is a write transaction of the site as any other (decision 116).
+    [SubjectFact(Subjects.RunningTime, "K-2", "110", "116", ProductOnly = true)]
+    public async Task A_site_local_write_of_the_process_that_is_behind_stores_the_greater_reading()
+    {
+        await using var site = await DirectSite.Create();
+        var (web, tool, administrator) = await TwoProcesses(site);
+        (await web.CreateProject(administrator, "web", "Web", Cancel)).AssertCommitted();
+        IndexEvent[] one = [new IndexEvent("CurrentChanged", new EntityRef(EntityKind.Page, administrator.Id))];
+
+        await ProductSlice.AppendIndexEvents(tool, one, commit: true, Cancel);
+        Assert.Equal(Hour, await Counter(site));
+
+        site.Clock.Advance(TimeSpan.FromMinutes(1));
+        await ProductSlice.AppendIndexEvents(tool, one, commit: true, Cancel);
+        Assert.Equal(Hour + TimeSpan.FromMinutes(1), await Counter(site));
     }
 
     [SubjectFact(Subjects.RunningTime, "K-2", "116", ProductOnly = true)]
@@ -194,14 +259,26 @@ public sealed class RunningTimeTests
         var web = site.Site;
         var administrator = (await web.Initialise(Cancel)).Administrator;
         Assert.Equal(TimeSpan.Zero, await Counter(site));
-        var tool = new SiteService(web.Environment, new EfSiteStore(new SiteDatabaseSettings(
-            TestDatabases.OnPostgreSql ? SiteDatabaseProviders.PostgreSql : SiteDatabaseProviders.Sqlite, site.ConnectionString)));
+        var tool = Tool(site);
 
         // The tool has read the counter as it stands before the web process stores its hour.
         site.Clock.Advance(Hour);
         await tool.Start(Cancel);
         Assert.Equal(TimeSpan.Zero, await Counter(site));
         return (web, tool, administrator);
+    }
+
+    /// <summary>A second process of the site: a service and a store of its own on the site's database.</summary>
+    private static SiteService Tool(DirectSite site) => new(site.Site.Environment, new EfSiteStore(new SiteDatabaseSettings(
+        TestDatabases.OnPostgreSql ? SiteDatabaseProviders.PostgreSql : SiteDatabaseProviders.Sqlite, site.ConnectionString)));
+
+    /// <summary>A link whose answers of changes have each change rewritten as the test says.</summary>
+    private sealed class Rewriting(IPeerLink inner, Func<WireChange, WireChange> rewrite) : IPeerLink
+    {
+        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) =>
+            await inner.Send(request, cancellationToken) is not { } answer ? null
+                : ReplicationMessage.FromBytes(answer) is ChangesAnswer changes ? (changes with { Changes = [.. changes.Changes.Select(rewrite)] }).ToBytes()
+                : answer;
     }
 
     private static async Task<TimeSpan> Counter(DirectSite site) => (await site.Read(r => r.Counter(Cancel)))!.RunTime.Elapsed;

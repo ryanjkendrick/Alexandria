@@ -10,11 +10,13 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // The change beside the row (goal 4 of the brief; decision 111): a local write to a replicated table and the
 // change that carries it commit in one transaction. For each handler of the slice the rows it wrote are
 // compared with the changes it logged, and the same write is made to fail, once as its change is inserted and
-// once as its transaction commits, after which neither is there. The handlers that take a file are held in
-// FilesByHashTests, since their requests change in this package.
+// once as its transaction commits, after which neither is there. The handlers of documents and attachments are held in
+// FilesByHashTests, since their requests change in this package, and that of a sign-in name in SignInNameTests.
 public sealed class ChangeBesideRowTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static readonly SiteId ThirdSite = new(Guid.Parse("0c000000-0000-0000-0000-0000000000ea"));
 
     private static readonly Dictionary<string, Func<SliceWorld, Task<bool>>> Handlers = new(StringComparer.Ordinal)
     {
@@ -31,6 +33,10 @@ public sealed class ChangeBesideRowTests
         ["update principal"] = async w => (await w.Site.UpdatePrincipal(w.Administrator, w.User.Id, new FieldValue<string>("Renamed"), new FieldValue<bool>(true), Cancel)).IsCommitted,
         ["set password"] = async w => (await ProductSlice.SetPassword(w.Site, w.Administrator, w.User.Id, "a-test-value-only", Cancel)).IsCommitted,
         ["add member"] = async w => (await w.Site.SetMember(w.Administrator, new MemberRequest.ProjectMember(w.Project, w.User.Id, ProjectRole.Editor), Cancel)).IsCommitted,
+        ["add group member"] = async w => (await w.Site.SetMember(w.Administrator, new MemberRequest.GroupMember(w.Group.Id, w.User.Id, IsMember: true), Cancel)).IsCommitted,
+        ["delete project"] = async w => (await w.Site.Delete(w.Administrator, new EntityRef(EntityKind.Project, w.OtherProject), Cancel)).IsCommitted,
+        ["register peer"] = async w => (await w.Site.RegisterPeer(w.Administrator, ThirdSite, Cancel)).IsCommitted,
+        ["expunge page"] = async w => (await w.Site.Expunge(w.Administrator, [w.Page], "asked for", Cancel)).IsCommitted,
         ["grant role"] = async w => (await w.Site.SetMember(w.Administrator, new MemberRequest.RoleHeld(w.User.Id, SystemRole.ProjectCreator, IsRevoked: false), Cancel)).IsCommitted,
         ["create label"] = async w => (await w.Site.CreateLabel(w.Administrator, "Label", Cancel)).IsCommitted,
         ["write audit event"] = async w => (await w.Site.WriteAuditEvent(w.Administrator, AuditClass.Activity, "looked", null, Cancel)).IsCommitted,

@@ -160,6 +160,8 @@ public sealed class ProductSite : ISiteProduct
 public sealed partial class ProductSiteHost : ISiteHost
 {
     private readonly SiteService _site;
+    private readonly EfSiteStore _store;
+
     // Both may be set by the two actions of a race on two threads (engine.md, "For P0-19"); each is
     // published to every thread at once, and each action reads one whole value.
     private volatile SiteBuild _build;
@@ -222,7 +224,8 @@ public sealed partial class ProductSiteHost : ISiteHost
             // A mechanism, not a rule: the harness hashes passwords cheaply so that its worlds run fast.
             PasswordIterations = 1_000,
         };
-        _site = new SiteService(environment, new EfSiteStore(database));
+        _store = new EfSiteStore(database);
+        _site = new SiteService(environment, _store);
         _build = context.Build;
         _site.SetBuild(BuildOf(context.Build));
     }
@@ -237,8 +240,13 @@ public sealed partial class ProductSiteHost : ISiteHost
 
     public Task StoreRunningTime() => ProductSlice.StoreRunningTime(_site, CancellationToken.None);
 
+    /// <summary>
+    /// The site on a new database, whose schema is made here from the model in place of the program that hosts
+    /// a site, which migrates before it opens one: the product's own procedure makes none (decision 123).
+    /// </summary>
     public async Task<SiteBootstrap> Initialise()
     {
+        await _store.CreateSchema(CancellationToken.None);
         var bootstrap = await _site.Initialise();
         return new SiteBootstrap(bootstrap.Administrator, bootstrap.Jobs);
     }
@@ -323,10 +331,12 @@ public sealed partial class ProductSiteHost : ISiteHost
             ? new SeedFile(seed)
             : throw new InvalidOperationException("The product refused the seed export as not adopted (I-9): the contract's ExportSeed has no refusal to carry it.");
 
+    /// <summary>The load of a seed into a new database, whose schema is made as <see cref="Initialise"/> makes it.</summary>
     public async Task<RestoreReport> LoadSeed(SeedFile seed, IPeerChannel peer)
     {
         ArgumentNullException.ThrowIfNull(seed);
         ArgumentNullException.ThrowIfNull(peer);
+        await _store.CreateSchema(CancellationToken.None);
         _peer = new ChannelLink(peer);
         return Map(await _site.LoadSeed(seed.Content.ToArray(), _peer));
     }

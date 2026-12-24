@@ -51,19 +51,97 @@ public sealed partial class MigrationTests
         Assert.Equal(catalogue, await RawDatabase.Catalogue(database.ConnectionString, PostgreSql));
     }
 
-    [SubjectFact(Subjects.Migrations, "113", ProductOnly = true)]
+    // The order a host keeps: it migrates, and then opens the site. The database is this test's own, since the
+    // harness's sites are given a schema made from the model.
+    [SubjectFact(Subjects.Migrations, "113", "123", ProductOnly = true)]
     public async Task A_site_runs_on_a_migrated_database_and_migrating_it_again_keeps_what_it_holds()
     {
-        await using var site = await DirectSite.Create();
-        await ProductSlice.Migrate(site.Store, Cancel);
-        var administrator = (await site.Site.Initialise(Cancel)).Administrator;
-        (await site.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
-        var rows = await site.Read(r => r.ReplicatedRows(Cancel));
+        await using var database = await TestDatabases.Provider.Create();
+        await using var store = Store(database);
+        await ProductSlice.Migrate(store, Cancel);
+        var site = FileSite.Service(store);
+        var administrator = (await site.Initialise(Cancel)).Administrator;
+        (await site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var rows = await store.Read(r => r.ReplicatedRows(Cancel), Cancel);
 
-        await ProductSlice.Migrate(site.Store, Cancel);
+        await ProductSlice.Migrate(store, Cancel);
 
-        Assert.Equal(rows, await site.Read(r => r.ReplicatedRows(Cancel)));
-        (await site.Site.CreateProject(administrator, "after", "After", Cancel)).AssertCommitted();
+        Assert.Equal(rows, await store.Read(r => r.ReplicatedRows(Cancel), Cancel));
+        (await site.CreateProject(administrator, "after", "After", Cancel)).AssertCommitted();
+    }
+
+    // What only a file has: the write-ahead log, and a second process that has it open. The command migrates it
+    // again while the other holds a read transaction, and waits for nothing the other holds.
+    [SubjectFact(Subjects.Migrations, "112", "113", ProductOnly = true)]
+    public async Task A_new_file_is_migrated_runs_a_site_and_is_migrated_again_beside_a_reader()
+    {
+        await using var file = new SqliteFile();
+        await using var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, file.Connect()));
+        await ProductSlice.Migrate(store, Cancel);
+        await using var beside = await file.Another();
+        Assert.Equal(["wal"], await RawDatabase.Query(beside, "PRAGMA journal_mode"));
+        var site = FileSite.Service(store);
+        var administrator = (await site.Initialise(Cancel)).Administrator;
+        (await site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var rows = await store.Read(r => r.ReplicatedRows(Cancel), Cancel);
+        await RawDatabase.Query(beside, "BEGIN");
+        var seen = await RawDatabase.Query(beside, "SELECT count(*) FROM \"Change\"");
+
+        await using var command = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, file.Connect()));
+        await ProductSlice.Migrate(command, Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+
+        Assert.Equal(seen, await RawDatabase.Query(beside, "SELECT count(*) FROM \"Change\""));
+        await RawDatabase.Query(beside, "ROLLBACK");
+        Assert.Single(await History(file.ConnectionString, postgreSql: false));
+        Assert.Equal(rows, await store.Read(r => r.ReplicatedRows(Cancel), Cancel));
+        (await site.CreateProject(administrator, "after", "After", Cancel)).AssertCommitted();
+        Assert.Equal(["wal"], await RawDatabase.Query(beside, "PRAGMA journal_mode"));
+    }
+
+    // A schema made from the model has no history, so the baseline would run over tables that exist; taken for the
+    // product's own, it would leave a database of an unknown build in service. It is refused in words, and kept.
+    [SubjectFact(Subjects.Migrations, "113", "123", ProductOnly = true)]
+    public async Task A_database_with_tables_and_no_history_is_refused_and_left_as_it_was()
+    {
+        await using var database = await TestDatabases.Provider.Create();
+        await using var store = Store(database);
+        await store.CreateSchema(Cancel);
+        await FileSite.Service(store).Initialise(Cancel);
+        var catalogue = await RawDatabase.Catalogue(database.ConnectionString, PostgreSql);
+        var rows = await store.Read(r => r.ReplicatedRows(Cancel), Cancel);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ProductSlice.Migrate(store, Cancel));
+
+        Assert.Contains("migration", refused.Message, StringComparison.OrdinalIgnoreCase);
+
+        // Nor does the first refusal leave a history behind, by which a second attempt would go through.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ProductSlice.Migrate(store, Cancel));
+        Assert.Equal(catalogue, await RawDatabase.Catalogue(database.ConnectionString, PostgreSql));
+        Assert.Equal(rows, await store.Read(r => r.ReplicatedRows(Cancel), Cancel));
+    }
+
+    // Neither makes a schema of its own, whatever the site was asked for first.
+    [SubjectTheory(Subjects.Migrations, "113", "123", ProductOnly = true)]
+    [InlineData("initialise")]
+    [InlineData("load a seed")]
+    [InlineData("start")]
+    public async Task A_site_opened_on_a_database_with_no_schema_fails_and_makes_none(string how)
+    {
+        await using var peer = await DirectSite.Create(DirectSite.SiteB, "B", machine: 2);
+        await peer.Site.Initialise(Cancel);
+        var seed = (await peer.Site.ExportSeed(Cancel)).Seed!;
+        await using var database = await TestDatabases.Provider.Create();
+        await using var store = Store(database);
+        var site = FileSite.Service(store);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => how switch
+        {
+            "initialise" => site.Initialise(Cancel),
+            "load a seed" => site.LoadSeed(seed, new DirectLink(peer.Site, DirectSite.SiteA), Cancel),
+            _ => site.Start(Cancel),
+        });
+
+        Assert.Empty(await RawDatabase.Catalogue(database.ConnectionString, PostgreSql));
     }
 
     // The proof is a column added to the model: the script it gives is then another than the one checked in.
@@ -107,8 +185,10 @@ public sealed partial class MigrationTests
 
     private static EfSiteStore Store(SiteDatabase database) => new(ProductSite.SettingsOf(database, checkWriterOrder: false));
 
-    private static Task<IReadOnlyList<string>> History(SiteDatabase database) =>
-        RawDatabase.Query(database.ConnectionString, PostgreSql, "SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\"");
+    private static Task<IReadOnlyList<string>> History(SiteDatabase database) => History(database.ConnectionString, PostgreSql);
+
+    private static Task<IReadOnlyList<string>> History(string connectionString, bool postgreSql) =>
+        RawDatabase.Query(connectionString, postgreSql, "SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\"");
 
     // Line ends and blank lines are the checkout's and the generator's, and say nothing of the schema.
     private static IReadOnlyList<string> Lines(string script) =>

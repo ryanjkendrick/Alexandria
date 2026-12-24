@@ -49,12 +49,14 @@ public sealed class SqliteFileTests
         Assert.Equal("wal", await JournalMode(copy));
     }
 
-    // Both settings belong to the connection, so they are read back on the store's own, at every statement
-    // the store sends: pooled connections, taken again after another use, and new ones.
-    [SubjectTheory(Subjects.SqliteFile, "112", ProductOnly = true)]
+    // The three settings belong to the connection, so they are read back on the store's own, at every statement
+    // the store sends: pooled connections, taken again after another use, and new ones. A flush at every commit
+    // (synchronous=FULL, which is 2) is what the driver's SQLite does unasked today, so that part fails only
+    // where the product sets another, as NORMAL under the write-ahead log.
+    [SubjectTheory(Subjects.SqliteFile, "I-10", "112", "122", ProductOnly = true)]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Every_connection_of_the_store_deletes_securely_and_keeps_no_log_file(bool pooling)
+    public async Task Every_connection_of_the_store_deletes_securely_keeps_no_log_file_and_flushes_each_commit(bool pooling)
     {
         var observer = new ConnectionSettings();
         await using var site = await FileSite.Create(f => new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, f.Connect(pooling)) { Interceptors = [observer] });
@@ -78,7 +80,7 @@ public sealed class SqliteFileTests
             Cancel))));
 
         Assert.True(observer.Seen.Count > 10, $"Only {observer.Seen.Count} statements were seen.");
-        Assert.All(observer.Seen, s => Assert.Equal(("1", "0"), (s.SecureDelete, s.LogLimit)));
+        Assert.All(observer.Seen, s => Assert.Equal(("1", "0", "2"), (s.SecureDelete, s.LogLimit, s.Synchronous)));
     }
 
     // "Consistent reads open a deferred transaction, which under the write-ahead log sees one state throughout
@@ -125,10 +127,10 @@ public sealed class SqliteFileTests
         return Assert.Single(await RawDatabase.Query(connection, "PRAGMA journal_mode"));
     }
 
-    /// <summary>Reads the two settings back on the connection of every statement the store sends.</summary>
+    /// <summary>Reads the three settings back on the connection of every statement the store sends.</summary>
     private sealed class ConnectionSettings : DbCommandInterceptor
     {
-        public ConcurrentQueue<(string SecureDelete, string LogLimit)> Seen { get; } = new();
+        public ConcurrentQueue<(string SecureDelete, string LogLimit, string Synchronous)> Seen { get; } = new();
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
@@ -151,7 +153,7 @@ public sealed class SqliteFileTests
                 return;
             }
 
-            Seen.Enqueue((Value(command, "PRAGMA secure_delete"), Value(command, "PRAGMA journal_size_limit")));
+            Seen.Enqueue((Value(command, "PRAGMA secure_delete"), Value(command, "PRAGMA journal_size_limit"), Value(command, "PRAGMA synchronous")));
         }
 
         private static string Value(DbCommand command, string pragma)

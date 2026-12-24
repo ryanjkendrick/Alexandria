@@ -35,8 +35,8 @@ public sealed class IndexFeedTests
         await using var site = await Initialised();
         var events = Kinds.Select((k, i) => new IndexEvent(k.Kind, new EntityRef(k.Target, Id(i + 1)))).ToList();
 
-        await ProductSlice.AppendIndexEvents(site.Store, events.Take(4).ToList(), commit: true, Cancel);
-        await ProductSlice.AppendIndexEvents(site.Store, events.Skip(4).ToList(), commit: true, Cancel);
+        await ProductSlice.AppendIndexEvents(site.Site, events.Take(4).ToList(), commit: true, Cancel);
+        await ProductSlice.AppendIndexEvents(site.Site, events.Skip(4).ToList(), commit: true, Cancel);
 
         var stored = await Query(site, "SELECT \"Sequence\", \"Target\", \"Kind\" FROM \"IndexChange\" ORDER BY \"Sequence\"");
 
@@ -55,17 +55,19 @@ public sealed class IndexFeedTests
         Assert.Equal(["1"], await NextIndexSequence(site));
         var one = new IndexEvent("CurrentChanged", new EntityRef(EntityKind.Page, Id(1)));
 
-        await ProductSlice.AppendIndexEvents(site.Store, [one, one], commit: false, Cancel);
+        await ProductSlice.AppendIndexEvents(site.Site, [one, one], commit: false, Cancel);
         Assert.Empty(await Query(site, "SELECT \"Sequence\" FROM \"IndexChange\""));
         Assert.Equal(["1"], await NextIndexSequence(site));
 
-        await ProductSlice.AppendIndexEvents(site.Store, [one], commit: true, Cancel);
+        await ProductSlice.AppendIndexEvents(site.Site, [one], commit: true, Cancel);
         Assert.Equal(["1"], await Query(site, "SELECT \"Sequence\" FROM \"IndexChange\""));
     }
 
     // The sequence is taken under the lock the change sequence is taken under, so that commit order is
     // sequence order. A race: the proof is to take the sequence before the lock (read the counter's field in
-    // Prepare), after which two appends take one number, and one of them fails or a number is missing.
+    // Prepare), after which two appends take one number, and one of them fails or a number is missing. The proof
+    // is for a run on PostgreSQL: on SQLite Prepare is already inside the immediate transaction, and the test
+    // passes with the change in. There the lock is held to by WriterQueueTests.
     [SubjectFact(Subjects.IndexFeed, "T-1", "110", ProductOnly = true)]
     public async Task Appends_made_at_once_take_one_unbroken_run_of_sequences_each()
     {
@@ -73,7 +75,7 @@ public sealed class IndexFeedTests
         const int Each = 5;
         await using var site = await Initialised();
         await Task.WhenAll(Enumerable.Range(1, Writers).Select(w => Task.Run(() => ProductSlice.AppendIndexEvents(
-            site.Store,
+            site.Site,
             Enumerable.Repeat(new IndexEvent("CurrentChanged", new EntityRef(EntityKind.Page, Id(w))), Each).ToList(),
             commit: true,
             Cancel))));
@@ -91,18 +93,32 @@ public sealed class IndexFeedTests
         var before = (await site.Read(r => r.Counter(Cancel)))!;
         var changes = (await site.Read(r => r.Changes(Cancel))).Count;
 
-        await ProductSlice.AppendIndexEvents(site.Store, [new IndexEvent("CurrentChanged", new EntityRef(EntityKind.Page, Id(1)))], commit: true, Cancel);
+        await ProductSlice.AppendIndexEvents(site.Site, [new IndexEvent("CurrentChanged", new EntityRef(EntityKind.Page, Id(1)))], commit: true, Cancel);
 
         var after = (await site.Read(r => r.Counter(Cancel)))!;
         Assert.Equal((before.NextSequence, before.LastHlc), (after.NextSequence, after.LastHlc));
         Assert.Equal(changes, (await site.Read(r => r.Changes(Cancel))).Count);
     }
 
+    // Every write transaction of a site stores the counter, a site-local one included, at the process's reading.
+    // That of two processes is in RunningTimeTests.
+    [SubjectFact(Subjects.IndexFeed, "K-2", "110", "116", ProductOnly = true)]
+    public async Task An_append_stores_the_running_time_as_every_write_of_the_site_does()
+    {
+        await using var site = await Initialised();
+        var before = (await site.Read(r => r.Counter(Cancel)))!.RunTime.Elapsed;
+        site.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        await ProductSlice.AppendIndexEvents(site.Site, [new IndexEvent("CurrentChanged", new EntityRef(EntityKind.Page, Id(1)))], commit: true, Cancel);
+
+        Assert.Equal(before + TimeSpan.FromMinutes(1), (await site.Read(r => r.Counter(Cancel)))!.RunTime.Elapsed);
+    }
+
     [SubjectFact(Subjects.IndexFeed, "I-9", "R-7", "110", ProductOnly = true)]
     public async Task A_seed_carries_no_event_and_the_seeded_site_starts_its_own_feed_at_one()
     {
         await using var w = await SliceWorld.Create();
-        await ProductSlice.AppendIndexEvents(w.Direct.Store, [new IndexEvent("CurrentChanged", w.Page)], commit: true, Cancel);
+        await ProductSlice.AppendIndexEvents(w.Site, [new IndexEvent("CurrentChanged", w.Page)], commit: true, Cancel);
         await using var seeded = await w.Peer.NewInstance();
         await w.Peer.PullFrom(w.Direct);
 

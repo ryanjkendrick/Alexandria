@@ -4,9 +4,10 @@ using Microsoft.Data.Sqlite;
 namespace Alexandria.Infrastructure.Tests;
 
 /// <summary>
-/// The design has SQLite run with a write-ahead log (data-model.md, "SQLite specifics"). No statement
-/// of the product sets it: the EF Core provider does, when it creates a database file, and the file
-/// keeps the mode. These tests hold the provider to it, whatever the run's provider.
+/// The design has SQLite run with a write-ahead log (data-model.md, "SQLite specifics"). The EF Core
+/// provider sets it when it creates a database file, and the file keeps the mode: these tests hold the
+/// provider to that, whatever the run's provider. A file that lacks it, as a backup does, is given it by
+/// the store when it opens the file, which the specification tests of P1A-1 hold.
 /// </summary>
 public class SqliteJournalModeTests
 {

@@ -5,7 +5,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // C-150 and C-151 need a collector, a backup, a restore and the sign-in, which later packages build. This
 // package makes the rows they decide by, and that is all that is held of them here: that what each step of the
 // case reads or writes has its place in the schema. The cases stay pending until the packages named have the
-// rest; the same columns are held by the subject data-model, which is not pending once this package is done.
+// rest; that the columns are there and whether each may be null is held meanwhile by the subject data-model,
+// which is not pending once this package is done.
 public sealed class CasesOfLaterPackagesTests
 {
     // Closed by P1A-5 (the collector, the condemnation without grace, the pins it respects) and P1A-14 (the

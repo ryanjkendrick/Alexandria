@@ -86,6 +86,45 @@ public sealed class SignInNameModelTests
         Assert.Equal(before, (await w.Registers(w.A)).Credentials);
     }
 
+    // "A write of no name over no name writes nothing" (decision 123): nothing is logged, and beside another field the change holds no name, so the name given at the other
+    // site, though earlier, stands.
+    [RuleFact("P-10", "R-1")]
+    public async Task No_name_written_over_no_name_logs_nothing_and_is_in_no_change()
+    {
+        await using var w = await ModelWorld();
+        var account = await Account(w, "One");
+        await w.Settle();
+        var logged = (await w.Log(w.B)).Changes.Count;
+        await w.Cut(w.A, w.B);
+        var given = (await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, account) { SignInName = "reader" })).Last();
+        await w.Elapse(TimeSpan.FromSeconds(1));
+
+        Assert.Empty((await w.ActAssertCommitted(new SetCredential(w.B, w.Admin, account) { SignInName = Edit<string?>.To(null) })).Changes);
+        Assert.Equal(logged, (await w.Log(w.B)).Changes.Count);
+        var beside = (await w.ActAssertCommitted(new SetCredential(w.B, w.Admin, account) { SignInName = Edit<string?>.To(null), IsEnabled = false })).Last();
+        Assert.DoesNotContain("SignInName", (await w.StoredChange(w.B, beside))!.Envelope.Payload!, StringComparison.Ordinal);
+
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var credential = (await w.Registers(site)).Credentials[account.Id];
+            Assert.Equal(("reader", given.Hlc, beside.Hlc), (credential.SignInName!.Value.Value, credential.SignInName.Value.Hlc, credential.IsEnabled.Hlc));
+        }
+    }
+
+    // The write that creates the credential is no such write: it creates it, with the empty register every creation without a name has.
+    [RuleFact("P-10", "N-2")]
+    public async Task A_creation_with_no_name_given_creates_the_credential()
+    {
+        await using var w = await ModelWorld();
+        var principal = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("One")))).Value;
+
+        var created = Assert.Single((await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, principal) { SignInName = Edit<string?>.To(null) })).Changes);
+
+        Assert.Equal(new Register<string?>(null, created.Hlc), (await w.Registers(w.A)).Credentials[principal.Id].SignInName);
+    }
+
     // "Replayed when it is an update whose HLC a field it writes already holds, the same write arriving again (R-1, D-7)" (the contract on DeliveredChange): the name's
     // register is one of the fields.
     [RuleFact("D-7", "R-1")]

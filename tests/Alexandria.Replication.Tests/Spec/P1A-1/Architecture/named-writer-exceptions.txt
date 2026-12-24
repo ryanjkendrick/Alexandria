@@ -16,6 +16,18 @@ ISiteWriter.Store <- IncrementalProjection+Work.Projects | P-1: a projection sto
 ISiteWriter.Store <- IncrementalProjection+Work.Trees | P-1: a projection stored in the transaction of its change
 ISiteWriter.Store <- Reprojection.Store | P-9: the projections stored again
 
+# Makers of an apply context, and those who apply a change's rule on one. Only the receiver and the stamped writer
+# do the second, and each keeps the change beside the rows.
+ApplyContext..ctor <- ReceiveTransaction.UnderExclusion | D-1: the receiver applies what was pulled
+ApplyContext..ctor <- SiteService+AcceptSkewWrite.UnderExclusion | T-6: the receiver judges again what waited for the clock
+ApplyContext..ctor <- SiteService+PullerHandshake.UnderExclusion | I-3, D-5: incarnations merged, and the buffer judged again
+ApplyContext..ctor <- SiteService+ResponderHandshake.UnderExclusion | I-3: incarnations merged
+ApplyContext..ctor <- SiteService.AdoptUnderExclusion | I-3, I-5: incarnations merged as a new one is adopted
+ApplyContext..ctor <- SiteService.DerivedTransaction | G-5, G-6, G-8: derived rows collected, removed or fetched
+ApplyContext..ctor <- StampedWriter..ctor | D-1: a local write applies its own change as a receiver would
+ChangeRule.Apply <- Receiver.Judge | D-1: a received change, kept in the log
+ChangeRule.Apply <- StampedWriter.Log | D-1: a local write's change, logged beside its rows
+
 # Writes through the apply context that no rule of a change makes.
 ApplyContext.Add <- PublishGenerationWrite.Write | G-8: the site's own derivation of a generation whose row it already holds stores its chunks
 ApplyContext.Add <- SiteService+ObtainChunkSets.UnderExclusion | G-8: chunks fetched from the peer
