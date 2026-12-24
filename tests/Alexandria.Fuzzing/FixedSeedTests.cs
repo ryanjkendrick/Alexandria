@@ -3561,6 +3561,43 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SetProfileAccessStep(135, "A", "f7", false),
             new ConvergeStep(136),
         ])),
+
+        // Seed 105,382 reduced (I-10): the isolated restore B#2 is enabled, and its incarnation becomes B's current one (14); it is put back
+        // to before that (16), enabled again and has gone back, and B#3, the newest, is retired. A's restore (22) lacks what B#3 holds and
+        // may not ask it before B's current incarnation reports, which nobody writes under: the convergence point (25) replaces B#2.
+        ("s105382-gone-back-to-before-the-current-incarnation", new History(105382UL, true,
+        [
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", false, false, true, true, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new CreateLabelStep(7, "B", "l7", "isolated 7"),
+            new ClockChangeStep(8, null, "Elapse", 10L, false, 0L),
+            new RestoreBackupStep(9, "b4", true, false, false, true, null),
+            new SettleStep(12, 20),
+            new EnableReplicationStep(14, "B#2", false),
+            new SettleStep(15, 20),
+            new PutBackStep(16, "b6"),
+            new EnableReplicationStep(17, "B#2", false),
+            new TakeBackupStep(19, "A", "b18"),
+            new CreateLabelStep(20, "A", "l19", "after 19"),
+            new SettleStep(21, 20),
+            new RestoreBackupStep(22, "b18", true, true, true, false, null),
+            new ConvergeStep(25),
+        ])),
+
+        // Seed 105,038 reduced (ruling F-8): B is restored as B#2, whose incarnation becomes B's current one (9), and again in its place as
+        // B#3 (16), out of reach of A's restore in maintenance (15), which then fences it. A's restore waits for an incarnation nobody
+        // holds, and what B#1 wrote after its backup (7) is held only at B#3's own site: B#3 is not judged.
+        ("s105038-the-newest-fenced-beside-a-restore-left-to-f8", new History(105038UL, false,
+        [
+            new TakeBackupStep(4, "B", "b4"),
+            new CreateLabelStep(7, "B", "l7", "beside 7"),
+            new RestoreBackupStep(9, "b4", true, false, false, true, null),
+            new TakeBackupStep(12, "A", "b12"),
+            new RestoreBackupStep(15, "b12", true, true, true, false, null),
+            new RestoreBackupStep(16, "b4", true, false, true, true, null),
+            new ConvergeStep(17),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4240,6 +4277,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.RebootedAtTheTrueTimeKey],
             Facts = [(118, Fuzzing.Facts.Clock("B"), "corroborated 23:58:00, read-only ClockJumped"), (136, Fuzzing.Facts.Clock("B"), "corroborated 00:00:00, read-only no")],
+        },
+        ["s105382-gone-back-to-before-the-current-incarnation"] = new(16, 0)
+        {
+            Counters = [Oracle.GoneBackBeforeTheCurrentReplacedKey],
+        },
+        ["s105038-the-newest-fenced-beside-a-restore-left-to-f8"] = new(7, 0)
+        {
+            Counters = [Ledger.RetiredWhereNoPeerAnswers, Oracle.RetiredPeerHolderGoneKey],
         },
         ["k4-fenced-site-neither-deregisters-nor-registers-its-peer"] = new(11, 0)
         {

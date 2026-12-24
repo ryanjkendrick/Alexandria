@@ -658,6 +658,38 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Seed 105,038 (ruling F-8): a newest instance is left out of the ledger only where it is retired and no instance of the other site
+    /// is open. With the instance shown as not retired, or the peer's restore shown open, what its own site's older instance holds is owed.
+    /// </summary>
+    [Fact]
+    public async Task A_newest_instance_is_not_judged_only_where_it_is_retired_and_no_instance_of_its_peer_is_open()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s105038-the-newest-fenced-beside-a-restore-left-to-f8").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.RetiredWhereNoPeerAnswers] > 0, "the instance was not left out");
+
+        foreach (var (shown, what) in new (Func<SiteRef, ReplicationState, ReplicationState>, string)[]
+        {
+            ((site, state) => site == new SiteRef("B", 3) ? state with { ReadOnly = null } : state, "B#3 shown not retired"),
+            ((site, state) => site == new SiteRef("A", 2) ? state with { Mode = SiteMode.Open } : state, "A's restore shown open"),
+        })
+        {
+            var planted = await Oracle.Run(history, new OracleOptions
+            {
+                Comparisons = Comparisons.Ledger,
+                MaxFindings = 50,
+                Plant = (_, inner) => new PlantedWorld(inner) { Replication = shown },
+            });
+            output.WriteLine($"{what}: {planted.Summary()}");
+            Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)
+                && f.Detail.Contains("at B#3", StringComparison.Ordinal));
+            Assert.Equal(0, planted.Coverage[Ledger.RetiredWhereNoPeerAnswers]);
+        }
+    }
+
+    /// <summary>
     /// I-10 (decision 98; seeds 100,382, 101,200, 101,468): a change written by an instance that went back, held only by an older
     /// instance of the other site that the newest instance of the writer's site may not ask for that stream, is named reported by
     /// the writer's GoneBack. With that alert hidden it is owed, a finding; and so it is where the newest instance of the writer's

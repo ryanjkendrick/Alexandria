@@ -97,6 +97,12 @@ public sealed class Ledger
 
     public const string NotAskedReportedByGoneBack = "Ledger held by an older instance the newest may not ask (I-10), reported by GoneBack";
 
+    /// <summary>
+    /// Seed 105,038 (ruling F-8): a newest instance that is retired while no instance of the other site is open. No exchange reaches
+    /// it, and the instances of its own site never exchange with it, so what they hold is not owed to it.
+    /// </summary>
+    public const string RetiredWhereNoPeerAnswers = "Excluded ledger: a newest instance not judged, retired while no instance of its peer is open";
+
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
     /// <summary>
@@ -357,6 +363,14 @@ public sealed class Ledger
             if (seen.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded))
             {
                 coverage.Count($"Ledger: a newest instance not judged ({seen.Replication.Mode})");
+                continue;
+            }
+
+            // Seed 105,038: retired, it is given nothing by its own site, and nobody of the other site answers it.
+            if (seen.Replication.ReadOnly is ReadOnlyReason.IncarnationRetired
+                && !_seen.Any(kv => kv.Key.Name != site.Name && kv.Value.Replication.Mode is SiteMode.Open or SiteMode.OpenDegraded))
+            {
+                coverage.Count(RetiredWhereNoPeerAnswers);
                 continue;
             }
 

@@ -9,7 +9,6 @@ namespace Alexandria.Fuzzing;
 /// </summary>
 public sealed class KnownFindingTests(ITestOutputHelper output)
 {
-    private const string NotReceived = "a committed change not received while an instance that answers holds it";
     private const string Removed = "a committed change not received, its row removed where it was held";
 
     private sealed record Known(string Reason, string[] Signatures, History History);
@@ -35,48 +34,13 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
                 Unregistered = true,
             }),
         ["s105131-a-credential-for-a-group"] = new(
-            "No rule says whether a group may have a credential: the product refuses it as invalid, the model writes it. The two creations are one principal, a group (N-2).",
+            "The model writes a credential on a group, to be changed: a credential belongs to a user (the lead's ruling), and the product refuses it as invalid. This says clean once the model does too. The two creations are one principal, a group (N-2).",
             ["outcome differs at outcome.Changes", "State differs at State.Registers.Credentials", "Replication differs at Replication.LastHlc", "Log differs at ?1"],
             new History(105131UL, true,
             [
                 new CreatePrincipalStep(15, "B", "u15", "DirectoryGroup", "Sam", "ext0"),
                 new CreatePrincipalStep(16, "B", "u16", "DirectoryUser", "Pat", "ext0"),
                 new SetCredentialStep(81, "B", "u16", null, null, false, null),
-            ])),
-        ["s105382-gone-back-to-before-the-current-incarnation"] = new(
-            "The fuzzer's convergence point: B#2 is put back to before its current incarnation and stops as gone back, B#3 is retired, and the point does not replace B#2, so site B has no current instance to report to A's restore (I-10).",
-            ["Product: " + NotReceived, "Model: " + NotReceived],
-            new History(105382UL, true,
-            [
-                new TakeBackupStep(4, "B", "b4"),
-                new RestoreBackupStep(5, "b4", false, false, true, true, null),
-                new TakeBackupStep(6, "B", "b6"),
-                new CreateLabelStep(7, "B", "l7", "isolated 7"),
-                new ClockChangeStep(8, null, "Elapse", 10L, false, 0L),
-                new RestoreBackupStep(9, "b4", true, false, false, true, null),
-                new SettleStep(12, 20),
-                new EnableReplicationStep(14, "B#2", false),
-                new SettleStep(15, 20),
-                new PutBackStep(16, "b6"),
-                new EnableReplicationStep(17, "B#2", false),
-                new TakeBackupStep(19, "A", "b18"),
-                new CreateLabelStep(20, "A", "l19", "after 19"),
-                new SettleStep(21, 20),
-                new RestoreBackupStep(22, "b18", true, true, true, false, null),
-                new ConvergeStep(25),
-            ])),
-        ["s105038-the-newest-fenced-beside-a-restore-left-to-f8"] = new(
-            "The fuzzer's ledger: B#3 is retired and its only peer is a restore that ruling F-8 leaves replaying, so nobody can give B#3 anything, and what B#1 wrote is judged as owed to it.",
-            ["Product: " + NotReceived, "Model: " + NotReceived],
-            new History(105038UL, false,
-            [
-                new TakeBackupStep(4, "B", "b4"),
-                new CreateLabelStep(7, "B", "l7", "beside 7"),
-                new RestoreBackupStep(9, "b4", true, false, false, true, null),
-                new TakeBackupStep(12, "A", "b12"),
-                new RestoreBackupStep(15, "b12", true, true, true, false, null),
-                new RestoreBackupStep(16, "b4", true, false, true, true, null),
-                new ConvergeStep(17),
             ])),
     };
 
