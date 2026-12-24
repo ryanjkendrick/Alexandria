@@ -1,8 +1,4 @@
-using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using Alexandria.Core;
 using Alexandria.Simulation;
@@ -303,77 +299,12 @@ public static partial class KnownDisagreements
         line => InState(line, "Attachments") ? FileFields(line, HeldFileFields()) : null);
 
     /// <summary>
-    /// P1A-1 (G-3, decisions 109 and 120): the bytes of the output hash, which now cover headings and locations; the product hashes
-    /// those of phase 0. Covers an output hash only where the product's is the phase 0 hash, and the model's the new one, of one and
-    /// the same list of chunks that a history published (<see cref="NoteOutput"/>): any other hash on either side is a finding. Both
-    /// are computed here, by neither the product's function nor the model's, so a product that changes its function to a wrong one
-    /// is found.
-    /// </summary>
-    public static KnownDisagreement OutputHashOfPhase0 { get; } = new(
-        "P1A1-output-hash-of-phase-0",
-        WithTheNewOutputHash,
-        _ => null);
-
-    /// <summary>The first twelve digits (as <see cref="Canon"/> prints a hash) of the phase 0 hash of every list of chunks published, with those of its hash by decision 109.</summary>
-    private static readonly ConcurrentDictionary<string, string> s_outputs = new(StringComparer.Ordinal);
-
-    /// <summary>Notes a list of chunks a history publishes, for <see cref="OutputHashOfPhase0"/>. An empty list hashes alike before and after.</summary>
-    internal static void NoteOutput(IReadOnlyList<string> chunks)
-    {
-        if (chunks.Count > 0)
-        {
-            var hashes = OutputHashesOf(chunks);
-            s_outputs[Canon.Render(hashes[0], Names.Identity)] = Canon.Render(hashes[1], Names.Identity);
-        }
-    }
-
-    /// <summary>The output hash of a list of chunks by phase 0, which the product gives until P1A-1 lands, and by decision 109, which the model gives.</summary>
-    internal static ContentHash[] OutputHashesOf(IReadOnlyList<string> chunks)
-    {
-        var (before, now) = (new List<byte>(), new List<byte>());
-        for (var ordinal = 0; ordinal < chunks.Count; ordinal++)
-        {
-            Number(before, ordinal);
-            Text(before, chunks[ordinal]);
-
-            // data-model.md at DerivationGeneration, and decision 120 for a chunk given as a text alone: ordinal, text, no heading,
-            // location scheme 0; the start with no page, no block, offset 0; the end with no page, no block, the text's length.
-            Number(now, ordinal);
-            Text(now, chunks[ordinal]);
-            Number(now, 0);
-            Number(now, 0);
-            Number(now, 0);
-            Text(now, string.Empty);
-            Number(now, 0);
-            Number(now, 0);
-            Text(now, string.Empty);
-            Number(now, chunks[ordinal].Length);
-        }
-
-        return [ContentHash.FromBytes(SHA256.HashData([.. before])), ContentHash.FromBytes(SHA256.HashData([.. now]))];
-
-        static void Number(List<byte> bytes, int number)
-        {
-            Span<byte> four = stackalloc byte[4];
-            BinaryPrimitives.WriteInt32BigEndian(four, number);
-            bytes.AddRange(four);
-        }
-
-        static void Text(List<byte> bytes, string text)
-        {
-            var encoded = Encoding.UTF8.GetBytes(text);
-            Number(bytes, encoded.Length);
-            bytes.AddRange(encoded);
-        }
-    }
-
-    /// <summary>
     /// The excuses that stand: those of phase 1A's package P1A-1. Findings 104 (a publication of embeddings that writes no vector) and
     /// 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold afterwards,
     /// so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
     public static IReadOnlyList<KnownDisagreement> All { get; } =
-        [SignInNameRegister, FileOfAVersion, FileOfAnAttachment, OutputHashOfPhase0];
+        [SignInNameRegister, FileOfAVersion, FileOfAnAttachment];
 
     /// <summary>The known disagreements of these names (a reduced test names the excuses its reduction ran with, R8).</summary>
     public static IReadOnlyList<KnownDisagreement> Named(params string[] names)
@@ -381,12 +312,6 @@ public static partial class KnownDisagreements
         var known = typeof(KnownDisagreements).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .Where(p => p.PropertyType == typeof(KnownDisagreement)).Select(p => (KnownDisagreement)p.GetValue(null)!).ToDictionary(k => k.Name, StringComparer.Ordinal);
         return [.. names.Select(n => known.TryGetValue(n, out var k) ? k : throw new ArgumentException($"No known disagreement is named {n}.", nameof(names)))];
-    }
-
-    private static string? WithTheNewOutputHash(string line)
-    {
-        var mapped = OutputHashes().Replace(line, m => s_outputs.TryGetValue(m.Groups["hash"].Value, out var now) ? m.Groups["name"].Value + now : m.Value);
-        return mapped == line ? null : mapped;
     }
 
     private static bool InState(string line, string map) => line.StartsWith("State.Registers." + map + "[", StringComparison.Ordinal);
@@ -418,9 +343,6 @@ public static partial class KnownDisagreements
 
     [GeneratedRegex(@"(?<=[{ ])(BlobHash=h:[0-9a-f]{12}|MediaType=""application/octet-stream""|SizeBytes=[0-9]+)(?=[,}])")]
     private static partial Regex HeldFileFields();
-
-    [GeneratedRegex(@"(?<name>(?<=[{ .])(OutputHash|ChunksHash)( = |=))(?<hash>h:[0-9a-f]{12})")]
-    private static partial Regex OutputHashes();
 
     private static string? LoadedPeerView(string line) =>
         line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)
