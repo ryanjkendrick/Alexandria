@@ -64,7 +64,6 @@
 
 # P1A-1 (Spec/P1A-1): the subjects of the package (decision 118), each pending as a whole. The subjects
 # whose names end in "held" hold what phase 0 has already; they pass today and are not listed.
-P1A-1/output-hash 1A
 P1A-1/files-by-hash 1A
 P1A-1/index-feed 1A
 P1A-1/checkpoint 1A

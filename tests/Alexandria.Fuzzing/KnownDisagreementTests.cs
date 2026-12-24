@@ -74,8 +74,8 @@ public sealed class KnownDisagreementTests(ITestOutputHelper output)
         ["the product shows an attachment's file with another hash"] = (Implementation.Product,
             s => Attachments(s, a => a with { BlobHash = Wrong, SizeBytes = 6, MediaType = "application/octet-stream" }), null),
         ["the model shows another media type of an attachment"] = (Implementation.Model, s => Attachments(s, a => a with { MediaType = "text/plain" }), null),
-        ["the product shows an output hash of neither form"] = (Implementation.Product, s => Generations(s, g => g with { OutputHash = Wrong }), null),
-        ["the model shows an output hash of neither form"] = (Implementation.Model, s => Generations(s, g => g with { OutputHash = Wrong }), null),
+        ["the product shows another output hash"] = (Implementation.Product, s => Generations(s, g => g with { OutputHash = Wrong }), null),
+        ["the model shows another output hash"] = (Implementation.Model, s => Generations(s, g => g with { OutputHash = Wrong }), null),
         ["a change of the product names another file"] = (Implementation.Product, null, e => BringsAFile(e) ? new([Wrong]) : e.BlobHashes),
         ["a page's change of the model names a file"] = (Implementation.Model, null, e => e.EntityType == EntityKind.Page ? new([Wrong]) : e.BlobHashes),
     };

@@ -800,11 +800,6 @@ public sealed class WorldRun : IAsyncDisposable
 
         EntityRef ActorOr(string? symbol) => symbol is null ? admin : E(symbol);
 
-        if (step is PublishGenerationStep published)
-        {
-            KnownDisagreements.NoteOutput(published.Chunks); // P1A-1: the excuse for the output hash covers only lists of chunks a history published.
-        }
-
         SimulationAction? action = step switch
         {
             CreateProjectStep s => new CreateProject(At(s.Site), admin, s.Key, "Project " + s.Key),

@@ -83,9 +83,25 @@ public sealed partial class SiteService
         int extractorVersion,
         int chunkerVersion,
         EntityId configuration,
-        IReadOnlyList<string> chunks,
+        IReadOnlyList<ChunkContent> chunks,
         CancellationToken cancellationToken = default) =>
         Run(new PublishGenerationWrite(_environment, CurrentRunTime, _build, actor.Id, source, root, extractorVersion, chunkerVersion, configuration, chunks), cancellationToken);
+
+    /// <summary>A derivation given as bare texts: each the chunk that <see cref="ChunkContent.OfText"/> makes of it, under no heading and with no location.</summary>
+    public Task<LocalWriteOutcome<GenerationPublication>> PublishGeneration(
+        EntityRef actor,
+        EntityRef source,
+        EntityRef root,
+        int extractorVersion,
+        int chunkerVersion,
+        EntityId configuration,
+        IReadOnlyList<string> texts,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        return PublishGeneration(
+            actor, source, root, extractorVersion, chunkerVersion, configuration, [.. texts.Select(ChunkContent.OfText)], cancellationToken);
+    }
 
     /// <summary>
     /// What this site's embedding job publishes for a generation in a space, its vectors computed by
@@ -142,7 +158,7 @@ public sealed partial class SiteService
                     foreach (var generation in generations)
                     {
                         var present = await reader.GenerationStore(generation.Id, cancellationToken) is { ChunksPresent: true };
-                        var hash = present ? GenerationOutput.Of((await reader.ChunksOf(generation.Id, cancellationToken)).Select(c => c.Text)) : (ContentHash?)null;
+                        var hash = present ? GenerationOutput.OfChunks((await reader.ChunksOf(generation.Id, cancellationToken)).Select(c => c.Content)) : (ContentHash?)null;
                         held.Add(new HeldGenerationObservation(generation.Entity, present, present && DerivedFacts.FullTextIndexed(facts, lexical, generation), hash));
                     }
 
@@ -218,10 +234,10 @@ public sealed partial class SiteService
                 continue;
             }
 
-            var texts = (await reader.ChunksOf(row.Id, cancellationToken)).Select(c => c.Text).ToList();
-            if (GenerationOutput.Of(texts) == row.OutputHash)
+            var chunks = (await reader.ChunksOf(row.Id, cancellationToken)).Select(c => c.Content).ToList();
+            if (GenerationOutput.OfChunks(chunks) == row.OutputHash)
             {
-                served.Add(new ServedChunkSet(row.Id, row.OutputHash, texts));
+                served.Add(new ServedChunkSet(row.Id, row.OutputHash, chunks));
             }
         }
 
@@ -230,12 +246,12 @@ public sealed partial class SiteService
 
     /// <summary>
     /// The puller's side of G-8, under the exclusion: each chunk set served is stored only where its
-    /// texts hash to the hash the row here records, and only while this site still lacks the chunks;
-    /// each asked for and not served is recorded as one the peer could not supply, which the alert of
+    /// chunks are whole and hash to the hash the row here records, and only while this site still lacks the
+    /// chunks; each other asked for is recorded as one the peer could not supply, which the alert of
     /// G-8 reads. The sets waiting for a generation of a source whose chunks arrived are judged again
     /// (D-4).
     /// </summary>
-    private sealed class ObtainChunkSets(SiteService site, IReadOnlyList<RequestedChunkSet> wanted, IReadOnlyList<ServedChunkSet> served)
+    private sealed class ObtainChunkSets(SiteService site, IReadOnlyList<RequestedChunkSet> wanted, IReadOnlyList<ServedChunkSet?> served)
         : ISiteTransaction<(IReadOnlyList<EntityRef> Obtained, IReadOnlyList<ReceivedChange> FromBuffer)>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -258,12 +274,13 @@ public sealed partial class SiteService
                     continue;
                 }
 
-                var set = served.FirstOrDefault(s => s.Generation == row.Id);
-                if (set is not null && set.OutputHash == row.OutputHash && GenerationOutput.Of(set.Chunks) == row.OutputHash)
+                var set = served.FirstOrDefault(s => s?.Generation == row.Id);
+                if (set is { Chunks: not null } && set.OutputHash == row.OutputHash && set.Chunks.All(ChunkContent.IsWhole)
+                    && GenerationOutput.OfChunks(set.Chunks) == row.OutputHash)
                 {
-                    foreach (var (text, ordinal) in set.Chunks.Select((text, ordinal) => (text, ordinal)))
+                    foreach (var (chunk, ordinal) in set.Chunks.Select((chunk, ordinal) => (chunk, ordinal)))
                     {
-                        context.Add(ChunkRow.Of(row.Id, ordinal, DerivedIds.Chunk(row.Id, ordinal), ChunkContent.OfText(text), row.Origin));
+                        context.Add(ChunkRow.Of(row.Id, ordinal, DerivedIds.Chunk(row.Id, ordinal), chunk, row.Origin));
                     }
 
                     await context.Hold(record with { ChunksPresent = true, DerivedHash = null, PeerLacksChunks = false });

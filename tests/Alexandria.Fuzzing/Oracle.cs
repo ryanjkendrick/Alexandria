@@ -2984,11 +2984,11 @@ public static partial class Oracle
         private sealed record TiedLineage(HashSet<string>? Sources, ValueList<RowRemoval> Removals, List<TiedStretch> Stretches);
 
         /// <summary>
-        /// Ruling F-6: the number of chunks of each output the history publishes, by the output's hash (G-1: the hash of the chunk
-        /// texts in ordinal order), which is how many chunk rows a site holds for a generation whose chunks it holds under that hash.
+        /// Ruling F-6: the number of chunks of each output the history publishes, by the output's hash (G-1, G-3:
+        /// <see cref="PublishedOutput"/>), which is how many chunk rows a site holds for a generation whose chunks it holds under that hash.
         /// </summary>
         private Dictionary<ContentHash, int> ChunkCounts() => _chunkCounts ??= report.History.Steps.OfType<PublishGenerationStep>()
-            .SelectMany(s => KnownDisagreements.OutputHashesOf(s.Chunks).Select(h => (Hash: h, s.Chunks.Length)))
+            .Select(s => (Hash: PublishedOutput.HashOf(s.Chunks), s.Chunks.Length))
             .GroupBy(o => o.Hash).ToDictionary(g => g.Key, g => g.First().Length);
 
         private Dictionary<ContentHash, int>? _chunkCounts;

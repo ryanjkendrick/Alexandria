@@ -276,8 +276,8 @@ public sealed record RequestedChunkSet(EntityId Generation, ContentHash OutputHa
 /// <summary>The last part of an exchange: the chunk sets the puller asks for (G-8).</summary>
 public sealed record ChunkSetsRequest(DateTimeOffset WallClock, IReadOnlyList<RequestedChunkSet> Wanted) : ReplicationMessage(WallClock);
 
-/// <summary>A generation's chunk set, the texts in ordinal order, served under the output hash the responder's row records.</summary>
-public sealed record ServedChunkSet(EntityId Generation, ContentHash OutputHash, IReadOnlyList<string> Chunks);
+/// <summary>A generation's chunk set, in ordinal order with everything each chunk holds, served under the output hash the responder's row records.</summary>
+public sealed record ServedChunkSet(EntityId Generation, ContentHash OutputHash, IReadOnlyList<ChunkContent> Chunks);
 
 /// <summary>
 /// The chunk sets the responder holds under the hash asked for, which is the hash its row records;

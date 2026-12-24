@@ -213,7 +213,7 @@ public sealed class PublishGenerationWrite(
     int extractorVersion,
     int chunkerVersion,
     EntityId configuration,
-    IReadOnlyList<string> chunks) : LocalWrite<GenerationPublication>(environment, runTime)
+    IReadOnlyList<ChunkContent> chunks) : LocalWrite<GenerationPublication>(environment, runTime)
 {
     private EntityRef _generation;
     private ContentHash _hash;
@@ -228,7 +228,7 @@ public sealed class PublishGenerationWrite(
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (chunks is null || chunks.Any(c => c is null) || extractorVersion < 0 || chunkerVersion < 0
+        if (chunks is null || !chunks.All(ChunkContent.IsWhole) || extractorVersion < 0 || chunkerVersion < 0
             || await reader.Find<ChunkingConfigurationRow>(configuration, cancellationToken) is null
             || await SourceRoot(reader, cancellationToken) != root)
         {
@@ -236,7 +236,7 @@ public sealed class PublishGenerationWrite(
         }
 
         _generation = new EntityRef(EntityKind.DerivationGeneration, DerivedIds.Generation(source, extractorVersion, chunkerVersion, configuration));
-        _hash = GenerationOutput.Of(chunks);
+        _hash = GenerationOutput.OfChunks(chunks);
         _held = await reader.Find<DerivationGenerationRow>(_generation.Id, cancellationToken);
         var origin = await SourceOrigin.Of(new ReaderReads(reader, cancellationToken), source);
         _publishes = _held is null || (origin == Environment.Site && _held.PublishedBySiteId != Environment.Site);
@@ -250,7 +250,7 @@ public sealed class PublishGenerationWrite(
             await writer.Record(
                 _generation,
                 OperationKind.PublishGeneration,
-                new GenerationPayload(source, root, extractorVersion, chunkerVersion, configuration, _hash, new ValueList<string>(chunks)),
+                new GenerationPayload(source, root, extractorVersion, chunkerVersion, configuration, _hash, new ValueList<ChunkContent>(chunks)),
                 actor,
                 new ValueSet<EntityRef>([source]),
                 belongsTo: [source, root]);
@@ -278,9 +278,9 @@ public sealed class PublishGenerationWrite(
 
         if (!record.ChunksPresent)
         {
-            foreach (var (text, ordinal) in chunks.Select((text, ordinal) => (text, ordinal)))
+            foreach (var (chunk, ordinal) in chunks.Select((chunk, ordinal) => (chunk, ordinal)))
             {
-                context.Add(ChunkRow.Of(held.Id, ordinal, DerivedIds.Chunk(held.Id, ordinal), ChunkContent.OfText(text), held.Origin));
+                context.Add(ChunkRow.Of(held.Id, ordinal, DerivedIds.Chunk(held.Id, ordinal), chunk, held.Origin));
             }
 
             await context.Hold(record with { ChunksPresent = true, DerivedHash = null, PeerLacksChunks = false });

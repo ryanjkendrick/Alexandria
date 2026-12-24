@@ -168,12 +168,19 @@ public static class ProductSlice
 
     /// <summary>Publishes the generation of a source by extractor and chunker 1, with everything its chunks hold (decision 109).</summary>
     public static Task<LocalWriteOutcome<GenerationPublication>> PublishChunks(
-        SiteService site, EntityRef actor, EntityRef source, EntityRef root, EntityId configuration, IReadOnlyList<DerivedChunk> chunks, CancellationToken cancellationToken) =>
-        throw Missing(nameof(PublishChunks));
+        SiteService site, EntityRef actor, EntityRef source, EntityRef root, EntityId configuration, IReadOnlyList<DerivedChunk> chunks, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return site.PublishGeneration(actor, source, root, 1, 1, configuration, [.. chunks.Select(ContentOf)], cancellationToken);
+    }
 
     /// <summary>The chunks of a generation as the rows of <c>Chunk</c> hold them at this store, each field from its column, in ordinal order; none where it holds none.</summary>
-    public static Task<IReadOnlyList<DerivedChunk>> StoredChunks(EfSiteStore store, EntityId generation, CancellationToken cancellationToken) =>
-        throw Missing(nameof(StoredChunks));
+    public static Task<IReadOnlyList<DerivedChunk>> StoredChunks(EfSiteStore store, EntityId generation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return store.Read<IReadOnlyList<DerivedChunk>>(
+            async reader => [.. (await reader.ChunksOf(generation, cancellationToken)).OrderBy(c => c.Ordinal).Select(c => ChunkOf(c.Content))], cancellationToken);
+    }
 
     /// <summary>
     /// Writes the row of <c>IngestionState</c> of a source, with an extraction by the data model's name for it, as
@@ -183,10 +190,20 @@ public static class ProductSlice
         throw new SiteHostNotImplementedException($"{nameof(ProductSlice)}.{nameof(PutIngestionState)}", "P1A-9");
 
     /// <summary>The output hash of a generation that holds these chunks, in this order (G-3; decision 109).</summary>
-    public static ContentHash OutputHash(IReadOnlyList<DerivedChunk> chunks) => throw Missing(nameof(OutputHash));
+    public static ContentHash OutputHash(IReadOnlyList<DerivedChunk> chunks) => GenerationOutput.OfChunks(chunks.Select(ContentOf));
 
     /// <summary>What the one shared function makes of a text of the contract, for the product's adapter and the model alike (decisions 109 and 120).</summary>
-    public static DerivedChunk ChunkOf(string text) => throw Missing(nameof(ChunkOf));
+    public static DerivedChunk ChunkOf(string text) => ChunkOf(ChunkContent.OfText(text));
+
+    private static ChunkContent ContentOf(DerivedChunk chunk) =>
+        new(chunk.Text, chunk.Heading, new ChunkLocation(chunk.LocationSchemeVersion, PointOf(chunk.Start), PointOf(chunk.End)), chunk.TokenCount);
+
+    private static ChunkPoint PointOf(ChunkPlace place) => new(place.Page, place.Block, place.Offset);
+
+    private static DerivedChunk ChunkOf(ChunkContent chunk) =>
+        new(chunk.Text, chunk.Heading, chunk.Location.LocationSchemeVersion, PlaceOf(chunk.Location.Start), PlaceOf(chunk.Location.End), chunk.TokenCount);
+
+    private static ChunkPlace PlaceOf(ChunkPoint point) => new(point.Page, point.Block, point.Offset);
 
     private static SiteHostNotImplementedException Missing(string member) => new($"{nameof(ProductSlice)}.{member}", Package);
 }
