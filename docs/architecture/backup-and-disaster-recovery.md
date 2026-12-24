@@ -445,6 +445,14 @@ deregistered: the peer is fenced by the refusal, and only a completed exchange l
 K-4). Neither site then takes a write until the stopped one is replaced, which the operator should
 know before starting.
 
+Registering a peer again asks for this before anything is lost. Where the site has pruned changes of
+its own above what the peer last acknowledged, the registration is refused until their number is
+acknowledged (rule K-4). The operator works through the question below before acknowledging it and
+before exporting a seed: a peer that is seeded at once raises no alert here or there, and what it
+alone held is overwritten. Where the peer still runs, one exchange after the registration and before
+the seed is worth waiting for, since it makes the comparison. The registration does not ask where
+the site holds no row of the peer, as one put back to before it first registered it.
+
 If its peer was deregistered meanwhile, no exchange can show it until the peer is registered again,
 and by then the site may have pruned the changes that would. One of two alerts then stands:
 

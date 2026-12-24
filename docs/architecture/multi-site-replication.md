@@ -628,10 +628,12 @@ sites.
   from it. Which of the two is a question to ask first, since the seeded one loses what it alone
   holds: see [the backup
   document](backup-and-disaster-recovery.md#site-put-back-without-the-restore-tool). Registering it
-  again starts it with no report, so alerts and decisions that read one wait for the next exchange
-  (K-4). Where either site was put back to an earlier state meanwhile and the two have parted, that
-  exchange shows something: that the site has gone back, or, where the changes that would show it
-  are pruned, only pruned history, which does not say so (I-10).
+  again asks for that where this site has pruned changes the peer may lack: it is refused until
+  their number is acknowledged (K-4). Registering it again starts it with no report, so alerts and
+  decisions that read one wait for the next exchange (K-4). Where either site was put back to an
+  earlier state meanwhile and the two have parted, that exchange shows something: that the site has
+  gone back, or, where the changes that would show it are pruned, only pruned history, which does
+  not say so (I-10).
 
 ## Compatibility between versions
 
