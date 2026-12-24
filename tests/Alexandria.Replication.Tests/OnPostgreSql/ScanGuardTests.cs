@@ -38,6 +38,7 @@ public sealed class ScanGuardTests
         ["IX_Document_ProjectId"] = "Document",
         ["IX_Embedding_GenerationId"] = "Embedding",
         ["IX_LabelAssignment_Target"] = "LabelAssignment",
+        ["IX_LocalCredential_SignInName"] = "LocalCredential",
         ["IX_Message_ConversationId"] = "Message",
         ["IX_PageRevision_PageId"] = "PageRevision",
         ["IX_Page_ProjectId"] = "Page",
@@ -57,7 +58,6 @@ public sealed class ScanGuardTests
     {
         ["IX_BlobPin_BlobHash"] = "What pins a blob, which the collector of blobs asks before it removes one (K-5). No package writes a pin yet.",
         ["IX_Job_Status_RunAfterRunTime"] = "The next job that is due, which the runner of jobs asks for. Nothing queues a job in the database yet.",
-        ["IX_LocalCredential_SignInName"] = "The account a sign-in name belongs to, at sign-in and where a name is given (P-10). Nothing writes a name yet.",
         ["IX_Receipt_Kind_AuditClass_StoredAt"] = "The activity events past their period, without the administrative ones (K-3), by their receipts. Retention still reads the receipts by their kind alone, which the table's key serves too.",
         ["IX_Session_PrincipalId"] = "The sessions of one principal, to end them all. Nothing opens a session yet.",
         ["IX_Session_SecretHash"] = "The session of a request, by the hash of its secret, and that no two have one. Nothing opens a session yet.",
@@ -153,8 +153,8 @@ public sealed class ScanGuardTests
 
     /// <summary>
     /// A life that reaches the writers whose reads use an index: content and its revisions, versions and
-    /// attachments; a conversation and its messages; audit events; labels; a generation; pulls both ways; a
-    /// delete that retention purges, and an expunge; pruning, collection and the reconciler.
+    /// attachments; a conversation and its messages; audit events; labels; a sign-in name; a generation; pulls both
+    /// ways; a delete that retention purges, and an expunge; pruning, collection and the reconciler.
     /// </summary>
     private static async Task Life(DirectSite a, DirectSite b, EntityRef admin)
     {
@@ -168,6 +168,8 @@ public sealed class ScanGuardTests
         var (document, version) = (await a.Site.CreateDocument(admin, project.Id, "Doc", "d.md", ProductSlice.FileOf("content"), "/docs", null, Cancel)).AssertCommitted();
         (await a.Site.AddVersion(admin, document, version.Id, ValueSet<EntityId>.Empty, "d.md", ProductSlice.FileOf("content 2"), null, cancellationToken: Cancel)).AssertCommitted();
         (await a.Site.CreateLabel(admin, "label", Cancel)).AssertCommitted();
+        var user = (await a.Site.CreatePrincipal(admin, new PrincipalRequest(PrincipalKind.User, "User"), Cancel)).AssertCommitted();
+        (await a.Site.SetCredential(admin, user.Id, new CredentialEdit(null, null, null, null, new("user")), Cancel)).AssertCommitted();
         var conversation = (await a.Site.CreateConversation(admin, ConversationKind.General, "Talk", null, Cancel)).AssertCommitted();
         (await a.Site.AddMessage(admin, new MessageRequest(conversation.Id, MessageRole.User, "Hello"), Cancel)).AssertCommitted();
         (await a.Site.WriteAuditEvent(admin, AuditClass.Activity, "page.viewed", page, Cancel)).AssertCommitted();
