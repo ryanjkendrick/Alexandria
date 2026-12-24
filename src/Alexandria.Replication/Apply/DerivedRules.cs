@@ -76,8 +76,8 @@ internal static class DerivedRules
 /// Where the winner's text differs, the loser's chunks are replaced and the vectors of its text are
 /// discarded (derived rows replaced, K-3), and both outcomes record that two texts met here, which
 /// the alert of G-3 names. A site holds chunks only under the hash its row records (G-8), so a
-/// publication whose chunks do not give the hash it carries is rejected before any of that, and nothing
-/// of it is stored in these rows (D-7).
+/// publication whose chunks do not give the hash it carries, or have not the form a site publishes, is
+/// rejected before any of that, and nothing of it is stored in these rows (D-7).
 /// </summary>
 internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGeneration, OperationKind.PublishGeneration, ScopeRow.DerivedData)
 {
@@ -85,8 +85,9 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
 
     /// <summary>
     /// A publication reads when its payload does, no chunk or heading in it is null, and its purge scope
-    /// names what it is about. Whether its chunks give the hash it carries is judged by the rule itself (D-7):
-    /// no later build would find that they do, so waiting for one would be for good.
+    /// names what it is about. Whether its chunks have the form a site publishes and give the hash it carries is
+    /// judged by the rule itself (D-7): no later build would find that they do, so waiting for one would be
+    /// for good.
     /// </summary>
     public override bool CanRead(ChangeEnvelope change) =>
         PayloadReader.CanRead<GenerationPayload>(change)
@@ -103,6 +104,11 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(change);
         var p = Payload<GenerationPayload>(change);
+        if (!p.Chunks.All(ChunkContent.IsWhole))
+        {
+            return ChangeDisposition.Rejected(RejectionReason.MalformedChunk);
+        }
+
         if (GenerationOutput.OfChunks(p.Chunks) != p.OutputHash)
         {
             return ChangeDisposition.Rejected(RejectionReason.WrongOutputHash);

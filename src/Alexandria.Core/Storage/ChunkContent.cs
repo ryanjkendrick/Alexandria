@@ -32,4 +32,18 @@ public sealed record ChunkContent(string Text, ValueList<string> Heading, ChunkL
             new ChunkLocation(0, new ChunkPoint(null, string.Empty, 0), new ChunkPoint(null, string.Empty, text.Length)),
             0);
     }
+
+    /// <summary>
+    /// Whether a chunk has everything the data model gives it, in the form it gives, whoever made it: this
+    /// site or a peer. A page is counted from 1, because the output hash writes 0 for none, and so gives a
+    /// chunk with page 0 the hash of the one with no page. The hash does not cover the count of tokens, so
+    /// here it is held only to be no negative number.
+    /// </summary>
+    public static bool IsWhole(ChunkContent? chunk) =>
+        chunk is { Text: not null, Heading: not null, Location: { LocationSchemeVersion: >= 0 } location, TokenCount: >= 0 }
+        && chunk.Heading.All(h => h is not null)
+        && IsWhole(location.Start)
+        && IsWhole(location.End);
+
+    private static bool IsWhole(ChunkPoint? point) => point is { Page: null or >= 1, Block: not null, Offset: >= 0 };
 }

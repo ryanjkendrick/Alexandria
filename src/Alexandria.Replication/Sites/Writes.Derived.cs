@@ -228,7 +228,7 @@ public sealed class PublishGenerationWrite(
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (chunks is null || !chunks.All(IsWhole) || extractorVersion < 0 || chunkerVersion < 0
+        if (chunks is null || !chunks.All(ChunkContent.IsWhole) || extractorVersion < 0 || chunkerVersion < 0
             || await reader.Find<ChunkingConfigurationRow>(configuration, cancellationToken) is null
             || await SourceRoot(reader, cancellationToken) != root)
         {
@@ -297,18 +297,6 @@ public sealed class PublishGenerationWrite(
     }
 
     protected override bool ShouldCommit(StampedWriter writer) => _stored;
-
-    /// <summary>
-    /// Whether a chunk has everything the data model gives it. A page is counted from 1, because the output
-    /// hash writes 0 for none.
-    /// </summary>
-    private static bool IsWhole(ChunkContent? chunk) =>
-        chunk is { Text: not null, Heading: not null, Location: { LocationSchemeVersion: >= 0 } location, TokenCount: >= 0 }
-        && chunk.Heading.All(h => h is not null)
-        && IsPoint(location.Start)
-        && IsPoint(location.End);
-
-    private static bool IsPoint(ChunkPoint? point) => point is { Page: null or >= 1, Block: not null, Offset: >= 0 };
 
     /// <summary>The page or document the source belongs to, by its row; null when this site holds no row of it, or only a stub.</summary>
     private async Task<EntityRef?> SourceRoot(ISiteReader reader, CancellationToken cancellationToken)
