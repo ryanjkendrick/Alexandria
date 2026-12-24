@@ -46,13 +46,14 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(waits);
+        SiteDatabaseProviders.RefuseSharedCacheOnFile(settings);
         _settings = settings;
         var log = SiteDatabaseProviders.IsSqliteFile(settings) ? new SqliteLog(settings, repeats) : null;
         _interceptors = settings.Provider == SiteDatabaseProviders.Sqlite
             ? [new SqliteConnectionInterceptor(log is null ? null : c => log.Opened(c, _sqlite!.TruncateAgain)), .. settings.Interceptors, new SqliteTurnInterceptor()]
             : settings.Interceptors;
-        _readerOptions = Options<SiteDbContext>(forWriters: false);
-        _writerOptions = Options<SiteDbContext>(forWriters: true);
+        _readerOptions = Options<SiteDbContext>(ConnectionUse.Read);
+        _writerOptions = Options<SiteDbContext>(ConnectionUse.Write);
         _consistentRead = SiteDatabaseProviders.ConsistentReadIsolation(settings);
         ISequenceAllocator mechanism = settings.Mechanism switch
         {
@@ -97,17 +98,20 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     /// <summary>
     /// Brings the database to the current schema by the provider's checked-in migrations (decision 113),
     /// as a host or the command does before it opens a site: no procedure of the site makes a schema.
-    /// Migrating again changes nothing. A database that has tables and no history of migrations is of no
-    /// build this one knows: it is refused, and left as it was.
+    /// Migrating a database that lacks nothing asks for no lock and changes nothing. A database that has tables
+    /// and no history of migrations is of no build this one knows: it is refused, and left as it was.
     /// </summary>
-    public async Task Migrate(CancellationToken cancellationToken)
-    {
-        // Under a reader's settings: what bounds a statement of a write is not meant for one that alters a table.
-        await using SiteDbContext context = _settings.Provider == SiteDatabaseProviders.Sqlite
-            ? new SqliteMigrationContext(Options<SqliteMigrationContext>(forWriters: false))
-            : new PostgreSqlMigrationContext(Options<PostgreSqlMigrationContext>(forWriters: false));
-        await SiteMigrations.Apply(context, cancellationToken);
-    }
+    /// <exception cref="CounterUnavailableException">
+    /// Another process held the database, or was migrating it, for longer than this waits; or one died while it
+    /// did, which the message tells an operator how to mend.
+    /// </exception>
+    public Task Migrate(CancellationToken cancellationToken) =>
+        SiteMigrations.Apply(
+            _settings,
+            () => _settings.Provider == SiteDatabaseProviders.Sqlite
+                ? new SqliteMigrationContext(Migrating<SqliteMigrationContext>(new SqliteMigrationLock(_settings)))
+                : new PostgreSqlMigrationContext(Migrating<PostgreSqlMigrationContext>()),
+            cancellationToken);
 
     /// <summary>
     /// Whether the database flushes a commit to the disk before it answers (decision 122): false for a
@@ -208,9 +212,13 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
         where T : class =>
         [.. await context.Set<T>().ToListAsync(cancellationToken)];
 
-    private DbContextOptions<TContext> Options<TContext>(bool forWriters)
+    private DbContextOptions<TContext> Options<TContext>(ConnectionUse use)
         where TContext : DbContext =>
-        new DbContextOptionsBuilder<TContext>().Use(_settings, forWriters).AddInterceptors(_interceptors).Options;
+        new DbContextOptionsBuilder<TContext>().Use(_settings, use).AddInterceptors(_interceptors).Options;
+
+    private DbContextOptions<TContext> Migrating<TContext>(params IReadOnlyList<IInterceptor> own)
+        where TContext : DbContext =>
+        new DbContextOptionsBuilder<TContext>().Use(_settings, ConnectionUse.Migrate).AddInterceptors([.. _interceptors, .. own]).Options;
 
     private SiteDbContext NewContext() => new(_readerOptions);
 
