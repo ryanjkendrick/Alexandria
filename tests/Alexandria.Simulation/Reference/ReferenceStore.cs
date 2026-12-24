@@ -451,7 +451,7 @@ internal readonly record struct PrunedStream(Sequence Low, Sequence Through)
 internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCreatedAt, ChangeId? ReceivedId = null);
 
 /// <summary>The chunks a site holds of one generation, with the output hash they were stored under (G-6, G-8).</summary>
-internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<string> Texts);
+internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<HeldChunk> Chunks);
 
 /// <summary>
 /// N-3, D-7, R-1 (round fourteen, M8, M12): what the rules read of a row that the contract's views do not show. The origin a keyed row records where its view has no

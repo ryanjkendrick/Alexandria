@@ -11,10 +11,11 @@ internal static class Recomputation
 {
     // ---- Which changes count (D-1, D-2, D-3, D-9) -----------------------------------------------
 
-    /// <summary>D-9: a change of a type this build does not know is not applied; it waits.</summary>
+    /// <summary>D-9: a change of a type this build does not know, or a publication whose payload it cannot read (decision 125), is not applied; it waits.</summary>
     public static bool IsUnknown(ChangeEnvelope change, SiteBuild build) =>
         !change.EntityType.IsKnown || !change.Operation.IsKnown || build.UnknownChangeTypes.Contains(change.Type)
-        || (change.RemovalVersion is { } removal && removal > RemovalVersionOf(build, change.EntityType));
+        || (change.RemovalVersion is { } removal && removal > RemovalVersionOf(build, change.EntityType))
+        || (change.Operation == OperationKind.PublishGeneration && !change.IsStub && !HeldChunk.ReadsPublication(change.Payload));
 
     /// <summary>D-9: the removal version a build implements for an entity type; 1 when the map does not name it.</summary>
     public static RemovalVersion RemovalVersionOf(SiteBuild build, EntityKind kind) =>

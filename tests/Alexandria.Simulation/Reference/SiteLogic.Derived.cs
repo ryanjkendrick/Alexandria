@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,9 +13,6 @@ namespace Alexandria.Simulation.Reference;
 
 internal sealed partial class SiteLogic
 {
-    /// <summary>UTF-8 that refuses a text which has no such form, one with half of a surrogate pair, where the ordinary encoding would write another character for it.</summary>
-    private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     /// <summary>The reference of an embedding row in a removal: derived from the chunk and the space, as an embedding has no identifier of its own (it is keyed by both).</summary>
     private static EntityId EmbeddingRowId(EntityId chunk, EntityRef space) => RowIds.Derived("Embedding", Text(chunk), Text(space.Id));
 
@@ -35,51 +31,6 @@ internal sealed partial class SiteLogic
     /// <summary>G-1: a chunk's identifier is derived from its generation and ordinal.</summary>
     private static EntityId ChunkId(EntityId generation, int ordinal) =>
         RowIds.Derived("Chunk", Text(generation), ordinal.ToString(CultureInfo.InvariantCulture));
-
-    /// <summary>
-    /// G-3, data-model.md at DerivationGeneration (decision 109): the hash of an output is the SHA-256 of these bytes, for each chunk in ordinal order: "the ordinal; the text;
-    /// the number of headings, then each heading; the location scheme version; and the page (0 where there is none), the block id and the offset, of the start and then of the
-    /// end. An integer is 32 bits, big-endian; a text is its length in bytes, as such an integer, and then its strict UTF-8 form. A generation with no chunks hashes zero
-    /// bytes." The contract gives a chunk as a text, which is a chunk without heading or location (decision 120): the ordinal of the first is 0; no heading; scheme 0; no page
-    /// and an empty block at both ends; offset 0 at the start and the text's length in UTF-16 code units at the end. The bytes are written here from those words, and not by
-    /// the product's function, so that a comparison of the two says something.
-    /// </summary>
-    private static ContentHash OutputHashOf(IReadOnlyList<string> chunks)
-    {
-        using var stream = new MemoryStream();
-        for (var ordinal = 0; ordinal < chunks.Count; ordinal++)
-        {
-            WriteNumber(ordinal);
-            WriteText(chunks[ordinal]);
-            WriteNumber(0); // the number of headings.
-            WriteNumber(0); // the location scheme version.
-            WritePlace(0);
-            WritePlace(chunks[ordinal].Length);
-        }
-
-        return ContentHash.FromBytes(SHA256.HashData(stream.ToArray()));
-
-        void WritePlace(int offset)
-        {
-            WriteNumber(0); // no page.
-            WriteText(string.Empty); // no block.
-            WriteNumber(offset);
-        }
-
-        void WriteText(string text)
-        {
-            var bytes = s_strictUtf8.GetBytes(text);
-            WriteNumber(bytes.Length);
-            stream.Write(bytes);
-        }
-
-        void WriteNumber(int number)
-        {
-            var bytes = new byte[4];
-            BinaryPrimitives.WriteInt32BigEndian(bytes, number);
-            stream.Write(bytes);
-        }
-    }
 
     private static ContentHash HashOf(params string[] parts) =>
         ContentHash.FromBytes(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\u001f', parts))));
@@ -342,7 +293,8 @@ internal sealed partial class SiteLogic
 
         var id = GenerationId(write.Source, write.ExtractorVersion, write.ChunkerVersion, write.Configuration);
         var generation = new EntityRef(EntityKind.DerivationGeneration, id);
-        var hash = OutputHashOf(write.Chunks);
+        var chunks = write.Chunks.Select(HeldChunk.OfText).ToList();
+        var hash = HeldChunk.OutputHashOf(chunks);
         var isOrigin = OriginSiteOf(rows, write.Source) == Site;
         rows.Generations.TryGetValue(id, out var held);
         var publish = held is null || (isOrigin && held.PublishedBySiteId != Site); // G-1: a published generation is immutable; G-3: the origin replaces a row another site published.
@@ -350,7 +302,7 @@ internal sealed partial class SiteLogic
         {
             if (held!.OutputHash == hash)
             {
-                Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
+                Store.Chunks[id] = new HeldChunks(hash, chunks);
                 Store.Want.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
                 RetryAwaiting();
@@ -386,16 +338,16 @@ internal sealed partial class SiteLogic
                 ["Chunker"] = write.ChunkerVersion,
                 ["Configuration"] = Payload.Ref(write.Configuration),
                 ["OutputHash"] = hash.ToString(),
-                ["Chunks"] = new JsonArray([.. write.Chunks.Select(c => (JsonNode?)c)]),
+                ["Chunks"] = HeldChunk.WriteAll(chunks),
             },
             [write.Source],
             [write.Source, write.Root]);
         if (Store.Chunks.TryGetValue(id, out var old) && old.Hash != hash)
         {
-            DropGeneration(id, rewrittenOrdinals: write.Chunks.Count);
+            DropGeneration(id, rewrittenOrdinals: chunks.Count);
         }
 
-        Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
+        Store.Chunks[id] = new HeldChunks(hash, chunks);
         Store.Want.Remove(id);
         Store.DerivedOtherHash.Remove(id);
         RetryAwaiting();
@@ -419,7 +371,7 @@ internal sealed partial class SiteLogic
         var originSite = OriginSiteOf(rows, write.Source);
         bool Keeps(EmbeddingView held) =>
             (held.OriginSiteId == originSite ? 0 : 1).CompareTo(Site == originSite ? 0 : 1) is var byOrigin && (byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, Site)) <= 0;
-        if (chunks.Texts.Count != 0 && Enumerable.Range(0, chunks.Texts.Count).All(i =>
+        if (chunks.Chunks.Count != 0 && Enumerable.Range(0, chunks.Chunks.Count).All(i =>
             Store.Vectors.TryGetValue(new ChunkInSpace(ChunkId(write.Generation.Id, i), write.Space), out var held) && held.OutputHash == hash && Keeps(held)))
         {
             return Refused<Done>(RefusalKind.Invalid);
@@ -458,7 +410,7 @@ internal sealed partial class SiteLogic
             }
         }
 
-        var vectors = Enumerable.Range(0, chunks.Texts.Count)
+        var vectors = Enumerable.Range(0, chunks.Chunks.Count)
             .Select(i => (Chunk: ChunkId(write.Generation.Id, i), Vector: HashOf("vector", write.VectorSeed.ToString(CultureInfo.InvariantCulture), Text(ChunkId(write.Generation.Id, i)), Text(write.Space.Id), Site.Value.ToString("D", CultureInfo.InvariantCulture))))
             .ToList();
         var tx = Begin(write.Actor);
@@ -508,7 +460,7 @@ internal sealed partial class SiteLogic
     {
         if (Store.Chunks.Remove(generation, out var held))
         {
-            for (var ordinal = rewrittenOrdinals; ordinal < held.Texts.Count; ordinal++)
+            for (var ordinal = rewrittenOrdinals; ordinal < held.Chunks.Count; ordinal++)
             {
                 RecordDerivedRemoval("Chunk", new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal)));
             }
@@ -564,8 +516,8 @@ internal sealed partial class SiteLogic
 
     private bool FullyEmbedded(EntityId generation, EntityRef space) =>
         Store.Chunks.TryGetValue(generation, out var held)
-        && held.Texts.Count != 0
-        && Enumerable.Range(0, held.Texts.Count).All(i => Store.Vectors.ContainsKey(new ChunkInSpace(ChunkId(generation, i), space)));
+        && held.Chunks.Count != 0
+        && Enumerable.Range(0, held.Chunks.Count).All(i => Store.Vectors.ContainsKey(new ChunkInSpace(ChunkId(generation, i), space)));
 
     /// <summary>
     /// G-4, D-4 step 6: stores a set. A stored set computed from another hash is replaced; of two vectors for one
@@ -622,6 +574,16 @@ internal sealed partial class SiteLogic
         return changed ? ChangeDisposition.Applied : replayed ? ChangeDisposition.Replayed : ChangeDisposition.Superseded;
     }
 
+    /// <summary>
+    /// G-3, D-7 (decisions 123 and 125): what a received publication is rejected for by its own rule: a chunk in it has not the form a local one must have, or its chunks do not
+    /// give the output hash it carries. A text that R-9 refuses, the third reason of D-7, is not judged: the model has no R-9 yet.
+    /// </summary>
+    private static bool IsAtFault(JsonObject publication)
+    {
+        var chunks = HeldChunk.ReadAll(publication["Chunks"])!; // D-9: one that cannot be read has not come this far.
+        return !chunks.All(c => c.HasForm) || HeldChunk.OutputHashOf(chunks) != ContentHash.Parse(Payload.Str(publication, "OutputHash"));
+    }
+
     /// <summary>G-3, G-6, G-8: after a generation joined, the chunks held follow the row: a loser's go, the winner's payload is stored if the generation is lexically active here.</summary>
     private void OnGenerationJoined(ChangeRecord record, RegisterState rows)
     {
@@ -642,8 +604,7 @@ internal sealed partial class SiteLogic
         // Decision 51 (81), decision 52 (101): and whatever the state of its source (deleted, not current).
         if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash)
         {
-            var texts = (record.Body["Chunks"] as JsonArray)?.Select(n => (string)n!).ToList() ?? [];
-            Store.Chunks[id] = new HeldChunks(payloadHash, texts);
+            Store.Chunks[id] = new HeldChunks(payloadHash, HeldChunk.ReadAll(record.Body["Chunks"])!);
             Store.DerivedOtherHash.Remove(id);
         }
     }
@@ -785,7 +746,7 @@ internal sealed partial class SiteLogic
                 var removed = new List<RowRemoval>();
                 if (Store.Chunks.TryGetValue(gone, out var held))
                 {
-                    for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+                    for (var ordinal = 0; ordinal < held.Chunks.Count; ordinal++)
                     {
                         removed.Add(new RowRemoval("Chunk", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Chunk, ChunkId(gone, ordinal)), PurgedEntity = purged });
                     }
@@ -1174,25 +1135,33 @@ internal sealed partial class SiteLogic
             var id = new EntityId(Guid.Parse((string)node!));
             if (rows.Generations.TryGetValue(id, out var row) && Store.Chunks.TryGetValue(id, out var held) && held.Hash == row.OutputHash)
             {
-                sets.Add(new JsonObject { ["Generation"] = Text(id), ["Chunks"] = new JsonArray([.. held.Texts.Select(t => (JsonNode?)t)]) });
+                sets.Add(new JsonObject { ["Generation"] = Text(id), ["Chunks"] = HeldChunk.WriteAll(held.Chunks) });
             }
         }
 
         return new JsonObject { ["Result"] = "Ok", ["Sets"] = sets };
     }
 
-    /// <summary>G-8: stores the chunk sets obtained (verified against the recorded hash), and notes those no site could supply.</summary>
+    /// <summary>
+    /// G-8: stores the chunk sets obtained (verified against the recorded hash), and notes those no site could supply. Decision 125: "A served set that has a null in it, or a
+    /// chunk without the form of G-3, is not stored and counts as one the peer has not supplied." The hash alone would not tell: it writes 0 for no page, and leaves the token
+    /// count out.
+    /// </summary>
     public ChunkSetOutcome ObtainChunks(JsonObject answer, IReadOnlyCollection<EntityId> wanted)
     {
         var rows = Rows();
         var obtained = new List<EntityRef>();
         foreach (var set in ((JsonArray?)answer["Sets"]) ?? [])
         {
-            var id = new EntityId(Guid.Parse((string)set!["Generation"]!));
-            var texts = ((JsonArray)set["Chunks"]!).Select(n => (string)n!).ToList();
-            if (rows.Generations.TryGetValue(id, out var row) && OutputHashOf(texts) == row.OutputHash)
+            if (set is not JsonObject served || Reading.Text(served["Generation"]) is not { } named || HeldChunk.ReadAll(served["Chunks"]) is not { } chunks || !chunks.All(c => c.HasForm))
             {
-                Store.Chunks[id] = new HeldChunks(row.OutputHash, texts);
+                continue;
+            }
+
+            var id = new EntityId(Guid.Parse(named));
+            if (rows.Generations.TryGetValue(id, out var row) && HeldChunk.OutputHashOf(chunks) == row.OutputHash)
+            {
+                Store.Chunks[id] = new HeldChunks(row.OutputHash, chunks);
                 Store.Want.Remove(id);
                 Store.Unsupplied.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
