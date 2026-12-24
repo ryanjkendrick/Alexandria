@@ -262,6 +262,10 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
 | Site settings | Peers, model assignments, the profiles offered for general chat, hardware profile, backup target and schedule | Database (site-local), admin UI |
 | Global settings | Branding, default roles, group mappings, feature flags | Database (replicated), admin UI |
 
+A PostgreSQL server for the product runs with `fsync` on, which is its default. A server with it off
+is not supported: a power cut could take back commits that the other site has already received (rule
+I-10 in [convergence-rules.md](convergence-rules.md)).
+
 ## Ports (defaults)
 
 | Port | Process | Purpose |
