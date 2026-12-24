@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Alexandria.Core;
 using Alexandria.Simulation;
 
@@ -12,8 +11,6 @@ namespace Alexandria.Fuzzing;
 public sealed class KnownDisagreementTests(ITestOutputHelper output)
 {
     private static readonly ContentHash Wrong = ContentHash.Parse(new string('a', 64));
-
-    private static readonly ContentHash Bytes = ContentHash.FromBytes(SHA256.HashData("bytes 5"u8));
 
     /// <summary>One credential, one version, one attachment and one generation with chunks, all at A, and a convergence point.</summary>
     private static History Slice() => new(8001UL, true,
@@ -65,17 +62,16 @@ public sealed class KnownDisagreementTests(ITestOutputHelper output)
     {
         ["the product shows a sign-in name"] = (Implementation.Product, s => Credentials(s, c => c with { SignInName = new("sam", c.IsEnabled.Hlc) }), null),
         ["the model shows a sign-in name"] = (Implementation.Model, s => Credentials(s, c => c with { SignInName = new("sam", c.IsEnabled.Hlc) }), null),
-        ["the product shows the hash of a version alone"] = (Implementation.Product, s => Versions(s, v => v with { BlobHash = Bytes }), null),
-        ["the product shows a version's file with another size"] = (Implementation.Product,
-            s => Versions(s, v => v with { BlobHash = Bytes, SizeBytes = 8, MediaType = "application/octet-stream" }), null),
+        ["the product shows no hash of a version"] = (Implementation.Product, s => Versions(s, v => v with { BlobHash = null }), null),
+        ["the product shows another size of a version"] = (Implementation.Product, s => Versions(s, v => v with { SizeBytes = 8 }), null),
+        ["the product guesses the media type of a version"] = (Implementation.Product, s => Versions(s, v => v with { MediaType = "text/plain" }), null),
         ["the model shows a file of a page revision"] = (Implementation.Model,
             s => Revisions(s, EntityKind.PageRevision, v => v with { BlobHash = Wrong, SizeBytes = 8, MediaType = "application/octet-stream" }), null),
-        ["the model shows no file of a version, and the product one"] = (Implementation.Product, s => Versions(s, v => v with { BlobHash = Wrong }), null),
-        ["the product shows an attachment's file with another hash"] = (Implementation.Product,
-            s => Attachments(s, a => a with { BlobHash = Wrong, SizeBytes = 6, MediaType = "application/octet-stream" }), null),
+        ["the product shows another hash of a version"] = (Implementation.Product, s => Versions(s, v => v with { BlobHash = Wrong }), null),
+        ["the product shows another hash of an attachment"] = (Implementation.Product, s => Attachments(s, a => a with { BlobHash = Wrong }), null),
         ["the model shows another media type of an attachment"] = (Implementation.Model, s => Attachments(s, a => a with { MediaType = "text/plain" }), null),
-        ["the product shows an output hash of neither form"] = (Implementation.Product, s => Generations(s, g => g with { OutputHash = Wrong }), null),
-        ["the model shows an output hash of neither form"] = (Implementation.Model, s => Generations(s, g => g with { OutputHash = Wrong }), null),
+        ["the product shows another output hash"] = (Implementation.Product, s => Generations(s, g => g with { OutputHash = Wrong }), null),
+        ["the model shows another output hash"] = (Implementation.Model, s => Generations(s, g => g with { OutputHash = Wrong }), null),
         ["a change of the product names another file"] = (Implementation.Product, null, e => BringsAFile(e) ? new([Wrong]) : e.BlobHashes),
         ["a page's change of the model names a file"] = (Implementation.Model, null, e => e.EntityType == EntityKind.Page ? new([Wrong]) : e.BlobHashes),
     };
