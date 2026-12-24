@@ -646,7 +646,7 @@ stand.
 Three sources are cleaned before a handler is given their text, because nobody typed it and nobody
 can correct it: what extraction takes from a file, a name that a directory gives, and what a model
 answers. There each such character becomes U+FFFD. An identifier that a directory gives is never
-changed, since another text would name another principal (N-2); one that holds such a character is
+changed at that border, since another text would name another principal (N-2); one that holds such a character is
 refused.
 
 A received change whose payload holds one is applied, with each such character replaced by U+FFFD,
@@ -655,6 +655,9 @@ depends on it waiting for good or, for a `Purge`, would leave at this site what 
 origin (X-1). The payload is read with the characters replaced, so that it is not taken for one that
 the build cannot read (D-9), and the log keeps the change in the form it was applied in. The
 replacement depends on the text alone, so every site that receives the change holds the same text.
+A row whose identifier another rule derives from a text (N-2: a label, a setting, a chunking
+configuration, an embedding space, a principal of a directory) keeps the identifier it came with:
+nothing computes it again from the replaced text, and the report names the row.
 The origin's own row differs until the field is written again there or, in a row of history, for as
 long as the row is kept.
 
