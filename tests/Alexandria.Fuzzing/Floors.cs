@@ -254,8 +254,8 @@ public static class Floors
         // while D-10 leaves it replaying (ceiling 0 before it), the two of s102143-restore-held-by-a-project-only-a-seed-held, and
         // the two of s103109-restore-held-by-a-dependency-past-a-gap (three before decision 106, when a seed was held there); and
         // the seven that s100246-no-current-instance-left-to-f8 and its -skew sibling leave, under ruling F-8, at instances no
-        // exchange reaches.
-        [Ledger.HeldWhereNothingAnswers] = 14,
+        // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state.
+        [Ledger.HeldWhereNothingAnswers] = 16,
         [Oracle.ReplayHeldForLostDependencyKey] = 3,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
