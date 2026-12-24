@@ -35,14 +35,15 @@ public sealed record PrincipalPayload(
 public sealed record PrincipalUpdatePayload(FieldValue<string>? DisplayName, FieldValue<bool>? IsDisabled);
 
 /// <summary><c>LocalCredential.Create</c>.</summary>
-public sealed record LocalCredentialPayload(string PasswordHash, bool IsEnabled, bool IsBreakGlass, bool MustChangePassword);
+public sealed record LocalCredentialPayload(string PasswordHash, bool IsEnabled, bool IsBreakGlass, bool MustChangePassword, string? SignInName);
 
-/// <summary><c>LocalCredential.Update</c>, each field a register (R-2).</summary>
+/// <summary><c>LocalCredential.Update</c>, each field a register (R-2); a sign-in name written null gives the name up (P-10).</summary>
 public sealed record LocalCredentialUpdatePayload(
     FieldValue<string>? PasswordHash,
     FieldValue<bool>? IsEnabled,
     FieldValue<bool>? IsBreakGlass,
-    FieldValue<bool>? MustChangePassword);
+    FieldValue<bool>? MustChangePassword,
+    FieldValue<string?>? SignInName);
 
 /// <summary><c>RoleAssignment.SetMember</c>: the register <c>IsRevoked</c>, whose removed value is true (R-3).</summary>
 public sealed record RoleAssignmentPayload(PrincipalKind SubjectKind, EntityId SubjectId, SystemRole SystemRole, bool IsRevoked, bool Created);

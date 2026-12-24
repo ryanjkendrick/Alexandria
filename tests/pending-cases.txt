@@ -68,7 +68,6 @@ P1A-1/index-feed 1A
 P1A-1/checkpoint 1A
 P1A-1/receipt-audit-class 1A
 P1A-1/running-time 1A
-P1A-1/sign-in-name 1A
 P1A-1/writer-queue 1A
 
 # A subject of a later package whose table is made here: a purge takes the ingestion state of what it purges
