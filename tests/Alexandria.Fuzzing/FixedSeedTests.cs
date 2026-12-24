@@ -10,8 +10,8 @@ namespace Alexandria.Fuzzing;
 /// The fixed seeds of the ordinary suite (deliverable 6): each history drawn from one of them runs
 /// against the product and the reference model in lockstep with every comparison, once per test run
 /// (the fixture), and each seed is a test of its own that fails with the finding. The coverage
-/// counters over all of them are held to their floors. Budget: about a minute on SQLite on a
-/// developer's machine (docs/implementation/fuzzer.md gives the measured time).
+/// counters over all of them are held to their floors. Budget: 400 s alone on SQLite on a
+/// developer's machine (docs/implementation/fuzzer.md, "Budgets", gives the measured time).
 /// </summary>
 public sealed class FixedSeedRuns : IAsyncLifetime
 {
@@ -4425,14 +4425,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     ];
 
     /// <summary>
-    /// How many runs the fixture makes at once (round eighteen): two lanes, each taking the next seed or history
+    /// How many runs the fixture makes at once (round eighteen: two; four since P1A-1): lanes, each taking the next seed or history
     /// in the set's order. Every run builds its own worlds, product and model, and what the simulation keeps for the
     /// whole process (the names of its in-memory databases and stores, the model's vault of seeds) is a set of keys
     /// taken by atomic increments, which no comparison reads; so a run's result does not depend on what runs beside
     /// it, as it does not when the test classes of this assembly run beside each other. The results are gathered,
     /// and the counters summed, in the set's order whichever lane ran them. A fixed number, not the machine's.
     /// </summary>
-    public const int Lanes = 2;
+    public const int Lanes = 4;
 
     private readonly int _lanes;
 
