@@ -195,7 +195,9 @@ internal static class ResourceAttacks
         {
             if (number == MostFiles)
             {
-                throw new RefusedException("no more room in any file");
+                // Each file was stopped and all of them together were not: that is no limit on the room, and it did
+                // not come so far as to show that there is none.
+                throw new NotMadeException("every file was limited, and all of them together were not");
             }
 
             var name = string.Create(CultureInfo.InvariantCulture, $"{path}{(OperatingSystem.IsWindows() ? ':' : '-')}{number}");
