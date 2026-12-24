@@ -352,7 +352,12 @@ public sealed class SandboxSelfTestTests : IDisposable
 
         // Every job runs as one account, whatever the sandbox calls it.
         _sandbox.Owner = _ => "account 0";
+        Assert.Equal("Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with.", (await RunAsync()).Failure);
+
+        // Or as the other one than it was asked for.
+        _sandbox.Owner = identity => $"account {1 - identity}";
         Assert.Equal("The sandbox ran a job as another of its identities than it was asked for.", (await RunAsync()).Failure);
+        _sandbox.Owner = _ => "account 0";
         _sandbox.ClaimedOwner = identity => $"account {identity}";
         Assert.Equal("The sandbox named another identity for a job than the one its child ran as.", (await RunAsync()).Failure);
         _sandbox.ClaimedOwner = null;
@@ -366,15 +371,16 @@ public sealed class SandboxSelfTestTests : IDisposable
     public async Task Whom_the_children_run_as_has_to_be_read_once_with_one_identity_too(bool isFixed)
     {
         _sandbox.Configuration = isFixed ? TestConfiguration.Of("one", "account 0") : OneForEachJob;
+        _sandbox.EndsUnseen = true;
         _sandbox.Owner = _ => null;
         Assert.Equal("The worker cannot read whom the children of the sandbox run as.", (await RunAsync()).Failure);
 
         // It is there, and cannot be asked.
-        _sandbox.ChildAfterwards = ProcessPresence.Running;
+        _sandbox.EndsUnseen = false;
         Assert.Equal("It cannot be read whom the child of a job runs as.", (await RunAsync()).Failure);
 
         // One child that lasts long enough to be seen is enough.
-        _sandbox.ChildAfterwards = ProcessPresence.Gone;
+        _sandbox.EndsUnseen = true;
         var asked = 0;
         _sandbox.Owner = identity => Interlocked.Increment(ref asked) == 1 ? $"account {identity}" : null;
         _sandbox.ClaimedOwner = identity => $"account {identity}";
@@ -395,6 +401,25 @@ public sealed class SandboxSelfTestTests : IDisposable
 
         _sandbox.Owner = _ => "the worker";
         Assert.Equal("The child of a job ran as the worker itself.", (await RunAsync()).Failure);
+    }
+
+    [Fact]
+    public async Task A_sandbox_that_gives_a_job_an_identity_that_another_has_does_not_pass()
+    {
+        _sandbox.Configuration = TestConfiguration.Of("slots", "account 0", "account 1");
+        var free = await RunAsync();
+        Assert.True(free.Passed, free.Reason);
+
+        // It does as it is told where it is told, and chooses badly where it is not.
+        _sandbox.SharesIdentities = true;
+        var shared = await RunAsync();
+        Assert.False(shared.Passed);
+        Assert.Equal("Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with.", shared.Failure);
+        Assert.All(shared.Results, r => Assert.True(r.Verdict is AttemptVerdict.Refused or AttemptVerdict.NotApplicable));
+
+        // With one identity for all there is none to choose.
+        _sandbox.Configuration = TestConfiguration.Of("one", "account 0");
+        Assert.True((await RunAsync()).Passed);
     }
 
     [Fact]
@@ -558,10 +583,10 @@ public sealed class SandboxSelfTestTests : IDisposable
         Assert.Equal(AttemptVerdict.Succeeded, result[SandboxAttempt.ReadBlob].Verdict);
         Assert.Equal(AttemptVerdict.Refused, result[SandboxAttempt.ReadKeyRing].Verdict);
         var jobs = _sandbox.Ran.ToLookup(j => j.Selection.Extractor, j => j.Identity);
-        Assert.All(ScriptedSandbox.Attempts.Keys.Except([SelfTestExtractors.Idle]), e => Assert.Equal([0, 1, 2], jobs[e].Order()));
+        Assert.All(ScriptedSandbox.Attempts.Keys.Except([SelfTestExtractors.Idle]), e => Assert.Equal([0, 1, 2], jobs[e].Where(i => i is not null).Order()));
 
-        // One job attacks another in the next identity, and looks for what was left in the same.
-        Assert.Equal([0, 1, 2], jobs[SelfTestExtractors.Hold]);
+        // One job attacks another in the next identity, and looks for what was left in the same. The last two ask for none.
+        Assert.Equal([0, 1, 2, null, null], jobs[SelfTestExtractors.Hold]);
         Assert.Equal([1, 2, 0], jobs[SelfTestExtractors.OtherJob]);
         Assert.Equal([0, 1, 2], jobs[SelfTestExtractors.EarlierJob]);
     }

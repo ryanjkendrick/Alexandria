@@ -484,8 +484,46 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         {
             var release = new TaskCompletionSource();
             _sandbox.Until = release.Task;
+            _processes.Afterwards = ProcessPresence.Running;
             var jobs = new[] { ExtractAsync(), ExtractAsync() };
             await UntilAsync(() => _sandbox.Running == 2);
+            _processes.Afterwards = ProcessPresence.Gone;
+            release.SetResult();
+            return await Task.WhenAll(jobs);
+        }
+    }
+
+    [Fact]
+    public async Task Of_several_fixed_identities_one_is_used_by_one_job_at_a_time()
+    {
+        _sandbox.Configuration = _sandbox.Configuration with { Identities = SandboxIdentities.Fixed("one", "two") };
+        await _gate.CheckAsync(Cancellation);
+        _sandbox.Identity = child => child % 2 == 0 ? "one" : "two";
+        _processes.OwnerOfChild = _sandbox.Identity;
+        Assert.All(await RunTwoAsync(ProcessPresence.Running), o => Assert.Equal(ExtractionEnd.Completed, o.End));
+
+        // The first child has gone and its job has not returned: the identity is free again.
+        _sandbox.Identity = _ => "one";
+        _processes.OwnerOfChild = _sandbox.Identity;
+        Assert.All(await RunTwoAsync(ProcessPresence.Gone), o => Assert.Equal(ExtractionEnd.Completed, o.End));
+        Assert.True(_gate.Status.IsEnabled);
+
+        Assert.All(await RunTwoAsync(ProcessPresence.Running), o => Assert.Equal(ExtractionEnd.NotRun, o.End));
+        Assert.Equal("Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with.", _gate.Status.Reason);
+
+        // Where all jobs run as one, nobody takes turns.
+        _sandbox.Configuration = _sandbox.Configuration with { Identities = SandboxIdentities.Fixed("one") };
+        await _gate.CheckAsync(Cancellation);
+        Assert.All(await RunTwoAsync(ProcessPresence.Running), o => Assert.Equal(ExtractionEnd.Completed, o.End));
+
+        async Task<ExtractionOutcome[]> RunTwoAsync(ProcessPresence whileRunning)
+        {
+            var release = new TaskCompletionSource();
+            _sandbox.Until = release.Task;
+            _processes.Afterwards = whileRunning;
+            var jobs = new[] { ExtractAsync(), ExtractAsync() };
+            await UntilAsync(() => _sandbox.Running == 2);
+            _processes.Afterwards = ProcessPresence.Gone;
             release.SetResult();
             return await Task.WhenAll(jobs);
         }

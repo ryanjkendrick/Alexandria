@@ -58,9 +58,15 @@ internal sealed class StartedChildren(IProcessTable processes)
 
         lock (_changing)
         {
-            foreach (var other in identities.AreFixed || owner is null ? [] : _there.Where(o => o.Owner == owner))
+            // Where all jobs run as one, there is nothing to tell apart. Elsewhere an identity may be another job's as
+            // soon as its last child has gone, which nobody may have seen yet.
+            foreach (var other in owner is null || identities is { AreFixed: true, Names.Count: 1 }
+                ? []
+                : _there.Where(o => o.Owner == owner && PresenceOf(o) != ProcessPresence.Gone))
             {
-                watched.Fault ??= "Two jobs ran at once as one identity, where each has one of its own.";
+                watched.Fault ??= identities.AreFixed
+                    ? "Two jobs ran at once as one of the identities of the sandbox, which they have to take turns with."
+                    : "Two jobs ran at once as one identity, where each has one of its own.";
                 other.Fault ??= watched.Fault;
             }
 

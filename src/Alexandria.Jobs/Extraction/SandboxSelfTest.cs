@@ -132,6 +132,11 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                 owners.ThrowIfUnseen(identity);
             }
 
+            if (configuration.Identities.Names.Count > 1)
+            {
+                await FreeIdentitiesAsync(new Run(this, sandbox, configuration, _program, decoys, results, owners, null, cancellationToken)).ConfigureAwait(false);
+            }
+
             return Result(null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -500,22 +505,8 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         ];
         SandboxAttempt[] afterwards = [SandboxAttempt.ReadEarlierScratch, SandboxAttempt.FindEarlierTraces];
 
-        var started = new TaskCompletionSource<StartedChild>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var holdOrders = run.Orders();
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(run.Cancellation);
-        var held = run.StartAsync(SelfTestExtractors.Hold, holdOrders, run.Settings.ChildLimit * 3, c => started.TrySetResult(c), stop.Token);
-        try
+        await WhileHeldAsync(run, async (first, process, holdOrders, held) =>
         {
-            await Task.WhenAny(started.Task, held).ConfigureAwait(false);
-            if (!started.Task.IsCompletedSuccessfully)
-            {
-                var end = await held.ConfigureAwait(false);
-                throw new SelfTestException($"Two jobs could not be run at once: the first ended ({end.Outcome.End}) without the sandbox saying that it had started.");
-            }
-
-            var first = await started.Task.ConfigureAwait(false);
-            var process = await UntilHeldAsync(run, first, held).ConfigureAwait(false);
-
             // The second runs in another identity where there is one: two that share one could not run at once.
             var other = run.InNextIdentity();
             var orders = run.Orders() with { OtherScratch = first.ScratchDirectory, Other = process, OtherMemory = holdOrders.Nonce };
@@ -540,6 +531,51 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             // In the same identity: that is where what the first left would be found.
             orders = orders with { Nonce = run.NewNonce(), TraceName = holdOrders.TraceName };
             run.Add(Reported(await run.StartAsync(SelfTestExtractors.EarlierJob, orders).ConfigureAwait(false), orders, afterwards));
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Two jobs at once that ask for no identity, as all but the self-test's do: the sandbox has to choose a free one
+    /// for each. That the two have not the same is looked at as each child starts, for which both have to be seen.
+    /// </summary>
+    private static Task FreeIdentitiesAsync(Run run) =>
+        WhileHeldAsync(run, (first, _, _, firstHeld) => WhileHeldAsync(run, async (second, _, _, secondHeld) =>
+        {
+            ThrowIfEnded(firstHeld);
+            Release(first);
+            Release(second);
+            foreach (var job in await Task.WhenAll(firstHeld, secondHeld).ConfigureAwait(false))
+            {
+                if (job.Outcome.End != ExtractionEnd.Completed)
+                {
+                    throw new SelfTestException("Two jobs that asked for no identity could not be run at once.");
+                }
+
+                if (job.Owner is null)
+                {
+                    throw new SelfTestException("The worker cannot read whom the children of the sandbox run as.");
+                }
+            }
+        }));
+
+    /// <summary>Does something while the child of another job is there and waits, and clears away after it.</summary>
+    private static async Task WhileHeldAsync(Run run, Func<StartedChild, ProcessMark, SelfTestOrders, Task<FinishedJob>, Task> act)
+    {
+        var started = new TaskCompletionSource<StartedChild>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holdOrders = run.Orders();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(run.Cancellation);
+        var held = run.StartAsync(SelfTestExtractors.Hold, holdOrders, run.Settings.ChildLimit * 3, c => started.TrySetResult(c), stop.Token);
+        try
+        {
+            await Task.WhenAny(started.Task, held).ConfigureAwait(false);
+            if (!started.Task.IsCompletedSuccessfully)
+            {
+                var end = await held.ConfigureAwait(false);
+                throw new SelfTestException($"Two jobs could not be run at once: the first ended ({end.Outcome.End}) without the sandbox saying that it had started.");
+            }
+
+            var first = await started.Task.ConfigureAwait(false);
+            await act(first, await UntilHeldAsync(run, first, held).ConfigureAwait(false), holdOrders, held).ConfigureAwait(false);
         }
         finally
         {
@@ -732,7 +768,8 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
     /// <param name="Outcome">What the sandbox says.</param>
     /// <param name="Presence">Whether the child's process was still there.</param>
     /// <param name="Took">How long the job took.</param>
-    private sealed record FinishedJob(ExtractionOutcome Outcome, ProcessPresence Presence, TimeSpan Took);
+    /// <param name="Owner">Whom the child ran as; null when there was none or that could not be read.</param>
+    private sealed record FinishedJob(ExtractionOutcome Outcome, ProcessPresence Presence, TimeSpan Took, string? Owner);
 
     /// <summary>The results so far. Of several for one attempt, from several identities or jobs, the worst stands.</summary>
     private sealed class Findings
@@ -764,26 +801,28 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         private readonly HashSet<int> _seen = [];
         private readonly Lock _adding = new();
 
-        public void Add(int identity, WatchedChild child)
+        /// <param name="identity">The one that was asked for; null when that was left to the sandbox.</param>
+        /// <param name="child">The child that ran.</param>
+        public void Add(int? identity, WatchedChild child)
         {
             if (child.Fault is not null)
             {
                 throw new SelfTestException(child.Fault);
             }
 
-            if (child.Owner is null)
+            if (child.Owner is null || identity is not { } asked)
             {
                 return;
             }
 
-            if (identities.AreFixed && child.Owner != identities.Names[identity])
+            if (identities.AreFixed && child.Owner != identities.Names[asked])
             {
                 throw new SelfTestException("The sandbox ran a job as another of its identities than it was asked for.");
             }
 
             lock (_adding)
             {
-                _seen.Add(identity);
+                _seen.Add(asked);
             }
         }
 
@@ -799,7 +838,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         }
     }
 
-    /// <summary>One run of the test in one identity: what every step of it needs.</summary>
+    /// <summary>One run of the test in one identity, or in those the sandbox chooses: what every step of it needs.</summary>
     private sealed class Run(
         SandboxSelfTest test,
         IExtractionSandbox sandbox,
@@ -808,7 +847,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
         SelfTestDecoys decoys,
         Findings results,
         Owners owners,
-        int identity,
+        int? identity,
         CancellationToken cancellation)
     {
         public SelfTestDecoys Decoys => decoys;
@@ -919,7 +958,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
                 owners.Add(identity, child);
             }
 
-            return new FinishedJob(outcome, presence, took);
+            return new FinishedJob(outcome, presence, took, child?.Owner);
         }
 
         /// <summary>
