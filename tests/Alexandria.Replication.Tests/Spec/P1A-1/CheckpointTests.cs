@@ -102,7 +102,7 @@ public sealed class CheckpointTests
     public async Task The_handler_says_that_its_checkpoint_truncated_the_log()
     {
         await using var world = await World.Create();
-        Assert.Equal((true, true), await world.Expunge());
+        Assert.Equal((true, CheckpointResult.Truncated), await world.Expunge());
         Assert.Equal(0, world.Site.File.LogLength);
     }
 
@@ -129,7 +129,7 @@ public sealed class CheckpointTests
         var outcome = await world.Expunge(both: true);
 
         Assert.True(commits.Count >= 3, $"Setup: two purges and an audit event were expected to commit, and {commits.Count} transactions did.");
-        Assert.Equal((true, blockedAtFirst), outcome);
+        Assert.Equal((true, blockedAtFirst ? CheckpointResult.Truncated : CheckpointResult.Blocked), outcome);
         Assert.Equal(blockedAtFirst, world.Site.File.LogLength == 0);
     }
 
@@ -146,7 +146,7 @@ public sealed class CheckpointTests
 
         // The driver's timeout is thirty seconds here: a try that waited by it would show.
         Assert.True(since.Elapsed < TimeSpan.FromSeconds(5), $"The purge took {since.Elapsed} beside a reader.");
-        Assert.Equal((true, false), outcome);
+        Assert.Equal((true, CheckpointResult.Blocked), outcome);
         var blocked = world.Site.File.LogLength;
         Assert.True(blocked > 0, "The log was truncated under a reader.");
 
@@ -198,8 +198,9 @@ public sealed class CheckpointTests
 
     // Decisions 120 and 121: an event of the product log, once when an hour has passed since the first try that was
     // blocked since the last checkpoint that succeeded, and not again until one has succeeded. The first purge is
-    // tried, and blocked, at once; what the other process writes is tried at the next minute. The event is the engine's to name; it is known here by being of
-    // a severity that asks for someone's attention, which nothing else in these tests is.
+    // tried, and blocked, at once; what the other process writes is tried at the next minute. The event is the
+    // engine's to name; it is known here by being of a severity that asks for someone's attention, which nothing
+    // else in these tests is. The alert itself is waited for, so that a slow machine makes the test slower only.
     [SubjectFact(Subjects.Checkpoint, "112", "120", ProductOnly = true)]
     public async Task An_hour_blocked_raises_one_alert_and_another_only_after_a_checkpoint_has_succeeded()
     {
@@ -209,8 +210,7 @@ public sealed class CheckpointTests
         await world.Minutes(59);
         Assert.Empty(world.Log.Alerts);
 
-        await world.Minutes(3);
-        Assert.Single(world.Log.Alerts);
+        await world.UntilAlerts(world.Log, 1);
         await world.Minutes(75);
         Assert.Single(world.Log.Alerts);
 
@@ -224,9 +224,32 @@ public sealed class CheckpointTests
         await WriteFrom(world.Beside);
         await world.Minutes(60);
         Assert.Single(world.Log.Alerts);
-        await world.Minutes(3);
-        Assert.Equal(2, world.Log.Alerts.Count);
+        await world.UntilAlerts(world.Log, 2);
         Assert.Single(world.Log.Alerts.Distinct());
+    }
+
+    // Decision 123: each process counts the hour for itself, from its own first blocked try, and knows nothing of
+    // another's. The second opens the file half an hour after the first was blocked, and is blocked at the opening.
+    [SubjectFact(Subjects.Checkpoint, "112", "120", "123", ProductOnly = true)]
+    public async Task A_process_that_opens_the_file_later_counts_an_hour_of_its_own()
+    {
+        await using var world = await World.Create();
+        await world.Block();
+        await world.Expunge();
+        await world.Minutes(30);
+        var log = new RecordingLog();
+        await using var second = ProductSlice.OpenStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, world.Site.File.Connect()) { Log = log }, world.Time);
+        Assert.NotNull(await second.Read(r => r.Counter(Cancel), Cancel));
+
+        await world.Minutes(29);
+        Assert.Empty(world.Log.Alerts);
+        await world.UntilAlerts(world.Log, 1);
+        Assert.Empty(log.Alerts);
+
+        await world.Minutes(25);
+        Assert.Empty(log.Alerts);
+        await world.UntilAlerts(log, 1, within: 8);
+        Assert.Single(world.Log.Alerts);
     }
 
     // ---- When the store opens the file -----------------------------------------------------------------
@@ -265,23 +288,24 @@ public sealed class CheckpointTests
 
     // ---- Where there is no such log --------------------------------------------------------------------
 
-    // On the run's own provider: in memory, or on PostgreSQL in a run on it.
-    [SubjectFact(Subjects.Checkpoint, "112", ProductOnly = true)]
-    public async Task In_memory_and_on_PostgreSQL_there_is_no_checkpoint_and_no_alert()
+    // On the run's own provider: in memory, or on PostgreSQL in a run on it. That no statement of a checkpoint is
+    // sent is not looked for: SQLite's is a pragma that a memory database answers harmlessly, and nobody would see
+    // it. What would be seen is a command that says it truncated a log there is none of, or could not.
+    [SubjectFact(Subjects.Checkpoint, "112", "123", ProductOnly = true)]
+    public async Task In_memory_and_on_PostgreSQL_the_result_is_not_applicable_and_no_alert_is_raised()
     {
         await using var database = await TestDatabases.Provider.Create();
         var log = new RecordingLog();
-        var statements = new Statements();
         var time = new ManualTime();
         var settings = ProductSite.SettingsOf(database, checkWriterOrder: false);
-        await using var store = ProductSlice.OpenStore(settings with { Log = log, Interceptors = [.. settings.Interceptors, statements] }, time);
+        await using var store = ProductSlice.OpenStore(settings with { Log = log }, time);
         await store.CreateSchema(Cancel);
         var site = FileSite.Service(store);
         var administrator = (await site.Initialise(Cancel)).Administrator;
         var project = (await site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
         var (page, _) = (await site.CreatePage(administrator, project.Id, "Page", Marker, null, null, Cancel)).AssertCommitted();
 
-        (await site.Expunge(administrator, [page], "asked for", Cancel)).AssertCommitted();
+        Assert.Equal((true, CheckpointResult.NotApplicable), await ProductSlice.Expunge(site, administrator, [page], "asked for", Cancel));
         for (var minute = 0; minute < 125; minute++)
         {
             time.Advance(TimeSpan.FromMinutes(1));
@@ -289,8 +313,6 @@ public sealed class CheckpointTests
         }
 
         await Task.Delay(TimeSpan.FromMilliseconds(200), Cancel);
-        Assert.NotEmpty(statements.Seen);
-        Assert.DoesNotContain(statements.Seen, s => s.Contains("checkpoint", StringComparison.OrdinalIgnoreCase));
         Assert.Empty(log.Alerts);
     }
 
@@ -341,7 +363,7 @@ public sealed class CheckpointTests
             return new World(site, time, log, await site.File.Another(), await site.File.Another(), [page, other]);
         }
 
-        public Task<(bool Committed, bool LogTruncated)> Expunge(bool both = false) =>
+        public Task<(bool Committed, CheckpointResult Checkpoint)> Expunge(bool both = false) =>
             ProductSlice.Expunge(site.Site, site.Administrator, both ? pages : pages[..1], "asked for", Cancel);
 
         /// <summary>Opens a read transaction on the state the file has now, which no checkpoint may truncate the log under.</summary>
@@ -363,6 +385,22 @@ public sealed class CheckpointTests
                 time.Advance(TimeSpan.FromMinutes(1));
                 await Task.Delay(TimeSpan.FromMilliseconds(40), Cancel);
             }
+        }
+
+        /// <summary>Lets minutes pass until the log has that many alerts, waiting for it within each, and fails where it has more or takes more minutes than given.</summary>
+        public async Task UntilAlerts(RecordingLog of, int count, int within = 4)
+        {
+            for (var minute = 0; minute < within && of.Alerts.Count < count; minute++)
+            {
+                time.Advance(TimeSpan.FromMinutes(1));
+                var since = Stopwatch.StartNew();
+                while (of.Alerts.Count < count && since.Elapsed < TimeSpan.FromSeconds(2))
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(20), Cancel);
+                }
+            }
+
+            Assert.Equal(count, of.Alerts.Count);
         }
 
         public async ValueTask DisposeAsync()
@@ -412,25 +450,6 @@ public sealed class CheckpointTests
         {
             what.Render(values);
             _written.Enqueue(what);
-        }
-    }
-
-    private sealed class Statements : DbCommandInterceptor
-    {
-        public ConcurrentQueue<string> Seen { get; } = new();
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-        {
-            Seen.Enqueue(command.CommandText);
-            return ValueTask.FromResult(result);
-        }
-
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            Seen.Enqueue(command.CommandText);
-            return ValueTask.FromResult(result);
         }
     }
 }

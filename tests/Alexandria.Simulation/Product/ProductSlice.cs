@@ -24,6 +24,23 @@ public sealed record DerivedChunk(string Text, ValueList<string> Heading, int Lo
 /// <summary>An event of the index feed: its kind, by the data model's name for it, and what it is about.</summary>
 public sealed record IndexEvent(string Kind, EntityRef Target);
 
+/// <summary>
+/// What an expunge says of the checkpoint tried after its last transaction (decisions 112, 121 and 123). It has
+/// three values because a truth value would claim, where there is no write-ahead log of SQLite's, what nobody
+/// can: that nothing is left, or that something is.
+/// </summary>
+public enum CheckpointResult
+{
+    /// <summary>The log was truncated, and nothing of what was purged is left in it.</summary>
+    Truncated,
+
+    /// <summary>Something stood in the way; the checkpoint is tried again.</summary>
+    Blocked,
+
+    /// <summary>There is no such log: on PostgreSQL, and on a database in memory.</summary>
+    NotApplicable,
+}
+
 /// <summary>What the product offers for the schema of the slice; see the note above.</summary>
 public static class ProductSlice
 {
@@ -31,7 +48,12 @@ public static class ProductSlice
 
     // ---- The database -----------------------------------------------------------------------------
 
-    /// <summary>Brings the store's database to the current schema by the checked-in migrations of its provider (decision 113).</summary>
+    /// <summary>
+    /// Brings the store's database to the current schema by the checked-in migrations of its provider (decision
+    /// 113), as a host or the command does before it opens a site. A database that has tables and no history of
+    /// migrations is refused with <see cref="InvalidOperationException"/>, which says so, and is left as it was
+    /// (decision 123).
+    /// </summary>
     public static Task Migrate(EfSiteStore store, CancellationToken cancellationToken) => throw Missing(nameof(Migrate));
 
     /// <summary>The checked-in create script that the baseline migration of a provider (<see cref="SiteDatabaseProviders"/>) runs, as it is checked in (decision 113).</summary>
@@ -51,10 +73,18 @@ public static class ProductSlice
         throw Missing(nameof(HoldQueueAsBackup));
 
     /// <summary>
-    /// Appends events to the index feed in one write transaction, in their order, by the one method that appends
-    /// under the counter (decision 110), and commits it or rolls it back.
+    /// Whether the store's server flushes a commit to the disk, as the check at the start finds it: false where a
+    /// PostgreSQL server runs with <c>fsync</c> off, which is not supported (decision 122); true on SQLite, whose
+    /// setting is the connection's own. What the start does with the answer is not asked here.
     /// </summary>
-    public static Task AppendIndexEvents(EfSiteStore store, IReadOnlyList<IndexEvent> events, bool commit, CancellationToken cancellationToken) =>
+    public static Task<bool> ServerCommitsDurably(EfSiteStore store, CancellationToken cancellationToken) => throw Missing(nameof(ServerCommitsDurably));
+
+    /// <summary>
+    /// Appends events to the index feed in one write transaction of the site, in their order, by the one method
+    /// that appends under the counter (decision 110), and commits it or rolls it back. It is the service's and not
+    /// the store's, because a site-local write stores the running time as every other does (K-2; decision 116).
+    /// </summary>
+    public static Task AppendIndexEvents(SiteService site, IReadOnlyList<IndexEvent> events, bool commit, CancellationToken cancellationToken) =>
         throw Missing(nameof(AppendIndexEvents));
 
     // ---- The running time -------------------------------------------------------------------------
@@ -90,6 +120,11 @@ public static class ProductSlice
             : throw Missing(nameof(AddPageRevision));
     }
 
+    /// <summary>Gives a principal's local credential a sign-in name, or none, and changes nothing else of it (P-10; decision 108).</summary>
+    public static Task<LocalWriteOutcome<bool>> SetSignInName(
+        SiteService site, EntityRef actor, EntityId principal, string? name, CancellationToken cancellationToken) =>
+        throw Missing(nameof(SetSignInName));
+
     // ---- Handlers whose request changes shape in this package, for tests that need them as they are ------------
 
     /// <summary>Sets the password of a principal's local credential and nothing else of it.</summary>
@@ -109,13 +144,30 @@ public static class ProductSlice
     }
 
     /// <summary>
-    /// Expunges by the site's own handler, and says whether it committed and whether the checkpoint that follows
-    /// its purges truncated the write-ahead log, which the handler's result carries (decisions 112 and 120).
+    /// Expunges by the site's own handler, and says whether it committed and what became of the checkpoint that
+    /// follows its last transaction, which the handler's result carries (decisions 112, 120 and 121). No other
+    /// handler reports one (decision 123).
     /// </summary>
-    public static Task<(bool Committed, bool LogTruncated)> Expunge(
+    public static Task<(bool Committed, CheckpointResult Checkpoint)> Expunge(
         SiteService site, EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken) => throw Missing(nameof(Expunge));
 
     // ---- Derived data -----------------------------------------------------------------------------
+
+    /// <summary>Publishes the generation of a source by extractor and chunker 1, with everything its chunks hold (decision 109).</summary>
+    public static Task<LocalWriteOutcome<GenerationPublication>> PublishChunks(
+        SiteService site, EntityRef actor, EntityRef source, EntityRef root, EntityId configuration, IReadOnlyList<DerivedChunk> chunks, CancellationToken cancellationToken) =>
+        throw Missing(nameof(PublishChunks));
+
+    /// <summary>The chunks of a generation as the rows of <c>Chunk</c> hold them at this store, each field from its column, in ordinal order; none where it holds none.</summary>
+    public static Task<IReadOnlyList<DerivedChunk>> StoredChunks(EfSiteStore store, EntityId generation, CancellationToken cancellationToken) =>
+        throw Missing(nameof(StoredChunks));
+
+    /// <summary>
+    /// Writes the row of <c>IngestionState</c> of a source, with an extraction by the data model's name for it, as
+    /// the pipeline of P1A-9 will: this package makes the table, and nothing in it writes a row.
+    /// </summary>
+    public static Task PutIngestionState(EfSiteStore store, EntityRef source, string extraction, CancellationToken cancellationToken) =>
+        throw new SiteHostNotImplementedException($"{nameof(ProductSlice)}.{nameof(PutIngestionState)}", "P1A-9");
 
     /// <summary>The output hash of a generation that holds these chunks, in this order (G-3; decision 109).</summary>
     public static ContentHash OutputHash(IReadOnlyList<DerivedChunk> chunks) => throw Missing(nameof(OutputHash));
