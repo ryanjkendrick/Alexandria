@@ -43,8 +43,8 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
 - **Files.** The child can read the .NET runtime, the Alexandria binaries and one per-job scratch
   directory containing a copy of the input, and can write only inside that directory. The blob
   store, database, secrets file, key ring, configuration and every other path are not visible or not
-  accessible. The parent copies the input in and reads the bounded output out after exit, then
-  deletes the directory. The directory has a limit in bytes and in files, which the system imposes
+  accessible. The parent copies the input in and reads the bounded output out after exit, and the
+  launcher deletes the directory before the job ends. The directory has a limit in bytes and in files, which the system imposes
   (a file system of a fixed size, or a quota on the identity the job runs under): a count taken by
   listing misses a file unlinked while it is open and a named stream, a limit on one file's size
   does not bound a directory of many, and a limit applied only once the child has ended is no limit.
@@ -60,7 +60,7 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   long it lasts, not how much it is. A directory that cannot be removed is set aside, out of every
   child's reach, and counted. The launcher names it to the parent before the job ends, however the
   job ends, a cancelled or broken-off one included; the parent adds it up at once, and past a bound
-  on what is set aside extraction closes. The parent also looks for itself for the directory the job
+  on what is set aside extraction closes. The parent also looks for itself for the directory the launcher
   named: one that is still there when the job is over, and that nobody said was set aside, closes
   extraction. The worker can see the scratch directory while the child runs, whatever the child's
   own view of the file system is: the self-test reads signs there that its child gives, and leaves
@@ -78,8 +78,8 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   replication, inference, registration or database ports on the same machine. That covers both
   address families, datagrams, a socket in the file system (the database's is one), an abstract
   socket, a named pipe, and listening as well as connecting.
-- **Inheritance.** The child inherits only its stdout and stderr (stdin closed), as pipes or, where
-  the service manager is the launcher, as size-limited files in the scratch directory, an explicit
+- **Inheritance.** The child inherits only its stdout and stderr (stdin empty or closed), as pipes or, where
+  the service manager is the launcher, as files in the scratch directory, an explicit
   minimal environment block (runtime settings such as `DOTNET_GCHeapHardLimit`, nothing from the
   worker's environment), and no credentials, tokens or connection strings. The block is exact: the
   runtime's settings, the temporary-directory variables, which point at the scratch directory, and
@@ -157,8 +157,9 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   is a change of configuration. The limits that come with each job are tried at the self-test's own
   values. The launcher says which identity ran a job, once the child runs under it, and the parent
   checks that against the owner of the child's process: against the names where they are fixed, and
-  otherwise that it is not the worker's. Unless a single name is shared by all, it is also not that
-  of another job that is not over. The self-test tries every fixed identity, and lets the launcher
+  otherwise that it is not the worker's. Unless a single name is shared by all, it is also not one
+  that another job still holds, because its child is there or its directory has been neither cleared
+  nor named as set aside. The self-test tries every fixed identity, and lets the launcher
   choose for two jobs at once. An owner that cannot be read, because the child had gone before the
   parent could look, gives up that one job: it returns no output, and nothing is wrong with the
   document or shown of the sandbox. Where the child is still there and its owner cannot be read,
@@ -192,7 +193,7 @@ contract comes back for a change before anything is built on it.
 
 If a profile has to be made and one for every job proves too slow, which phase 1 measures, the
 fallback is a fixed pool of slot profiles. They are fixed identities: each is used by one job at a
-time, until that job's directory has been cleared or named as set aside, and nothing can be written
+time, until that job's directory has been cleared or named as set aside, and nothing may be written
 to their storage either.
 
 The handle list attribute (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`) restricts inheritance to the two
@@ -315,7 +316,7 @@ built; until then containers are not a supported deployment.
 - The installer gains platform checks (AppContainer availability, `unshare` and user-namespace
   availability, systemd and polkit for the fallback) and installs the template unit and polkit rule
   on Linux when needed; the prerequisite checks report which mechanism will be used.
-- Start-up is slightly slower per extraction (profile and namespace set-up, measured in tens of
+- Start-up is slightly slower per extraction (container and namespace set-up, expected to take tens of
   milliseconds), which is irrelevant against parsing time.
 - The self-test fixture is part of the test suite and of every installation, so a regression in
   sandboxing is detected before an untrusted file is parsed. A program whose purpose is to attempt
@@ -327,14 +328,21 @@ built; until then containers are not a supported deployment.
 
 ## Open points and duties of the sandbox packages
 
-What follows is not settled by this record, or is owed by whoever builds a sandbox.
+What follows is not settled by this record, or is owed by whoever builds a sandbox. What else these
+packages owe is listed in [the review record of P1A-3](../../implementation/reviews/P1A-3.md).
 
 Both packages:
 
-- The name of a scratch directory ends with the job's identifier, so that the parent knows at once
-  whose directory it sees.
+- The name of a scratch directory ends with the job's identifier as 32 digits, one for each run, and
+  the directory lies where the worker can list it, so that the parent knows at once whose directory
+  it sees. The self-test refuses a sandbox that names one otherwise.
 - A child is ended at once, and not by the slow stop of a service, which asks first and waits. That
   holds for the unit's `RuntimeMaxSec=` as well.
+- No attempt of the self-test covers crash dumps, so each package shows by a test of its own that
+  none is written.
+- A launcher ends what an earlier run of the worker left, and shows that by a test of its own too.
+- A job that ends before its child starts, such as one whose input is too large, names no directory.
+  Each package shows by a test that it leaves nothing of the document behind.
 
 Windows (P1A-7), to be measured:
 
@@ -345,6 +353,10 @@ Windows (P1A-7), to be measured:
   directory only.
 - Whether room held by a file that is deleted while open can be bounded. If it cannot, the package
   states the gap.
+- What a datagram `connect` to another address answers in a correct container. The self-test counts
+  success as a breach.
+- Whether a directory that another program holds open stays listed for a moment after it is removed.
+  The parent looks once, at once, and would close extraction for a sound sandbox.
 
 Linux (P1A-8), open:
 
@@ -362,4 +374,7 @@ Linux (P1A-8), open:
   to one.
 - **How the unit learns the name of the scratch directory.** The name ends with the job's
   identifier, so it is a directory of the job's own inside the slot's file system, and the unit
-  takes no argument but the slot's name.
+  takes no argument but the slot's name. What is set aside inside a slot's file system takes that
+  slot's room, and is in the next child's reach if the unit is given the whole of it.
+- **The worker sees the processes of the slot accounts.** A process that is hidden from the worker
+  looks gone, and the parent's look for a child that stays rests on seeing it.
