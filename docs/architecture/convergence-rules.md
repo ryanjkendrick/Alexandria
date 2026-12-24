@@ -957,8 +957,8 @@ this rule): a rejected change is a fault or a forgery.
 4. dependencies (D-1).
 
 Only then is the change applied by its own rule. A received publication is rejected by its own rule, after
-step 4, where a text in it holds what R-9 refuses or its chunks do not give the output hash it
-carries (G-3). The site's clock moves with every change that has passed
+step 4, where a text in it holds what R-9 refuses, a chunk in it has not the form G-3 gives, or
+its chunks do not give the output hash it carries (G-3). The site's clock moves with every change that has passed
 step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and as
 superseded only when it alters nothing; so the losing creation of a relation row whose write still
 wins the register is applied. An update whose HLC equals the one a field it writes already holds is
@@ -1391,12 +1391,21 @@ the recorded publisher and coordinates follow it, and change only when the later
 winner (D-7, N-3). The output hash covers everything a chunk holds that the generation's identifier
 does not already fix: its text, its heading trail and its location, chunk by chunk in ordinal order,
 in the byte encoding that the data model gives. A chunk's token count follows from its text and the
-configuration (G-1, G-2) and is not covered. A local publication in which a chunk's text, a heading
-or a block identifier holds what R-9 refuses is refused as invalid and stores nothing. The refusal
-is an answer that no further attempt changes, so the job that published is failed at once and not
-tried again. A received publication whose chunks do not give the hash it carries is rejected and
-reported (D-7), and nothing of it is stored. The source is then not found by search at this site
-until its origin publishes a newer generation. A release that changes what the hash covers therefore
+configuration (G-1, G-2) and is not covered, so the hash does not vouch for it: a site stores the
+count that came with the chunks it stores, whether from a publication or from a peer that served
+them (G-8). A chunk has a form, whatever its location scheme: the scheme's version and the token
+count are 0 or more, and at each end of the location the page, where there is one, is 1 or more
+and the offset is 0 or more. A later scheme gives no meaning to a page of 0 or to a negative
+number, so that a build which does not know the scheme can still judge the form; one that needs
+more says it in a new member, for which an older build waits (D-9). A local publication in which
+a chunk has not this form, or in which a chunk's text, a heading or a block identifier holds what
+R-9 refuses, is refused as invalid and stores nothing. The refusal is an answer that no further
+attempt changes, so the job that published is failed at once and not tried again. A received
+publication whose chunks do not give the hash it carries, or in which a chunk has not that form,
+is rejected and reported (D-7), and none of its rows is stored: no generation and no chunk. The
+change itself is kept in the log, as any change is that its own rule rejects. The source is then
+not found by search at this site until its origin publishes a newer generation. A release that
+changes what the hash covers therefore
 changes the payload with it, by a new member or a new operation, so that an older build waits for
 its upgrade (D-9) and rejects nothing.
 
@@ -1515,7 +1524,9 @@ generation whose row already exists (after collection under G-6, when an expunge
 revision current again) compares its output hash with the row's. If they are equal it stores the
 chunks. If they differ it stores nothing under that generation and, unless it still holds chunks
 under the recorded hash, asks its peer for the generation's chunk set, which the peer serves only if
-what it holds matches the row's hash. If no site can supply chunks with the recorded hash, which a
+what it holds matches the row's hash. A served set that has a null in it, or a chunk without the
+form of G-3, is not stored and counts as one the peer has not supplied. If no site can supply
+chunks with the recorded hash, which a
 site knows only once it holds none itself, its own derivation has given another hash and its peer,
 asked, has not supplied them, the source has no active generation of that identity, an alert names
 it, and the remedy is the one G-3 already calls for: the extraction difference is fixed and the

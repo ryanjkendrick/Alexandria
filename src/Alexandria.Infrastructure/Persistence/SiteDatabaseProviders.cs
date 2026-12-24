@@ -201,8 +201,10 @@ public static class SiteDatabaseProviders
 
     /// <summary>
     /// As <see cref="PostgreSqlConnection(SiteDatabaseSettings, bool)"/>, for any use. A migration's waits for a
-    /// lock are bounded as a write's are, and its statements are not, since one may alter a large table; it is
-    /// made once, so its connection is not pooled.
+    /// lock are bounded as a write's are (<c>lock_timeout</c>), and its statements are not, neither by the server
+    /// nor by the driver, whose own bound is 30 seconds: one may alter a large table. It is made once, so its
+    /// connection is not pooled. SQLite needs none of this: the driver's timeout there is the wait for the file's
+    /// lock alone, and no statement that runs is ever cut.
     /// </summary>
     public static string PostgreSqlConnection(SiteDatabaseSettings settings, ConnectionUse use)
     {
@@ -241,6 +243,7 @@ public static class SiteDatabaseProviders
         if (use == ConnectionUse.Migrate)
         {
             builder.Pooling = false;
+            builder.CommandTimeout = 0;
         }
 
         builder.Options = string.Join(' ', parameters);

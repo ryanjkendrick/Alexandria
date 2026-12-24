@@ -5,7 +5,7 @@ namespace Alexandria.Infrastructure.Persistence.Migrations;
 
 /// <summary>The schema of a site's database on PostgreSQL, as the model gives it.</summary>
 [DbContext(typeof(PostgreSqlMigrationContext))]
-[Migration("00000000000001_Baseline")]
+[Migration("00000000000001_Baseline_7c8306dbbf30")]
 internal sealed class PostgreSqlBaseline : Migration
 {
     /// <summary>The model's create script. The specification test of the migrations fails, and writes the new one, when the model gives another.</summary>
