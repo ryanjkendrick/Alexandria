@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 170 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 172 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 170 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 172 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1290,8 +1290,9 @@ decisions 101 and 102). Each was replayed here and failed the same way.
 - Seeds 100,561, 101,596 and 102,205: decision 102's ledger name was too wide. The changes it named were lost at a put back,
   not pruned. K-1 says the alert reports changes "its writer has pruned"; the name now also needs the writer to hold the
   change still, by the ledger's record. `s101596-lost-at-a-put-back-not-pruned` (12 steps) keeps it, and its changes are
-  named `Ledger lost with its instance, at or below a fence held`. Seed 100,561 fails at the product only because the ledger's
-  records of the two sides differ at a stopped instance (A#4, left out of the comparisons). Neither side raises the alert.
+  named `Ledger lost with its instance, at or below a fence held`. Seed 100,561 failed in the product and the model alike: replayed
+  with the wide name put back, it gives nine findings in each. This account first said that it failed at the product only, read from
+  a summary that ended at the product's first five. Neither side raises the alert.
 - Seed 100,477: the convergence point asked B#8 for a seed while B#8 was stopped at pruned history and had adopted nothing.
   Decision 49 defines an export only at an adopted instance, so the product threw (`InvalidOperationException`: "the
   contract's ExportSeed has no refusal to carry it"). The case became reachable when decision 102 (1)'s alert brought A#6 to
@@ -1977,9 +1978,8 @@ three), `R-higher-write-loses-a-field` over 108, `G-lower-extractor-ranks-higher
 `G12-G5`, `G16-G3`, `G18` and `K3-K2` over the history that catches each. The rest were not run.
 
 *Runs.* `FixedSeedTests` passes, 358 tests in 560 s. Of 56 fresh seeds, 105,001 to 105,056, all are compared to the end with no other
-difference of product and model, and 55 are clean. 105,038 fails in the ledger alone, in the product: at step 158 B#8 has not
-received changes that B#5 and B#6 committed under one incarnation and B#6 holds. It fails the same way on `develop`, without this
-change. It is not traced.
+difference of product and model, and 55 are clean. 105,038 fails in the ledger, in the product and the model alike, and the same way
+on `develop`, without this change. It is traced in the next section.
 
 *Owed when P1A-1's product lands.*
 
@@ -1992,6 +1992,94 @@ change. It is not traced.
 - Expect one difference the excuse for versions covers today only because the product shows no media type. The payload of the product's
   version already has one, taken from the file's name (`text/plain` for the `.txt` names the fuzzer gives), where the model has
   `application/octet-stream` when the write gives none (the contract's words), whatever the file's name. Shown so, it is a finding.
+
+## Seeds 105,001 to 105,600: four with findings, traced
+
+The hosted survey drew the range with the excuses above in place: 596 clean, 599 compared to the end. All four replay as it reported
+them. The two that are the fuzzer's own are corrected here; the other two are known findings (`KnownFindingTests`), recorded with
+what they find and why.
+
+| Seed | What was found | Side | Steps |
+|---|---|---|---|
+| 105,422 | a site that never registered a peer is put back, writes another change at the sequence its peer was seeded to, and prunes it: two histories join in silence (I-10) | the rule, already changed by decision 122; as 104,362 | 9 |
+| 105,131 | a credential set for a group: the product refuses it as invalid, the model writes it | the model, by the lead's ruling; open | 3 |
+| 105,382 | the convergence point does not replace a site gone back to before its current incarnation, so the peer's restore waits for ever | the fuzzer; corrected | 16 |
+| 105,038 | the ledger judges a retired instance whose only peer is a restore that ruling F-8 leaves replaying | the fuzzer; corrected | 7 |
+
+Three of the four are the same in the product and the model; 105,131 is the one disagreement.
+
+*The summary of a run.* It prints the first five findings, and one world's are added after the other's, so a ledger finding could look
+like the product's alone where the model has it too: 105,038 was read so. Where it leaves findings out it now ends with a line such as
+`[cut off] 11 more finding(s) not shown: 0 of the product, 11 of the model, 0 of neither alone`. The hosted survey's report copies the
+line, since it starts as a finding does. A run stops at the end of the step that brings it to ten findings; where that is not the last
+step, the seed's line and the survey's list of seeds that stopped comparing now say so, and the seed no longer counts as compared to
+the end. Of the 599 above, 105,422 was one such: it ends at step 96 of 126 with twelve findings, so 598 were.
+
+*105,422.* A is backed up, creates a label (its change 7) and exports a seed; B is seeded from it, so B's cursor names the label's
+change at 7. A is put back to its backup and creates a group, its change 7 again. 91 days pass and A prunes its log: it has no
+peer registered, so age alone counts (K-4), and row 7 goes. A then registers B. B asks from 7, A holds no row there and concludes
+nothing (I-10), and B takes change 8. B keeps the label, A the group, and no alert says so. By decision 122 A's log start keeps the
+identifier of the last pruned change, which is not the one B names, so A would stop as gone back. That is read from the rule, not
+run: neither side has it yet. C-152 and C-158 are the nearest cases; neither has a seed exported before the exporter is put back.
+
+*105,131.* A directory group and a directory user with one external identifier derive one principal (N-2), which stays a group. The
+history then sets its credential. A local group shows the same in two steps. It is not the case of no name over no name (decision
+123). It is rare because the generator sets credentials for users only. The lead ruled that a credential belongs to a user: the product
+is right, and the model is to refuse it as invalid. The known finding's test says "clean now" once it does.
+
+*105,382.* B#2, an isolated restore, is enabled, and its new incarnation becomes B's current one. B#2 is put back to a backup from
+before that, is enabled again and stops as gone back, with its alert; B#3, the newest, is retired. No instance holds B's current
+incarnation. A then loses a change that B#3 holds, and A's restore may not ask B#3 for it until B's current incarnation reports
+(I-10), which it never does. I-10's remedy is to replace the instance gone back by a seed. The convergence point did so only where
+that instance wrote under the current incarnation.
+
+*105,038.* B#1 creates a label after its backup. B is restored beside it as B#2, whose incarnation becomes B's current one. A is
+restored and stopped before its replay. B is restored again from the same backup in place of B#2: A does not answer, so B#3 opens
+degraded below B#2's incarnation, and A's restore fences it. Nobody holds B's current incarnation, and A's restore waits (F-8). The
+label is held by B#1 alone, an instance of B#3's own site; the two never exchange, and A, which could pass it on, answers nobody.
+The ledger called B#1 "an instance that answers". An operator has a way out: with A restored again opening degraded and B restored
+again after it, a longer form of the history (24 steps) is clean.
+
+*The corrections.*
+
+- 105,382: where the newest instance of a site is retired and no running instance of the site writes under its current incarnation,
+  the convergence point replaces the newest-numbered instance that has gone back (`GoneBackWhereNewestIsRetired`), and counts it as
+  `Convergence I-10: an instance gone back to before the current incarnation, behind a retired newest, replaced by a seed`. While a
+  running instance does write under it, nothing changes.
+- 105,038: where the newest instance is retired and no instance of the other site is open, a change that only instances of its own
+  site answer with is not owed to it. Each is counted as `Excluded ledger: a change held only at its own site, by an instance that
+  answers, where the instance judged is retired and no instance of its peer is open`, with a ceiling of 1 over the fixed set. The first form
+  left such an instance out of the ledger altogether, and it hid a fault: L2-D5 in the history of 100,246 is found by the ledger at just
+  such an instance, whose cursor passed a change it never stored. So only that one finding is excused, and the rest is judged as before.
+  A ledger test holds it there: with the instance shown as not retired, with the peer's restore shown open, or with the instance's
+  cursors shown past what it stored, there is a finding.
+
+The two reduced histories are in the fixed set, 172 in all: `s105382-gone-back-to-before-the-current-incarnation` (16 steps) and
+`s105038-the-newest-fenced-beside-a-restore-left-to-f8` (7). Each new count has a floor of 1. The second also raises three
+ceilings: those of rulings F-3 and F-8, whose states it is in, by one each, and by two that of the changes held only at an instance no
+exchange reaches.
+
+*Seeded faults.* Eleven that touch the ledger or the convergence point were run, and each is found by the comparison its line names.
+Over the fixed set, in the first form of the ledger's correction, by the script: `L1-I8`, `L2-D5` and `L3-D1`, the three only the ledger
+catches; `C3`, caught by the comparison of the sites after a convergence point; and `OF3-I6`, a restore that opens before its mark, as one
+that waits at the convergence point must not. By `ProductAgainstModel` in the history their line names and in the two new ones, since
+they break the rules the convergence point's replacing rests on (I-10): `I20`, `I22`, `I23`, `I24`, `I25` and `I28`. The three ledger
+faults were also run, in the last form, over the four histories in whose state the corrections act: L2-D5 and L3-D1 are found in that of
+105,382 and L2-D5 in that of 100,246; the rest find nothing there, and with the correction switched off they find nothing
+more but the excused change itself. The other faults were not run.
+
+The script gives each run 1,200 s, and on a machine shared with other runs that no longer reaches the end of the fixed set: its
+baseline ended clean after 155 of 189 histories, and I20, whose history comes late, was not reached in 1,200 s. This is why the six
+were run by name.
+
+*Runs.* `FixedSeedTests` passes, 362 tests in 696 s, beside another engineer's test runs, so the time judges no budget; it is past the
+300 s as before. The ledger, instrument, plant, reducer, known-disagreement and known-finding tests pass, 158.
+Of the range, 56 seeds (105,057 to 105,112) are clean and compared to the end, with the ledger's first form; neither correction acts in
+any of them, so they show only that nothing else moved. The whole seeds 105,038 and 105,382, where they act, and 100,246 and 101,245,
+which are in ruling F-8's state too, are clean and compared to the end with the last form.
+
+*Known findings.* `KnownFindingTests` holds 105,422 and 105,131. It fails only where a history finds something else than recorded, and
+says so when one is clean, which then belongs in the fixed set. The histories of A, B and D of the seeds 104,001 to 104,600 could go there too; they were not added.
 
 ## Round twenty-one
 

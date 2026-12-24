@@ -103,7 +103,37 @@ public sealed class RunReport
 
     public TimeSpan Elapsed { get; set; }
 
+    /// <summary>The step a run ended at with findings before the history's last step, so that nothing after it was looked at; null where it went to the end.</summary>
+    public int? EndedAt { get; set; }
+
     public bool Failed => Findings.Count > 0;
+
+    /// <summary>How many findings <see cref="Summary"/> prints in full.</summary>
+    public const int Shown = 5;
+
+    /// <summary>
+    /// What <see cref="Summary"/> leaves out, or null: the findings of one world are added after the other's, so those shown may all
+    /// be the product's where the model has the same (seed 105,038 was read as the product's alone). The line starts as a finding's
+    /// does because the hosted survey's report copies only such lines.
+    /// </summary>
+    public string? CutOff()
+    {
+        if (Findings.Count <= Shown)
+        {
+            return null;
+        }
+
+        var product = 0;
+        var model = 0;
+        foreach (var finding in Findings.Skip(Shown))
+        {
+            product += finding.Signature.StartsWith("product", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            model += finding.Signature.StartsWith("model", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        }
+
+        var rest = Findings.Count - Shown;
+        return string.Create(CultureInfo.InvariantCulture, $"[cut off] {rest} more finding(s) not shown: {product} of the product, {model} of the model, {rest - product - model} of neither alone");
+    }
 
     public string Summary()
     {
@@ -113,9 +143,14 @@ public sealed class RunReport
         {
             text.Append("; product and model compared until ").Append(CrossStopped);
         }
-        else if (StepsCompared > 0)
+        else if (StepsCompared > 0 && EndedAt is null)
         {
             text.Append("; compared to the end");
+        }
+
+        if (EndedAt is { } ended)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"; ended at step {ended} with {Findings.Count} finding(s), nothing after it looked at");
         }
 
         if (PairingConflicts > 0)
@@ -138,9 +173,14 @@ public sealed class RunReport
             text.Append(CultureInfo.InvariantCulture, $"; excused {count} by {name}");
         }
 
-        foreach (var finding in Findings.Take(5))
+        foreach (var finding in Findings.Take(Shown))
         {
             text.AppendLine().Append(finding);
+        }
+
+        if (CutOff() is { } cut)
+        {
+            text.AppendLine().Append(cut);
         }
 
         return text.ToString();
@@ -359,6 +399,12 @@ public static partial class Oracle
     public const string GoneBackBehindARetiredReplacedKey = "Convergence I-10: a current instance gone back behind a retired newest replaced by a seed";
 
     /// <summary>
+    /// Seed 105,382 (I-10): the same where the instance gone back was put back to before the site's current incarnation, which no
+    /// running instance of the site then holds.
+    /// </summary>
+    public const string GoneBackBeforeTheCurrentReplacedKey = "Convergence I-10: an instance gone back to before the current incarnation, behind a retired newest, replaced by a seed";
+
+    /// <summary>
     /// Seed 100,246 (ruling F-8): a site with no current instance not restored again, its peer's newest instance being a restore
     /// left replaying that ruling F-8 leaves as it is.
     /// </summary>
@@ -463,6 +509,7 @@ public static partial class Oracle
             {
                 if (!await run.Step(step) || (options.StopAtFirst && report.Failed) || report.Findings.Count >= options.MaxFindings)
                 {
+                    report.EndedAt = report.Failed && step != history.Steps[^1] ? step.Id : null;
                     break;
                 }
             }
@@ -935,6 +982,8 @@ public static partial class Oracle
             world.SeededAgainWithoutCurrent = 0;
             coverage.Count(GoneBackBehindARetiredReplacedKey, world.GoneBackBehindARetiredReplaced);
             world.GoneBackBehindARetiredReplaced = 0;
+            coverage.Count(GoneBackBeforeTheCurrentReplacedKey, world.GoneBackBeforeTheCurrentReplaced);
+            world.GoneBackBeforeTheCurrentReplaced = 0;
             coverage.Count(LeftToRetiredPeerHolderGoneKey, world.LeftToRetiredPeerHolderGone);
             world.LeftToRetiredPeerHolderGone = 0;
             coverage.Count(IsolatedLeftBesideAnOlderPeerKey, world.IsolatedLeftBesideAnOlderPeer);
@@ -1864,6 +1913,7 @@ public static partial class Oracle
 
                     left.Remove(name);
                     var behind = newest != world.Site(name)!;
+                    var before = behind && !await WritesUnderTheCurrent(world, world.Site(name)!, newest);
                     var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
                     await Do(new SeedSite(seed, newest));
                     var seeded = world.Site(name)!;
@@ -1876,7 +1926,8 @@ public static partial class Oracle
                     await RegisterPeers(world, Do);
                     await Do(new Settle());
                     world.GoneBackReplaced++;
-                    world.GoneBackBehindARetiredReplaced += behind ? 1 : 0;
+                    world.GoneBackBehindARetiredReplaced += behind && !before ? 1 : 0;
+                    world.GoneBackBeforeTheCurrentReplaced += before ? 1 : 0;
                     replaced = true;
                 }
 
@@ -2143,7 +2194,8 @@ public static partial class Oracle
 
         /// <summary>
         /// Seed 104,311: where the newest instance of a site is fenced as retired, the running instance that writes under the
-        /// incarnation the newest knows as the site's current one, if that instance has gone back (I-10); otherwise the newest itself.
+        /// incarnation the newest knows as the site's current one, if that instance has gone back (I-10). Seed 105,382: where no running
+        /// instance writes under it, the newest-numbered that has gone back, put back to before it. Otherwise the newest itself.
         /// </summary>
         private static async Task<SiteRef> GoneBackWhereNewestIsRetired(WorldRun world, SiteRef newest)
         {
@@ -2154,15 +2206,29 @@ public static partial class Oracle
                 return newest;
             }
 
+            var held = false;
+            SiteRef? before = null;
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name && s != newest).OrderByDescending(s => s.Instance))
             {
-                if (await world.Observe.Replication(candidate) is { Mode: SiteMode.GoneBack } other && other.CurrentIncarnation == current.Incarnation)
+                var other = await world.Observe.Replication(candidate);
+                if (other.Mode == SiteMode.GoneBack && other.CurrentIncarnation == current.Incarnation)
                 {
                     return candidate;
                 }
+
+                held |= other.Mode != SiteMode.Stopped && other.CurrentIncarnation == current.Incarnation;
+                before ??= other.Mode == SiteMode.GoneBack ? candidate : null;
             }
 
-            return newest;
+            return held ? newest : before ?? newest;
+        }
+
+        /// <summary>Whether <paramref name="instance"/> writes under the incarnation <paramref name="newest"/> knows as their site's current one.</summary>
+        private static async Task<bool> WritesUnderTheCurrent(WorldRun world, SiteRef newest, SiteRef instance)
+        {
+            var state = await world.Observe.Replication(newest);
+            return state.Incarnations.FirstOrDefault(i => i.Site == state.Site && i.IsCurrent) is { } current
+                && (await world.Observe.Replication(instance)).CurrentIncarnation == current.Incarnation;
         }
 
         private static async Task<SiteRef> SeedExporter(WorldRun world, SiteRef newest)
