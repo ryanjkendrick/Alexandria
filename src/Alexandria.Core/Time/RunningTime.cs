@@ -18,6 +18,9 @@ public readonly record struct RunningTime(TimeSpan Elapsed) : IComparable<Runnin
 
     public int CompareTo(RunningTime other) => Elapsed.CompareTo(other.Elapsed);
 
+    /// <summary>The greater of two readings: what a transaction takes of its process's own and the counter it reads (K-2).</summary>
+    public static RunningTime Greater(RunningTime one, RunningTime other) => one < other ? other : one;
+
     public static TimeSpan operator -(RunningTime later, RunningTime earlier) => later.Elapsed - earlier.Elapsed;
 
     public static bool operator <(RunningTime left, RunningTime right) => left.Elapsed < right.Elapsed;

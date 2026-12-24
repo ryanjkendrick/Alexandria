@@ -62,8 +62,8 @@ public sealed record SiteDatabaseSettings(string Provider, string ConnectionStri
     public int CommitterBatchLimit { get; init; } = 32;
 
     // ---- PostgreSQL timeouts (multi-site-replication.md, "Sequence and HLC allocation"). Each is
-    // ---- set on the connection when it starts, by the provider seam; none applies on SQLite, whose
-    // ---- single writer queue is bounded by its busy timeout. Zero turns one off.
+    // ---- set on the connection when it starts, by the provider seam; none applies on SQLite but the first,
+    // ---- which bounds the queue of writers there. Zero turns one off.
 
     /// <summary>
     /// <c>lock_timeout</c> of a writer connection: how long a statement waits for a lock, the
@@ -72,7 +72,9 @@ public sealed record SiteDatabaseSettings(string Provider, string ConnectionStri
     /// It bounds each wait for a lock, not the whole request: a wait for the counter waits for the row's
     /// tuple lock and then for the holder's transaction, each under it. Zero turns it off, and a wait for
     /// the counter then ends at <see cref="WriterStatementTimeout"/> with an error that is not the
-    /// retryable one.
+    /// retryable one. On SQLite it is how long a write waits in the process's own queue, with the same error
+    /// (decision 112); the wait for another process's lock on the file is the connection string's
+    /// <c>Default Timeout</c>.
     /// </summary>
     public TimeSpan CounterLockTimeout { get; init; } = TimeSpan.FromSeconds(5);
 

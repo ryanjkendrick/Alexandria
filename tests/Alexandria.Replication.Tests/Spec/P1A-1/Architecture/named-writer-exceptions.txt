@@ -69,6 +69,7 @@ DbContext.Entry <- EfSiteStore.FindText | X-6: reads the columns of a row a sear
 ISequenceAllocator.Run <- SiteService+KeepingRunTime.Run | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.AcceptSkew | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.Adopt | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.AppendIndexEvents | K-2, decision 110: events of the index feed, which is site-local
 ISequenceAllocator.Run <- SiteService.ApplyBatch | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.CollectChunks | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.CompleteRestore | K-2: a transaction of the site service
@@ -93,3 +94,5 @@ ISequenceAllocator.Run <- SiteService.RunRetention | K-2: a transaction of the s
 ISequenceAllocator.Run <- SiteService.Serve | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.Start | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.Stop | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.StoreRunningTime | K-2, decision 116: the counter alone, at the interval
+ISequenceAllocator.Run <- SqliteSequenceAllocator.Run | Decision 112: the transaction it was given, as it was given, once its turn in the queue of writers has come

@@ -118,9 +118,10 @@ public interface IRuleContext : IDerivedReads
     /// <summary>
     /// Keeps when this site first stored a delete record or an audit event, or first held a message
     /// redacted, at the transaction's clocks, unless it keeps that already (K-2): apart from the change
-    /// row, which is pruned (K-1), and was stored when received, before any wait in the buffer.
+    /// row, which is pruned (K-1), and was stored when received, before any wait in the buffer. The receipt
+    /// of an audit event is given its class (decision 115); the others have none.
     /// </summary>
-    Task Received(ReceiptKind kind, string key);
+    Task Received(ReceiptKind kind, string key, AuditClass? auditClass = null);
 
     /// <summary>Forgets the receipt of a record that a purge removed with its entity (X-5).</summary>
     Task ForgetReceipt(ReceiptKind kind, string key);
@@ -336,14 +337,14 @@ public sealed class ApplyContext : IRuleContext
         return stream == Fetched && _admitted is { } admitted && admitted > cursor ? admitted : cursor;
     }
 
-    public Task Received(ReceiptKind kind, string key)
+    public Task Received(ReceiptKind kind, string key, AuditClass? auditClass = null)
     {
         if (Now == default)
         {
             throw new InvalidOperationException("A transaction that applies rules sets its clocks first: a receipt needs them (K-2).");
         }
 
-        return Data.Receive(new ReceiptRow { Kind = kind, Key = key, StoredAt = Now, StoredRunTime = RunTime }, _cancellationToken);
+        return Data.Receive(new ReceiptRow { Kind = kind, Key = key, AuditClass = auditClass, StoredAt = Now, StoredRunTime = RunTime }, _cancellationToken);
     }
 
     public Task ForgetReceipt(ReceiptKind kind, string key) => Data.ForgetReceipt(kind, key, _cancellationToken);

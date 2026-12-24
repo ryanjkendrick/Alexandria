@@ -83,6 +83,13 @@ public sealed record LocalWriteOutcome<T>(T? Result, WriteRefusal? Refusal, IRea
     /// <summary>The write was not refused and found nothing to keep, so its transaction kept nothing; the counter is stored apart (K-2; decision 58).</summary>
     public bool KeptNothing { get; init; }
 
+    /// <summary>
+    /// For an expunge and for a request on a principal's conversations that purged something: what became of
+    /// truncating the database's write-ahead log after the command's last transaction (decisions 112, 121 and
+    /// 123). Null for every other write, and where nothing was purged.
+    /// </summary>
+    public LogTruncation? LogTruncation { get; init; }
+
     public static LocalWriteOutcome<T> Refused(WriteRefusal refusal) => new(default, refusal, [], null);
 }
 

@@ -123,16 +123,17 @@ public sealed class Stamp
     /// <summary>
     /// The counter to store when the transaction commits: the next sequence after those taken, the
     /// HLC with the monotonic reading beside it, the accepted time and its readings if the judgement
-    /// accepted the time a boot begins with, and the running time. A transaction that neither took a
+    /// accepted the time a boot begins with, and the running time, which never falls (K-2). A transaction that neither took a
     /// sequence nor handed out its HLC stamped nothing, and leaves the clock and the sequence as they
     /// were.
     /// </summary>
     public SiteCounter Complete(RunningTime runTime)
     {
         var counter = Corroborated is null ? _counter : _counter.Accepted(_now);
+        var kept = RunningTime.Greater(counter.RunTime, runTime);
         if (Taken == 0 && !_issued)
         {
-            return counter with { RunTime = runTime };
+            return counter with { RunTime = kept };
         }
 
         return counter with
@@ -143,7 +144,7 @@ public sealed class Stamp
             LastStampedHlc = _hlc,
             LastHlcBoot = _now.Monotonic.Boot,
             LastHlcBootClock = _now.Monotonic.SinceBoot,
-            RunTime = runTime,
+            RunTime = kept,
         };
     }
 }

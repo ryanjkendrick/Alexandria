@@ -330,6 +330,9 @@ public interface ISiteWriter : ISiteReader
     /// </summary>
     Task Receive(ReceiptRow receipt, CancellationToken cancellationToken);
 
+    /// <summary>Adds an event to the index feed (site-local), with the sequence its caller took from the counter under the exclusion.</summary>
+    void AddIndexChange(IndexChangeRow change);
+
     /// <summary>
     /// Records receipts that the caller knows this site holds none of, each inserted with no read before
     /// it: a seed load, into an empty database. A receipt held already fails the transaction as it saves.
@@ -426,6 +429,22 @@ public interface ISequenceAllocator
     Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// What became of an attempt to truncate a database's write-ahead log after a purge (decisions 112 and 123).
+/// Three values, since a truth value would claim, where there is no such log, that nothing is left or that something is.
+/// </summary>
+public enum LogTruncation
+{
+    /// <summary>The log was truncated: nothing of what was purged is left in it.</summary>
+    Truncated,
+
+    /// <summary>Something stood in the way; it is tried again.</summary>
+    Blocked,
+
+    /// <summary>There is no such log: on PostgreSQL, and on a database in memory.</summary>
+    NotApplicable,
+}
+
 /// <summary>One site's database as the product's procedures see it.</summary>
 public interface ISiteStore
 {
@@ -434,6 +453,14 @@ public interface ISiteStore
     /// tools, which make many. The product never calls it: the host migrates before it opens a site (decision 123).
     /// </summary>
     Task CreateSchema(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Truncates the write-ahead log of a database that has one, so that nothing a purge removed is left in it
+    /// (decision 112), once every transaction of the caller has ended. Where something stands in its way it gives
+    /// up and says so, never by an exception. A store whose database has no such log answers that it does not
+    /// apply, as one that does not implement this does.
+    /// </summary>
+    Task<LogTruncation> TruncateLog(CancellationToken cancellationToken) => Task.FromResult(LogTruncation.NotApplicable);
 
     /// <summary>Reads outside any transaction, as observations do; each read sees what is committed then.</summary>
     Task<T> Read<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken);

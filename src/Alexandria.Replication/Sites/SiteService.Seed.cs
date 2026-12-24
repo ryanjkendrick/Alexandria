@@ -207,7 +207,7 @@ public sealed partial class SiteService
             // again).
             writer.AddReceipts(SeedReceipts(seed)
                 .Distinct()
-                .Select(r => new ReceiptRow { Kind = r.Kind, Key = r.Key, StoredAt = now, StoredRunTime = runTime }));
+                .Select(r => new ReceiptRow { Kind = r.Kind, Key = r.Key, AuditClass = r.AuditClass, StoredAt = now, StoredRunTime = runTime }));
 
             foreach (var cursor in seed.StartingCursors)
             {
@@ -258,7 +258,7 @@ public sealed partial class SiteService
         /// The receipts a seed's rows call for: one per delete record of a project, page or document,
         /// one per audit event, and one per message held redacted (K-2, D-10).
         /// </summary>
-        private static IEnumerable<(ReceiptKind Kind, string Key)> SeedReceipts(SeedDocument seed)
+        private static IEnumerable<(ReceiptKind Kind, string Key, AuditClass? AuditClass)> SeedReceipts(SeedDocument seed)
         {
             foreach (var row in seed.Rows.All())
             {
@@ -271,17 +271,17 @@ public sealed partial class SiteService
                 };
                 foreach (var origin in deletes)
                 {
-                    yield return (ReceiptKind.DeleteRecord, ReceiptKeys.Delete(row.Entity, origin));
+                    yield return (ReceiptKind.DeleteRecord, ReceiptKeys.Delete(row.Entity, origin), null);
                 }
 
                 if (row is AuditEventRow audit)
                 {
-                    yield return (ReceiptKind.AuditEvent, ReceiptKeys.Audit(audit.Id));
+                    yield return (ReceiptKind.AuditEvent, ReceiptKeys.Audit(audit.Id), audit.Class);
                 }
 
                 if (row is MessageRow { IsRedacted: true } message)
                 {
-                    yield return (ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id));
+                    yield return (ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id), null);
                 }
             }
         }

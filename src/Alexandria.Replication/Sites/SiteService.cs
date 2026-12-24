@@ -17,13 +17,14 @@ public sealed partial class SiteService
     private readonly SiteEnvironment _environment;
     private readonly ISiteStore _store;
     private readonly ISequenceAllocator _transactions;
-    private RunningSince? _running;
+    private readonly AsyncLocal<RunningTime?> _reading = new();
+    private ProcessRunTime? _running;
 
     public SiteService(SiteEnvironment environment, ISiteStore store)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _store = store ?? throw new ArgumentNullException(nameof(store));
-        _transactions = new KeepingRunTime(store.Transactions, () => _running is null ? null : CurrentRunTime());
+        _transactions = new KeepingRunTime(this, store.Transactions);
     }
 
     public SiteEnvironment Environment => _environment;
@@ -100,7 +101,22 @@ public sealed partial class SiteService
 
         var runTime = CurrentRunTime();
         _running = null;
-        await _transactions.Run(new CounterUpdate(c => c is null ? null : c with { RunTime = runTime }), cancellationToken);
+        await _transactions.Run(
+            new CounterUpdate(c => c is null ? null : c with { RunTime = RunningTime.Greater(c.RunTime, runTime) }), cancellationToken);
+    }
+
+    /// <summary>
+    /// Stores the running-time counter in a transaction of its own where this process has stored nothing for
+    /// five minutes, exactly five included, and otherwise does nothing (K-2; decisions 116 and 120): the call
+    /// a host's timer makes, more often than that. What another process of the site stored does not count for
+    /// this one. A service that does not run stores nothing, nor does one that has adopted no incarnation.
+    /// </summary>
+    public async Task StoreRunningTime(CancellationToken cancellationToken = default)
+    {
+        if (_running is { } running && running.SinceStored() >= RunningTimeInterval)
+        {
+            await _transactions.Run(new CounterUpdate(c => c?.Incarnation is null ? null : c), cancellationToken);
+        }
     }
 
     // ---- Local writes -----------------------------------------------------------------------
@@ -124,51 +140,137 @@ public sealed partial class SiteService
     // ---- Running time (K-2) -----------------------------------------------------------------
 
     /// <summary>
-    /// The running-time counter now: what was persisted when the service started, plus the awake
-    /// time elapsed since, while it runs; never the wall clock.
+    /// The running-time counter now: inside a transaction, the one reading that transaction took
+    /// (<see cref="KeepingRunTime"/>); outside one, this process's own, which is what was persisted when the
+    /// service started, or a higher counter it has read since, plus the awake time elapsed since then, while
+    /// it runs; never the wall clock.
     /// </summary>
-    internal RunningTime CurrentRunTime() =>
-        _running is { } running ? running.Now(_environment.Monotonic) : RunningTime.Zero;
+    internal RunningTime CurrentRunTime() => _reading.Value ?? _running?.Now() ?? RunningTime.Zero;
+
+    /// <summary>How long a process that runs may leave its running time unstored (K-2).</summary>
+    private static readonly TimeSpan RunningTimeInterval = TimeSpan.FromMinutes(5);
 
     private RunningTime RunTimeOf(SiteCounter? counter) =>
-        _running is not null ? CurrentRunTime() : counter?.RunTime ?? RunningTime.Zero;
+        RunningTime.Greater(CurrentRunTime(), counter?.RunTime ?? RunningTime.Zero);
 
-    private void StartRunning(RunningTime persisted) =>
-        _running = new RunningSince(_environment.Monotonic.CurrentBoot, _environment.Monotonic.SinceBootAwake, persisted);
+    private void StartRunning(RunningTime persisted) => _running = new ProcessRunTime(_environment.Monotonic, persisted);
 
-    /// <summary>The awake reading when the service started and the running time it had then.</summary>
-    private sealed record RunningSince(BootId Boot, TimeSpan AwakeAtStart, RunningTime AtStart)
+    /// <summary>
+    /// The running time this process measures (K-2): the reading it began from, and the awake time since;
+    /// and at which reading it last stored one. Several transactions of the process may read and move it at once.
+    /// </summary>
+    private sealed class ProcessRunTime(IMonotonicClock clock, RunningTime persisted)
     {
-        public RunningTime Now(IMonotonicClock clock)
+        private readonly Lock _lock = new();
+        private readonly BootId _boot = clock.CurrentBoot;
+        private TimeSpan _awakeAtStart = clock.SinceBootAwake;
+        private TimeSpan _awakeAtStore = clock.SinceBootAwake;
+        private RunningTime _atStart = persisted;
+
+        public RunningTime Now()
         {
-            var awake = clock.CurrentBoot == Boot ? clock.SinceBootAwake - AwakeAtStart : TimeSpan.Zero;
-            return new RunningTime(AtStart.Elapsed + (awake > TimeSpan.Zero ? awake : TimeSpan.Zero));
+            lock (_lock)
+            {
+                return new RunningTime(_atStart.Elapsed + Since(_awakeAtStart));
+            }
         }
+
+        /// <summary>
+        /// What a transaction reads that found <paramref name="counter"/> under the lock: the greater of the
+        /// two; where the counter is the greater, the process goes on measuring from it. With it, the awake time
+        /// it was taken at, for <see cref="Stored"/>.
+        /// </summary>
+        public (RunningTime Reading, TimeSpan Awake) Reading(RunningTime counter)
+        {
+            lock (_lock)
+            {
+                var awake = clock.SinceBootAwake;
+                var own = new RunningTime(_atStart.Elapsed + Since(_awakeAtStart));
+                if (own >= counter)
+                {
+                    return (own, awake);
+                }
+
+                (_atStart, _awakeAtStart) = (counter, awake);
+                return (counter, awake);
+            }
+        }
+
+        /// <summary>
+        /// Notes that a reading was stored. The interval runs from when it was taken, and not from the end of
+        /// the transaction that stored it: what a long transaction took is not in the counter.
+        /// </summary>
+        public void Stored(TimeSpan awake)
+        {
+            lock (_lock)
+            {
+                _awakeAtStore = awake > _awakeAtStore ? awake : _awakeAtStore;
+            }
+        }
+
+        public TimeSpan SinceStored()
+        {
+            lock (_lock)
+            {
+                return Since(_awakeAtStore);
+            }
+        }
+
+        private TimeSpan Since(TimeSpan awake) =>
+            clock.CurrentBoot == _boot && clock.SinceBootAwake > awake ? clock.SinceBootAwake - awake : TimeSpan.Zero;
     }
 
     /// <summary>
-    /// The one place every transaction of this service ends: the counter a committing transaction
-    /// stores carries at least the running time it ended at, so that no running-time reading the
-    /// transaction stored (a change's storing, a buffering, a holding, an inactivity, a peer's last
-    /// contact) exceeds the counter it stores (K-2). A backup, a seed or a crash then never holds a
-    /// reading above its own counter, and every age measured from one after a restore is exact. A
-    /// transaction run while the service does not run stores the counter it chose.
+    /// The one place every transaction of this service takes its running time and ends (K-2; decision 116).
+    /// Its one reading, taken as it is given the counter under the lock, is the greater of this process's
+    /// own and that counter: another process of the site may have run for longer since this one started.
+    /// Everything the transaction stores a reading in (a change's storing, a buffering, a holding, an
+    /// inactivity, a receipt, a peer's last contact) takes that one, through <see cref="CurrentRunTime"/>;
+    /// and so does the counter a committing transaction stores, which therefore never falls, and which no
+    /// reading stored exceeds. A backup, a seed or a crash then never holds a reading above its own counter,
+    /// and every age measured from one after a restore is exact. A transaction run while the service does not
+    /// run reads the counter as it stands and stores the one it chose.
     /// </summary>
-    private sealed class KeepingRunTime(ISequenceAllocator inner, Func<RunningTime?> now) : ISequenceAllocator
+    private sealed class KeepingRunTime(SiteService site, ISequenceAllocator inner) : ISequenceAllocator
     {
-        public Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken) =>
-            inner.Run(new Kept<T>(transaction, now), cancellationToken);
-
-        private sealed class Kept<T>(ISiteTransaction<T> transaction, Func<RunningTime?> now) : ISiteTransaction<T>
+        public async Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken)
         {
+            var running = site._running;
+            var kept = new Kept<T>(site, running, transaction);
+            var result = await inner.Run(kept, cancellationToken);
+            if (kept.StoresCounter)
+            {
+                running?.Stored(kept.Awake);
+            }
+
+            return result;
+        }
+
+        private sealed class Kept<T>(SiteService site, ProcessRunTime? running, ISiteTransaction<T> transaction) : ISiteTransaction<T>
+        {
+            /// <summary>Whether the transaction ended with a counter to store, once it has run.</summary>
+            public bool StoresCounter { get; private set; }
+
+            /// <summary>The awake time at which the transaction took its reading.</summary>
+            public TimeSpan Awake { get; private set; }
+
             public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => transaction.Prepare(writer, cancellationToken);
 
             public async Task<TransactionEnd<T>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
             {
+                var stored = counter?.RunTime ?? RunningTime.Zero;
+                (var reading, Awake) = running?.Reading(stored) ?? (stored, TimeSpan.Zero);
+
+                // Seen by what this call awaits and by nothing outside it: it is gone as the call returns.
+                site._reading.Value = reading;
                 var end = await transaction.UnderExclusion(writer, counter, cancellationToken);
-                return end.Commit && (end.Counter ?? counter) is { } kept && now() is { } reading && kept.RunTime < reading
-                    ? end with { Counter = kept with { RunTime = reading } }
-                    : end;
+                if (!end.Commit || (end.Counter ?? counter) is not { } kept)
+                {
+                    return end;
+                }
+
+                StoresCounter = true;
+                return running is not null && kept.RunTime < reading ? end with { Counter = kept with { RunTime = reading } } : end;
             }
         }
     }

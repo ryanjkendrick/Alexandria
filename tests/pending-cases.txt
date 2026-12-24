@@ -64,11 +64,6 @@
 
 # P1A-1 (Spec/P1A-1): the subjects of the package (decision 118), each pending as a whole. The subjects
 # whose names end in "held" hold what phase 0 has already; they pass today and are not listed.
-P1A-1/index-feed 1A
-P1A-1/checkpoint 1A
-P1A-1/receipt-audit-class 1A
-P1A-1/running-time 1A
-P1A-1/writer-queue 1A
 
 # A subject of a later package whose table is made here: a purge takes the ingestion state of what it purges
 # with it (X-5). P1A-9 writes the rows, and takes the line out.

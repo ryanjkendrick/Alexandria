@@ -11,11 +11,14 @@ namespace Alexandria.Infrastructure.Persistence;
 /// connections through it, so nothing the store reads or writes comes before either. The driver runs every
 /// statement of SQLite's synchronously, the asynchronous calls included.
 /// </summary>
-/// <param name="isFile">Whether the database is a file with a log (<see cref="SiteDatabaseProviders.IsSqliteFile"/>).</param>
-internal sealed class SqliteConnectionInterceptor(bool isFile) : DbConnectionInterceptor
+/// <param name="opened">
+/// Called once, with the connection that opened the file as it has been set up; null where the database is no
+/// file with a log (<see cref="SiteDatabaseProviders.IsSqliteFile"/>), and so has nothing to set up.
+/// </param>
+internal sealed class SqliteConnectionInterceptor(Action<SqliteConnection>? opened) : DbConnectionInterceptor
 {
     private readonly Lock _opening = new();
-    private volatile bool _opened = !isFile;
+    private volatile bool _opened = opened is null;
 
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) => SetUp(connection);
 
@@ -40,6 +43,7 @@ internal sealed class SqliteConnectionInterceptor(bool isFile) : DbConnectionInt
             if (!_opened)
             {
                 SqliteConnectionSetup.OnFile(connection);
+                opened!((SqliteConnection)connection);
                 _opened = true;
             }
         }

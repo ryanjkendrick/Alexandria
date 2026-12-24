@@ -159,7 +159,7 @@ internal static class RaceScheduler
                 throw new RaceStalledException(
                     $"Action {participant.Name} neither parked nor ended within {watchdog.TotalSeconds:0.###} s of its turn: it "
                     + "waits for something the other, parked action holds (a lock, a transaction, a resource), or it never "
-                    + $"yields. Schedule so far: {string.Join(' ', turns)}.");
+                    + $"yields. Schedule so far: {string.Join(' ', turns)}. {Holding(participant, waiting.Select(w => w.Participant))}");
             }
 
             if (done == task)
@@ -169,6 +169,17 @@ internal static class RaceScheduler
         }
 
         return (await firstTask, await secondTask, string.Join(' ', turns));
+    }
+
+    /// <summary>
+    /// Who holds the turn, and whether the pool had a thread for it: with none, the action may have been granted
+    /// its turn and never have run, which is the machine's doing and not the product's.
+    /// </summary>
+    private static string Holding(RaceParticipant granted, IEnumerable<RaceParticipant> waiting)
+    {
+        var others = waiting.Where(p => p != granted).Select(p => p.Name).ToList();
+        return $"{granted.Name} holds the turn, and {(others.Count == 0 ? "the other action has ended" : $"{others[0]} is parked")}. "
+            + $"The thread pool has {ThreadPool.ThreadCount} threads, and {ThreadPool.PendingWorkItemCount} work items wait for one.";
     }
 }
 

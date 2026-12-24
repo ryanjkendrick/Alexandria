@@ -548,7 +548,8 @@ public sealed class SingleCommitterTests
     [Fact]
     public async Task The_row_lock_is_the_default_and_a_store_with_it_has_nothing_to_dispose()
     {
-        var settings = new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, "Data Source=unused.db");
+        // On PostgreSQL, where the mechanism is all there is: SQLite's queue of writers stands in front of either.
+        var settings = new SiteDatabaseSettings(SiteDatabaseProviders.PostgreSql, "Host=unused.invalid");
         Assert.Equal(SequenceMechanism.RowLock, settings.Mechanism);
 
         await using var store = new EfSiteStore(settings);
