@@ -1980,9 +1980,10 @@ gives none of the fields is saved and printed as before.
 **Two fixed histories** hold the counters (`Field ...`), each with a floor of 1: `p10-one-name-at-two-sites` (16 steps) and
 `fields-of-files-and-texts` (17 steps). They make 175.
 
-*Runs.* Seeds 106,001 to 106,020 with the default weights: 20 clean, all compared to the end, 993 s. In the product's world they gave
-a sign-in name 76 times, had one refused 74 times and cleared one 36 times, gave 8 comments and 11 summaries, 14 and 16 blank ones, 24
-media types, and 8 files of no bytes. Nothing new was found but the blank media type above, which no seed draws.
+*Runs.* Seeds 106,001 to 106,020 with the default weights: 20 clean, all compared to the end, 901 s. In the product's world they gave
+a sign-in name 81 times, had one refused 90 times and cleared one 43 times, gave 5 comments and 9 summaries, 11 and 16 blank ones,
+29 media types, and 12 files of no bytes. Nothing new was found but the blank media type above, which no seed draws. Of the project's 533
+tests (526 before) every one passes: 368 of `FixedSeedTests` and 165 others.
 
 *The fixed set's time.* `FixedSeedTests`, 368 tests, alone on a quiet machine: 446 s in its two lanes, 340 s with four (one run of
 each; the number of lanes is unchanged), against the budget of 300 s. The 190 runs take 888 s one after another by their own clocks:
