@@ -145,7 +145,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         if (_store.Running)
         {
-            _store.RunTimeBase += context.Sources.Monotonic.SinceBootAwake - _store.AwakeAtStart;
+            if (!Observe(l => l.AdoptedNone)) // K-2: the counter is stored when a service stops, but an instance that has adopted no incarnation stores nothing at any time.
+            {
+                _store.RunTimeBase += context.Sources.Monotonic.SinceBootAwake - _store.AwakeAtStart;
+            }
+
             _store.Running = false;
         }
 

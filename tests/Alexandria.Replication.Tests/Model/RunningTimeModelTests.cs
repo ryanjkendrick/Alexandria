@@ -63,6 +63,29 @@ public sealed class RunningTimeModelTests
         Assert.Equal(before, await w.Registers(w.A));
     }
 
+    // "Nor an instance that has adopted no incarnation, at the interval as at any other time" (K-2): the counter is stored when a service stops, but not there. The adoption
+    // of the seed is refused, since nothing corroborates the clock (T-5).
+    [RuleFact("K-2", "T-5")]
+    public async Task An_instance_that_has_adopted_no_incarnation_stores_nothing_when_it_stops()
+    {
+        await using var w = await ModelWorld(WorldSpec.TwoSites with
+        {
+            Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]),
+        });
+        var export = await w.ExportSeed(w.A);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, w.B);
+        var seeded = await w.Act(new SeedSite(export, w.B) { StopBeforeReplay = true });
+        Assert.True(seeded.Incarnation is null, "Setup: the adoption was expected to be refused.");
+        var stored = await Reading(w, seeded.Instance);
+        await w.Elapse(TimeSpan.FromHours(1));
+
+        await w.Act(new StopInstance(seeded.Instance));
+        await w.Act(new StartInstance(seeded.Instance));
+
+        Assert.Equal(stored, await Reading(w, seeded.Instance));
+    }
+
     private static async Task<TimeSpan> Reading(SpecWorld w, SiteRef instance) => (await w.Replication(instance)).Clocks.RunningTime.Elapsed;
 
     /// <summary>The counter as the instance had last stored it when the backup was taken, which a restore starts from.</summary>
