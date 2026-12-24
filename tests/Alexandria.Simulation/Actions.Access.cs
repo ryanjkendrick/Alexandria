@@ -26,7 +26,10 @@ public sealed record UpdatePrincipal(SiteRef Site, EntityRef Actor, EntityRef Pr
 /// <summary>
 /// Writes a local credential's registers, each with its own HLC (R-2). The first write for a
 /// principal creates the credential. Disabling writes <c>IsEnabled = false</c> (R-3). Also the
-/// console's <c>account set-password</c> after a restore (I-9; phase 1A).
+/// console's <c>account set-password</c> after a restore (I-9; phase 1A). The principal must be a
+/// user: a write for a group, local or of a directory, is refused as invalid (decision 124), whatever it
+/// edits. A directory's group and user of one external identifier are one principal (N-2), and it is
+/// judged by the kind its row has at this site at the time of the write.
 /// Logs: <c>LocalCredential.Create</c> the first time, <c>LocalCredential.Update</c> after.
 /// </summary>
 public sealed record SetCredential(SiteRef Site, EntityRef Actor, EntityRef Principal) : SiteWrite<Done>(Site, Actor)
