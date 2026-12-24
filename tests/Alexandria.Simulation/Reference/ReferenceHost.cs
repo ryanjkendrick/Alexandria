@@ -35,6 +35,9 @@ public sealed class ReferenceProduct : ISiteProduct
 /// <summary>One instance of a site on a store of the reference provider.</summary>
 internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 {
+    /// <summary>K-2: how long a process may run without storing the running-time counter.</summary>
+    private static readonly TimeSpan s_storeInterval = TimeSpan.FromMinutes(5);
+
     private readonly ReferenceStore _store = ReferenceDatabaseProvider.StoreOf(context.Database);
 
     // ---- Transactions: work on a copy of the store, commit it when the work succeeds ---------------------
@@ -120,6 +123,21 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         {
             var (asked, deregistered) = _pointedAt is { } link ? await CallIncarnations(link) : (null, false);
             await Transact(l => l.AdoptAtStart(asked, deregistered), storesWhen: r => r is not null && StoresStep(r));
+        }
+    }
+
+    /// <summary>
+    /// K-2: the counter is stored "at least every five minutes by each process that runs, in a transaction of its own where the process has stored nothing else in that time",
+    /// at five minutes exactly too (decision 120), and not by "an instance that has adopted no incarnation, at the interval as at any other time". The five minutes are the
+    /// running time not yet stored, so the counter as last stored, and the awake reading it was stored at, say whether a store is due.
+    /// </summary>
+    public async Task StoreRunningTime()
+    {
+        await context.Interleaving.Yield();
+        var logic = new SiteLogic(context, _store);
+        if (!logic.AdoptedNone && context.Sources.Monotonic.SinceBootAwake - _store.AwakeAtStart >= s_storeInterval)
+        {
+            logic.Checkpoint(); // the counter and nothing else.
         }
     }
 
