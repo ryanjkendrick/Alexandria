@@ -281,8 +281,10 @@ I-10 in [convergence-rules.md](convergence-rules.md)).
 - Releases follow semantic versioning. Replication is compatible across one minor version so sites
   can be upgraded one at a time; unknown change types are buffered, never dropped (see the
   replication document).
-- Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at
-  start-up when enabled.
+- Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at start-up
+  when enabled. A new site needs one of the two as well, before its first start or the load of its
+  seed: a site makes no schema and fails without one. A database that has tables and no history of
+  migrations is refused.
 - Extractor and chunker changes carry version numbers and a chunking-configuration change creates a
   new content-addressed configuration that an administrator makes active; after an upgrade
   the ingestion job re-processes affected content in the background, and the previous generation

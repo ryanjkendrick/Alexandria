@@ -633,6 +633,16 @@ replaced whole by its last writer, so a site that edits an old copy of the list 
 member the other site removed. A list that only its owner writes, and that can only narrow what the
 owner may already read (`Conversation.ProjectScope`), may stay a single register.
 
+**R-9. A text is stored as it was given, or refused.** A handler that takes a text refuses the write
+as invalid, and writes nothing, where the text holds U+0000 or half a surrogate pair. PostgreSQL
+stores no U+0000 in a text, and half a pair has no form in UTF-8, so neither can be kept at both
+sites as it was given. The rule covers every text that a local write takes: titles, page texts,
+names, file names, folder paths, comments, summaries, messages, reasons, settings, and the texts of
+a publication (G-3). No handler replaces such a character in silence. Only extraction replaces one,
+in what it extracts from a file, before anything is published. A received change whose payload holds
+one is a change that the build cannot read (D-9): it is buffered and reported, on both databases
+alike, so that a site does not apply what its peer's database refuses.
+
 ## Projections
 
 **P-1. A projection is a pure function.** Structures that cannot honour every register at once, or
@@ -762,11 +772,14 @@ name to a credential that holds it and that it does not belong to. Administrator
 such credential, and whether it is a break-glass one, until it or the one the name belongs to is
 renamed, or gives the name up. One that is disabled is not reported, and is again if it is enabled.
 It is not given another name in the meantime, as a project is given another key (P-3), because its
-owner would not know it. A disabled credential keeps its name. A local write of a name that another
-credential held at the site already holds is refused as invalid, whichever of them the name belongs
-to; a replicated one is applied (D-8). A local write of the name a credential already holds writes
-nothing, since a higher HLC could lose it the name. To whom a name belongs is computed when it is
-read and is stored nowhere.
+owner would not know it. A disabled credential keeps its name. A local write that leaves the
+register as it is writes nothing and succeeds, since a higher HLC could do harm. So it is with the
+name the credential already holds, which it could lose by the write, also where another credential
+holds the name too and it belongs to that one; and with no name for a credential that has none,
+which could take away the name it was given at the other site a moment before. A local write of any
+other name that another credential held at the site already holds is refused as invalid, whichever
+of them the name belongs to; a replicated one is applied (D-8). To whom a name belongs is computed
+when it is read and is stored nowhere.
 
 The credential a name belongs to may be a disabled one, so this rule can shut out every administrator
 who could rename either. Two things answer that. The console can give a local account a sign-in name by
@@ -953,19 +966,21 @@ handlers in replication mode: structure, registers and projections are enforced,
 permissions are not re-evaluated, because the membership that authorised the change may arrive
 later.
 
-**D-9. Unknown is buffered, never dropped.** A change with an unknown `EntityType` or `Operation`
-is buffered without stalling the received cursor and applied once the site is upgraded. So is a
-change of a known type whose payload the receiver's build cannot read, or whose payload carries a
-member that build does not know: it is a change the build does not know how to apply, and applying
-it in part would leave the two sites different on what was skipped. A release may therefore add a
-member to a payload without a new operation; older builds wait. A `Purge`
-carries the **removal version** its origin implements for the entity type, and a receiver that
-implements a lower one treats it as an unknown operation: it is buffered whole and never applied in
-part. Writes the receiver accepts to that entity meanwhile are removed when the purge is applied.
-The purge check (X-2) and the skew check (T-4) come before this one and the dependency check after
-it (D-7), and the origin's stubs for the entity are no-ops as usual, so the entity's other changes
-may fall silent before the purge can be applied; what the receiver holds of the entity stays until
-then. A newer receiver applies a purge of a lower removal version by its own procedure.
+**D-9. Unknown is buffered, never dropped.** A change with an unknown `EntityType` or `Operation` is
+buffered without stalling the received cursor and applied once the site is upgraded. So is a change
+of a known type whose payload the receiver's build cannot read, or whose payload carries a member
+that build does not know: it is a change the build does not know how to apply, and applying it in
+part would leave the two sites different on what was skipped. A release may therefore add a member
+to a payload without a new operation; older builds wait. A payload with a text that R-9 refuses is
+one that no build reads: no upgrade applies the change, and what ends its wait is a purge of an
+entity in its scope (X-5). A `Purge` carries the **removal version** its origin implements for the
+entity type, and a receiver that implements a lower one treats it as an unknown operation: it is
+buffered whole and never applied in part. Writes the receiver accepts to that entity meanwhile are
+removed when the purge is applied. The purge check (X-2) and the skew check (T-4) come before this
+one and the dependency check after it (D-7), and the origin's stubs for the entity are no-ops as
+usual, so the entity's other changes may fall silent before the purge can be applied; what the
+receiver holds of the entity stays until then. A newer receiver applies a purge of a lower removal
+version by its own procedure.
 
 A change that waits as unknown keeps the form it arrived in. A build that cannot read a message
 cannot redact it or blank its quoted text (X-5, X-7), so while it waits the message holds the
@@ -1191,23 +1206,24 @@ the stub if the revision is there and creates the stub if it is not, so a site t
 purge before the revision (a restored site replaying streams in another order) ends with the same
 graph as one that received them the other way round; the revision's own `AddRevision`, arriving
 later, is the no-op of X-2. The revision's text and summary, a version's comment, the author, the
-file name, the blob reference and the derived data are removed as in X-5, and the stub that replaces
-its `AddRevision` payload keeps the same fields as the stub row. The stub keeps the graph connected,
-so P-4 treats the revision as transparent and P-5 still finds its ancestors. A stub row exists only
-while its page or document is not purged: the purge of a revision whose page is already purged adds
-the revision to the purge set (X-1) and creates no stub row, and is recorded as applied, since the
-revision was not yet in the set; the page's purge removes stub rows with the rest (X-5), so a page
-purge and the purge of one of its revisions leave the same rows in either order. The purge of a
-revision, version or attachment whose row has gone with its page or document, and whose changes have
-since been pruned (K-1), is built from what the site recorded when it removed the row: the entity it
-belonged to and, for a revision or version, the stub fields, which are the revision's own and so
-equal at every site that kept them. A site that holds neither the row, nor its purge row, nor a
-change that wrote it, nor a record of its removal, refuses the expunge as of something it never
-held; the other site's purge reaches it. The purge row of an attachment does not name its page, as a
-revision's names what it belonged to, so a site that holds of an attachment only its purge row, as
-one seeded after the purge, refuses another expunge of it in the same way. An attachment has a purge
-row of its own only by an expunge (X-3), so the flag of X-7 is already set there and nothing is
-lost. A stub row is a replicated row, and travels in a seed as the purge set does.
+file name, the blob reference with the file's size and media type, and the derived data are removed
+as in X-5, and the stub that replaces its `AddRevision` payload keeps the same fields as the stub
+row. The stub keeps the graph connected, so P-4 treats the revision as transparent and P-5 still
+finds its ancestors. A stub row exists only while its page or document is not purged: the purge of a
+revision whose page is already purged adds the revision to the purge set (X-1) and creates no stub
+row, and is recorded as applied, since the revision was not yet in the set; the page's purge removes
+stub rows with the rest (X-5), so a page purge and the purge of one of its revisions leave the same
+rows in either order. The purge of a revision, version or attachment whose row has gone with its
+page or document, and whose changes have since been pruned (K-1), is built from what the site
+recorded when it removed the row: the entity it belonged to and, for a revision or version, the stub
+fields, which are the revision's own and so equal at every site that kept them. A site that holds
+neither the row, nor its purge row, nor a change that wrote it, nor a record of its removal, refuses
+the expunge as of something it never held; the other site's purge reaches it. The purge row of an
+attachment does not name its page, as a revision's names what it belonged to, so a site that holds
+of an attachment only its purge row, as one seeded after the purge, refuses another expunge of it in
+the same way. An attachment has a purge row of its own only by an expunge (X-3), so the flag of X-7
+is already set there and nothing is lost. A stub row is a replicated row, and travels in a seed as
+the purge set does.
 
 **X-7. Expunge is a purge issued at once.** A System Administrator, which is any principal holding
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
@@ -1347,7 +1363,9 @@ the recorded publisher and coordinates follow it, and change only when the later
 winner (D-7, N-3). The output hash covers everything a chunk holds that the generation's identifier
 does not already fix: its text, its heading trail and its location, chunk by chunk in ordinal order,
 in the byte encoding that the data model gives. A chunk's token count follows from its text and the
-configuration (G-1, G-2) and is not covered.
+configuration (G-1, G-2) and is not covered. A local publication in which a chunk's text, a heading
+or a block identifier holds what R-9 refuses is refused as invalid and stores nothing. It is
+answered as a refusal and not as a failure, because a job that failed is tried again.
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -1947,7 +1965,7 @@ named after the rules it exercises.
 | C-146 | After C-145 an instance that holds the missing dependency without a gap is reached; each site applies the dependency and then the change that waited, and the two agree | D-10, D-5, I-7 | 1A |
 | C-147 | A seed kept short of a mark by a change that its exporter does not name as waiting, or that waits at the seed for clock skew or as unknown, or a seed that has not yet received a stream to its mark; it stays in replay | I-7, D-10 | 1A |
 | C-148 | A restore from a backup that rejoins, kept short of its mark by a change its peer holds waiting for the same missing dependency; it does not open and is reported, and the seed that follows opens | I-7, D-10, I-6 | 1A |
-| C-149 | Two sites, while apart, give one sign-in name each to a local account of its own; in both orders of the HLCs and of delivery both rows stand at both sites and the name belongs at both to the account whose register holds it with the lower HLC, whether or not that account is disabled; the other cannot be signed in to by it and is reported at both, for as long as it is enabled; once either account is renamed, each is signed in to by its own name at both. Writing the name again to the account it belongs to writes nothing, and the name stays where it was | P-10, R-2, D-8 | 1A |
+| C-149 | Two sites, while apart, give one sign-in name each to a local account of its own; in both orders of the HLCs and of delivery both rows stand at both sites and the name belongs at both to the account whose register holds it with the lower HLC, whether or not that account is disabled; the other cannot be signed in to by it and is reported at both, for as long as it is enabled; once either account is renamed, each is signed in to by its own name at both. Writing the name again to the account it belongs to writes nothing, and the name stays where it was; writing it again to the other writes nothing either and is not refused. An account without a name is given one at one site while a form that gives none is saved for it at the other: that write writes nothing, and the name stands at both | P-10, R-2, D-8 | 1A |
 | C-150 | A backup that stops just after its snapshot, and an expunge of a document the snapshot references. While only the wall clock is put past the grace period, the backup still stands and nothing is swept. Once its lease has run out and the grace period has passed on both clocks, the collector gives the backup up and sweeps the blob; the backup, resumed, is refused when it would publish its pins, is recorded as failed and leaves no pin. Where a backup has published its pins before the expunge, they hold the blob, and it is swept without the grace period once they are released | K-5, K-2, X-7 | 1A |
 | C-151 | A restore that does not rejoin, of a backup with an enabled break-glass account. Setting its password at the console is refused as not adopted before the adoption; after it, it is accepted with its audit event, under the new incarnation, and so is a sign-in name, while a write that also enables the account or marks it as a break-glass one, and any other local write but the override of T-6, is refused as maintenance. The adoption holds the audit event of the reset. The site opens once every enabled break-glass account has its password set and a name that belongs to it, and not while one has none. Where the loaded rows hold the fence of a site its peer deregistered, the password and the name are refused for that cause and the site does not open; restored with `--keep-site-credentials`, it opens read-only under that fence; a restore that rejoins, at a peer that has registered the site again, opens at its mark | I-9, K-4, P-10, T-6 | 1A |
 | C-152 | A site put back to an earlier state without the restore tool, before any exchange shows it. It deregisters its peer, writes until it has given the last sequence the peer had received to another change, prunes its log by age to exactly that sequence, and registers the peer again, acknowledging what that asks (C-165); the registration's audit event is the one row it then holds of the stream. At the next exchange, whichever side asks, it finds another change at its log start than the peer names, stops as gone back and raises the alert, which names the peer; the peer takes nothing of the stream from it | I-10, K-1, K-4 | 1A |
@@ -1964,3 +1982,4 @@ named after the rules it exercises.
 | C-163 | A site that shows the alert of pruned history deregisters the peer it names, which ends the alert, and registers it again. Where the alert rested on the report of the peer's current incarnation, it returns at the next exchange, whichever side asks, and not before; where it rested on what an older instance of the peer has pruned of the stream it writes under, it stands again from the registration on | K-4, K-1, I-7 | 1A |
 | C-164 | A restored site has heard a report of its peer's current incarnation, deregisters the peer and registers it again. An older instance of the peer asks first, and has received more than the fence of a retired stream of the site whose incarnation it does not know. The site admits nothing of it and raises no alert of a parted stream until the peer's current incarnation has reported again and the older one has shown the same once more. Where the older instance shows another change at one sequence, the alert is raised at once | I-10, K-4 | 1A |
 | C-165 | A site deregisters its peer, writes, and prunes its own stream by age past what the peer last acknowledged. Registering the peer again is refused with the number of changes of its own streams that it no longer holds above that acknowledgement, until the request acknowledges that number and no other, as it stands then. It is refused so whether or not the site was put back meanwhile. Where retention has purged as well, the refusal gives both numbers and the request acknowledges both. A refused registration changes nothing, the peer's row included. The same at a site that was restored after its peer acknowledged 900 changes of its stream and after that stream was pruned to 1000: the stream is retired and its log start is 1000, the row still gives 900, and the number is 100, not 1000. It is not refused for this where nothing was pruned above what the peer acknowledged, nor at a first registration | K-4, K-1 | 1A |
+| C-166 | A title, a page's text, a comment, a setting and the reason of an expunge, each with U+0000 and each with half a surrogate pair, are refused as invalid, and nothing is written, at a site on either database; so is a publication that holds one in a chunk's text or heading. A received change whose payload holds one is not applied, neither as it is nor with the character replaced: it is buffered and reported as one that the site cannot read, the same on both databases, and the changes after it arrive and apply. Once its entity is purged it has left the buffer | R-9, D-9, G-3, X-5 | 1A |

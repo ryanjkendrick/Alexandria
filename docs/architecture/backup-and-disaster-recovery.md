@@ -165,11 +165,13 @@ at its pins; a backup that finds itself marked as failed stops there. So one tha
 its barrier cannot publish pins for bytes that have been swept meanwhile, nor be recorded as
 complete without them.
 
-A `backup create` that finds another's lease running waits for it. If that backup completes or fails, or
-its lease runs out, the new one goes on, and in the last case marks it as failed. If the lease is
-renewed meanwhile, the other backup is alive, and the new one is refused and names it. The wait is
-therefore never longer than one lease. It also ends at a site where no other process runs: the waiting
-process measures the running time itself, and stores the counter at the interval as every process does.
+A `backup create` that finds another backup's record at its barrier or at its pins, with a lease
+that runs, waits for it. A record that is complete or failed holds up nobody, whatever its lease
+says. If that backup completes or fails, or its lease runs out, the new one goes on, and in the last
+case marks it as failed. If the lease is renewed meanwhile, the other backup is alive, and the new
+one is refused and names it. The wait is therefore never longer than one lease. It also ends at a
+site where no other process runs: the waiting process measures the running time itself, and stores
+the counter at the interval as every process does.
 
 The lease is a reading of the running-time counter (rule K-2) and not a time of day: a wall clock
 that was far ahead when it was written, and is then put right, would otherwise hold up every backup
