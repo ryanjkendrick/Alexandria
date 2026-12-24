@@ -440,6 +440,11 @@ next exchange with the peer shows it, and the site stops for good with an alert 
 (rule I-10). What it wrote since it was put back is copied out by hand, since the site can still be
 read, and then the site is seeded from the peer or restored from a backup from before it went back.
 
+While the site is stopped it cannot write. Nor can a peer that asked it while it had that peer
+deregistered: the peer is fenced by the refusal, and only a completed exchange lifts the fence (rule
+K-4). Neither site then takes a write until the stopped one is replaced, which the operator should
+know before starting.
+
 If its peer was deregistered meanwhile, no exchange can show it until the peer is registered again,
 and by then the site may have pruned the changes that would. One of two alerts then stands:
 
@@ -449,7 +454,8 @@ and by then the site may have pruned the changes that would. One of two alerts t
   say it. Before either site is seeded from the other, the operator asks whether the site was put
   back while the peer was deregistered. If it may have been, the two are compared by hand, since the
   one that is seeded loses what it alone holds; that can be content the site itself wrote before it
-  was put back, which only the peer received.
+  was put back, which only the peer received. Seeding the site from the peer keeps that content, and
+  what the site wrote since is then what has to be carried over.
 
 ### Accidental mass deletion or malicious edits
 

@@ -624,9 +624,14 @@ sites.
   been received and asks for confirmation. Afterwards the peer's replication requests are refused
   with a distinct answer, on which the peer fences itself read-only and alerts, so that its users
   do not go on writing into a stream nobody pulls. It returns by re-registration while the
-  pruned-history check still passes, and otherwise only by being seeded. Registering it again starts
-  it with no report, so alerts and decisions that read one wait for the next exchange (K-4). That
-  exchange also shows whether either site was put back to an earlier state meanwhile (I-10).
+  pruned-history check still passes, and otherwise only by being seeded, or by seeding this site
+  from it. Which of the two is a question to ask first, since the seeded one loses what it alone
+  holds: see [the backup
+  document](backup-and-disaster-recovery.md#site-put-back-without-the-restore-tool). Registering it
+  again starts it with no report, so alerts and decisions that read one wait for the next exchange
+  (K-4). Where either site was put back to an earlier state meanwhile and the two have parted, that
+  exchange shows something: that the site has gone back, or, where the changes that would show it
+  are pruned, only pruned history, which does not say so (I-10).
 
 ## Compatibility between versions
 
