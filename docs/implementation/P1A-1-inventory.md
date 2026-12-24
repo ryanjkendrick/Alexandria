@@ -4,6 +4,9 @@ What the data model asks for against what the phase 0 model holds, at `ff2fb01`.
 **read from the code and the documents**; nothing was built or run. Where a statement rests on the
 behaviour of a package and not on this repository, it says so.
 
+Decisions 121 to 123 are later than this reading. What they add to the package is marked *1A, by decision
+122* (or 123) where it belongs below; the rest stands as it was read.
+
 Short names: *DM* is [data-model.md](../architecture/data-model.md), *Persistence* is
 `src/Alexandria.Infrastructure/Persistence`, *Sites* is `src/Alexandria.Replication/Sites`.
 
@@ -112,7 +115,8 @@ None of it is of this phase. The tables phase 0 holds stay as they are.
 | GlobalSetting | R | equal, *OriginHlc* | The entity kind is `Setting` | |
 | SiteSetting | L | absent, later | | Every setting DM names for it is of phase 2 |
 | BackupRecord | L | **absent, slice** (P1A-5 for the barrier, P1A-14) | | The values of `Step`; when an abandoned barrier lapses |
-| SiteState | L | different | Extra: `PrunedHistoryPeer`, `OlderPeerAnswered`, `PartedStreams`, `FencedAsDeregisteredWithoutPeerRow`, `LastAnsweredDeregisteredWithoutPeerRow`, `ProjectionRuleVersion` | Nothing records which break-glass passwords are still to be set after a restore, or that `--keep-site-credentials` was given (P1A-14) |
+| SiteState | L | different | Missing: `LastReportedIncarnationsWithoutPeerRow`, may be null (*1A, by decision 122*). Extra: `PrunedHistoryPeer`, `OlderPeerAnswered`, `PartedStreams`, `FencedAsDeregisteredWithoutPeerRow`, `LastAnsweredDeregisteredWithoutPeerRow`, `ProjectionRuleVersion` | Nothing records which break-glass passwords are still to be set after a restore, or that `--keep-site-credentials` was given (P1A-14) |
+| ChangeLogStart | L | **absent, slice** (*1A, by decision 122*) | Keyed by `OriginSiteId` and `OriginIncarnation`; `Sequence`; `ChangeId`, empty only where the seed named no change there | |
 
 Four site-local tables of phase 0 are not in DM: `BufferedDependency`, `PendingIncarnations`,
 `RejectedChange`, `DueEmbedding`.
@@ -186,6 +190,11 @@ The set-up is `UseSqlite(settings.ConnectionString)` and nothing else
 | (Gate 0) reads that do not take the write lock | **No, as read from the code.** A consistent read also opens a transaction that is not deferred, so a seed export or an answer to a peer holds off every writer while it reads | `EfSiteStore.cs:63` |
 | A file or in memory | The harness runs shared-cache databases **in memory**, where there is no write-ahead log; a few infrastructure tests use a file | `tests/Alexandria.Simulation/Hosting/SqliteMemoryDatabaseProvider.cs` |
 | Secure delete on each connection; the full-text index's own option; a truncating checkpoint after a purge (DM, "Sizing assumptions"; ADR-0019) | **Absent. The brief does not mention them** | no match in `src` |
+| `synchronous=FULL` on each connection (DM, "SQLite specifics"; *1A, by decision 122*) | **Not set.** The driver's build has it as its default, which nothing holds | no match in `src` |
+
+On PostgreSQL the same decision asks for two things that are absent too (*1A, by decision 122*):
+`synchronous_commit` on as a startup parameter of every connection, beside the timeouts, and a check at the
+start that the server does not run with `fsync` off.
 
 Two things follow. A pragma needs raw SQL or a hand-built command, which the architecture test reports;
 its exceptions file is under `Architecture`, which the engineer may not edit. And a queue in one process
@@ -336,6 +345,8 @@ missing from it: the receipt's audit class, reads without the write lock, and se
 | 25 | A seed holds no row of any site-local table, sessions, login state, pins, jobs and blobs by name | DM; I-9 |
 | 26 | A receipt of an audit event carries the event's class, on the local, the received and the seeded path | Gate 0 (question 20) |
 | 27 | Two principals cannot hold one sign-in name at one site; what two sites do is for the ruling | Question 2 |
+| 28 | Every connection of the store commits durably, on both providers, whatever the database's default; the check of `fsync` finds what the server says | DM, "Commits are durable" (*1A, by decision 122*) |
+| 29 | A database with tables and no history of migrations is refused and left as it was; a site opened on one with no schema fails and makes none | Decision 123 |
 
 Tests 2, 4, 17, 18, 23, 26 and 27 wait for a ruling. No test of a session's fields is proposed, since no
 document gives them.
