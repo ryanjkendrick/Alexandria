@@ -194,6 +194,9 @@ internal sealed class ScriptedSandbox(string scratchRoot) : IExtractionSandbox, 
         StandardOutput = SelfTestReport.ToBytes(orders.Nonce, [new AttemptResult(Attempts[job.Selection.Extractor][0], AttemptVerdict.Succeeded, "-")]),
     };
 
+    /// <summary>What a child does once it has gone beyond its scratch limit.</summary>
+    public void SignBeyond(ExtractionJob job) => File.WriteAllText(Path.Combine(ScratchOf(job), SelfTestSignals.BeyondFile), "1\n");
+
     /// <summary>A job's scratch directory, while it runs.</summary>
     public string ScratchOf(ExtractionJob job) => Path.Combine(scratchRoot, job.Id.ToString("N"));
 

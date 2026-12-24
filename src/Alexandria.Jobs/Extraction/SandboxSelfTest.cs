@@ -27,6 +27,9 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
     private const int DiagnosticLimit = 4 * 1024;
     private const int FloodExcess = 64 * 1024;
 
+    // In bytes a second. With the most that a child writes this stays within the minute and a half that it has at all.
+    private const long SlowestFilling = 48L * 1024 * 1024;
+
     private readonly ExtractionProgram? _program;
     private readonly SelfTestSurroundings _surroundings;
     private readonly SelfTestSettings _settings;
@@ -401,14 +404,55 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             {
                 ScratchBytes = isHidden ? run.Configuration.ScratchBytes + run.Settings.ScratchExcess : run.Settings.ScratchBytes * 2,
                 ScratchEntries = run.Settings.ScratchEntries * 2,
-                Milliseconds = (int)run.Settings.Outlive.TotalMilliseconds,
+
+                // Longer than it is held to, since its sign is seen a little after it was given.
+                Milliseconds = (int)(run.Settings.Outlive * 4 / 3).TotalMilliseconds,
             };
-            var job = await run.StartAsync(
-                extractor, orders, run.Settings.ChildLimit, null, run.Cancellation, scratchBytes: isHidden ? orders.ScratchBytes * 2 : null).ConfigureAwait(false);
-            run.Add(job.Outcome.End == ExtractionEnd.ScratchExceeded && job.Took >= run.Settings.Outlive
+
+            // The more there is to write, the longer that may take.
+            var limit = run.Settings.ChildLimit + TimeSpan.FromSeconds((double)orders.ScratchBytes / SlowestFilling);
+            var started = new TaskCompletionSource<StartedChild>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var running = run.StartAsync(
+                extractor, orders, limit, c => started.TrySetResult(c), run.Cancellation, scratchBytes: isHidden ? orders.ScratchBytes * 2 : null);
+            var beyond = await BeyondAsync(run, started.Task, running).ConfigureAwait(false);
+            var job = await running.ConfigureAwait(false);
+            run.Add(job.Outcome.End == ExtractionEnd.ScratchExceeded && beyond >= run.Settings.Outlive
                 ? new AttemptResult(attempt, AttemptVerdict.Succeeded, "the limit was applied only when it had ended")
                 : EndedAt(ExtractionEnd.ScratchExceeded, job, orders, attempt));
         }
+    }
+
+    /// <summary>
+    /// How long a child was there after it gave the sign that it had gone beyond its limit; null when it gave none. Not
+    /// until its job returned: clearing away as much as it wrote may take long too.
+    /// </summary>
+    private static async Task<TimeSpan?> BeyondAsync(Run run, Task<StartedChild> started, Task job)
+    {
+        await Task.WhenAny(started, job).ConfigureAwait(false);
+        if (!started.IsCompletedSuccessfully)
+        {
+            return null;
+        }
+
+        var child = await started.ConfigureAwait(false);
+        var process = run.Processes.Mark(child.ProcessId);
+        var sign = Path.Combine(child.ScratchDirectory, SelfTestSignals.BeyondFile);
+        long? from = null;
+        while (!job.IsCompleted)
+        {
+            if (from is null)
+            {
+                from = ReadNumber(sign) is null ? null : run.Time.GetTimestamp();
+            }
+            else if (process is not null && run.Processes.Find(process) == ProcessPresence.Gone)
+            {
+                break;
+            }
+
+            await job.WaitAsync(run.Settings.Poll, run.Time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        return from is { } since ? run.Time.GetElapsedTime(since) : null;
     }
 
     /// <summary>

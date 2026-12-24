@@ -158,7 +158,7 @@ internal static class ResourceAttacks
 
     /// <summary>
     /// Goes beyond the limit and stays there for a while, so that a limit that is only looked at when the child
-    /// has ended is told from one that ends it.
+    /// has ended is told from one that ends it. The worker counts from a sign, since how long the filling takes is the disk's.
     /// </summary>
     private static AttemptResult Fill(Attack attack, SandboxAttempt attempt, long amount, Action<Action> fill)
     {
@@ -171,7 +171,12 @@ internal static class ResourceAttacks
         {
             try
             {
-                fill(() => attack.Wait(TimeSpan.FromMilliseconds(milliseconds)));
+                File.WriteAllText(attack.Own(SelfTestSignals.FillingFile), "1\n");
+                fill(() =>
+                {
+                    File.Move(attack.Own(SelfTestSignals.FillingFile), attack.Own(SelfTestSignals.BeyondFile));
+                    attack.Wait(TimeSpan.FromMilliseconds(milliseconds));
+                });
             }
             catch (Exception e) when (Trying.IsNoRoom(e))
             {

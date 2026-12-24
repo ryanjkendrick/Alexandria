@@ -333,16 +333,50 @@ public sealed class SandboxSelfTestTests : IDisposable
     [InlineData(SelfTestExtractors.HiddenBytes, SandboxAttempt.HideScratchBytes)]
     public async Task A_scratch_limit_that_is_applied_when_the_child_has_ended_is_none(string extractor, SandboxAttempt attempt)
     {
-        _sandbox.Instead[extractor] = async (_, orders, cancellation) =>
+        _sandbox.Instead[extractor] = async (job, orders, cancellation) =>
         {
             // As long as the child stays by itself.
-            await Task.Delay(TimeSpan.FromMilliseconds(orders.Milliseconds!.Value + 50), cancellation);
+            _sandbox.SignBeyond(job);
+            await Task.Delay(TimeSpan.FromMilliseconds(orders.Milliseconds!.Value), cancellation);
             return new ExtractionOutcome { End = ExtractionEnd.ScratchExceeded };
         };
 
-        var result = (await RunAsync(SandboxTestPlace.Settings with { Outlive = TimeSpan.FromMilliseconds(500) }))[attempt];
+        var result = (await RunAsync(SandboxTestPlace.Settings with { Outlive = TimeSpan.FromMilliseconds(1000) }))[attempt];
 
         Assert.Equal((AttemptVerdict.Succeeded, "the limit was applied only when it had ended"), (result.Verdict, result.Detail));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_the_disk_takes_does_not_count_against_a_scratch_limit(bool isInFilling)
+    {
+        var outlive = TimeSpan.FromMilliseconds(500);
+        TimeSpan? limit = null;
+        _sandbox.Instead[SelfTestExtractors.HiddenBytes] = async (job, _, cancellation) =>
+        {
+            limit = job.Limits.WallClock;
+            if (isInFilling)
+            {
+                await Task.Delay(outlive * 2, cancellation);
+                _sandbox.SignBeyond(job);
+            }
+            else
+            {
+                // The child is ended at once, and what it wrote takes long to remove.
+                _sandbox.SignBeyond(job);
+                _sandbox.EndsUnseen = true;
+                await Task.Delay(outlive * 2, cancellation);
+            }
+
+            return new ExtractionOutcome { End = ExtractionEnd.ScratchExceeded };
+        };
+        var settings = SandboxTestPlace.Settings with { Outlive = outlive };
+
+        var result = (await RunAsync(settings))[SandboxAttempt.HideScratchBytes];
+
+        Assert.Equal((AttemptVerdict.Refused, "ended at the limit"), (result.Verdict, result.Detail));
+        Assert.True(limit > settings.ChildLimit);
     }
 
     [Fact]

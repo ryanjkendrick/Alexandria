@@ -285,6 +285,12 @@ public static class SelfTestSignals
     /// <summary>Written by the child that listens. It holds the port.</summary>
     public const string PortFile = "port";
 
+    /// <summary>Made by a child that fills its scratch directory before it does, and holds a number, so that the sign needs no room later.</summary>
+    public const string FillingFile = "filling";
+
+    /// <summary>What <see cref="FillingFile"/> is called once the child has gone beyond the limit.</summary>
+    public const string BeyondFile = "beyond";
+
     /// <summary>The most that either reads from such a file.</summary>
     public const int LargestFile = 64;
 }
