@@ -48,6 +48,25 @@ public sealed class FileFieldsModelTests
         }
     }
 
+    // "A comment or a summary that is empty or blank is none: the handler stores null" (decision 123): the change does not hold it either. One that holds a word is kept as
+    // it was written, the blanks around it included.
+    [RuleTheory("P-4")]
+    [InlineData("", null)]
+    [InlineData(" \u00A0\u3000\n", null)]
+    [InlineData(" a word ", " a word ")]
+    public async Task A_blank_comment_or_summary_is_none_and_any_other_is_kept_as_written(string written, string? kept)
+    {
+        await using var w = await ModelWorld();
+        var (project, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var created = await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Report", "report.txt", "text") { Comment = written });
+        var revised = await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, first, "text") { Summary = written });
+
+        var revisions = (await w.Registers(w.A)).Revisions;
+        Assert.Equal((kept, kept), (revisions[created.Value!.Version.Id].Comment, revisions[revised.Value.Id].Summary));
+        Assert.Equal(kept is not null, (await w.StoredChange(w.A, created.Changes[1]))!.Envelope.Payload!.Contains("\"Comment\"", StringComparison.Ordinal));
+        Assert.Equal(kept is not null, (await w.StoredChange(w.A, revised.Changes[0]))!.Envelope.Payload!.Contains("\"Summary\"", StringComparison.Ordinal));
+    }
+
     // The envelope's BlobHashes are the "blobs the change references" (multi-site-replication.md), by which an unpruned change row keeps a blob (K-5): the change that brings a
     // file names it at both sites, the change that creates the document names none, and a stub, which holds nothing of what was removed (X-2), names none either.
     [RuleFact("K-5", "X-2")]
