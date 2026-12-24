@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Alexandria.Core;
+using Alexandria.Core.Projections;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
 using Alexandria.Replication.Derived;
@@ -21,8 +22,16 @@ public sealed record PrincipalRequest(PrincipalKind Kind, string DisplayName)
     public bool IsDirectory => IdentityProvider is not null;
 }
 
-/// <summary>The fields of a local credential a write sets; null leaves a field. The password is given in clear and stored hashed.</summary>
-public sealed record CredentialEdit(FieldValue<string>? Password, FieldValue<bool>? IsEnabled, FieldValue<bool>? IsBreakGlass, FieldValue<bool>? MustChangePassword);
+/// <summary>
+/// The fields of a local credential a write sets; null leaves a field. The password is given in clear and
+/// stored hashed; a sign-in name is given in any case of its letters, or as null to have none (P-10).
+/// </summary>
+public sealed record CredentialEdit(
+    FieldValue<string>? Password,
+    FieldValue<bool>? IsEnabled,
+    FieldValue<bool>? IsBreakGlass,
+    FieldValue<bool>? MustChangePassword,
+    FieldValue<string?>? SignInName = null);
 
 /// <summary>One relation register to write (R-3, R-8), on the row whose identifier is derived from what it relates.</summary>
 public abstract record MemberRequest
@@ -133,7 +142,10 @@ public sealed class UpdatePrincipalWrite(
 /// <summary>
 /// Writes a local credential's registers, each with its own HLC (R-2): its creation the first time
 /// for a principal, keyed by the principal (N-2), an update after. A password is stored hashed, with
-/// a salt from the injected random source; disabling writes <c>IsEnabled</c> false (R-3).
+/// a salt from the injected random source; disabling writes <c>IsEnabled</c> false (R-3). A sign-in name
+/// is refused as invalid where it is none by its form, or where another credential here holds it, enabled
+/// or not; one that leaves the register as it is, the name it holds already or none over none, is not
+/// written, since a higher HLC could lose the name (P-10).
 /// </summary>
 public sealed class SetCredentialWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId principal, CredentialEdit edit)
     : LocalWrite<bool>(environment, runTime)
@@ -142,22 +154,39 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
     // so that the lock is not held for the hash's time.
     private readonly FieldValue<string>? _hash = edit.Password is { } password ? new(PasswordHashes.Hash(password.Value, environment)) : null;
     private bool _exists;
+    private FieldValue<string?>? _name;
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (await reader.Find<PrincipalRow>(principal, cancellationToken) is not { Kind: PrincipalKind.User })
+        if (await reader.Find<PrincipalRow>(principal, cancellationToken) is not { Kind: PrincipalKind.User }
+            || edit.SignInName is { Value: { } given } && !SignInNames.IsValid(given))
         {
             return WriteRefusal.Invalid;
         }
 
-        _exists = await reader.Find<LocalCredentialRow>(principal, cancellationToken) is not null;
+        var held = await reader.Find<LocalCredentialRow>(principal, cancellationToken);
+        _exists = held is not null;
+        if (edit.SignInName is { } written)
+        {
+            var name = written.Value is { } text ? SignInNames.Normalise(text) : null;
+            if (name != held?.SignInName)
+            {
+                if (name is not null && await reader.IsSignInNameHeld(name, principal, cancellationToken))
+                {
+                    return WriteRefusal.Invalid;
+                }
+
+                _name = new FieldValue<string?>(name);
+            }
+        }
+
         return null;
     }
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         var entity = new EntityRef(EntityKind.LocalCredential, principal);
-        if (_exists && _hash is null && edit is { IsEnabled: null, IsBreakGlass: null, MustChangePassword: null })
+        if (_exists && _hash is null && _name is null && edit is { IsEnabled: null, IsBreakGlass: null, MustChangePassword: null })
         {
             // An update that sets no field changes nothing and writes nothing (decision 47).
             return true;
@@ -166,7 +195,7 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
         if (_exists)
         {
             await writer.Record(
-                entity, OperationKind.Update, new LocalCredentialUpdatePayload(_hash, edit.IsEnabled, edit.IsBreakGlass, edit.MustChangePassword), actor);
+                entity, OperationKind.Update, new LocalCredentialUpdatePayload(_hash, edit.IsEnabled, edit.IsBreakGlass, edit.MustChangePassword, _name), actor);
         }
         else
         {
@@ -177,7 +206,8 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
                     _hash?.Value ?? string.Empty,
                     edit.IsEnabled?.Value ?? true,
                     edit.IsBreakGlass?.Value ?? false,
-                    edit.MustChangePassword?.Value ?? false),
+                    edit.MustChangePassword?.Value ?? false,
+                    _name?.Value),
                 actor,
                 new ValueSet<EntityRef>([new EntityRef(EntityKind.Principal, principal)]));
         }

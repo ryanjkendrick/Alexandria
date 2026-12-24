@@ -283,7 +283,10 @@ public sealed partial class ProductSiteHost
                 Reg(c.PasswordHash, c.FieldHlcs, nameof(LocalCredentialRow.PasswordHash), c.UpdatedHlc),
                 Reg(c.IsEnabled, c.FieldHlcs, nameof(LocalCredentialRow.IsEnabled), c.UpdatedHlc),
                 Reg(c.IsBreakGlass, c.FieldHlcs, nameof(LocalCredentialRow.IsBreakGlass), c.UpdatedHlc),
-                Reg(c.MustChangePassword, c.FieldHlcs, nameof(LocalCredentialRow.MustChangePassword), c.UpdatedHlc))),
+                Reg(c.MustChangePassword, c.FieldHlcs, nameof(LocalCredentialRow.MustChangePassword), c.UpdatedHlc))
+            {
+                SignInName = Reg(c.SignInName, c.FieldHlcs, nameof(LocalCredentialRow.SignInName), c.UpdatedHlc),
+            }),
             ModelProfiles = Map(rows.OfType<ModelProfileRow>(), p => p.Id, p => new ModelProfileView(
                 p.Entity,
                 p.Name,

@@ -53,15 +53,15 @@ Entry points not driven: `Initialise` beyond what making the pair does, `Registe
 `PublishEmbeddings`, `ReceiveOutOfStream`, `OpenPull` and `PullChanges` on their own,
 `PullChunkSets` on its own, `EnableReplication`, and the single committer in place of the row lock.
 
-Fields that exist in code and are not marked: a project's `Description` (no write sets it), the
-media type of an attachment or version (the writes take none), and what only a peer or a seed can
-bring rather than a write here.
+Fields that exist in code and are not marked: a project's `Description` (no write sets it), a
+chunk's `Heading` and `Location` (the test publishes bare texts, which have neither), and what only a
+peer or a seed can bring rather than a write here.
 
-Fields of the data model with no code yet: a document version's `Comment`; a chunk's `Heading` and
-`Location`; a citation's `Location`; a page's `Slug`; ingestion state's `Error`; an embedding
-space's `ModelName`; a model profile's `Parameters` and `EndpointIdentity`; an inference host's
-`Name` and `Address`; a personal access token's `Name`; a site's `PublicAddress`; a replication
-peer's `ReplicationUrl` and `LastError`; and the directory's user profile fields.
+Fields of the data model with no code yet: a citation's `Location`; a page's `Slug`; ingestion
+state's `Error`; an embedding space's `ModelName`; a model profile's `Parameters` and
+`EndpointIdentity`; an inference host's `Name` and `Address`; a personal access token's `Name`; a
+site's `PublicAddress`; a replication peer's `ReplicationUrl` and `LastError`; and the directory's
+user profile fields.
 
 ## What the web hosts and the content host owe
 

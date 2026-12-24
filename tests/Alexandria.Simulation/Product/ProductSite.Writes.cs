@@ -49,9 +49,9 @@ public sealed partial class ProductSiteHost
             CreateLabel l => Map(await _site.CreateLabel(actor, l.Name), r => r),
             CreatePrincipal p => Map(await _site.CreatePrincipal(actor, RequestOf(p.Principal)), r => r),
             UpdatePrincipal u => Map(await _site.UpdatePrincipal(actor, u.Principal.Id, F(u.DisplayName), F(u.IsDisabled)), Nothing),
-            SetCredential { SignInName.IsSet: true } => throw Missing("SetCredential.SignInName", "P1A-1"),
             SetCredential s => Map(
-                await _site.SetCredential(actor, s.Principal.Id, new CredentialEdit(F(s.Password), F(s.IsEnabled), F(s.IsBreakGlass), F(s.MustChangePassword))),
+                await _site.SetCredential(
+                    actor, s.Principal.Id, new CredentialEdit(F(s.Password), F(s.IsEnabled), F(s.IsBreakGlass), F(s.MustChangePassword), F(s.SignInName))),
                 Nothing),
             SetMember s => Map(await _site.SetMember(actor, RequestOf(s.Relation)), r => r),
             CreateModelProfile c => Map(

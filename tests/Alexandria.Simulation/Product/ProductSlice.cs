@@ -158,8 +158,11 @@ public static class ProductSlice
 
     /// <summary>Gives a principal's local credential a sign-in name, or none, and changes nothing else of it (P-10; decision 108).</summary>
     public static Task<LocalWriteOutcome<bool>> SetSignInName(
-        SiteService site, EntityRef actor, EntityId principal, string? name, CancellationToken cancellationToken) =>
-        throw Missing(nameof(SetSignInName));
+        SiteService site, EntityRef actor, EntityId principal, string? name, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return site.SetCredential(actor, principal, new CredentialEdit(null, null, null, null, new FieldValue<string?>(name)), cancellationToken);
+    }
 
     // ---- Handlers whose request changes shape in this package, for tests that need them as they are ------------
 

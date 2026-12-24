@@ -75,7 +75,7 @@ public sealed partial class SiteService
             await stamped.Record(
                 new EntityRef(EntityKind.LocalCredential, administrator.Id),
                 OperationKind.Create,
-                new LocalCredentialPayload(string.Empty, IsEnabled: true, IsBreakGlass: false, MustChangePassword: true),
+                new LocalCredentialPayload(string.Empty, IsEnabled: true, IsBreakGlass: false, MustChangePassword: true, SignInName: null),
                 actor: null,
                 new ValueSet<EntityRef>([administrator]));
 

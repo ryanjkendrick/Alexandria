@@ -50,6 +50,12 @@ public interface ISiteReader
     Task<T?> Find<T>(EntityId key, CancellationToken cancellationToken)
         where T : ReplicatedRow;
 
+    /// <summary>
+    /// Whether a local credential other than <paramref name="except"/>'s, enabled or not, holds the sign-in name,
+    /// which is given in its stored form (P-10): one probe of the index on the names.
+    /// </summary>
+    Task<bool> IsSignInNameHeld(string name, EntityId except, CancellationToken cancellationToken);
+
     /// <summary>Every row of one replicated table, in key order.</summary>
     Task<IReadOnlyList<T>> All<T>(CancellationToken cancellationToken)
         where T : ReplicatedRow;

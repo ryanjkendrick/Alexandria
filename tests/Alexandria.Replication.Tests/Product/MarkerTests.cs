@@ -71,7 +71,7 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
         ("group name", async d => d.Group = await d.Commit(d.A.CreatePrincipal(d.Admin, new PrincipalRequest(PrincipalKind.Group, d.Mark())))),
         ("directory principal", async d => await d.Commit(d.A.CreatePrincipal(d.Admin, new PrincipalRequest(PrincipalKind.User, d.Mark()) { IdentityProvider = d.Mark(), Realm = d.Mark(), ExternalId = d.Mark() }))),
         ("principal new display name", async d => await d.Commit(d.A.UpdatePrincipal(d.Admin, d.User.Id, new(d.Mark()), null))),
-        ("password", async d => await d.Commit(d.A.SetCredential(d.Admin, d.User.Id, new CredentialEdit(new(d.Mark()), new(true), null, null)))),
+        ("password and sign-in name", async d => await d.Commit(d.A.SetCredential(d.Admin, d.User.Id, new CredentialEdit(new(d.Mark()), new(true), null, null, new(d.Mark()))))),
         ("model profile name and model", async d => d.Profile = await d.Commit(d.A.CreateModelProfile(d.Admin, new ProfileRequest(d.Mark(), ModelRole.Chat, ModelBackend.External, d.Mark(), null, true)))),
         ("model profile update", async d => await d.Commit(d.A.UpdateModelProfile(d.Admin, d.Profile.Id, new(false), new(true)))),
         ("project member", async d => await d.Commit(d.A.SetMember(d.Admin, new MemberRequest.ProjectMember(d.Project.Id, d.User.Id, ProjectRole.Editor)))),

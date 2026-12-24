@@ -218,6 +218,7 @@ internal static class IdentityRules
         var row = new LocalCredentialRow
         {
             PrincipalId = change.EntityId,
+            SignInName = p.SignInName,
             PasswordHash = p.PasswordHash,
             IsEnabled = p.IsEnabled,
             IsBreakGlass = p.IsBreakGlass,
@@ -227,7 +228,8 @@ internal static class IdentityRules
                 nameof(LocalCredentialRow.PasswordHash),
                 nameof(LocalCredentialRow.IsEnabled),
                 nameof(LocalCredentialRow.IsBreakGlass),
-                nameof(LocalCredentialRow.MustChangePassword)),
+                nameof(LocalCredentialRow.MustChangePassword),
+                nameof(LocalCredentialRow.SignInName)),
             UpdatedHlc = change.Hlc,
             OriginHlc = change.Hlc,
             Origin = change.Coordinates,
@@ -240,7 +242,8 @@ internal static class IdentityRules
             (held, written) => MergeCredential(
                 held,
                 written.OriginHlc,
-                new LocalCredentialUpdatePayload(new(written.PasswordHash), new(written.IsEnabled), new(written.IsBreakGlass), new(written.MustChangePassword))),
+                new LocalCredentialUpdatePayload(
+                    new(written.PasswordHash), new(written.IsEnabled), new(written.IsBreakGlass), new(written.MustChangePassword), new(written.SignInName))),
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc });
     }
 
@@ -259,6 +262,7 @@ internal static class IdentityRules
             IsEnabled = RowRules.Take(m, nameof(LocalCredentialRow.IsEnabled), p.IsEnabled, held.IsEnabled),
             IsBreakGlass = RowRules.Take(m, nameof(LocalCredentialRow.IsBreakGlass), p.IsBreakGlass, held.IsBreakGlass),
             MustChangePassword = RowRules.Take(m, nameof(LocalCredentialRow.MustChangePassword), p.MustChangePassword, held.MustChangePassword),
+            SignInName = RowRules.Take(m, nameof(LocalCredentialRow.SignInName), p.SignInName, held.SignInName),
         };
         return (row with { FieldHlcs = m.FieldHlcs, UpdatedHlc = m.Highest }, m.HeldThisWrite);
     }

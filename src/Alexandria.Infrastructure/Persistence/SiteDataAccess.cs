@@ -235,6 +235,9 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Id)];
     }
 
+    public Task<bool> IsSignInNameHeld(string name, EntityId except, CancellationToken cancellationToken) =>
+        context.Set<LocalCredentialRow>().AsNoTracking().AnyAsync(c => c.SignInName == name && c.PrincipalId != except, cancellationToken);
+
     public async Task<IReadOnlyList<DocumentVersionRow>> VersionsOf(EntityId document, CancellationToken cancellationToken)
     {
         var rows = await context.Set<DocumentVersionRow>().AsNoTracking().Where(v => v.DocumentId == document).ToListAsync(cancellationToken);
