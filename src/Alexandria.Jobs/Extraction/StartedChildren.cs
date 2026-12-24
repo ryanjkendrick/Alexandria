@@ -19,6 +19,12 @@ internal sealed class WatchedChild(StartedChild child, ProcessMark? process, str
     /// <summary>What is wrong with whom it ran as, in the worker's own words; null when nothing is.</summary>
     public string? Fault { get; set; }
 
+    /// <summary>
+    /// True once it was seen to have gone. Nobody asks again then: another process may have its number by now, and where
+    /// its start could not be read nothing would tell the two apart.
+    /// </summary>
+    public bool HasGone { get; set; }
+
     /// <summary>True when the sandbox has said that it set the job's directory aside, so that it is out of every child's reach.</summary>
     public bool IsSetAside { get; set; }
 
@@ -184,8 +190,17 @@ internal sealed class StartedChildren(IProcessTable processes)
         !other.IsOver && !other.IsSetAside && !other.SharesDirectoryWith(next) && other.IsDirectoryThere() != false;
 
     // Without its start the process cannot be told from another of its number, but none is none.
-    private ProcessPresence PresenceOf(WatchedChild child) =>
-        child.Process is { } process ? processes.Find(process)
-        : processes.Find(child.Child.ProcessId) == ProcessPresence.Gone ? ProcessPresence.Gone
-        : ProcessPresence.Unknown;
+    private ProcessPresence PresenceOf(WatchedChild child)
+    {
+        var presence = child.HasGone ? ProcessPresence.Gone
+            : child.Process is { } process ? processes.Find(process)
+            : processes.Find(child.Child.ProcessId) == ProcessPresence.Gone ? ProcessPresence.Gone
+            : ProcessPresence.Unknown;
+        if (presence == ProcessPresence.Gone)
+        {
+            child.HasGone = true;
+        }
+
+        return presence;
+    }
 }

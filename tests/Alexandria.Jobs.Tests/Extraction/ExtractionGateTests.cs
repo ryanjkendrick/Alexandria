@@ -465,6 +465,30 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         Assert.Empty(_processes.Ended);
     }
 
+    [Fact]
+    public async Task A_child_that_was_seen_to_have_gone_is_not_back_when_a_stranger_has_its_number()
+    {
+        _sandbox.Configuration = _sandbox.Configuration with { Identities = SandboxIdentities.Fixed("nobody", "somebody") };
+        await _gate.CheckAsync(Cancellation);
+
+        // It had gone before its start or its owner could be read, so that it is known by its number alone.
+        _processes.CanMark = false;
+        _processes.Owner = null;
+        Assert.Equal(ExtractionGate.NotSeen, (await ExtractAsync()).Reason);
+        _processes.CanMark = true;
+        _processes.Owner = "nobody";
+        _processes.Strangers.Add(StubSandbox.Child);
+
+        // Neither the next job under the same identity nor a test takes the stranger for it.
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+        Assert.True(_gate.Status.IsEnabled);
+        _processes.CanMark = false;
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+        _processes.Strangers.Add(StubSandbox.Child + 2);
+        Assert.True((await _gate.CheckAsync(Cancellation)).IsEnabled);
+        Assert.Empty(_processes.Ended);
+    }
+
     [Theory]
     [InlineData("completed")]
     [InlineData("failed")]
@@ -1110,7 +1134,10 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
         public ProcessPresence Find(ProcessMark process) => Afterwards;
 
-        public ProcessPresence Find(int id) => Afterwards;
+        /// <summary>The numbers that other processes have by now.</summary>
+        public HashSet<int> Strangers { get; } = [];
+
+        public ProcessPresence Find(int id) => Strangers.Contains(id) ? ProcessPresence.Running : Afterwards;
 
         public ProcessPresence FindByStart(ExtractionProgram program, ProcessMark process) => Afterwards;
 
