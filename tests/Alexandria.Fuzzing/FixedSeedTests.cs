@@ -3598,6 +3598,15 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(16, "b4", true, false, true, true, null),
             new ConvergeStep(17),
         ])),
+
+        // Seed 105,131 reduced (decision 124, N-2): a directory group and a directory user with one external identifier are one principal,
+        // which stays a group (15, 16); a credential is set on it (81), and refused as invalid.
+        ("s105131-a-credential-for-a-group", new History(105131UL, true,
+        [
+            new CreatePrincipalStep(15, "B", "u15", "DirectoryGroup", "Sam", "ext0"),
+            new CreatePrincipalStep(16, "B", "u16", "DirectoryUser", "Pat", "ext0"),
+            new SetCredentialStep(81, "B", "u16", null, null, false, null),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4285,6 +4294,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["s105038-the-newest-fenced-beside-a-restore-left-to-f8"] = new(7, 0)
         {
             Counters = [Ledger.RetiredWhereNoPeerAnswers, Oracle.RetiredPeerHolderGoneKey],
+        },
+        ["s105131-a-credential-for-a-group"] = new(3, 0)
+        {
+            Facts = [(81, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")],
         },
         ["k4-fenced-site-neither-deregisters-nor-registers-its-peer"] = new(11, 0)
         {

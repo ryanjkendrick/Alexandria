@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 172 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 173 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 172 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 173 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1996,17 +1996,17 @@ on `develop`, without this change. It is traced in the next section.
 ## Seeds 105,001 to 105,600: four with findings, traced
 
 The hosted survey drew the range with the excuses above in place: 596 clean, 599 compared to the end. All four replay as it reported
-them. The two that are the fuzzer's own are corrected here; the other two are known findings (`KnownFindingTests`), recorded with
-what they find and why.
+them. The two that are the fuzzer's own are corrected here; the model is corrected for 105,131 (decision 124); 105,422 is a known
+finding (`KnownFindingTests`), recorded with what it finds and why.
 
 | Seed | What was found | Side | Steps |
 |---|---|---|---|
 | 105,422 | a site that never registered a peer is put back, writes another change at the sequence its peer was seeded to, and prunes it: two histories join in silence (I-10) | the rule, already changed by decision 122; as 104,362 | 9 |
-| 105,131 | a credential set for a group: the product refuses it as invalid, the model writes it | the model, by the lead's ruling; open | 3 |
+| 105,131 | a credential set for a group: the product refuses it as invalid, the model writes it | the model (decision 124); corrected | 3 |
 | 105,382 | the convergence point does not replace a site gone back to before its current incarnation, so the peer's restore waits for ever | the fuzzer; corrected | 16 |
 | 105,038 | the ledger judges a retired instance whose only peer is a restore that ruling F-8 leaves replaying | the fuzzer; corrected | 7 |
 
-Three of the four are the same in the product and the model; 105,131 is the one disagreement.
+Three of the four are the same in the product and the model; 105,131 was the one disagreement.
 
 *The summary of a run.* It prints the first five findings, and one world's are added after the other's, so a ledger finding could look
 like the product's alone where the model has it too: 105,038 was read so. Where it leaves findings out it now ends with a line such as
@@ -2024,8 +2024,10 @@ run: neither side has it yet. C-152 and C-158 are the nearest cases; neither has
 
 *105,131.* A directory group and a directory user with one external identifier derive one principal (N-2), which stays a group. The
 history then sets its credential. A local group shows the same in two steps. It is not the case of no name over no name (decision
-123). It is rare because the generator sets credentials for users only. The lead ruled that a credential belongs to a user: the product
-is right, and the model is to refuse it as invalid. The known finding's test says "clean now" once it does.
+123). It is rare because the generator sets credentials for users only. By decision 124 a credential is set on a user only:
+the product was right, and the model now refuses it as invalid too. The history and the whole seed are clean and
+compared to the end, and the history is in the fixed set, 173 in all, as `s105131-a-credential-for-a-group` (3 steps), held to the
+refusal by a fact. It needs no count. With it `FixedSeedTests` and `KnownFindingTests` pass, 365 tests, on a busy machine.
 
 *105,382.* B#2, an isolated restore, is enabled, and its new incarnation becomes B's current one. B#2 is put back to a backup from
 before that, is enabled again and stops as gone back, with its alert; B#3, the newest, is retired. No instance holds B's current
@@ -2054,7 +2056,7 @@ again after it, a longer form of the history (24 steps) is clean.
   A ledger test holds it there: with the instance shown as not retired, with the peer's restore shown open, or with the instance's
   cursors shown past what it stored, there is a finding.
 
-The two reduced histories are in the fixed set, 172 in all: `s105382-gone-back-to-before-the-current-incarnation` (16 steps) and
+The two reduced histories are in the fixed set, 172 in all with them: `s105382-gone-back-to-before-the-current-incarnation` (16 steps) and
 `s105038-the-newest-fenced-beside-a-restore-left-to-f8` (7). Each new count has a floor of 1. The second also raises three
 ceilings: those of rulings F-3 and F-8, whose states it is in, by one each, and by two that of the changes held only at an instance no
 exchange reaches.
@@ -2078,7 +2080,7 @@ Of the range, 56 seeds (105,057 to 105,112) are clean and compared to the end, w
 any of them, so they show only that nothing else moved. The whole seeds 105,038 and 105,382, where they act, and 100,246 and 101,245,
 which are in ruling F-8's state too, are clean and compared to the end with the last form.
 
-*Known findings.* `KnownFindingTests` holds 105,422 and 105,131. It fails only where a history finds something else than recorded, and
+*Known findings.* `KnownFindingTests` holds 105,422. It fails only where a history finds something else than recorded, and
 says so when one is clean, which then belongs in the fixed set. The histories of A, B and D of the seeds 104,001 to 104,600 could go there too; they were not added.
 
 ## Round twenty-one
