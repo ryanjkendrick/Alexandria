@@ -546,7 +546,10 @@ internal static class Recomputation
                 case ("LocalCredential", "Create"):
                 case ("LocalCredential", "Update"):
                     // R-2, N-2: one row per principal, however many sites created it; each field its own register.
-                    var blank = new CredentialView(Payload.Reference(body, "Principal"), new(string.Empty, default), new(false, default), new(false, default), new(false, default));
+                    var blank = new CredentialView(Payload.Reference(body, "Principal"), new(string.Empty, default), new(false, default), new(false, default), new(false, default))
+                    {
+                        SignInName = new(null, default),
+                    };
                     var credential = credentials.GetValueOrDefault(id, blank);
                     credentials[id] = credential with
                     {
@@ -556,6 +559,7 @@ internal static class Recomputation
                         MustChangePassword = Payload.Has(body, "MustChangePassword")
                             ? Put(credential.MustChangePassword, Payload.Flag(body, "MustChangePassword"), hlc)
                             : credential.MustChangePassword,
+                        SignInName = Payload.Has(body, "SignInName") ? Put(credential.SignInName!.Value, (string?)body["SignInName"], hlc) : credential.SignInName,
                     };
                     break;
                 case ("AuditEvent", "Create"):

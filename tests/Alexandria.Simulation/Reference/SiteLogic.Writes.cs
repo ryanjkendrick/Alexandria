@@ -10,6 +10,12 @@ internal sealed partial class SiteLogic
 {
     private static readonly Regex s_projectKey = new("^[A-Za-z0-9-]+$", RegexOptions.CultureInvariant);
 
+    /// <summary>P-10: 1 to 64 characters of the ASCII letters and digits, the full stop, the hyphen and the low line; \z, since $ also matches before a final line feed.</summary>
+    private static readonly Regex s_signInName = new("^[A-Za-z0-9._-]{1,64}\\z", RegexOptions.CultureInvariant);
+
+    /// <summary>P-10: the form of a UUID, with its hyphens or without them, which no name may have.</summary>
+    private static readonly Regex s_uuid = new("^([0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})\\z", RegexOptions.CultureInvariant);
+
     /// <summary>The state a write validates against: the rows and the projections, recomputed from nothing.</summary>
     private sealed record Seen(RegisterState Rows, ProjectionState Projections);
 
@@ -664,14 +670,40 @@ internal sealed partial class SiteLogic
             return Refused<Done>(RefusalKind.Invalid);
         }
 
-        var exists = rows.Credentials.ContainsKey(write.Principal.Id);
+        // P-10: the form of a name, "compared in their lower-case form, which is the form stored".
+        var name = write.SignInName.IsSet ? write.SignInName.Value : null;
+        if (name is not null && (!s_signInName.IsMatch(name) || s_uuid.IsMatch(name)))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        name = name?.ToLowerInvariant();
+
+        // P-10: "A local write of the name a credential already holds writes nothing", also where another holds it too (C-149); another field written beside it is written, and
+        // the name's register keeps its HLC. The rule says this of a name, so taking a name from an account that has none is a write as any other.
+        var held = rows.Credentials.GetValueOrDefault(write.Principal.Id);
+        var writesName = write.SignInName.IsSet && (name is null || held?.SignInName?.Value != name);
+
+        // P-10: "A local write of a name that another credential held at the site already holds is refused as invalid, whichever of them the name belongs to", enabled or not.
+        if (writesName && name is not null && rows.Credentials.Values.Any(c => c.SignInName?.Value == name))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var exists = held is not null;
         var body = new JsonObject { ["Principal"] = Payload.Ref(write.Principal) };
         if (!exists)
         {
+            body["SignInName"] = null;
             body["PasswordHash"] = string.Empty;
             body["IsEnabled"] = true;
             body["IsBreakGlass"] = false;
             body["MustChangePassword"] = false;
+        }
+
+        if (writesName)
+        {
+            body["SignInName"] = name;
         }
 
         if (write.Password.IsSet)
@@ -694,7 +726,7 @@ internal sealed partial class SiteLogic
             body["MustChangePassword"] = write.MustChangePassword.Value;
         }
 
-        if (exists && !write.Password.IsSet && !write.IsEnabled.IsSet && !write.IsBreakGlass.IsSet && !write.MustChangePassword.IsSet)
+        if (exists && !writesName && !write.Password.IsSet && !write.IsEnabled.IsSet && !write.IsBreakGlass.IsSet && !write.MustChangePassword.IsSet)
         {
             return NothingWritten(); // the creation of the credential with its defaults is not an empty update; an update that sets no field is.
         }
