@@ -1038,7 +1038,7 @@ public sealed class SandboxSelfTest : ISandboxSelfTest
             });
 
             // Under a longer name too, so that one that was set aside counts whether the sandbox says so or not.
-            var isLeft = ScratchDirectories.IsThere(child.Child.ScratchDirectory, orUnderALongerName: true) != false;
+            var isLeft = child.IsDirectoryThere(orUnderALongerName: true) != false;
             child.IsOver = true;
             Add(isLeft || setAside.Directories > 0
                 ? new AttemptResult(SandboxAttempt.LeaveScratchBehind, AttemptVerdict.Succeeded, $"after a job that ended as {outcome.End}")

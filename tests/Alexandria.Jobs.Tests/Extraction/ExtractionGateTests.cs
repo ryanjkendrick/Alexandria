@@ -20,6 +20,9 @@ public sealed class ExtractionGateTests : IAsyncDisposable
     private const string StillOut =
         "The sandbox has still not returned from a job that was given up. Unless it still does, extraction stays off until the worker is started again.";
 
+    private const string LeftBehind =
+        "The scratch directory of a job was still there when the job was over, and the sandbox had not said that it was set aside.";
+
     private readonly StubSandbox _sandbox = new();
     private readonly StubSelfTest _selfTest = new();
     private readonly MadeUpNetwork _network = new();
@@ -425,6 +428,114 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         Assert.Empty(_processes.Ended);
     }
 
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("failed")]
+    [InlineData("broken off")]
+    [InlineData("cancelled")]
+    [InlineData("under another name")]
+    public async Task A_directory_that_a_job_leaves_without_a_word_closes_the_gate_however_the_job_ends(string how)
+    {
+        await _gate.CheckAsync(Cancellation);
+        _sandbox.MakeDirectory = MakeOwn;
+        _sandbox.LeavesDirectories = true;
+        using var cancel = new CancellationTokenSource();
+        _sandbox.Instead = job =>
+        {
+            switch (how)
+            {
+                case "broken off":
+                    throw new InvalidOperationException();
+                case "cancelled":
+                    cancel.Cancel();
+                    throw new OperationCanceledException();
+                case "under another name":
+                    Directory.Move(OwnOf(job), Path.Combine(_directories.Value.FullName, "set-aside-" + job.Id.ToString("N")));
+                    break;
+            }
+
+            return new ExtractionOutcome { End = how == "failed" ? ExtractionEnd.Failed : ExtractionEnd.Completed };
+        };
+
+        var run = _gate.ExtractAsync(Guid.CreateVersion7(), "text", "txt", Stream.Null, Limits, cancel.Token);
+        if (how == "cancelled")
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        }
+        else
+        {
+            Assert.Equal((ExtractionEnd.NotRun, ExtractionGate.NotExtracted), ((await run).End, (await run).Reason));
+        }
+
+        Assert.Equal((false, LeftBehind), (_gate.Status.IsEnabled, _gate.Status.Reason));
+    }
+
+    [Fact]
+    public async Task A_directory_that_the_sandbox_said_it_set_aside_is_counted_once_and_no_reason_to_close()
+    {
+        await _gate.CheckAsync(Cancellation);
+        _sandbox.MakeDirectory = MakeOwn;
+        _sandbox.LeavesDirectories = true;
+        _sandbox.Instead = SetsAside(() => new ExtractionOutcome { End = ExtractionEnd.Completed });
+
+        Assert.Equal(ExtractionEnd.Completed, (await ExtractAsync()).End);
+        Assert.Equal((true, new SetAsideScratch(1, 5)), (_gate.Status.IsEnabled, _gate.Status.SetAside));
+    }
+
+    [Fact]
+    public async Task What_a_job_leaves_that_was_given_up_is_looked_for_when_the_sandbox_returns()
+    {
+        await using var gate = Gate(TimeSpan.FromMilliseconds(100), TimeProvider.System, clearing: TimeSpan.FromMilliseconds(100));
+        await gate.CheckAsync(Cancellation);
+        var release = new TaskCompletionSource();
+        _sandbox.Until = release.Task;
+        _sandbox.MakeDirectory = MakeOwn;
+        _sandbox.LeavesDirectories = true;
+
+        // It may still be clearing.
+        Assert.Equal(ExtractionGate.NotClearedInTime, (await ExtractAsync(gate, TimeSpan.FromMilliseconds(100))).Reason);
+        Assert.True(gate.Status.IsEnabled);
+
+        release.SetResult();
+        await UntilAsync(() => !gate.Status.IsEnabled);
+        Assert.Equal(LeftBehind, gate.Status.Reason);
+    }
+
+    [Fact]
+    public async Task A_directory_that_the_next_job_made_anew_is_not_left_by_the_last()
+    {
+        await _gate.CheckAsync(Cancellation);
+        var slot = Path.Combine(_directories.Value.FullName, "slot");
+        _sandbox.MakeDirectory = (_, _) => Directory.CreateDirectory(slot).FullName;
+
+        // The next job is given the place as the first returns, and its child has not started yet.
+        var starts = new TaskCompletionSource();
+        var ends = new TaskCompletionSource();
+        Task<ExtractionOutcome>? next = null;
+        _sandbox.Instead = _ =>
+        {
+            _sandbox.Instead = null;
+            _sandbox.BeforeStart = starts.Task;
+            _sandbox.Until = ends.Task;
+            next = ExtractAsync();
+            SpinWait.SpinUntil(() => _sandbox.Waiting == 1, TimeSpan.FromSeconds(20));
+            Directory.CreateDirectory(slot);
+            return new ExtractionOutcome { End = ExtractionEnd.Completed };
+        };
+        var first = ExtractAsync();
+        await Task.Delay(100, Cancellation);
+        Assert.False(first.IsCompleted);
+        starts.SetResult();
+        Assert.Equal(ExtractionEnd.Completed, (await first).End);
+        Assert.True(_gate.Status.IsEnabled);
+
+        // And with nobody after it, it is what the job left.
+        _sandbox.LeavesDirectories = true;
+        ends.SetResult();
+        Assert.Equal(ExtractionEnd.NotRun, (await next!).End);
+        Assert.Equal(LeftBehind, _gate.Status.Reason);
+    }
+
     [Fact]
     public async Task An_identity_is_free_only_when_the_directory_of_its_last_job_has_been_cleared()
     {
@@ -797,6 +908,10 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         }
     }
 
+    private string OwnOf(ExtractionJob job) => Path.Combine(_directories.Value.FullName, job.Id.ToString("N"));
+
+    private string MakeOwn(ExtractionJob job, int child) => Directory.CreateDirectory(OwnOf(job)).FullName;
+
     private static Func<ExtractionJob, ExtractionOutcome> SetsAside(Func<ExtractionOutcome> then) => job =>
     {
         job.SetAside!(new SetAsideScratch(1, 5));
@@ -844,6 +959,7 @@ public sealed class ExtractionGateTests : IAsyncDisposable
         private readonly CancellationTokenSource _givenUp = new();
         private int _children;
         private int _running;
+        private int _waiting;
 
         /// <summary>Cancelled with the first job that is.</summary>
         public CancellationToken GivenUp => _givenUp.Token;
@@ -884,6 +1000,9 @@ public sealed class ExtractionGateTests : IAsyncDisposable
 
         public int Running => _running;
 
+        /// <summary>The jobs whose child has not started.</summary>
+        public int Waiting => _waiting;
+
         public System.Collections.Concurrent.ConcurrentQueue<ExtractionJob> Ran { get; } = [];
 
         public Task<SandboxReadiness> PrepareAsync(CancellationToken cancellationToken) => Task.FromResult(SandboxReadiness.Ready);
@@ -897,7 +1016,9 @@ public sealed class ExtractionGateTests : IAsyncDisposable
             }
 
             await using var given = cancellationToken.Register(_givenUp.Cancel);
+            Interlocked.Increment(ref _waiting);
             await BeforeStart;
+            Interlocked.Decrement(ref _waiting);
             var directory = "scratch";
             if (!IsSilent)
             {

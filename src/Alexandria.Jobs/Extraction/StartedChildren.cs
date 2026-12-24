@@ -25,11 +25,15 @@ internal sealed class WatchedChild(StartedChild child, ProcessMark? process, str
     /// <summary>True when the sandbox has returned from the job.</summary>
     public bool IsOver { get; set; }
 
+    /// <summary>True when a later job has the same directory, so that one that is there need not be this job's.</summary>
+    public bool IsDirectoryReused { get; set; }
+
     /// <summary>True for a job that has the same directory as this one, as jobs that take turns with one place have.</summary>
     public bool SharesDirectoryWith(WatchedChild other) => string.Equals(FullName(child), FullName(other.Child), ScratchDirectories.Comparison);
 
     /// <summary>Whether the job's directory is there. Null when that cannot be told.</summary>
-    public bool? IsDirectoryThere() => ScratchDirectories.IsThere(child.ScratchDirectory, orUnderALongerName: false);
+    /// <param name="orUnderALongerName">Whether one whose name ends with its name counts, as one that was set aside has.</param>
+    public bool? IsDirectoryThere(bool orUnderALongerName = false) => ScratchDirectories.IsThere(child.ScratchDirectory, orUnderALongerName);
 
     private static string FullName(StartedChild child) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(child.ScratchDirectory));
 }
@@ -108,6 +112,11 @@ internal sealed class StartedChildren(IProcessTable processes)
         lock (_changing)
         {
             _there.RemoveAll(o => o.IsOver && PresenceOf(o) == ProcessPresence.Gone);
+
+            foreach (var other in _there.Where(watched.SharesDirectoryWith))
+            {
+                other.IsDirectoryReused = true;
+            }
 
             // Where all jobs run as one, there is nothing to tell apart.
             var others = identities is { AreFixed: true, Names.Count: 1 } ? [] : _there.Where(o => o.Identity == watched.Identity);
