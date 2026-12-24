@@ -14,6 +14,9 @@ namespace Alexandria.Simulation.Reference;
 
 internal sealed partial class SiteLogic
 {
+    /// <summary>UTF-8 that refuses a text which has no such form, one with half of a surrogate pair, where the ordinary encoding would write another character for it.</summary>
+    private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>The reference of an embedding row in a removal: derived from the chunk and the space, as an embedding has no identifier of its own (it is keyed by both).</summary>
     private static EntityId EmbeddingRowId(EntityId chunk, EntityRef space) => RowIds.Derived("Embedding", Text(chunk), Text(space.Id));
 
@@ -33,27 +36,49 @@ internal sealed partial class SiteLogic
     private static EntityId ChunkId(EntityId generation, int ordinal) =>
         RowIds.Derived("Chunk", Text(generation), ordinal.ToString(CultureInfo.InvariantCulture));
 
-    /// <summary>G-5: a generation with no chunk has the hash of the empty output, a constant; any other output hashes its chunk texts.</summary>
+    /// <summary>
+    /// G-3, data-model.md at DerivationGeneration (decision 109): the hash of an output is the SHA-256 of these bytes, for each chunk in ordinal order: "the ordinal; the text;
+    /// the number of headings, then each heading; the location scheme version; and the page (0 where there is none), the block id and the offset, of the start and then of the
+    /// end. An integer is 32 bits, big-endian; a text is its length in bytes, as such an integer, and then its strict UTF-8 form. A generation with no chunks hashes zero
+    /// bytes." The contract gives a chunk as a text, which is a chunk without heading or location (decision 120): the ordinal of the first is 0; no heading; scheme 0; no page
+    /// and an empty block at both ends; offset 0 at the start and the text's length in UTF-16 code units at the end. The bytes are written here from those words, and not by
+    /// the product's function, so that a comparison of the two says something.
+    /// </summary>
     private static ContentHash OutputHashOf(IReadOnlyList<string> chunks)
     {
-        if (chunks.Count == 0)
-        {
-            return GenerationOutput.EmptyOutputHash;
-        }
-
         using var stream = new MemoryStream();
-        for (var i = 0; i < chunks.Count; i++)
+        for (var ordinal = 0; ordinal < chunks.Count; ordinal++)
         {
-            var bytes = Encoding.UTF8.GetBytes(chunks[i]);
-            var number = new byte[4];
-            BinaryPrimitives.WriteInt32BigEndian(number, i); // G-1: ordinals and lengths are 32-bit big-endian integers.
-            stream.Write(number);
-            BinaryPrimitives.WriteInt32BigEndian(number, bytes.Length);
-            stream.Write(number);
-            stream.Write(bytes);
+            WriteNumber(ordinal);
+            WriteText(chunks[ordinal]);
+            WriteNumber(0); // the number of headings.
+            WriteNumber(0); // the location scheme version.
+            WritePlace(0);
+            WritePlace(chunks[ordinal].Length);
         }
 
         return ContentHash.FromBytes(SHA256.HashData(stream.ToArray()));
+
+        void WritePlace(int offset)
+        {
+            WriteNumber(0); // no page.
+            WriteText(string.Empty); // no block.
+            WriteNumber(offset);
+        }
+
+        void WriteText(string text)
+        {
+            var bytes = s_strictUtf8.GetBytes(text);
+            WriteNumber(bytes.Length);
+            stream.Write(bytes);
+        }
+
+        void WriteNumber(int number)
+        {
+            var bytes = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(bytes, number);
+            stream.Write(bytes);
+        }
     }
 
     private static ContentHash HashOf(params string[] parts) =>
