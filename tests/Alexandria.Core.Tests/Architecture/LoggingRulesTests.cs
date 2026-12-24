@@ -74,7 +74,7 @@ public class LoggingRulesTests
         [.. IlScanner.CallSites(assembly, Declares)
             .Where(c => !c.Type.EndsWith("Events", StringComparison.Ordinal) || c.Method != c.Type + "..cctor")];
 
-    // The calls of a constructor that the assembly itself declares, which CallSites does not resolve.
+    // The calls of a constructor that the assembly itself declares, by the name of its type.
     private static List<string> OwnConstructions(string assembly, params string[] types)
     {
         using var stream = File.OpenRead(assembly);

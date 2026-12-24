@@ -1,0 +1,12 @@
+# Types of src, other than a sandbox itself, that may start a process. ADR-0015: the extraction child is
+# started by an implementation of Alexandria.Core.Extraction.IExtractionSandbox and by nothing else.
+# One per line: assembly | nearest user-declared type | member | reason.
+# The member is as the test prints it, for example
+#   System.Diagnostics.Process::Start
+#   import::CreateProcessW
+# A line for a type that a sandbox uses to start its child, such as its declarations of system functions,
+# says which sandbox. A line for any other process says which program it starts, and that it is not one that
+# reads an uploaded file.
+Alexandria.SandboxSelfTest | Alexandria.SandboxSelfTest.ProcessAttacks | System.Diagnostics.Process::Start | The self-test's program starts copies of itself inside the sandbox, which only wait, to show that the sandbox limits and ends them. They read no file.
+Alexandria.SandboxSelfTest | Alexandria.SandboxSelfTest.ProcessAttacks | System.Diagnostics.ProcessStartInfo::.ctor | The same.
+Alexandria.SandboxSelfTest | Alexandria.SandboxSelfTest.ProcessAttacks | import::CreateProcessW | The same copy, started outside the job object of the sandbox on Windows, which the framework cannot ask for, to show that the sandbox does not let it out.
