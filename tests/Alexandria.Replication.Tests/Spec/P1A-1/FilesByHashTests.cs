@@ -33,7 +33,21 @@ public sealed class FilesByHashTests
             (await ProductSlice.AddPageRevision(w.Site, w.Administrator, w.Page.Id, w.Revision, "second", Summary, Cancel)).IsCommitted,
     };
 
+    // The handlers whose requests do not change, and the version, which needs a document to add it to.
+    private static readonly Dictionary<string, Func<SliceWorld, Task<bool>>> HandlersOfWhatIsThere = new(StringComparer.Ordinal)
+    {
+        ["add version"] = async w => (await ProductSlice.AddVersion(w.Site, w.Administrator, w.Files!.Document.Id, w.Files.Version.Id, File2, Comment, Cancel)).IsCommitted,
+        ["update document"] = async w => (await w.Site.UpdateDocument(
+            w.Administrator, w.Files!.Document.Id, new FieldValue<string>("Retitled"), new FieldValue<string>("folder"), Cancel)).IsCommitted,
+        ["move document"] = async w => (await w.Site.Move(w.Administrator, w.Files!.Document, w.OtherProject, null, withDescendants: false, Cancel)).IsCommitted,
+        ["delete document"] = async w => (await w.Site.Delete(w.Administrator, w.Files!.Document, Cancel)).IsCommitted,
+        ["restore document"] = async w => (await w.Site.Restore(w.Administrator, w.Files!.DeletedDocument, Cancel)).IsCommitted,
+        ["delete attachment"] = async w => (await w.Site.Delete(w.Administrator, w.Files!.Attachment, Cancel)).IsCommitted,
+    };
+
     public static TheoryData<string> Names => new(Handlers.Keys);
+
+    public static TheoryData<string> NamesOfWhatIsThere => new(HandlersOfWhatIsThere.Keys);
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -51,6 +65,22 @@ public sealed class FilesByHashTests
     {
         await using var w = await SliceWorld.Create();
         await w.AssertNeitherAfterAFault(Handlers[handler]);
+    }
+
+    [SubjectTheory(Subjects.FilesByHash, "N-3", "111", "115", ProductOnly = true)]
+    [MemberData(nameof(NamesOfWhatIsThere))]
+    public async Task A_handler_of_a_document_or_an_attachment_commits_its_rows_and_their_changes_together(string handler)
+    {
+        await using var w = await SliceWorld.CreateWithFiles(File1);
+        await w.AssertRowsAndChangesTogether(HandlersOfWhatIsThere[handler]);
+    }
+
+    [SubjectTheory(Subjects.FilesByHash, "T-1", "111", "115", ProductOnly = true)]
+    [MemberData(nameof(NamesOfWhatIsThere))]
+    public async Task A_handler_of_a_document_or_an_attachment_that_fails_leaves_neither_row_nor_change(string handler)
+    {
+        await using var w = await SliceWorld.CreateWithFiles(File1);
+        await w.AssertNeitherAfterAFault(HandlersOfWhatIsThere[handler]);
     }
 
     // The size is not that of any text here, and the change's envelope names the hash, by which the peer fetches the
@@ -133,6 +163,49 @@ public sealed class FilesByHashTests
             Assert.Equal(Summary, revisions[second.Id].Summary);
             Assert.Null(revisions[first.Id].Summary);
             Assert.Null(revisions[second.Id].Comment);
+        }
+    }
+
+    // Two forms of nothing would make two screens differ over a difference no person made.
+    [SubjectTheory(Subjects.FilesByHash, "P-4", "115", "123")]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(" \t\r\n")]
+    public async Task An_empty_or_blank_comment_or_summary_is_none(string nothing)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (project, page, initial) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var (document, first) = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Report", "report.txt", "first") { Comment = nothing })).Value!;
+        var second = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, document, first, "second") { FileName = "report.txt", Comment = nothing })).Value;
+        var third = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, document, second, "third") { FileName = "report.txt", Comment = Comment })).Value;
+        var revision = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, initial, "second") { Summary = nothing })).Value;
+        await w.Settle();
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var revisions = (await w.Registers(site)).Revisions;
+            Assert.Equal((null, null, Comment), (revisions[first.Id].Comment, revisions[second.Id].Comment, revisions[third.Id].Comment));
+            Assert.Null(revisions[revision.Id].Summary);
+        }
+    }
+
+    // Whatever the name would suggest: nothing is guessed.
+    [SubjectFact(Subjects.FilesByHash, "115", "123")]
+    public async Task The_media_type_is_that_of_unknown_bytes_where_the_write_gives_none()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (project, page, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var (document, first) = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Report", "report.pdf", "first"))).Value!;
+        var second = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, document, first, "second") { FileName = "report.txt" })).Value;
+        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page, "image.png", "bytes"))).Value;
+        await w.Settle();
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var registers = await w.Registers(site);
+            Assert.Equal(
+                ("application/octet-stream", "application/octet-stream", "application/octet-stream"),
+                (registers.Revisions[first.Id].MediaType, registers.Revisions[second.Id].MediaType, registers.Attachments[attachment.Id].MediaType));
         }
     }
 

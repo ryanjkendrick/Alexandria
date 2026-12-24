@@ -3,6 +3,7 @@ using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Product;
+using Alexandria.Simulation.Product;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
@@ -39,7 +40,17 @@ internal sealed class SliceWorld(DirectSite direct, DirectSite peer, FaultInterc
 
     public required EntityId Configuration { get; init; }
 
-    public static async Task<SliceWorld> Create()
+    public required EntityRef Group { get; init; }
+
+    /// <summary>What <see cref="CreateWithFiles"/> makes besides.</summary>
+    public SliceFiles? Files { get; private init; }
+
+    public static Task<SliceWorld> Create() => Create(null);
+
+    /// <summary>The same with a document, a deleted document and an attachment, made by the handlers that take a file.</summary>
+    public static Task<SliceWorld> CreateWithFiles(UploadedFile file) => Create(file);
+
+    private static async Task<SliceWorld> Create(UploadedFile? file)
     {
         var fault = new FaultInterceptor();
         var (a, b, administrator) = await DirectSite.CreatePair(observer: fault);
@@ -48,8 +59,19 @@ internal sealed class SliceWorld(DirectSite direct, DirectSite peer, FaultInterc
         var (page, revision) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
         var (deleted, _) = (await a.Site.CreatePage(administrator, project.Id, "Deleted", "Text", null, null, Cancel)).AssertCommitted();
         (await a.Site.Delete(administrator, deleted, Cancel)).AssertCommitted();
+        SliceFiles? files = null;
+        if (file is not null)
+        {
+            var (document, version) = (await ProductSlice.CreateDocument(a.Site, administrator, project.Id, "Document", file, null, Cancel)).AssertCommitted();
+            var (gone, _) = (await ProductSlice.CreateDocument(a.Site, administrator, project.Id, "Gone", file, null, Cancel)).AssertCommitted();
+            (await a.Site.Delete(administrator, gone, Cancel)).AssertCommitted();
+            files = new SliceFiles(document, version, gone, (await ProductSlice.AddAttachment(a.Site, administrator, page.Id, file, Cancel)).AssertCommitted());
+        }
+
         return new SliceWorld(a, b, fault)
         {
+            Files = files,
+            Group = (await a.Site.CreatePrincipal(administrator, new PrincipalRequest(PrincipalKind.Group, "Group"), Cancel)).AssertCommitted(),
             Administrator = administrator,
             User = (await a.Site.CreatePrincipal(administrator, new PrincipalRequest(PrincipalKind.User, "User"), Cancel)).AssertCommitted(),
             Project = project.Id,
@@ -117,6 +139,8 @@ internal sealed class SliceWorld(DirectSite direct, DirectSite peer, FaultInterc
             await w.Direct.Read(r => r.ReplicatedRows(Cancel)), await w.Direct.Read(r => r.Changes(Cancel)), (await w.Direct.Read(r => r.Counter(Cancel)))!.NextSequence);
     }
 }
+
+internal sealed record SliceFiles(EntityRef Document, EntityRef Version, EntityRef DeletedDocument, EntityRef Attachment);
 
 internal enum FaultPoint
 {
