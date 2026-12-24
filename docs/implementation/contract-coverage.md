@@ -1102,7 +1102,7 @@ act     Expunge(B, Of(p)); g = PublishGeneration(A, r, ...); e = PublishEmbeddin
 assert  got(g) and got(e) NoOpPurged at once, MovedClock false; neither Buffered; L(B) both
         Form Stub with BlobHashes empty
 ```
-Phase 0 asserts rows. Later (1A): that the collector does not keep the vector blob.
+Phase 0 asserts rows. Later (phase 2, when the vector blob exists): that the collector does not keep it.
 
 ### C-088 A revision buffered for a missing parent when its page is purged (X-5, D-5)
 ```
