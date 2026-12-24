@@ -191,6 +191,67 @@ public sealed class Coverage
         }
     }
 
+    /// <summary>
+    /// Counts what a step gave of the fields of P1A-1, where its write was committed: a line about a version or a revision, a media
+    /// type, a file of no bytes, a sign-in name. A name refused as invalid counts apart, and a race's steps are not counted.
+    /// </summary>
+    public void Fields(Step step, object? outcome)
+    {
+        if (outcome?.GetType() is not { IsGenericType: true } type || type.GetGenericTypeDefinition() != typeof(WriteOutcome<>))
+        {
+            return;
+        }
+
+        var refusal = (Refusal?)type.GetProperty("Refusal")!.GetValue(outcome);
+        if (step is SetCredentialStep { SignInName: { Length: > 0 } } && refusal?.Kind == RefusalKind.Invalid)
+        {
+            Count("Field sign-in name refused");
+        }
+
+        if (refusal is not null)
+        {
+            return;
+        }
+
+        switch (step)
+        {
+            case SetCredentialStep { SignInName: { } name }:
+                Count(name.Length > 0 ? "Field sign-in name given" : "Field sign-in name cleared");
+                break;
+            case CreateDocumentStep document:
+                Line(document.Line, "comment");
+                File(document.Content, document.MediaType);
+                break;
+            case AddRevisionStep version when version.Target.StartsWith('d'):
+                Line(version.Line, "comment");
+                File(version.Content, version.MediaType);
+                break;
+            case AddRevisionStep revision:
+                Line(revision.Line, "summary");
+                break;
+            case AddAttachmentStep attachment:
+                File(attachment.Content, attachment.MediaType);
+                break;
+        }
+
+        void Line(string? line, string what)
+        {
+            if (line is not null)
+            {
+                Count($"Field {what} " + (string.IsNullOrWhiteSpace(line) ? "blank" : "given"));
+            }
+        }
+
+        void File(string content, string? mediaType)
+        {
+            Count("Field media type " + (mediaType is null ? "not given" : "given"));
+            if (content.Length == 0)
+            {
+                Count("Field file of no bytes");
+            }
+        }
+    }
+
     private static string Refusal(Refusal refusal) => refusal.Kind + (refusal.ReadOnlyReason is { } why ? "/" + why : string.Empty);
 
     /// <summary>The counters as lines, with their floors where they have one.</summary>

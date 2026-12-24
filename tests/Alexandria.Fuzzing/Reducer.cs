@@ -139,7 +139,7 @@ public static partial class Reducer
     public static string Literal(object? value) => value switch
     {
         null => "null",
-        string s => "\"" + s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"",
+        string s => "\"" + string.Concat(s.Select(Escaped)) + "\"",
         bool b => b ? "true" : "false",
         int i => i.ToString(CultureInfo.InvariantCulture),
         long l => l.ToString(CultureInfo.InvariantCulture) + "L",
@@ -149,12 +149,27 @@ public static partial class Reducer
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "null",
     };
 
+    /// <summary>A character of a string literal; whatever is not printable ASCII by its code unit, so that a line end, a mark or half a pair stays what it is.</summary>
+    private static string Escaped(char c) => c switch
+    {
+        '\\' => "\\\\",
+        '"' => "\\\"",
+        < ' ' or > '~' => "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture),
+        _ => c.ToString(),
+    };
+
     private static string StepLiteral(Step step)
     {
         var type = step.GetType();
         var constructor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
-        var arguments = constructor.GetParameters()
+        var parameters = constructor.GetParameters();
+        var arguments = parameters
             .Select(p => Literal(type.GetProperty(p.Name!, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!.GetValue(step)));
-        return $"new {type.Name}({string.Join(", ", arguments)})";
+
+        // What a step names beside its parameters (the fields of P1A-1), where it names it.
+        var named = type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(p => p.SetMethod is not null && parameters.All(a => a.Name != p.Name) && p.GetValue(step) is not null)
+            .OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => p.Name + " = " + Literal(p.GetValue(step))).ToList();
+        return $"new {type.Name}({string.Join(", ", arguments)})" + (named.Count == 0 ? string.Empty : " { " + string.Join(", ", named) + " }");
     }
 }
