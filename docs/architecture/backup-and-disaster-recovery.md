@@ -324,13 +324,20 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
 3. **Check for pruned history** (before any replay, and before the adoption writes anything). Each
    side reports, for every stream it holds, the lowest sequence from which it can serve: its first
    log row, or one past what it holds where it has no row of the stream, as a site seeded from its
-   peer has none below its seed point. If the snapshot's cursor for any stream is below that, replay
+   peer has none below its seed point. That is one past the stream's log start, which the backup
+   holds and the restore keeps (rule K-1). If the snapshot's cursor for any stream is below that, replay
    cannot make the site coherent. The tool stops and says so; the operator runs
    `alexandria site seed --from <peer>` instead. This check also runs whenever replication is
    re-enabled after an isolated restore, and when a restore whose peer was out of reach first
    reaches it. A site that is already open when it meets the condition, having opened degraded,
    does not take the stream across the gap: it raises an alert naming the peer, keeps working, and
    stays apart on the missing changes until it is seeded.
+
+   Before this check comes another (rule I-10): whether the peer holds other changes than the
+   loaded rows do. The restore compares the identifiers the peer gives with its log rows, and where
+   the backup's log was pruned to exactly the sequence compared, with the identifier kept at the log
+   start. A restore that finds another change there stops, and the remedy is a backup from before
+   the site went back, or a seed.
 4. **Replay all required origin streams with dependency handling.** The peer holds this site's
    own changes from retired incarnations up to their fences, as well as its own changes. All
    streams are pulled from the snapshot's cursors with the normal protocol, including
@@ -425,6 +432,24 @@ Multi-site deployment:
 
 Single-site deployment: steps 2 and 3 with a plain `alexandria restore`, which opens isolated; data
 created after the last backup is lost.
+
+### Site put back without the restore tool
+
+A virtual machine reverted or a database file copied back goes on under its old incarnation. The
+next exchange with the peer shows it, and the site stops for good with an alert that names the peer
+(rule I-10). What it wrote since it was put back is copied out by hand, since the site can still be
+read, and then the site is seeded from the peer or restored from a backup from before it went back.
+
+If its peer was deregistered meanwhile, no exchange can show it until the peer is registered again,
+and by then the site may have pruned the changes that would. One of two alerts then stands:
+
+- **The site has gone back**, at the site. The steps are those above.
+- **Pruned history**, at the peer, naming the site. The site has pruned changes that the peer has
+  not received. This alert does not say whether the site has gone back as well, and nothing kept can
+  say it. Before either site is seeded from the other, the operator asks whether the site was put
+  back while the peer was deregistered. If it may have been, the two are compared by hand, since the
+  one that is seeded loses what it alone holds; that can be content the site itself wrote before it
+  was put back, which only the peer received.
 
 ### Accidental mass deletion or malicious edits
 
