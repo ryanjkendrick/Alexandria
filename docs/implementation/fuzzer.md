@@ -1977,9 +1977,8 @@ three), `R-higher-write-loses-a-field` over 108, `G-lower-extractor-ranks-higher
 `G12-G5`, `G16-G3`, `G18` and `K3-K2` over the history that catches each. The rest were not run.
 
 *Runs.* `FixedSeedTests` passes, 358 tests in 560 s. Of 56 fresh seeds, 105,001 to 105,056, all are compared to the end with no other
-difference of product and model, and 55 are clean. 105,038 fails in the ledger alone, in the product: at step 158 B#8 has not
-received changes that B#5 and B#6 committed under one incarnation and B#6 holds. It fails the same way on `develop`, without this
-change. It is not traced.
+difference of product and model, and 55 are clean. 105,038 fails in the ledger, in the product and the model alike, and the same way
+on `develop`, without this change. It is traced in the next section.
 
 *Owed when P1A-1's product lands.*
 
@@ -1992,6 +1991,56 @@ change. It is not traced.
 - Expect one difference the excuse for versions covers today only because the product shows no media type. The payload of the product's
   version already has one, taken from the file's name (`text/plain` for the `.txt` names the fuzzer gives), where the model has
   `application/octet-stream` when the write gives none (the contract's words), whatever the file's name. Shown so, it is a finding.
+
+## Seeds 105,001 to 105,600: four with findings, traced
+
+The hosted survey drew the range with the excuses above in place: 596 clean, 599 compared to the end. All four replay as it reported
+them. Nothing is corrected here: each has a reduced history in `KnownFindingTests`, recorded with what it finds and why.
+
+| Seed | What was found | Side | Steps |
+|---|---|---|---|
+| 105,422 | a site that never registered a peer is put back, writes another change at the sequence its peer was seeded to, and prunes it: two histories join in silence (I-10) | the rule, already changed by decision 122; as 104,362 | 9 |
+| 105,131 | a credential set for a group: the product refuses it as invalid, the model writes it | no rule says; new, open | 3 |
+| 105,382 | the convergence point does not replace a site gone back to before its current incarnation, so the peer's restore waits for ever | the fuzzer; open | 16 |
+| 105,038 | the ledger judges a retired instance whose only peer is a restore that ruling F-8 leaves replaying | the fuzzer; open | 7 |
+
+Three of the four are the same in the product and the model; 105,131 is the one disagreement. `RunReport.Summary` prints the first five
+findings only, the product's first, so a ledger finding that looks like the product's alone may be the model's too: 105,038 was read so.
+
+*105,422.* A is backed up, creates a label (its change 7) and exports a seed; B is seeded from it, so B's cursor names the label's
+change at 7. A is put back to its backup and creates a group, its change 7 again. 91 days pass and A prunes its log: it has no
+peer registered, so age alone counts (K-4), and row 7 goes. A then registers B. B asks from 7, A holds no row there and concludes
+nothing (I-10), and B takes change 8. B keeps the label, A the group, and no alert says so. By decision 122 A's log start keeps the
+identifier of the last pruned change, which is not the one B names, so A would stop as gone back. That is read from the rule, not
+run: neither side has it yet. C-152 and C-158 are the nearest cases; neither has a seed exported before the exporter is put back.
+
+*105,131.* A directory group and a directory user with one external identifier derive one principal (N-2), which stays a group. The
+history then sets its credential. A local group shows the same in two steps. It is not the case of no name over no name (decision
+123). It is rare because the generator sets credentials for users only. To rule: whether a group may have a credential.
+
+*105,382.* B#2, an isolated restore, is enabled, and its new incarnation becomes B's current one. B#2 is put back to a backup from
+before that, is enabled again and stops as gone back, with its alert; B#3, the newest, is retired. No instance holds B's current
+incarnation. A then loses a change that B#3 holds, and A's restore may not ask B#3 for it until B's current incarnation reports
+(I-10), which it never does. I-10's remedy is to replace the instance gone back by a seed. The convergence point does so only where
+that instance still knows the current incarnation.
+
+*105,038.* B#1 creates a label after its backup. B is restored beside it as B#2, whose incarnation becomes B's current one. A is
+restored and stopped before its replay. B is restored again from the same backup in place of B#2: A does not answer, so B#3 opens
+degraded below B#2's incarnation, and A's restore fences it. Nobody holds B's current incarnation, and A's restore waits (F-8). The
+label is held by B#1 alone, an instance of B#3's own site; the two never exchange, and A, which could pass it on, answers nobody.
+The ledger calls B#1 "an instance that answers". An operator has a way out: with A restored again opening degraded and B restored
+again after it, a longer form of the history (24 steps) is clean.
+
+*Corrections proposed, tried and taken out again.*
+
+- 105,382: `GoneBackWhereNewestIsRetired` also returns an instance of the site that has gone back and does not know the current
+  incarnation, where the newest is retired and none that knows it has gone back.
+- 105,038: `Ledger` does not judge a newest instance that is retired while no instance of the other site is open, and counts it.
+
+With both, the two whole seeds and the two reduced histories are clean and compared to the end. The fixed set was not run with them.
+
+*Known findings.* `KnownFindingTests` fails only where a history finds something else than recorded, and says so when one is clean,
+which then belongs in the fixed set. The histories of A, B and D of the seeds 104,001 to 104,600 could go there too; they were not added.
 
 ## Round twenty-one
 
