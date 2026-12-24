@@ -292,11 +292,11 @@ has caught up on B's stream. Rules D-1 to D-10 in
 [convergence-rules.md](convergence-rules.md#dependencies-and-apply) cover this. In outline:
 
 - Each change is judged in a **fixed order** (D-7): the purge check, then clock skew, then an
-  unknown type or removal version, then a text that no site may store (R-9), for which the change is
-  rejected, then dependencies, and only then is it applied by its own rule. Before that a change is
-  admitted or turned away: one above a fence is rejected, and one already held is skipped. A change
-  moves the site's clock only once it has passed the skew check (T-3), so a no-op stamped far ahead
-  cannot carry the receiver past the skew bound.
+  unknown type or removal version, then dependencies, and only then is it applied by its own rule. A
+  text that no site may store is replaced as the payload is read, and reported (R-9). Before it is
+  judged a change is admitted or turned away: one above a fence is rejected, and one already held is
+  skipped. A change moves the site's clock only once it has passed the skew check (T-3), so a no-op
+  stamped far ahead cannot carry the receiver past the skew bound.
 - A change is **buffered** until what it names exists, live, tombstoned or purged (D-1, D-2).
   Graph edges are dependencies, so a projection is never computed over a partial graph (D-3).
 - An embedding set is judged against the state of rows, never against a change identifier

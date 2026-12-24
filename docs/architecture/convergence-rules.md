@@ -604,11 +604,12 @@ is purged.
 
 **R-5. History is immutable.** Page revisions, document versions, derivation generations, messages,
 audit events, purge records and changes are never modified once written, except as a purge defines
-(X-5, X-6, X-8), as an expunge redacts messages (X-7), as the fields of a purge record merge
-(X-1), and as origin-wins resolution replaces a losing publication of a generation or a vector
-(G-3, G-4). A second write to a row of user history is rejected and reported, as every rejection
-is (D-7); the replay of a row's own creation is skipped, and the independent creation of a row with
-a derived identifier is resolved by that row's rule (D-7).
+(X-5, X-6, X-8), as an expunge redacts messages (X-7), as the fields of a purge record merge (X-1),
+as a text is replaced under R-9 when a change that waited is judged, and as origin-wins resolution
+replaces a losing publication of a generation or a vector (G-3, G-4). A second write to a row of
+user history is rejected and reported, as every rejection is (D-7); the replay of a row's own
+creation is skipped, and the independent creation of a row with a derived identifier is resolved by
+that row's rule (D-7).
 
 **R-6. Counters do not replicate.** Nothing that is a count is replicated as a value; counts are
 derived by query at each site, and per-site counters (failed logins) are site-local.
@@ -648,14 +649,22 @@ answers. There each such character becomes U+FFFD. An identifier that a director
 changed, since another text would name another principal (N-2); one that holds such a character is
 refused.
 
-A received change whose payload holds one is rejected and reported (D-7), on both databases alike.
-No build could apply it as it was given, so it does not wait. A `Purge` is the exception: it is
-applied, and each such character in its reason becomes U+FFFD, because a purge turned away would
-leave at this site what is gone at its origin (X-1). Where a rejected change was the creation of a
-row, what depends on that row waits for it (D-1) and is reported as lost history (D-10); a purge of
-the entity ends that wait (D-2, X-5). The load of a seed whose rows hold one is refused before
-anything is written, and names the row. A chunk set that a peer serves and that holds one is not
-stored (G-8).
+A received change whose payload holds one is applied, with each such character replaced by U+FFFD,
+and is reported as a fault of its origin, on both databases alike. Turned away, it would leave what
+depends on it waiting for good or, for a `Purge`, would leave at this site what is gone at its
+origin (X-1). The payload is read with the characters replaced, so that it is not taken for one that
+the build cannot read (D-9), and the log keeps the change in the form it was applied in. The
+replacement depends on the text alone, so every site that receives the change holds the same text.
+The origin's own row differs until the field is written again there or, in a row of history, for as
+long as the row is kept.
+
+Derived data is the exception, because its text is bound to a hash (G-3, G-8) and can be made again.
+A received publication that holds one is rejected and reported (D-7); an embedding set may wait for
+it, which holds no watermark (D-4).
+
+The load of a seed replaces such a character in a row in the same way, and names the row. The chunks
+of a generation of which one holds it are not stored, nor the vectors on them, and neither is a
+chunk set that a peer serves and that holds one. What follows for the source is in G-8.
 
 ## Projections
 
@@ -892,8 +901,8 @@ pass it: a fence can rise later (I-3), and the change must then be pulled again.
 meets one stops there, and the record of that rejection is removed when the change is admitted under
 the raised fence, so that its alert stands only while a rejection stands. A change rejected because
 its coordinates are held under another identifier is recorded as rejected, and the cursor may pass
-it. One rejected for its text (R-9) is recorded as rejected too, and both the cursor and the
-watermark pass it.
+it. A publication rejected for its text (R-9) is recorded as rejected too, and both the cursor and
+the watermark pass it.
 
 A change buffered for a missing dependency is judged again when what it waits for arrives, in the
 batch that brings it and not only at the next exchange, so that the applied watermark is held back
@@ -941,12 +950,12 @@ this rule): a rejected change is a fault or a forgery.
 1. the purge check (X-2): a change with a purged entity in its purge scope is a recorded no-op,
    and so is a stub, always;
 2. the skew check (T-4);
-3. an unknown entity type, operation or removal version (D-9), and then, in a change of a known
-   type, a text that R-9 refuses, for which the change is rejected;
+3. an unknown entity type, operation or removal version (D-9);
 4. dependencies (D-1).
 
-Only then is the change applied by its own rule. The site's clock moves with every change that has
-passed step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and as
+Only then is the change applied by its own rule. A received publication with a text that R-9 refuses
+is rejected by its own rule, after step 4. The site's clock moves with every change that has passed
+step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and as
 superseded only when it alters nothing; so the losing creation of a relation row whose write still
 wins the register is applied. An update whose HLC equals the one a field it writes already holds is
 recorded as replayed (R-1). The coordinates a row records as its origin (N-3) are part of the row: a
@@ -988,10 +997,10 @@ of a known type whose payload the receiver's build cannot read, or whose payload
 that build does not know: it is a change the build does not know how to apply, and applying it in
 part would leave the two sites different on what was skipped. A release may therefore add a member
 to a payload without a new operation; older builds wait. A payload with a text that R-9 refuses is
-not such a change: no upgrade would read it, and it is rejected (D-7). A `Purge` carries the
-**removal version** its origin implements for the entity type, and a receiver that implements a
-lower one treats it as an unknown operation: it is buffered whole and never applied in part. Writes
-the receiver accepts to that entity meanwhile are removed when the purge is applied. The purge check
+not such a change: it is read with the characters replaced (R-9). A `Purge` carries the **removal
+version** its origin implements for the entity type, and a receiver that implements a lower one
+treats it as an unknown operation: it is buffered whole and never applied in part. Writes the
+receiver accepts to that entity meanwhile are removed when the purge is applied. The purge check
 (X-2) and the skew check (T-4) come before this one and the dependency check after it (D-7), and the
 origin's stubs for the entity are no-ops as usual, so the entity's other changes may fall silent
 before the purge can be applied; what the receiver holds of the entity stays until then. A newer
@@ -1001,10 +1010,10 @@ A change that waits as unknown keeps the form it arrived in. A build that cannot
 cannot redact it or blank its quoted text (X-5, X-7), so while it waits the message holds the
 content and the quoted text it came with, in the site's log and as served to a peer, though in no
 row and in no seed; a purge of an entity in its purge scope still makes it a stub, since the scope
-is carried on the change (X-9). It is given its form when a build that reads it judges it again:
-the stored form of a buffered change is derived from the purge set each time the change is judged
-again, whichever route releases it, and a receiver that reads the change stores it in the form its
-own purge set gives.
+is carried on the change (X-9). It is given its form when a build that reads it judges it again: the
+stored form of a buffered change is derived from the purge set, and from R-9, each time the change
+is judged again, whichever route releases it, and a receiver that reads the change stores it in the
+form its own purge set gives.
 
 What a site does to a change that waits follows the build it runs now, not the build it ran when
 the change arrived or was last judged. Where a site runs an older build than it did, a change that
@@ -1146,8 +1155,6 @@ site issues a purge for such an entity when all of these hold:
   within the freshness window (default five minutes), this site's applied watermarks cover the head
   sequences the peer reported in that pull, and nothing from that peer is buffered (an embedding set
   waiting under step 9 of D-4 apart);
-- no change that this site rejected under R-9 has the entity in its purge scope (X-9), since it may
-  have been the peer's restore of it or work on it;
 - every registered peer reported, in the last completed pull from it, the rule version this site
   runs (P-9).
 
@@ -2000,4 +2007,4 @@ named after the rules it exercises.
 | C-163 | A site that shows the alert of pruned history deregisters the peer it names, which ends the alert, and registers it again. Where the alert rested on the report of the peer's current incarnation, it returns at the next exchange, whichever side asks, and not before; where it rested on what an older instance of the peer has pruned of the stream it writes under, it stands again from the registration on | K-4, K-1, I-7 | 1A |
 | C-164 | A restored site has heard a report of its peer's current incarnation, deregisters the peer and registers it again. An older instance of the peer asks first, and has received more than the fence of a retired stream of the site whose incarnation it does not know. The site admits nothing of it and raises no alert of a parted stream until the peer's current incarnation has reported again and the older one has shown the same once more. Where the older instance shows another change at one sequence, the alert is raised at once | I-10, K-4 | 1A |
 | C-165 | A site deregisters its peer, writes, and prunes its own stream by age past what the peer last acknowledged. Registering the peer again is refused with the number of changes of its own streams that it no longer holds above that acknowledgement, until the request acknowledges that number and no other, as it stands then. It is refused so whether or not the site was put back meanwhile. Where retention has purged as well, the refusal gives both numbers and the request acknowledges both. A refused registration changes nothing, the peer's row included. The same at a site that was restored after its peer acknowledged 900 changes of its stream and after that stream was pruned to 1000: the stream is retired and its log start is 1000, the row still gives 900, and the number is 100, not 1000. It is not refused for this where nothing was pruned above what the peer acknowledged, nor at a first registration | K-4, K-1 | 1A |
-| C-166 | A title, a page's text, a comment, a setting and the reason of an expunge, each with U+0000 and each with half a surrogate pair, are refused as invalid, and nothing is written, at a site on either database; so is a publication that holds one in a chunk's text or heading. A received change whose payload holds one, a new title of a page both sites hold, is rejected and reported, the same on both databases, and applied neither as it is nor with the character replaced. The applied watermark passes it, and the changes after it arrive and apply. A title written again at its origin with a good text is the same at both sites. Once the page is deleted, the site that rejected the change issues no purge of it by retention. Once the entity is purged by an expunge, the change's log row is a stub. A received purge whose reason holds one is applied | R-9, D-7, D-5, G-3, X-3, X-5 | 1A |
+| C-166 | A title, a page's text, a comment, a setting and the reason of an expunge, each with U+0000 and each with half a surrogate pair, are refused as invalid, and nothing is written, at a site on either database; so is a publication that holds one in a chunk's text or heading. A received change whose payload holds one is applied with the character replaced by U+FFFD and reported, the same on both databases: a new title of a page both sites hold, and the creation of a document, whose first version then applies too. The applied watermark passes them, and nothing waits. A title written again at its origin with a good text is the same at both sites. A received purge whose reason holds one removes its entity and is reported. A received publication that holds one is rejected and reported, and the changes after it arrive and apply. A seed with such a title loads with the character replaced, and the load names the row | R-9, D-7, D-5, D-1, G-3, X-1 | 1A |
