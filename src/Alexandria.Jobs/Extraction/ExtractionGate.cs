@@ -135,6 +135,16 @@ public sealed class ExtractionGate : IAsyncDisposable
     /// Runs one job, or does not. What is wrong with <paramref name="input"/> itself is thrown as it is;
     /// everything that goes wrong with the sandbox is an outcome.
     /// </summary>
+    /// <param name="id">
+    /// Identifies this one run (<see cref="ExtractionJob.Id"/>). A caller that tries a document again gives the new try an
+    /// identifier of its own: the gate knows what a run left by its identifier, so what an earlier one had to set aside
+    /// under the same would close the gate at every further try.
+    /// </param>
+    /// <param name="extractor">Which extractor the child runs.</param>
+    /// <param name="format">The format hint for it.</param>
+    /// <param name="input">The document, read once. The caller closes it.</param>
+    /// <param name="limits">The limits of this job.</param>
+    /// <param name="cancellationToken">Ends the job.</param>
     public async Task<ExtractionOutcome> ExtractAsync(
         Guid id, string extractor, string format, Stream input, ExtractionLimits limits, CancellationToken cancellationToken)
     {
