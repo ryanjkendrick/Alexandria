@@ -214,7 +214,7 @@ that cannot. This is where each is actually verified.
 | Suites on PostgreSQL | yes, service container | **no**: hosted Windows runners cannot run Linux containers. Whether the runner's own PostgreSQL can serve is a spike | yes, Windows process against the container; the log is gate evidence | - |
 | Linux sandbox, namespace path | only if the runner allows unprivileged user namespaces; a spike | - | WSL | - |
 | Linux sandbox, systemd path with slot accounts | no: needs root and a service manager | - | WSL with systemd, under `sudo` (section 7) | a second distribution |
-| Windows sandbox | - | if the runner permits creating AppContainer profiles; a spike | yes | - |
+| Windows sandbox | - | if the runner permits creating AppContainers; a spike | yes | - |
 | Frame policies and viewer in three browsers | automated | automated | automated | - |
 | LDAPS, and Kerberos from a Linux client | a directory controller in a container | - | the same | - |
 | Kerberos single sign-on from a domain-joined Windows browser | no | no | no | **yes, on a real domain** |
@@ -367,7 +367,7 @@ viewer on the content host, backup and restore, on PostgreSQL and SQLite, on one
 | **P1A-4** | Local accounts and sessions; `ProjectAccessPolicy` as the single place an access decision is made; replicated changes applied without re-evaluating the actor's permissions (D-8, with case C-055, which phase 0 could not fail because nothing evaluated a permission there) | Security (Opus, high) | yes |
 | **P1A-5** | Blob store, two-phase collector, pins, the serialised sweep decision, condemnation without the grace period, the blobs of buffered changes (K-5, D-6). Race tests with proof | Platform (Sonnet, high), reviewed at xhigh | yes |
 | **P1A-6** | Job runner with lease tokens and fenced effects | Platform (Sonnet, high) | yes |
-| **P1A-7** | Sandbox on Windows: an AppContainer profile per job, the job object, read access for the profile to the extractor's own files | Security (Opus, high) | from P1A-3 |
+| **P1A-7** | Sandbox on Windows: an AppContainer per job, with a profile only if a container does not start without one, the job object, read access for the container to the extractor's own files | Security (Opus, high) | from P1A-3 |
 | **P1A-8** | Sandbox on Linux: the namespace launcher, and the systemd path with slot accounts | Security (Opus, high) | from P1A-3 |
 | **P1A-9** | Extractors for the slice (plain text, Markdown, PDF text), the block model, chunking configurations, generations with output hashes; a test that the same input gives the same output hash on Windows and on Linux | Feature (Sonnet, medium); Convergence reviews the generations | yes, for the hashes |
 | **P1A-10** | Full-text search on both providers with the current, live-source predicate; the commit-ordered index feed | Platform (Sonnet, high); **Security reviews**, since the predicate decides what can be found | yes |
@@ -454,7 +454,7 @@ made in the documents first.
 | 0 | Advisory-lock behaviour at read committed and deadlock detection in PostgreSQL; the counter's rate and its timeouts | P0-18, P0-19 |
 | 0 | EF Core 11 and Npgsql 11 behaviour the model relies on; whether a hosted Windows runner offers a usable PostgreSQL | Claims checker |
 | 1A | SQLite secure delete, the full-text secure-delete option and the truncating checkpoint in the bundled build | Claims checker, then P1A-1 |
-| 1A | The cost of an AppContainer profile per job and that deleting it removes its storage; whether a hosted runner may create one | P1A-7 |
+| 1A | Whether an AppContainer starts without a profile; if it does not, the cost of a profile per job and that deleting it removes its storage; whether a hosted runner may create one | P1A-7 |
 | 1A | The systemd options the fallback names, slot accounts, and unprivileged user namespaces on each candidate distribution | P1A-8 |
 | 1A | Snapshot-scoped pinning on each database engine; the backup barrier and the per-blob sweep lock under the harness's interleavings | P1A-5, P1A-14 |
 | 1A | The PostgreSQL logging settings that keep content out of the server log | Claims checker |
