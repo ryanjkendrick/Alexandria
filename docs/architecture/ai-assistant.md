@@ -105,7 +105,10 @@ Routing works at the level of instances; hosts are just where instances live.
 4. The stream is pinned to the chosen instance until it completes. An instance or host failure
    mid-stream is surfaced to the user as an interrupted answer that can be retried; it is not
    silently resumed elsewhere because the partial output cannot be continued exactly. The partial
-   answer is stored marked incomplete and is never used as history ("Trimming history").
+   answer is stored marked incomplete and is never used as history ("Trimming history"). Every
+   answer, whole or partial, is cleaned before it is stored: each U+0000 and each half of a
+   surrogate pair becomes U+FFFD (rule R-9), judged on the text as a whole, since a pair can be cut
+   between two pieces of the stream.
 5. Embedding and reranking requests from ingestion use the same router at the lowest priority
    class.
 
