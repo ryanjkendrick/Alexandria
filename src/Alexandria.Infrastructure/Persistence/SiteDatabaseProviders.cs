@@ -54,8 +54,8 @@ public sealed record SiteDatabaseSettings(string Provider, string ConnectionStri
     public int CommitterBatchLimit { get; init; } = 32;
 
     // ---- PostgreSQL timeouts (multi-site-replication.md, "Sequence and HLC allocation"). Each is
-    // ---- set on the connection when it starts, by the provider seam; none applies on SQLite, whose
-    // ---- single writer queue is bounded by its busy timeout. Zero turns one off.
+    // ---- set on the connection when it starts, by the provider seam; none applies on SQLite but the first,
+    // ---- which bounds the queue of writers there. Zero turns one off.
 
     /// <summary>
     /// <c>lock_timeout</c> of a writer connection: how long a statement waits for a lock, the
@@ -64,7 +64,9 @@ public sealed record SiteDatabaseSettings(string Provider, string ConnectionStri
     /// It bounds each wait for a lock, not the whole request: a wait for the counter waits for the row's
     /// tuple lock and then for the holder's transaction, each under it. Zero turns it off, and a wait for
     /// the counter then ends at <see cref="WriterStatementTimeout"/> with an error that is not the
-    /// retryable one.
+    /// retryable one. On SQLite it is how long a write waits in the process's own queue, with the same error
+    /// (decision 112); the wait for another process's lock on the file is the connection string's
+    /// <c>Default Timeout</c>.
     /// </summary>
     public TimeSpan CounterLockTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
@@ -112,6 +114,12 @@ public static class SiteDatabaseProviders
     public const string Sqlite = "Sqlite";
 
     public const string PostgreSql = "PostgreSql";
+
+    /// <summary><c>SQLITE_BUSY</c>: another connection has the file's lock.</summary>
+    private const int SqliteBusy = 5;
+
+    /// <summary><c>SQLITE_LOCKED</c>: another connection of a shared cache has the lock.</summary>
+    private const int SqliteLocked = 6;
 
     /// <summary>
     /// Configures a context's provider. A connection for writers (every write transaction) starts with
@@ -194,19 +202,17 @@ public static class SiteDatabaseProviders
 
     /// <summary>
     /// Whether an exception, or one it wraps, is the provider's report that a statement waited longer
-    /// than <c>lock_timeout</c> for a lock (SQLSTATE 55P03). The allocators turn it into a
+    /// than <c>lock_timeout</c> for a lock (SQLSTATE 55P03), or, on SQLite, that the database stayed locked for
+    /// as long as the connection waits. The allocators turn it into a
     /// <see cref="Alexandria.Core.Storage.CounterUnavailableException"/> where it ends the statement that takes the counter.
     /// </summary>
     public static bool IsLockTimeout(string provider, Exception exception)
     {
-        if (provider != PostgreSql)
-        {
-            return false;
-        }
-
         for (var e = exception; e is not null; e = e.InnerException)
         {
-            if (e is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
+            if (provider == PostgreSql
+                ? e is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable }
+                : provider == Sqlite && e is SqliteException { SqliteErrorCode: SqliteBusy or SqliteLocked })
             {
                 return true;
             }

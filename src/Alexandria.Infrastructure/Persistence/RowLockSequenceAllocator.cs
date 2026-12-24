@@ -1,6 +1,7 @@
 using Alexandria.Core.Logging;
 using Alexandria.Core.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Alexandria.Infrastructure.Persistence;
 
@@ -31,7 +32,8 @@ internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, str
         try
         {
             await using var context = contexts();
-            await using var database = await context.Database.BeginTransactionAsync(SiteDatabaseProviders.WriterIsolation, cancellationToken);
+            context.BeforeTransaction = transaction is IQueuedTransaction queued ? queued.TakeTurn : null;
+            await using var database = await Begin(context, cancellationToken);
             var data = new SiteDataAccess(context);
 
             await transaction.Prepare(data, cancellationToken);
@@ -80,6 +82,23 @@ internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, str
             }
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Begins the transaction, which on SQLite takes the file's write lock: where another process has it for
+    /// longer than the connection waits (its default timeout), the write fails with the retryable error, before
+    /// it has read anything.
+    /// </summary>
+    private async Task<IDbContextTransaction> Begin(SiteDbContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await context.Database.BeginTransactionAsync(SiteDatabaseProviders.WriterIsolation, cancellationToken);
+        }
+        catch (Exception e) when (SiteDatabaseProviders.IsLockTimeout(provider, e))
+        {
+            throw CounterExclusion.Unavailable(e);
         }
     }
 

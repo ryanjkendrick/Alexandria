@@ -278,7 +278,7 @@ internal static class IdentityRules
         var disposition = await CreateAuditEventRow(context, change);
         if (disposition.Kind is DispositionKind.Applied or DispositionKind.Replayed)
         {
-            await context.Received(ReceiptKind.AuditEvent, ReceiptKeys.Audit(change.EntityId));
+            await context.Received(ReceiptKind.AuditEvent, ReceiptKeys.Audit(change.EntityId), Payload<AuditEventPayload>(change).Class);
         }
 
         return disposition;

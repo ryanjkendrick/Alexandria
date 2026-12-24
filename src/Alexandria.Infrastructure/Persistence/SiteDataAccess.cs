@@ -12,6 +12,9 @@ namespace Alexandria.Infrastructure.Persistence;
 /// </summary>
 internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 {
+    /// <summary>Whether a purge was written through this: its record, new or merged, which every purge writes (X-1).</summary>
+    public bool AppliedPurge { get; private set; }
+
     public Task<SiteCounter?> Counter(CancellationToken cancellationToken) =>
         context.Set<SiteCounter>().AsNoTracking().SingleOrDefaultAsync(cancellationToken);
 
@@ -491,6 +494,8 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         }
     }
 
+    public void AddIndexChange(IndexChangeRow change) => context.Add(change);
+
     public void AddReceipts(IEnumerable<ReceiptRow> receipts)
     {
         ArgumentNullException.ThrowIfNull(receipts);
@@ -645,7 +650,11 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         context.Update(change);
     }
 
-    public void Add(ReplicatedRow row) => context.Add((object)row);
+    public void Add(ReplicatedRow row)
+    {
+        AppliedPurge |= row is PurgedEntityRow;
+        context.Add((object)row);
+    }
 
     /// <summary>
     /// Replaces a row's registers, sets and history with the record's, and nothing else: the
@@ -657,6 +666,7 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     public void Replace(ReplicatedRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
+        AppliedPurge |= row is PurgedEntityRow;
         if (Tracked(row) is { } tracked)
         {
             if (tracked.State == EntityState.Deleted)

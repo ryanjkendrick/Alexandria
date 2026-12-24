@@ -11,6 +11,7 @@ using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Logging;
 using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Sites;
+using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Simulation.Product;
 using Alexandria.Testing;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -118,6 +119,7 @@ public sealed class MarkerTests
         ("change log pruned", async d => await d.A.PruneChangeLog(Cancel)),
         ("retention", async d => await d.RunRetention()),
         ("the store's own failure", async d => await d.DatabaseRollsBack()),
+        ("a log that stays full", async d => await d.LogStaysBlocked()),
     ];
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -361,7 +363,23 @@ public sealed class MarkerTests
             }
         }
 
-        // The store's one event, raised through the store as it is composed: a database that says, as
+        // The warning of a write-ahead log that could not be truncated for an hour, on a file of its own,
+        // whose log holds content: a reader stands in the way of the try of each minute.
+        public async Task LogStaysBlocked()
+        {
+            var time = new ManualTime();
+            await using var site = await FileSite.Create(f => new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, f.Connect()) { Log = log }, time);
+            await using var reader = await site.File.Another();
+            await using var reading = reader.BeginTransaction(deferred: true);
+            await using var read = reader.CreateCommand();
+            read.Transaction = reading;
+            read.CommandText = "SELECT COUNT(*) FROM sqlite_master";
+            await read.ExecuteScalarAsync(Cancel);
+            await Commit(site.Site.CreateProject(site.Administrator, Mark(), Mark()));
+            time.Advance(TimeSpan.FromMinutes(62));
+        }
+
+        // The store's other event, raised through the store as it is composed: a database that says, as
         // a connection is opened, that it rolled the transaction back, with content in what it says.
         // Nothing is connected to: the refusal comes before the connection.
         public async Task DatabaseRollsBack()

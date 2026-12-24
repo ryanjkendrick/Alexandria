@@ -20,28 +20,77 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     private readonly IsolationLevel _consistentRead;
     private readonly SiteDatabaseSettings _settings;
     private readonly IReadOnlyList<IInterceptor> _interceptors;
+    private readonly SqliteSequenceAllocator? _sqlite;
 
+    /// <summary>
+    /// A store with no source of time of its own, as a test or a command that opens a store directly makes. A
+    /// write's wait in the queue of SQLite's writers is timed by the system's clock, and nothing else is: the
+    /// truncation of a file's log that was blocked is <b>not</b> tried again each minute and warns of nothing.
+    /// A program that runs a site gives the store its time (<see cref="EfSiteStore(SiteDatabaseSettings, TimeProvider)"/>).
+    /// </summary>
     public EfSiteStore(SiteDatabaseSettings settings)
+        : this(settings, TimeProvider.System, null)
+    {
+    }
+
+    /// <summary>
+    /// A store that takes the time from <paramref name="time"/> wherever it waits or tries again: the queue of
+    /// writers and the repeated truncation of the log, both on SQLite (decision 112). It stores no time.
+    /// </summary>
+    public EfSiteStore(SiteDatabaseSettings settings, TimeProvider time)
+        : this(settings, time, time)
+    {
+    }
+
+    private EfSiteStore(SiteDatabaseSettings settings, TimeProvider waits, TimeProvider? repeats)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(waits);
         _settings = settings;
+        var log = SiteDatabaseProviders.IsSqliteFile(settings) ? new SqliteLog(settings, repeats) : null;
         _interceptors = settings.Provider == SiteDatabaseProviders.Sqlite
-            ? [new SqliteConnectionInterceptor(SiteDatabaseProviders.IsSqliteFile(settings)), .. settings.Interceptors]
+            ? [new SqliteConnectionInterceptor(log is null ? null : c => log.Opened(c, _sqlite!.TruncateAgain)), .. settings.Interceptors, new SqliteTurnInterceptor()]
             : settings.Interceptors;
         _readerOptions = Options<SiteDbContext>(forWriters: false);
         _writerOptions = Options<SiteDbContext>(forWriters: true);
         _consistentRead = SiteDatabaseProviders.ConsistentReadIsolation(settings);
-        Transactions = settings.Mechanism switch
+        ISequenceAllocator mechanism = settings.Mechanism switch
         {
             SequenceMechanism.RowLock => new RowLockSequenceAllocator(NewWriterContext, settings.Provider, settings.Log),
             SequenceMechanism.SingleCommitter => new SingleCommitterSequenceAllocator(NewWriterContext, settings.Provider, settings.CommitterBatchLimit),
             _ => throw new NotSupportedException($"There is no sequence mechanism {settings.Mechanism}."),
         };
+        if (settings.Provider == SiteDatabaseProviders.Sqlite)
+        {
+            _sqlite = new SqliteSequenceAllocator(
+                mechanism, settings.Mechanism == SequenceMechanism.RowLock ? new SqliteWriterQueue(settings.CounterLockTimeout, waits) : null, log);
+        }
+
+        Transactions = _sqlite ?? mechanism;
     }
 
     public ISequenceAllocator Transactions { get; }
 
-    /// <summary>Stops the single committer, if the store has one, and fails the writes still queued to it.</summary>
+    /// <summary>
+    /// Runs <paramref name="work"/> with the turn of this store's queue of writers, as a backup (decision 112):
+    /// the writes behind it wait for as long as it takes, their bound not running. The work itself writes nothing
+    /// through the store's transactions, which refuse it at once. On SQLite only: a server's backup holds up no
+    /// writer in this way.
+    /// </summary>
+    public Task HoldWritersForBackup(Func<CancellationToken, Task> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return _sqlite?.HoldAsBackup(work, cancellationToken)
+            ?? throw new NotSupportedException("Only SQLite's writers wait in a queue a backup can hold.");
+    }
+
+    public Task<LogTruncation> TruncateLog(CancellationToken cancellationToken) =>
+        _sqlite?.TruncateLog(cancellationToken) ?? Task.FromResult(LogTruncation.NotApplicable);
+
+    /// <summary>
+    /// Stops what the store runs beside its calls: the repeated truncation of a file's log, and the single
+    /// committer, if it has one, whose queued writes then fail.
+    /// </summary>
     public ValueTask DisposeAsync() =>
         Transactions is IAsyncDisposable committer ? committer.DisposeAsync() : ValueTask.CompletedTask;
 

@@ -168,7 +168,8 @@ public sealed partial class SiteService
     /// naming the purges it issued, if the site accepts that write, and its outcome carries the
     /// refusal that stopped it with the purges and the changes committed so far, in order, the audit
     /// event's among them when it was written. It may be issued again: what it purged merges, and the
-    /// rest is purged.
+    /// rest is purged. An outcome that purged something says what became of truncating the database's log
+    /// after its last transaction (<see cref="LocalWriteOutcome{T}.LogTruncation"/>).
     /// </summary>
     public async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> Expunge(
         EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken = default)
@@ -212,11 +213,11 @@ public sealed partial class SiteService
         var audit = await Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken);
         if (audit.Refusal is { } late)
         {
-            return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, late, changes, null);
+            return await WithLogTruncated(new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, late, changes, null), cancellationToken);
         }
 
         changes.AddRange(audit.Changes);
-        return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, null, changes, audit.Hlc);
+        return await WithLogTruncated(new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, null, changes, audit.Hlc), cancellationToken);
     }
 
     /// <summary>
@@ -233,18 +234,20 @@ public sealed partial class SiteService
         string reason,
         WriteRefusal stopped,
         CancellationToken cancellationToken) =>
-        StoppedPartWay(purged, changes, stopped, () => Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken));
+        StoppedPartWay(
+            purged, changes, stopped, () => Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken), cancellationToken);
 
     /// <summary>
     /// A series of purges stopped by <paramref name="stopped"/> before one of them (X-7): with nothing
     /// committed, the refusal alone; otherwise the audit event <paramref name="audit"/> writes, if the
     /// site accepts it, and the refusal with the purges and the changes committed, in order.
     /// </summary>
-    private static async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> StoppedPartWay<TAudit>(
+    private async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> StoppedPartWay<TAudit>(
         List<EntityRef> purged,
         List<ChangeEnvelope> changes,
         WriteRefusal stopped,
-        Func<Task<LocalWriteOutcome<TAudit>>> audit)
+        Func<Task<LocalWriteOutcome<TAudit>>> audit,
+        CancellationToken cancellationToken)
     {
         if (purged.Count == 0)
         {
@@ -257,8 +260,17 @@ public sealed partial class SiteService
             changes.AddRange(written.Changes);
         }
 
-        return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, stopped, changes, null);
+        return await WithLogTruncated(new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, stopped, changes, null), cancellationToken);
     }
+
+    /// <summary>
+    /// The outcome of a command that purges, with what became of truncating the database's write-ahead log
+    /// after its last transaction, which is its audit event's: a log truncated then holds nothing of the
+    /// earlier transactions either (decision 121). The purges stand whatever becomes of it.
+    /// </summary>
+    private async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> WithLogTruncated(
+        LocalWriteOutcome<IReadOnlyList<EntityRef>> outcome, CancellationToken cancellationToken) =>
+        outcome.Result is { Count: > 0 } ? outcome with { LogTruncation = await _store.TruncateLog(cancellationToken) } : outcome;
 
     /// <summary>The owner's delete of a conversation (X-8): its purge and an activity audit event, final at once.</summary>
     public Task<LocalWriteOutcome<bool>> DeleteConversation(EntityRef actor, EntityId conversation, CancellationToken cancellationToken = default) =>
@@ -274,7 +286,8 @@ public sealed partial class SiteService
     /// nothing. One stopped after a purge has committed, the site having turned read-only between
     /// its transactions, keeps its purges, which are final, still writes its audit event if the site
     /// accepts it, and reports the refusal with the purges and the changes committed; issued again
-    /// it purges what is left, and a conversation it purged already is no longer held.
+    /// it purges what is left, and a conversation it purged already is no longer held. As an expunge does, it
+    /// says what became of truncating the database's log.
     /// </summary>
     public async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> ExpungeConversationsOf(
         EntityRef actor, ConversationRequest request, string reason, CancellationToken cancellationToken = default)
@@ -299,7 +312,8 @@ public sealed partial class SiteService
                     purged,
                     changes,
                     stopped,
-                    () => Run(new ConversationRequestWrite(_environment, CurrentRunTime, _build, actor.Id, request, reason, [.. purged], auditOnly: true), cancellationToken));
+                    () => Run(new ConversationRequestWrite(_environment, CurrentRunTime, _build, actor.Id, request, reason, [.. purged], auditOnly: true), cancellationToken),
+                    cancellationToken);
             }
 
             changes.AddRange(step.Changes);
@@ -314,7 +328,7 @@ public sealed partial class SiteService
                 continue;
             }
 
-            return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, null, changes, step.Hlc);
+            return await WithLogTruncated(new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, null, changes, step.Hlc), cancellationToken);
         }
     }
 

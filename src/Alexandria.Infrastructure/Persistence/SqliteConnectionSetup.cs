@@ -43,6 +43,13 @@ internal static class SqliteConnectionSetup
         }
     }
 
+    /// <summary>
+    /// Copies the write-ahead log into the database file and cuts it to nothing (a truncating checkpoint), and
+    /// says whether it did: with a reader or a writer in its way SQLite does not wait, and answers that it was
+    /// busy. On a connection with no transaction open.
+    /// </summary>
+    public static bool TruncateLog(DbConnection connection) => First(connection, "PRAGMA wal_checkpoint(TRUNCATE);") is 0L;
+
     /// <summary>Runs every statement of <paramref name="sql"/>, and gives the first value of the first row that any of them returns.</summary>
     private static object? First(DbConnection connection, string sql)
     {

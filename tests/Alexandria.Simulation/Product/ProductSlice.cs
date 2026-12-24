@@ -47,8 +47,6 @@ public enum CheckpointResult
 /// <summary>What the product offers for the schema of the slice; see the note above.</summary>
 public static class ProductSlice
 {
-    private const string Package = "P1A-1";
-
     // ---- The database -----------------------------------------------------------------------------
 
     /// <summary>
@@ -70,14 +68,17 @@ public static class ProductSlice
     /// A store that takes the time from <paramref name="time"/> wherever it waits or tries again: the queue of
     /// writers and the repeated checkpoint on SQLite (decision 112).
     /// </summary>
-    public static EfSiteStore OpenStore(SiteDatabaseSettings settings, TimeProvider time) => throw Missing(nameof(OpenStore));
+    public static EfSiteStore OpenStore(SiteDatabaseSettings settings, TimeProvider time) => new(settings, time);
 
     /// <summary>
     /// Runs <paramref name="work"/> while it holds the store's queue of writers, having said that the holder is a
     /// backup, so that the bound of the writes waiting behind it does not run (decision 112).
     /// </summary>
-    public static Task HoldQueueAsBackup(EfSiteStore store, Func<CancellationToken, Task> work, CancellationToken cancellationToken) =>
-        throw Missing(nameof(HoldQueueAsBackup));
+    public static Task HoldQueueAsBackup(EfSiteStore store, Func<CancellationToken, Task> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return store.HoldWritersForBackup(work, cancellationToken);
+    }
 
     /// <summary>
     /// Whether the store's server flushes a commit to the disk, as the check at the start finds it: false where a
@@ -95,8 +96,31 @@ public static class ProductSlice
     /// that appends under the counter (decision 110), and commits it or rolls it back. It is the service's and not
     /// the store's, because a site-local write stores the running time as every other does (K-2; decision 116).
     /// </summary>
-    public static Task AppendIndexEvents(SiteService site, IReadOnlyList<IndexEvent> events, bool commit, CancellationToken cancellationToken) =>
-        throw Missing(nameof(AppendIndexEvents));
+    public static Task AppendIndexEvents(SiteService site, IReadOnlyList<IndexEvent> events, bool commit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(events);
+        return commit ? site.AppendIndexEvents(events.Select(Fed), cancellationToken) : RolledBack();
+
+        // The product's append commits unless it fails, so this one fails after its last event.
+        async Task RolledBack()
+        {
+            try
+            {
+                await site.AppendIndexEvents(events.Select(Fed).Concat(Enumerable.Range(0, 1).Select<int, IndexFeedEvent>(_ => throw new AppendRolledBackException())), cancellationToken);
+            }
+            catch (AppendRolledBackException)
+            {
+                return;
+            }
+
+            throw new InvalidOperationException("The append was expected to fail with its events.");
+        }
+
+        static IndexFeedEvent Fed(IndexEvent one) => new(Enum.Parse<IndexChangeKind>(one.Kind), one.Target);
+    }
+
+    private sealed class AppendRolledBackException : Exception;
 
     // ---- The running time -------------------------------------------------------------------------
 
@@ -104,7 +128,11 @@ public static class ProductSlice
     /// The call a host's timer makes (decision 116): stores the running-time counter in a transaction of its own
     /// where this process has stored nothing for five minutes, and otherwise does nothing.
     /// </summary>
-    public static Task StoreRunningTime(SiteService site, CancellationToken cancellationToken) => throw Missing(nameof(StoreRunningTime));
+    public static Task StoreRunningTime(SiteService site, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return site.StoreRunningTime(cancellationToken);
+    }
 
     // ---- The handlers that take a file, and the lines a person writes about a version (decision 115) -------
 
@@ -187,12 +215,29 @@ public static class ProductSlice
     /// follows its last transaction, which the handler's result carries (decisions 112, 120 and 121). It
     /// and <see cref="ExpungeConversationsOf"/> report one, and no other handler does (decision 123).
     /// </summary>
-    public static Task<(bool Committed, CheckpointResult Checkpoint)> Expunge(
-        SiteService site, EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken) => throw Missing(nameof(Expunge));
+    public static async Task<(bool Committed, CheckpointResult Checkpoint)> Expunge(
+        SiteService site, EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return Reported(await site.Expunge(actor, targets, reason, cancellationToken));
+    }
 
     /// <summary>Purges every conversation of a principal that a request names (X-8) by the site's own handler, and says what <see cref="Expunge"/> says.</summary>
-    public static Task<(bool Committed, CheckpointResult Checkpoint)> ExpungeConversationsOf(
-        SiteService site, EntityRef actor, ConversationRequest request, string reason, CancellationToken cancellationToken) => throw Missing(nameof(ExpungeConversationsOf));
+    public static async Task<(bool Committed, CheckpointResult Checkpoint)> ExpungeConversationsOf(
+        SiteService site, EntityRef actor, ConversationRequest request, string reason, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return Reported(await site.ExpungeConversationsOf(actor, request, reason, cancellationToken));
+    }
+
+    private static (bool Committed, CheckpointResult Checkpoint) Reported<T>(LocalWriteOutcome<T> outcome) =>
+        (outcome.IsCommitted, outcome.LogTruncation switch
+        {
+            LogTruncation.Truncated => CheckpointResult.Truncated,
+            LogTruncation.Blocked => CheckpointResult.Blocked,
+            LogTruncation.NotApplicable => CheckpointResult.NotApplicable,
+            _ => throw new InvalidOperationException("The command purged nothing, and so says nothing of the log."),
+        });
 
     // ---- Derived data -----------------------------------------------------------------------------
 
@@ -234,6 +279,4 @@ public static class ProductSlice
         new(chunk.Text, chunk.Heading, chunk.Location.LocationSchemeVersion, PlaceOf(chunk.Location.Start), PlaceOf(chunk.Location.End), chunk.TokenCount);
 
     private static ChunkPlace PlaceOf(ChunkPoint point) => new(point.Page, point.Block, point.Offset);
-
-    private static SiteHostNotImplementedException Missing(string member) => new($"{nameof(ProductSlice)}.{member}", Package);
 }

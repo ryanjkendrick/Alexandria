@@ -43,6 +43,13 @@ public class SiteDbContext : DbContext
         typeof(EmbeddingRow), typeof(PurgedEntityRow),
     ];
 
+    /// <summary>
+    /// What a transaction of this context waits for as it begins, after everything else that is told of its
+    /// beginning and before it asks for a lock: on SQLite, the turn in the queue of the process's writers
+    /// (<see cref="SqliteTurnInterceptor"/>). Null for a context that waits for nothing.
+    /// </summary>
+    internal Func<CancellationToken, Task>? BeforeTransaction { get; set; }
+
     /// <summary>The causes declared for the replicated rows removed in this context and not yet saved.</summary>
     private readonly Dictionary<object, (RemovalCause Cause, EntityRef? Purged)> _declaredRemovals = new(ReferenceEqualityComparer.Instance);
 
