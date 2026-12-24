@@ -322,30 +322,35 @@ public static partial class KnownDisagreements
     {
         if (chunks.Count > 0)
         {
-            var (before, now) = (new List<byte>(), new List<byte>());
-            for (var ordinal = 0; ordinal < chunks.Count; ordinal++)
-            {
-                Number(before, ordinal);
-                Text(before, chunks[ordinal]);
+            var hashes = OutputHashesOf(chunks);
+            s_outputs[Canon.Render(hashes[0], Names.Identity)] = Canon.Render(hashes[1], Names.Identity);
+        }
+    }
 
-                // data-model.md at DerivationGeneration, and decision 120 for a chunk given as a text alone: ordinal, text, no heading,
-                // location scheme 0; the start with no page, no block, offset 0; the end with no page, no block, the text's length.
-                Number(now, ordinal);
-                Text(now, chunks[ordinal]);
-                Number(now, 0);
-                Number(now, 0);
-                Number(now, 0);
-                Text(now, string.Empty);
-                Number(now, 0);
-                Number(now, 0);
-                Text(now, string.Empty);
-                Number(now, chunks[ordinal].Length);
-            }
+    /// <summary>The output hash of a list of chunks by phase 0, which the product gives until P1A-1 lands, and by decision 109, which the model gives.</summary>
+    internal static ContentHash[] OutputHashesOf(IReadOnlyList<string> chunks)
+    {
+        var (before, now) = (new List<byte>(), new List<byte>());
+        for (var ordinal = 0; ordinal < chunks.Count; ordinal++)
+        {
+            Number(before, ordinal);
+            Text(before, chunks[ordinal]);
 
-            s_outputs[Shown(before)] = Shown(now);
+            // data-model.md at DerivationGeneration, and decision 120 for a chunk given as a text alone: ordinal, text, no heading,
+            // location scheme 0; the start with no page, no block, offset 0; the end with no page, no block, the text's length.
+            Number(now, ordinal);
+            Text(now, chunks[ordinal]);
+            Number(now, 0);
+            Number(now, 0);
+            Number(now, 0);
+            Text(now, string.Empty);
+            Number(now, 0);
+            Number(now, 0);
+            Text(now, string.Empty);
+            Number(now, chunks[ordinal].Length);
         }
 
-        static string Shown(List<byte> bytes) => Canon.Render(ContentHash.FromBytes(SHA256.HashData([.. bytes])), Names.Identity);
+        return [ContentHash.FromBytes(SHA256.HashData([.. before])), ContentHash.FromBytes(SHA256.HashData([.. now]))];
 
         static void Number(List<byte> bytes, int number)
         {

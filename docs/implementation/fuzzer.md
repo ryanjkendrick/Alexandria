@@ -1963,6 +1963,10 @@ was refused for the exhausted counter, adopts at the start, and shows a running 
 model, in its clocks and in the change rows it stores. A finding of that shape is this one. No excuse was made: a line does not say
 which instance it is of or how long it had run, so one would leave running time uncompared everywhere.
 
+*Tied generations.* Ruling F-6 counts the chunks of a tied generation that a collection removed by the hash of its output, and it
+knew only the product's function. It now takes both hashes (`KnownDisagreements.OutputHashesOf`). Neither the fixed set nor the 56
+seeds below showed this; seven tests of `PlantTests` did.
+
 *Tests.* `KnownDisagreementTests` runs one short history that needs every excuse, without each of them in turn, and with twelve
 wrong values planted in what they cover; each of those is found. It goes with the excuses.
 
@@ -1980,7 +1984,7 @@ change. It is not traced.
 *Owed when P1A-1's product lands.*
 
 - Empty `KnownDisagreements.All`, and remove the four excuses, `NoteOutput` with its call in `WorldRun.BuildAction`, and
-  `KnownDisagreementTests`. The floors test prints how often each excuse was used; one at nought is stale.
+  `KnownDisagreementTests`; F-6 (`Oracle.ChunkCounts`) then needs the new hash alone. The floors test prints how often each excuse was used; one at nought is stale.
 - `WorldRun` gives an embedding set of another text the hash `GenerationOutput.Of`, which changes with the product.
 - Teach the generator what the contract gained, which it does not draw yet because the product's adapter has none of it: the action
   `StoreRunningTime`, and the properties `SetCredential.SignInName`, `Comment` and `MediaType` of a document's first and later

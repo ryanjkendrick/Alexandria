@@ -2922,7 +2922,8 @@ public static partial class Oracle
         /// texts in ordinal order), which is how many chunk rows a site holds for a generation whose chunks it holds under that hash.
         /// </summary>
         private Dictionary<ContentHash, int> ChunkCounts() => _chunkCounts ??= report.History.Steps.OfType<PublishGenerationStep>()
-            .GroupBy(s => GenerationOutput.Of(s.Chunks)).ToDictionary(g => g.Key, g => g.First().Chunks.Length);
+            .SelectMany(s => KnownDisagreements.OutputHashesOf(s.Chunks).Select(h => (Hash: h, s.Chunks.Length)))
+            .GroupBy(o => o.Hash).ToDictionary(g => g.Key, g => g.First().Length);
 
         private Dictionary<ContentHash, int>? _chunkCounts;
 
