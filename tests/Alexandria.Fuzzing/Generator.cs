@@ -1922,6 +1922,8 @@ public sealed class Generator
         _ => new string('x', 3000 + id),
     };
 
+    private string? AnyLine() => Chance(2) ? null : Pick(Lines);
+
     private Step? DrawSliceFields()
     {
         if (_projects.Count == 0)
@@ -2063,7 +2065,7 @@ public sealed class Generator
     private void FilesDescribed()
     {
         var site = Site();
-        var document = new CreateDocumentStep(_next, site, Sym("d"), Sym("v"), Pick(_projects), FileContent(N(4), _next)) { Line = Pick(Lines), MediaType = Chance(2) ? Pick(MediaTypes) : null };
+        var document = new CreateDocumentStep(_next, site, Sym("d"), Sym("v"), Pick(_projects), FileContent(N(4), _next)) { Line = AnyLine(), MediaType = Chance(2) ? Pick(MediaTypes) : null };
         Add(document);
         _documents.Add((document.Sym, document.Project));
         _revisions[document.Sym] = [document.VersionSym];
@@ -2073,9 +2075,9 @@ public sealed class Generator
         Settle();
         foreach (var at in new[] { site, Other(site) })
         {
-            Add(new AddRevisionStep(_next, at, Sym("r"), document.Sym, document.VersionSym, [], true, FileContent(N(4), _next)) { Line = Pick(Lines), MediaType = Chance(2) ? Pick(MediaTypes) : null });
+            Add(new AddRevisionStep(_next, at, Sym("r"), document.Sym, document.VersionSym, [], true, FileContent(N(4), _next)) { Line = AnyLine(), MediaType = Chance(2) ? Pick(MediaTypes) : null });
             _revisions[document.Sym].Add(Last<AddRevisionStep>().Sym);
-            Add(new AddRevisionStep(_next, at, Sym("r"), page.Sym, page.RevisionSym, [], true, "edit " + _next.ToString(CultureInfo.InvariantCulture)) { Line = Pick(Lines) });
+            Add(new AddRevisionStep(_next, at, Sym("r"), page.Sym, page.RevisionSym, [], true, "edit " + _next.ToString(CultureInfo.InvariantCulture)) { Line = AnyLine() });
             _revisions[page.Sym].Add(Last<AddRevisionStep>().Sym);
         }
 
