@@ -166,6 +166,7 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
         // Nor would it by a way that is not the log's, if the sites' work ran where the search takes it for another test's.
         AssertHeard(written, "a-write-at-the-site");
         AssertHeard(written, "a-pull-at-the-peer");
+        AssertHeard(written, "a-timer-of-the-store");
         var found = marks.All.Where(m => written.Contains(m.Value, StringComparison.OrdinalIgnoreCase)).Select(m => m.Where).ToList();
         Assert.True(found.Count == 0, "Content or a capability was written, from: " + string.Join("; ", found));
 
@@ -519,11 +520,14 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
         }
 
         // The warning of a write-ahead log that could not be truncated for an hour, on a file of its own,
-        // whose log holds content: a reader stands in the way of the try of each minute.
+        // whose log holds content: a reader stands in the way of the try of each minute. Where the store gives the
+        // warning to its log, on the timer's thread and in no test's flow, the test writes by the other ways too.
         public async Task LogStaysBlocked()
         {
             var time = new ManualTime();
-            await using var site = await FileSite.Create(f => new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, f.Connect()) { Log = log }, time);
+            var beside = new WritesBeside(log, "a-timer-of-the-store");
+            await using var site = await FileSite.Create(
+                f => new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, f.Connect()) { Log = beside }, new TimersInTheirOwnFlow(time));
             await using var reader = await site.File.Another();
             await using var reading = reader.BeginTransaction(deferred: true);
             await using var read = reader.CreateCommand();
@@ -532,6 +536,7 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
             await read.ExecuteScalarAsync(Cancel);
             await Commit(site.Site.CreateProject(site.Administrator, Mark(), Mark()));
             time.Advance(TimeSpan.FromMinutes(62));
+            Assert.Equal(default, Assert.Single(beside.Flows));
         }
 
         // The store's other event, raised through the store as it is composed: a database that says, as
@@ -547,6 +552,54 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
                 Interceptors = [new RefusesConnection(refusal)],
             });
             await Assert.ThrowsAsync<CounterUnavailableException>(() => store.Transactions.Run(new NeverRuns(), Cancel));
+        }
+    }
+
+    /// <summary>Writes a string by each filtered way wherever the store writes to its log, and notes whose flow that was.</summary>
+    private sealed class WritesBeside(IProductLog log, string what) : IProductLog
+    {
+        public ConcurrentQueue<Flow> Flows { get; } = [];
+
+        public void Write(ProductEvent @event, params LogValue[] values)
+        {
+            Flows.Enqueue(Flow.Running());
+            WriteByEachFilteredWay(what);
+            log.Write(@event, values);
+        }
+    }
+
+    /// <summary>
+    /// The time a test moves, whose timers call back as the system's do: in the flow each was made in, or in none if
+    /// it was made where the flow is suppressed, and not in that of the test that moves the time.
+    /// </summary>
+    private sealed class TimersInTheirOwnFlow(ManualTime time) : TimeProvider
+    {
+        public override long TimestampFrequency => time.TimestampFrequency;
+
+        public override DateTimeOffset GetUtcNow() => time.GetUtcNow();
+
+        public override long GetTimestamp() => time.GetTimestamp();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var context = ExecutionContext.Capture();
+            return time.CreateTimer(
+                given =>
+                {
+                    if (context is not null)
+                    {
+                        ExecutionContext.Run(context, new ContextCallback(callback), given);
+                        return;
+                    }
+
+                    // A thread, since a task that is waited for may be run by the thread that waits, in its flow.
+                    var thread = new Thread(new ParameterizedThreadStart(callback));
+                    thread.UnsafeStart(given);
+                    thread.Join();
+                },
+                state,
+                dueTime,
+                period);
         }
     }
 
