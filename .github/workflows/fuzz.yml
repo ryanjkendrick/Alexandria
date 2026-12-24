@@ -301,8 +301,10 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'faults'
           $log = Join-Path $env:RUNNER_TEMP 'faults.log'
-          # The script prints to the host, so every stream is carried into the log.
-          ./tools/fuzz/run-seeded-faults.ps1 -Only $env:FAULTS -Limit 1800 -Out $out *>&1 | Tee-Object -FilePath $log
+          # The script prints to the host, so every stream is carried into the log. Its budget for the
+          # baseline and the limit that kills a run are the script's own defaults, so that the two never
+          # disagree with what this file passes.
+          ./tools/fuzz/run-seeded-faults.ps1 -Only $env:FAULTS -Out $out *>&1 | Tee-Object -FilePath $log
           exit $LASTEXITCODE
       - name: Show what was found
         if: success() || failure()
