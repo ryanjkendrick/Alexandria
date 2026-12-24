@@ -87,16 +87,18 @@ public static class SiteMigrations
                 "The database has tables and no history of migrations, so it cannot be told which build made it. It is left as it was. A database of a build before the first release is made anew.");
         }
 
-        var own = context.Database.GetMigrations().ToList();
-        var applied = (await context.Database.GetAppliedMigrationsAsync(cancellationToken)).ToList();
-        if (applied.Except(own, StringComparer.Ordinal).ToList() is { Count: > 0 } unknown)
+        // Two sets, compared by ordinal equality: the framework's own read of the history orders it by the
+        // database's collation, and nothing here may depend on that.
+        var own = context.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
+        var applied = await context.Set<AppliedMigration>().Select(m => m.MigrationId).ToListAsync(cancellationToken);
+        if (applied.Where(m => !own.Contains(m)).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } unknown)
         {
             throw new InvalidOperationException(
                 $"The database's history holds a migration that this build does not have ({string.Join(", ", unknown)}): the database belongs to a newer build, to a build before the first release whose schema was another, or to another program. "
                     + "It is left as it was. Use the build that made it; a database of a build before the first release is made anew.");
         }
 
-        return own.Count == applied.Count;
+        return own.IsSubsetOf(applied);
     }
 }
 
@@ -104,12 +106,30 @@ public static class SiteMigrations
 internal sealed class SqliteMigrationContext(DbContextOptions<SqliteMigrationContext> options) : SiteDbContext(options)
 {
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) => optionsBuilder.ComparesNoSnapshot();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.ReadsTheHistory();
+    }
 }
 
 /// <summary>As <see cref="SqliteMigrationContext"/>, for PostgreSQL.</summary>
 internal sealed class PostgreSqlMigrationContext(DbContextOptions<PostgreSqlMigrationContext> options) : SiteDbContext(options)
 {
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) => optionsBuilder.ComparesNoSnapshot();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.ReadsTheHistory();
+    }
+}
+
+/// <summary>A row of the framework's history of migrations, as far as the look before a migration reads it.</summary>
+internal sealed class AppliedMigration
+{
+    public required string MigrationId { get; init; }
 }
 
 internal static class MigrationOptions
@@ -122,5 +142,12 @@ internal static class MigrationOptions
     {
         ArgumentNullException.ThrowIfNull(options);
         options.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
+    }
+
+    /// <summary>Maps the framework's history, to be read alone; the site's own model does not have it.</summary>
+    public static void ReadsTheHistory(this ModelBuilder model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        model.Entity<AppliedMigration>().HasNoKey().ToView(HistoryRepository.DefaultTableName);
     }
 }

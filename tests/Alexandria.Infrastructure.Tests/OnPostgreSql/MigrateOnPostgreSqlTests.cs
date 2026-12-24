@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Data;
+using System.Data.Common;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 
 namespace Alexandria.Infrastructure.Tests.OnPostgreSql;
@@ -36,8 +39,13 @@ public sealed class MigrateOnPostgreSqlTests
         await using var database = await StoreDatabase.OpenPostgreSql();
         await Migrate(database.Settings);
         await using var reader = await ReadsTheHistory(database);
+        var sent = new Statements();
 
-        await Migrate(database.Settings).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await Migrate(database.Settings with { Interceptors = [.. database.Settings.Interceptors, sent] }).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+        // The product's own look orders nothing: the database's collation has no say in what is pending.
+        Assert.Contains(sent.Sent, s => s.Contains("\"MigrationId\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(sent.Sent, s => s.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
     }
 
     // A newer build's, or another program's: refused in words, and nothing of it changes.
@@ -116,6 +124,18 @@ public sealed class MigrateOnPostgreSqlTests
         await using var store = new EfSiteStore(database.Settings);
 
         Assert.True(await store.CommitsDurably(Cancel));
+    }
+
+    private sealed class Statements : DbCommandInterceptor
+    {
+        public ConcurrentQueue<string> Sent { get; } = new();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Sent.Enqueue(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
     }
 
     private static async Task Migrate(SiteDatabaseSettings settings)

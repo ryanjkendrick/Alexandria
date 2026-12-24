@@ -35,7 +35,7 @@ public static partial class SqlOrderingGuard
         var offences = new List<string>();
         foreach (var sql in statements)
         {
-            if (IsIndexWalk(sql))
+            if (IsIndexWalk(sql) || IsFrameworkRead(sql))
             {
                 continue;
             }
@@ -80,6 +80,25 @@ public static partial class SqlOrderingGuard
     {
         var shapes = Product.StatementInventory.Shapes(sql).ToList();
         return shapes.Count > 0 && shapes.All(IndexWalks.ContainsKey);
+    }
+
+    /// <summary>
+    /// The statements the framework sends for itself, which the product cannot word otherwise, each with its
+    /// reason. Each is named by its whole shape, as <see cref="IndexWalks"/> are.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> FrameworkReads { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["SELECT \"MigrationId\", \"ProductVersion\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\""] =
+            "The framework's read of its own history as it migrates (MigrateAsync). The identifiers in it are this build's own, since the "
+                + "product has refused any other before, and are digits, letters and underscores only. The product takes nothing from the "
+                + "order: it reads the history itself, unordered, and compares it as a set.",
+    };
+
+    /// <summary>Whether every statement of a command is one of <see cref="FrameworkReads"/>.</summary>
+    public static bool IsFrameworkRead(string sql)
+    {
+        var shapes = Product.StatementInventory.Shapes(sql).ToList();
+        return shapes.Count > 0 && shapes.All(FrameworkReads.ContainsKey);
     }
 
     /// <summary>
