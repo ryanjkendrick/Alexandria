@@ -157,6 +157,10 @@ public static class Program
             var settings = settingsTemplate with { ConnectionString = database.ConnectionString };
             report.Server = await ServerFacts.Read(settings, Interrupt.Token);
             await using var store = new MeasuredStore(new EfSiteStore(settings));
+
+            // The tool works in a database it has just made, so it makes the schema itself: a site does not
+            // make its own (decision 123).
+            await store.CreateSchema(Interrupt.Token);
             var site = new SiteService(ToolEnvironment(), store);
             var workload = await Workload.Prepare(site, shape, Interrupt.Token);
             var changesBefore = (await ChangeLogReader.Read(store, long.MaxValue, Interrupt.Token)).Changes.Count;
