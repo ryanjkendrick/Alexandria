@@ -344,7 +344,7 @@ public sealed record RunJobStep(int Id, string Site, SiteJob Job) : Step(Id)
     public override Family Family => Family.Retention;
 }
 
-/// <summary>Build: "Current", "Unknown:Kind.Operation", "Removal:Kind:n" or "Rules:n:m".</summary>
+/// <summary>Build: "Current", "Unknown:Kind.Operation" (several joined by +), "Removal:Kind:n" or "Rules:n:m".</summary>
 public sealed record SetBuildStep(int Id, string Site, string Build) : Step(Id)
 {
     public override Family Family => Family.Builds;
