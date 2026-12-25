@@ -2171,6 +2171,16 @@ each of the three rows; before one, another value, and an HLC no change has; a d
 names as unwritten and shows as written; a stamped default over a later value; another number still deferred; the flag the other way, with another disposition, or with no purge released; another hash, no
 chunks, another index; a corroboration a second off, and a watermark one off.
 
+*Runs, on SQLite.* The whole fuzzing project: 611 passed in 1,204 s. Long histories: 44 of the seeds 107,201 to 107,230 and 107,301 to 107,314 clean
+and compared to the end, one of them (107,224) after the watermarks of decision 140 were allowed for. Twelve of the seeded faults, chosen for what the
+allowances touch: every one found, within its budget, by the comparison its line names. The baseline before them took 1,683 s of its budget of
+1,800 s on a developer's machine; the new comparison is not why (0.1 s of a history of 46 s). The other faults were not run.
+
+*Not met by any history yet*, since the generator draws none of the new words: the forged publications and sets of decisions 131, 135 and 136, texts R-9
+refuses, a seed's chunk set at fault (129), an override that stops part-way (139), rounds (141), and the refusals of an enabling and of a
+completion after a stop of decision 140 (7). `WithoutAnsweringBelowMinimum` allows for no more than its row says: that a site prunes more for a
+watermark it was told so has not been met either, and would be found.
+
 ## Seeds 107,201 to 107,800: three with findings, traced
 
 The hosted survey found 597 clean. In all three seeds product and model do what the rules require, and the fuzzer was wrong: in its convergence
