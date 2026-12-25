@@ -35,6 +35,9 @@ internal static class Subjects
     public const string AuditClassOfReceipt = "P1A-1/receipt-audit-class";
     public const string IndexFeed = "P1A-1/index-feed";
 
+    /// <summary>Of the follow-up (decision 134), which no case says.</summary>
+    public const string BlankMediaType = "P1A-1/blank-media-type";
+
     /// <summary>Of P1A-9, the package that writes the rows: see <see cref="IngestionStateTests"/>.</summary>
     public const string IngestionState = "P1A-9/ingestion-state";
 }
