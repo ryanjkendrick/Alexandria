@@ -2131,6 +2131,9 @@ once. With B the lower site both sides take both changes, B's first, as the rule
 Four findings come of it, all at that step: the change released, its label, the clock and the alerts that follow from it, and the buffer.
 The entry pins every line of the four, on both sides, and leaves out only the numbers a run gives to changes and entities.
 
+*Runs.* The project's 566 tests pass, 386 of them `FixedSeedTests`, in 1,121 s, with the model as it was before any change for decisions 138 and
+139. Seeds 106,661, 106,817 and 107,156 are clean with it and compared to the end, with every comparison. The seeded faults were not run.
+
 ## Phase 1A: the fields of P1A-1
 
 **No excuse stands.** While the model was ahead of the product, four known disagreements excused what P1A-1 (the schema) added: the
