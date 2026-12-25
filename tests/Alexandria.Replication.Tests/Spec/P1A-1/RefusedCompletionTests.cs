@@ -161,6 +161,77 @@ public sealed class RefusedCompletionTests
         await AssertFenced(w, b2);
     }
 
+    // B has pruned what A needs. The completion that B answers after the refusal stops the restore. B then deregisters A
+    // again, and is asked nothing by the next completion.
+    // Catches: the alert left where the answer only stops the restore; the fence lifted by it; a completion of a stopped
+    // restore that asks its peer, and records the refusal.
+    [CaseFact("C-182", "K-4", "K-2", Phase = "1A")]
+    public async Task C182_an_answer_that_stops_the_restore_ends_the_alert_and_a_completion_after_it_asks_and_records_nothing()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var a2 = await PendingAssertReplaying(w, (await PrunedAtB(w)).Backup);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Heal(a2, w.B);
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(a2))).Step);
+        Assert.Equal((true, true), await HeldOfTheLastAnswer(w, a2, w.B));
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new CompleteRestore(a2))).Step);
+
+        Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        var stored = await Stored(w, a2);
+        await w.Elapse(Hour);
+
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new CompleteRestore(a2))).Step);
+
+        Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
+        Assert.Equal(stored, await Stored(w, a2));
+    }
+
+    // A's machine runs five minutes ahead of B, and nothing corroborates its clock, so the adoption is refused at the load
+    // and at each completion until the operating system vouches for it. By then B is out of reach again.
+    // Catches: a refusal or an answer recorded only by an instance that has adopted: the site then opens without the fence,
+    // or with an alert that an answer has ended.
+    [CaseTheory("C-182", "K-4", "I-6", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C182_what_the_peer_last_answered_is_kept_where_the_adoption_is_refused_again(bool answeredSince)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with
+        {
+            Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "A" ? s with { OperatingSystemSynchronised = false } : s)),
+        });
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true, WallClockOffset = TimeSpan.FromMinutes(5) });
+        AssertRefusedForTheClock(restored);
+        var a2 = restored.Instance;
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Heal(a2, w.B);
+        AssertRefusedForTheClock(await w.Act(new CompleteRestore(a2)));
+        if (answeredSince)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+            AssertRefusedForTheClock(await w.Act(new CompleteRestore(a2)));
+        }
+
+        await w.Cut(a2, w.B);
+        await w.Clock(a2, new ClockStep.SetOperatingSystemSynchronised(true));
+
+        Assert.Equal(RestoreStep.OpenDegraded, (await w.Act(new CompleteRestore(a2))).Step);
+
+        await AssertFenced(w, a2);
+        Assert.Equal(!answeredSince, (await w.Report(a2)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.DeregisteredByPeer));
+
+        static void AssertRefusedForTheClock(RestoreReport report) =>
+            Assert.Equal(
+                (RestoreStep.Replaying, ReadOnlyReason.ClockUncorroborated, (IncarnationId?)null),
+                (report.Step, report.Refusal?.ReadOnlyReason, report.Incarnation));
+    }
+
     /// <summary>A project that B writes an hour ahead and A holds deferred. B's clock is right again afterwards.</summary>
     internal static async Task<ChangeRef> DeferredAtA(SpecWorld w)
     {
