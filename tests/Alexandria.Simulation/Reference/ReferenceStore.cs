@@ -650,7 +650,7 @@ internal sealed class ReferenceStore
     /// <summary>K-3 (b): the activity audit events this site has removed, on its own schedule; nothing replicates the removal.</summary>
     public HashSet<EntityId> RemovedAudit { get; private set; } = [];
 
-    /// <summary>N-2: the identifiers of the directory principals this site has held a creation of, kept apart from the change rows pruning folds away.</summary>
+    /// <summary>N-2: the identifiers of the directory principals whose creation pruning has folded away, or which a seed delivered.</summary>
     public HashSet<EntityId> DirectoryPrincipals { get; private set; } = [];
 
     /// <summary>

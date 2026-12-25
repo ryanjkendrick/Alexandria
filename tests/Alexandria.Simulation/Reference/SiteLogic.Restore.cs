@@ -285,6 +285,7 @@ internal sealed partial class SiteLogic
     {
         Store.BaseRows = seed.Rows;
         Store.BaseHidden = seed.Hidden;
+        Store.DirectoryPrincipals.UnionWith(seed.DirectoryPrincipals);
         foreach (var (stream, sequence) in seed.Cursors)
         {
             // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries; I-10: and the identifier of the change there.

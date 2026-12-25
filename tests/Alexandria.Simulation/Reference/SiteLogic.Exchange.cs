@@ -97,6 +97,9 @@ internal sealed record SeedPayload(
     /// <summary>N-3, D-7, N-4 (round fourteen, M12): what the rules read of the rows the seed carries that the rows of the contract do not show.</summary>
     public HiddenRows Hidden { get; init; } = HiddenRows.Empty;
 
+    /// <summary>N-2: which of the principals the seed carries are a directory's: their rows record what the identifier is derived from, which the contract's view does not show.</summary>
+    public IReadOnlyList<EntityId> DirectoryPrincipals { get; init; } = [];
+
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
@@ -871,6 +874,7 @@ internal sealed partial class SiteLogic
             AuditDetails = HeldAuditDetails(counted).Where(e => rows.AuditEvents.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value.ToJsonString()),
             MessagesWritten = HeldMessageTimes(counted).Where(e => rows.Messages.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value),
             Hidden = HiddenNow(counted, rows),
+            DirectoryPrincipals = [.. rows.Principals.Keys.Where(IsDirectoryPrincipal)],
         };
     }
 

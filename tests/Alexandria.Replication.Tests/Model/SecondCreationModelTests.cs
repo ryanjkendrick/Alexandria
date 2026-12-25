@@ -200,6 +200,32 @@ public sealed class SecondCreationModelTests
         Assert.Equal(before, (await w.Registers(a2)).Relations[creation.Id]);
     }
 
+    // N-2, the data model: a membership row is of a local group, and a directory's group is known by what its principal's row records, which a seed carries as it carries the row. A
+    // site that holds the group from a seed, or from a backup of a seeded instance, refuses the membership as the site that created the group does.
+    [RuleTheory("N-2", "R-3")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task N2_a_seeded_site_knows_a_group_of_the_directory_from_a_local_one(bool throughABackup)
+    {
+        await using var w = await ModelWorld();
+        var user = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("user")))).Value;
+        var local = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalGroup("local")))).Value;
+        var directory = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.DirectoryGroup("ad", "example", "g-1", "of the directory")))).Value;
+        await w.Settle();
+        var site = (await w.SeedFrom(w.A, w.B)).Instance;
+        if (throughABackup)
+        {
+            site = (await w.Restore(new RestoreBackup(await w.TakeBackup(site)) { Rejoin = true })).Instance;
+        }
+
+        foreach (var at in new[] { w.A, site })
+        {
+            (await w.Act(new SetMember(at, w.Admin, new Relation.LocalGroupMembership(directory, user, true)))).AssertRefused(RefusalKind.Invalid);
+        }
+
+        await w.ActAssertCommitted(new SetMember(site, w.Admin, new Relation.LocalGroupMembership(local, user, true)));
+    }
+
     /// <summary>
     /// A creates a row; it reaches B. A is restored from a backup taken before, out of reach, and creates the row again. Then, unless asked not to, the two exchange, so that each
     /// holds both creations. A seed was taken of A after each creation, when A held that one alone.
