@@ -2166,4 +2166,82 @@ public sealed class PlantTests(ITestOutputHelper output)
             },
         },
             "invariant", "Model X-3 retention purged before the minimum age");
+
+    private static readonly SiteRef OlderA = new("A", 2);
+
+    /// <summary>Seed 107,156, no wider: with <paramref name="shown"/> in the model's world, what A#2 (and not only the newest, A#3) holds is reported.</summary>
+    private async Task AssertHeldByTheOlderIsReported(Func<SiteRef, ReplicationState, ReplicationState> shown, BufferReason reason = BufferReason.UnknownOperation)
+    {
+        var planted = await Run(Fixed("s107156-an-older-restore-left-replaying"), new Plant { Armed = true, Replication = shown });
+        Assert.Contains(planted.Findings, f => f.Signature.StartsWith($"Model buffered at rest for {reason}", StringComparison.Ordinal) && f.Detail.StartsWith("A#2 still holds", StringComparison.Ordinal));
+    }
+
+    /// <summary>Seed 107,156 as it is: A#2 and A#3 replaying, B#2 replaying, nobody answering; left out at rest and counted in both worlds.</summary>
+    [Fact]
+    public async Task An_unknown_operation_held_by_an_older_instance_left_replaying_is_left_out()
+    {
+        var report = await Run(Fixed("s107156-an-older-restore-left-replaying"), null);
+        Assert.False(report.Failed, "Seed 107,156's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.UnknownAtOlderReplayingKey] > 0, "the exclusion was not counted");
+        Assert.True(report.ModelCoverage[Oracle.UnknownAtOlderReplayingKey] > 0, "the model's exclusion was not counted");
+    }
+
+    [Fact]
+    public Task An_unknown_operation_held_by_an_older_instance_that_is_open_is_still_reported() =>
+        AssertHeldByTheOlderIsReported((site, state) => site == OlderA && state.Mode == SiteMode.Maintenance ? state with { Mode = SiteMode.Open, RestoreStep = RestoreStep.Open, ReadOnly = null } : state);
+
+    [Fact]
+    public Task An_unknown_operation_held_by_an_older_instance_that_is_not_replaying_is_still_reported() =>
+        AssertHeldByTheOlderIsReported((site, state) => site == OlderA && state.RestoreStep == RestoreStep.Replaying ? state with { RestoreStep = RestoreStep.Adopted } : state);
+
+    /// <summary>The peer's newest instance shown open, so that it answers.</summary>
+    [Fact]
+    public Task An_unknown_operation_held_by_an_older_instance_whose_peer_answers_is_still_reported() =>
+        AssertHeldByTheOlderIsReported((site, state) => site == new SiteRef("B", 2) && state.Mode == SiteMode.Maintenance ? state with { Mode = SiteMode.Open, RestoreStep = RestoreStep.Open, ReadOnly = null } : state);
+
+    /// <summary>The peer's newest instance is replaying as it is, and its older one, which the restore knows as retired, shown open: it answers all the same.</summary>
+    [Fact]
+    public Task An_unknown_operation_held_by_an_older_instance_an_older_peer_answers_is_still_reported() =>
+        AssertHeldByTheOlderIsReported((site, state) => site == new SiteRef("B", 1) && state.Mode == SiteMode.Stopped ? state with { Mode = SiteMode.Open, ReadOnly = null } : state);
+
+    /// <summary>What the same instance holds for skew is not left out: the skew can be accepted while it replays (T-6).</summary>
+    [Fact]
+    public Task A_change_held_for_skew_by_an_older_instance_left_replaying_is_still_reported() =>
+        AssertHeldByTheOlderIsReported((site, state) => site != OlderA ? state
+            : state with { Buffer = new ValueList<BufferEntry>(state.Buffer.Select(b => b with { Reason = BufferReason.ClockSkew })) }, BufferReason.ClockSkew);
+
+    /// <summary>
+    /// Seed 106,817: the reboot is what lets A accept the skew. The model's A#2 shown refusing its writes for no reason once it is open,
+    /// its machine is not rebooted, its writes go on being refused, and the change held for skew is reported.
+    /// </summary>
+    [Fact]
+    public Task An_instance_not_shown_refusing_for_a_jumped_clock_is_not_rebooted_and_its_skew_is_reported() =>
+        AssertReported(Fixed("s106817-a-jumped-clock-behind-maintenance"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => state.ReadOnly == ReadOnlyReason.ClockJumped ? state with { ReadOnly = null } : state,
+        },
+            "invariant", "Model buffered at rest for ClockSkew");
+
+    /// <summary>
+    /// Seed 106,817, no wider: a clock that is ahead of the true time is no reason to reboot. Here A's machine is 100 seconds ahead of it when
+    /// its restore is left in maintenance: the clock is put right (ruling F-13), nothing refuses, and no machine is rebooted.
+    /// </summary>
+    [Fact]
+    public async Task A_clock_ahead_of_the_true_time_in_maintenance_is_put_right_and_not_rebooted()
+    {
+        var report = await Run(new History(106817UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ClockChangeStep(3, null, "Elapse", 3600L, false, 0L),
+            new TakeBackupStep(4, "A", "b4"),
+            new RestoreBackupStep(5, "b4", true, true, true, false, null),
+            new ClockChangeStep(6, "A", "Jump", 100L, false, 0L),
+            new ConvergeStep(7),
+        ]), null);
+        Assert.False(report.Failed, report.Summary());
+        Assert.True(report.Coverage[Oracle.PutRightInMaintenanceKey] > 0, "the clock was not put right");
+        Assert.Equal(0, report.Coverage[Oracle.RebootedOnceOpenKey] + report.Coverage[Oracle.RebootedAtTheTrueTimeKey]);
+    }
 }

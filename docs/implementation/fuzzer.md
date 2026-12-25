@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 181 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 184 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 181 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 184 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -205,7 +205,8 @@ never learn it is retired); every restore or seed in maintenance that has adopte
 pulled from its peer and completed (twice), every isolated
 one enabled; settled; a site the pruned-history check refused seeded again from its peer; then, until
 nothing changes and at most three times, peers registered again (a restore that opened may hold its
-peer deregistered), the skew deferred anywhere accepted (T-6, also at an instance still replaying),
+peer deregistered), a machine rebooted whose site, open since its restore, refuses writes for the true time (T-5, seed 106,817),
+the skew deferred anywhere accepted (T-6, also at an instance still replaying),
 every instance still in maintenance replayed and completed, and settled. The newest instance of a site
 is replayed from the newest instance of the other site that answers (runs, neither in maintenance nor open
 isolated) and holds what its mark still needs; failing one, from the newest that answers; failing any, from
@@ -2012,12 +2013,12 @@ is restored from before it, and has it back from B, which purges the page.
 | a revision that waits for skew, the purge that waits as unknown (for its type, and for its removal version) | the revision first | agree: applied, then purged |
 | the same | the purge first | agree: the revision is a no-op |
 | a publication that waits as unknown or for skew, the later purge of its page that waits for skew or a removal version | the publication first (one stream) | agree: applied, and its rows' removal recorded |
-| a revision that waits for a page and a revision still in the buffer, and the later purge of that page | see below | differ in one of the two orders |
+| a revision that waits for a page and a revision still in the buffer, and the later purge of that page | see below | differ in one of the two orders, by the product's fault |
 
 Two of them, one in each order, are in the fixed set (`d5-released-at-one-handshake-…`), chosen so that a side that took skew first would
 be found. With the model as it was before, eight of these histories were run again and seven gave a finding, all of them the model's.
 
-**One difference is left, and is the model's.** A page is created at B and A adds a revision to it. A is restored from before both and
+**One difference is left, and is the product's.** A page is created at B and A adds a revision to it. A is restored from before both and
 cannot read `Page.Create`, so the creation waits as unknown, and A's old revision, which is of the lower site and comes first, waits for the
 page. The purge of the page waits too, for skew or for its removal version. One handshake releases all of them:
 
@@ -2028,16 +2029,19 @@ model only:   ... Disposition=ChangeDisposition{... Kind=Applied ...}, Type=Page
 ```
 
 The product goes through the buffer in order, finds that the revision still waits, applies the creation and the purge, and judges the
-revision in its next pass, when the page is in the purge set. The model takes the revision as soon as the page's own rows exist, which puts
-it before the purge. D-5 gives the order "and never one before a change it depends on", which both keep, and then says when one that has to
-wait is judged: "at the end of that transaction, after every change the judging released, and not as soon as what it waits for has left the
-buffer." So the product is right. That sentence is written of a change that passes the skew check there and then waits, and calls it judged
-"as any change that waits for a dependency is"; the model does keep it for one released from skew (that history agrees, in both orders).
-It is the general case that it does not keep. The rows end the same; the disposition differs, and the model records the removal of one row
-more. With the purge's site the lower one the two agree. Before the model's change the revision was a no-op on both sides, and the creation
-of the page was the difference. The history is in `KnownFindingTests` as
+revision in its next pass, when the page is in the purge set: all in one transaction. The model takes the revision as soon as the page's own
+rows exist, which puts it before the purge. This was first read as the model's fault, by the sentence of D-5 that judges what waits "at the
+end of that transaction". That reading is superseded by decision 139: a purge released from the buffer bounds the judging, as one bounds a
+batch, since X-4 gives each purge a transaction of its own. So the transaction whose end the revision waits for is the one before the purge.
+The revision is applied there, and the purge then removes it, as the model has it. The rows end the same; the disposition differs, and one
+row's removal is not recorded by the product. With the purge's site the lower one the two agree. The history is in `KnownFindingTests` as
 `d5-a-change-waiting-beside-a-purge-released-with-what-it-waits-for`, which takes the finding only where the disposition of that revision is
 all that differs.
+
+The same page, revision and purge show the rule's own argument where the purge does not wait: A can read the creation again, and one exchange
+releases it and the revision and brings the purge in its batch. Both sides apply the revision and then remove it. That history is in the fixed set as
+`d139-a-purge-in-the-batch-behind-what-the-handshake-released`. All three in one batch cannot be had from a peer: a site that holds the
+purge sends what it removed as stubs.
 
 *What the generator gives.* Next to nothing of this. In seeds 106,001 to 106,020, 28 transactions released something from a buffer; none
 released a change that waited for skew beside one that waited as unknown, and one released a change that waited for a dependency beside a
@@ -2046,7 +2050,7 @@ none and the second in one. The difference that is left needs three things in on
 what its peer created, a build that cannot read what that change waits for, and a purge that waits as well. A build that is changed lasts for
 a few steps at most, and none of the kinds it is drawn to miss is the creation of a page. It would take a shape of its own, a few steps like the
 histories above with the two reasons, the two orders and the kind of the change drawn; it is not added here, since it would find the known
-difference until the model follows.
+difference until the product follows decision 139.
 
 **The fuzzer's own: a forgery at an instance that has adopted nothing.** The sixth of those seeds, 107,006, stopped where one world skipped a
 `ForgeStep` that reuses coordinates. The guard of that step asks whether the receiver has received the stream through the original, by its
@@ -2063,11 +2067,72 @@ clean, 598 compared to the end, three with findings. Run again with both correct
 | 106,817 | found as before, at step 181 | the convergence point. A#3 is in maintenance when the clocks are looked at, which hides that it takes the true time for a jumped clock, so its machine is not rebooted. Once open it refuses every write for the jump (T-5), the acceptance of the skew among them (T-6), and the five changes that B#4 wrote two hours ahead stay deferred, rightly (T-4). The site rows differ for that reason alone |
 | 107,156 | found as before, at steps 110, 196 and 225 | the invariant. A#4 and B#2 are both replaying and wait on each other (decision 57's limit), so nobody answers and no buffer is judged. A#4, the newest, is excused for the purge it holds as unknown; A#3, an older instance left replaying beside it, holds the same purge for the same reason and is not |
 
-The last two are not corrected here, and neither is one of the four of the range before.
+Neither of the last two is one of the four of the range before. Both have been corrected since ("Seeds 106,817 and 107,156", below).
 
 *Runs.* The project's 550 tests pass, 380 of them `FixedSeedTests`, in 1,422 s beside another engineer's runs. Seeds 106,001 to 106,020 were run with
 the default weights on the model's tree, before the guard of the forgery was changed: 20 clean, all compared to the end, in 1,343 s with traces
 written. The seeded faults were not run.
+
+## Seeds 106,817 and 107,156: the convergence point and the invariant, corrected
+
+Both were the fuzzer's own (the table above). Each has a history of its own in the fixed set, made by hand from what the trace showed, which
+gave the seed's findings on both sides before the correction and is clean after it; so is each seed, with every comparison.
+
+*106,817, the convergence point* (`s106817-a-jumped-clock-behind-maintenance`, 9 steps). A is restored on a machine 100 seconds slow and left
+before its replay; its clock is put right, which its guard takes for a jump (T-5); B writes two hours ahead. The clocks are looked at
+once, near the start, where a machine is rebooted if its site refuses writes for the jump at the true time (seed 104,509). A site in
+maintenance shows that as its reason instead. The look is now taken again in each of the last rounds, before the skew is accepted, and
+counted apart: `Convergence T-5: a machine rebooted whose site, open since its restore, calls the true time a jumped clock`, floor 1.
+
+What it lets through that it did not: a site that has opened, refuses its writes with `ClockJumped`, and has its wall clock at or behind the
+true time is given the reboot that T-5 names as the remedy. The condition is the one of 104,509, unchanged; only when it is asked is new. An
+instance still in maintenance is left, a clock ahead of the true time is put right and not rebooted, and no refusal for another reason is
+touched. What can be hidden: a side that refuses writes for a jump only after a restore opens, and wrongly, would now be rebooted out of it on
+both sides alike. The counter shows how often it is done, and a side that alone refuses is still found by the comparison of the two.
+
+*107,156, the invariant* (`s107156-an-older-restore-left-replaying`, 12 steps). Decision 57's limit: two restores wait on each other, nobody
+answers, and no buffer is judged. The excuse for what is held as unknown at rest covered the newest instance of a site only. It now covers an
+older one too (`OlderReplayingUnanswered`), counted as `Excluded: an unknown operation held at rest by an older instance left replaying under
+decision 57's limit`, ceiling 1. All of these must hold: the instance is itself in maintenance and replaying, and no isolated restore; its
+peer's newest instance is the same; and no instance of the peer answers, however old. The last is stricter than for the newest, which passes over a holder
+known as an older one: any exchange judges a buffer, a handshake too (T-4).
+
+What it lets through that it did not: a change held as unknown at such an instance and nothing else. What it holds for skew is reported,
+and so is a restore that is left. What can be hidden: a side that fails to release such a change when an exchange does come would not be seen at
+this instance while the limit lasts; it is seen at any instance that is answered. `PlantTests` shows that it refuses the same buffer at an
+instance shown open, at one shown not replaying, at one whose peer's newest answers, at one whose peer's older instance answers, and for skew.
+
+One shape near it is reported still, on purpose: an older instance that is open, never replaced, beside a newer one, with a purge it could not read when
+its peer was restored and stopped answering. The reducer met it on the way from 107,156.
+
+*Runs.* Seeds 106,661, 106,817 and 107,156 are clean and compared to the end with every comparison; the first takes neither correction, the
+second the reboot once, the third the excuse at each of its three convergence points. In the fixed set each correction acts in its own history alone, and the
+ceiling of the excuse of decision 57 itself is 4, from 2, since the history of 107,156 is that limit at both newest instances. The eight
+tests of `PlantTests` for the two take under a minute.
+
+## What a judging of the buffer still differs in
+
+Two histories made by hand differ at one judging of the buffer, and in both the product is read as at fault. Each is in `KnownFindingTests`.
+
+| History | Rule | Product | Model |
+|---|---|---|---|
+| `d5-a-change-waiting-beside-a-purge-released-with-what-it-waits-for` | X-4 and decision 139: a purge released from the buffer bounds the judging | the revision a no-op, after the purge | applied, then removed by the purge |
+| `d138-a-change-held-for-skew-tried-again-in-the-same-handshake` | decision 138: "Each change has one turn" | the first change applied | held for skew until the next exchange |
+
+The first is told under "The model follows the range 106,001".
+
+*The second.* A writes a label and is restored from before it; its old change and one of B's come back to it, both too far ahead. At the
+next handshake A's change, of the lower site and so first, is 100 seconds ahead of A's wall clock, and B's is 50. The bound is 60. A's
+change is held at its turn; B's passes and moves A's last HLC to 50 seconds ahead, from where 100 is within the bound (T-4). Decision 138: "A
+change that the skew check holds at its turn has had its turn", and stays held "though the clock has moved meanwhile". The product goes over
+the whole buffer again while anything leaves it, so it applies A's change in the same handshake. The model passes over what waits for skew
+once. With B the lower site both sides take both changes, B's first, as the rule has it.
+
+Four findings come of it, all at that step: the change released, its label, the clock and the alerts that follow from it, and the buffer.
+The entry pins every line of the four, on both sides, and leaves out only the numbers a run gives to changes and entities.
+
+*Runs.* The project's 566 tests pass, 386 of them `FixedSeedTests`, in 1,121 s, with the model as it was before any change for decisions 138 and
+139. Seeds 106,661, 106,817 and 107,156 are clean with it and compared to the end, with every comparison. The seeded faults were not run.
 
 ## Phase 1A: the fields of P1A-1
 
@@ -2230,7 +2295,7 @@ Of the range, 56 seeds (105,057 to 105,112) are clean and compared to the end, w
 any of them, so they show only that nothing else moved. The whole seeds 105,038 and 105,382, where they act, and 100,246 and 101,245,
 which are in ruling F-8's state too, are clean and compared to the end with the last form.
 
-*Known findings.* `KnownFindingTests` holds 105,422 (and, since, the blank media type of decision 134 and a history of "The model follows the range 106,001"). It fails only where a history finds something else than recorded, and
+*Known findings.* `KnownFindingTests` holds 105,422 (and, since, the blank media type of decision 134, a history of "The model follows the range 106,001" and the one of "What a judging of the buffer still differs in"). It fails only where a history finds something else than recorded, and
 says so when one is clean, which then belongs in the fixed set. The histories of A, B and D of the seeds 104,001 to 104,600 could go there too; they were not added.
 
 ## Round twenty-one
