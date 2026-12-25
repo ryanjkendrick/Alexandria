@@ -50,6 +50,12 @@ internal static class Subjects
     /// </summary>
     public const string JudgingOrder = "P1A-1/judging-order";
 
+    /// <summary>Of the follow-up (decision 140): what a restore that has stopped does when it is completed, which no case says.</summary>
+    public const string StoppedRestore = "P1A-1/stopped-restore";
+
+    /// <summary>As <see cref="StoppedRestore"/>: what the product did already when the tests were written.</summary>
+    public const string StoppedRestoreHeld = "P1A-1/stopped-restore-held";
+
     /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
