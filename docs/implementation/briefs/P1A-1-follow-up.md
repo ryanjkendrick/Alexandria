@@ -8,8 +8,14 @@ the ledger as they open.
 
 Decisions 126 to 134 came out of the review of P1A-1 and of the reference model's work on decision 125.
 Decisions 135 to 139 came out of the review of this package's own specification tests and of the model's
-work on a survey's findings. The rules say them; nothing builds them. This package builds them, and closes
-cases C-167 to C-180 and what decision 130 adds to C-149.
+work on a survey's findings. Decisions 140 and 141 came out of building the model to the others: the
+sentences the rules did not say where the model had to choose, and the rounds at the end of a judging. This
+package builds them all, and closes cases C-167 to C-181 and what decision 130 adds to C-149.
+
+**Where it stands.** The specification tests, the contract's new words and the model are built and are one
+change (the model passes every test of the package with the pending list ignored); the fuzzer follows a
+model that is ahead of the product, with each difference recorded against its decision. The product is the
+part still to build, and the table's first column is its work.
 
 **Decision 130 is a defect of the code on `develop`, in the product and the model alike**, and is the reason
 this package comes before any further package of phase 1A that writes a creation. A creation stamps the
@@ -33,8 +39,16 @@ gone. In the same way a password is emptied or a disabled account enabled.
 | 137, a refused message's versions | one condition in each of the two refused branches: record unless the sender is known to be an old instance | the same condition | tests of a refused request and a refused answer |
 | 138, one order and one turn | the buffer is judged in one pass and then what waited, in rounds; a change held for skew at its turn is not asked again in that judging, nor are the later ones of its stream whose HLC is no lower | at the end, rounds and not "the lowest ready one, then look again"; a dependency released from skew before a change's turn does not send it to the end | C-180 |
 | 139, a purge released from the buffer bounds the judging | the buffer in parts at a handshake, before a batch and at the override, as a batch is cut today; the override raises the clock and writes its event first | what waited is judged before a released purge; a stop between two parts must be possible | C-176 to C-179 |
+| 140, what the model's choices showed | the rule-version check judges by the site's own minimum alone, and the branch for a refused answer is reached for the first time; the directory's flag is optional and compared; the order of the reasons; a null entry of a list or a map waits; a second write the build cannot read waits; a purge is never judged at the end of a transaction; a completion after a stop asks nothing (each under "What to watch") | a completion compares what was received; the counter where a stop is recorded | the tests the row owes, pending for the product |
+| 141, the rounds | what waits for a change of one round is of a later round, found by look-up; an embedding set that waits for a generation is judged after the last round | built | C-181, two histories |
 
 ## Order
+
+The parts were written in the order below, but they merge in two: the tests, the contract, the model and the
+fuzzer's following of the model together and first, with no production code, because the hosted checks run
+the specification tests against the model with the pending list ignored and a test cannot merge before the
+model meets it; then the product, with its own tests and with the pending lines taken out, after the review
+and the from-clean run.
 
 1. **The contract and the specification tests.** The shared contract cannot say most of this yet. It gains:
    a publication with whole chunks (heading, location, token count); forgeries for a malformed chunk, a
@@ -79,8 +93,9 @@ gone. In the same way a password is emptied or a disabled account enabled.
   deferred changes before a batch of it, and the override's. What was released before the purge is
   committed first, with what waited for it; then the purge alone, with what waited only for the entity it
   purges; then the judging goes on from where it stopped, never from the start. Each later part asks again,
-  under the lock, that the instance has adopted and has not gone back; the parts after a stop at pruned
-  history run. A stream's deferred changes are judged once before its batch, not at each part of it. A
+  under the lock, that the instance has not gone back (decision 140: only that; a null check of the
+  incarnation may stay as a guard and needs no test); the parts after a stop at pruned history run. A
+  stream's deferred changes are judged once before its batch, not at each part of it. A
   judging with no purge in it stays one transaction: that is not ruled here.
 - **The override in two stages** (139, T-6). First every check and refusal, the clock raised over every
   deferred change of the origin, and the audit event, in one transaction; then the judging in parts. The
@@ -96,6 +111,56 @@ gone. In the same way a password is emptied or a disabled account enabled.
 - **The limit of 136:** where the right page was purged before a change that gives a wrong one arrived, the
   change waits and is reported as lost history is; an expunge of its source ends the wait. No code closes
   it.
+- **The rule-version check is one-sided** (140, P-9). A site refuses only a peer below its own minimum; one
+  that finds itself below the minimum a request gives answers the request as any other and records what it
+  reports. `RulesStated.Refuses` loses its second half, in the puller and in the responder. The puller's
+  branch for a refused answer is then reached for the first time, and by reading it is wrong twice: it
+  records the versions only when the sender is the peer's current incarnation, where decision 137 has it
+  record them unless the sender is known to be an old instance (a sender not heard of, or a message that
+  names none, counts); and for an old instance it leaves the alert of a refusal as not registered standing,
+  which K-4 ends at an exchange refused for a rule version, whichever instance answers.
+- **The order of the reasons** (140, D-7): a contradiction with itself, the form of G-3, a text R-9 refuses,
+  the hash, another page or document. The product has the form and the hash today. **The text is asked
+  before the hash in every place that hashes chunks**, a received publication, a loaded seed and a served
+  set: the hash throws on half a surrogate pair, and a throw fails the batch for good. The reason for a
+  refused text, for another page and for a contradiction is `Fault`; a set at fault in a seed or an answer
+  is not named so but left out.
+- **What cannot be read** (140, D-9). A null entry of a list waits as unknown (the vectors of a set, a
+  message's prompt sources and citations), and so does a null chunk or heading of a publication: the reader
+  must find it before the publication's own rule does, which would reject it. A null entry of a map (the
+  retired incarnations of a site's row, the observed watermarks of a project's delete) leaves the read check
+  as an exception today and fails the batch each time; it must mean "cannot be read". A second write to a
+  row of user history whose payload the build cannot read waits (step 3 of D-7 comes before R-5); today its
+  rule answers that every payload can be read. A publication with half a surrogate pair waits as unknown
+  today because the strict reader cannot read the escape; that one stays until the package of R-9.
+- **The page of a received embedding set** (136) is compared with the one its *source's* row has, not with
+  the generation's row, which may be absent.
+- **The directory's entry** (140, R-2). The flag is optional in the request. A creation writes it only
+  where the entry says disabled; today it always writes "not disabled". At a held row the name and the flag
+  are compared and what differs is written in one update; today only the name is compared. What the entry
+  does not say is neither compared nor written.
+- **A completion after a stop** (140, I-7, I-9, K-2). A restore that stopped at pruned history with its mark
+  still pending asks its peer again at the next completion today, and where the peer can serve again it
+  takes the mark and clears the stop; an adoption stopped by that check before it adopted is attempted
+  again. The rules have such a restore stay stopped until it is seeded: a completion after a stop asks
+  nothing and only answers so. `PendingMarkPrunedHistoryTests` looks only at the step. What the product
+  has already and must keep: the mark is compared with what was *received*, and the counter is stored at a
+  completion or a refused enabling that records a stop, each time; an enabling that cannot reach its peer
+  stores nothing.
+- **The rounds** (141, D-5). At the end of a transaction a round takes, in the common order, every change
+  whose wait has ended as the round begins; what waits for one of them, whatever else it waited for, is of
+  a later round. Today `JudgeWaitingAgain` takes such a change in the same round where it comes later in the
+  order, and `JudgeBufferAgain` at a handshake takes in the same pass a change that waited for one of the
+  pass alone. Only the recorded disposition differs by it, no register; the rule is kept so that tests and
+  the comparison with the model have one order. Its cost: every page with a parent, in a project whose
+  creation waited, now goes level by level, so a round is found by looking up what the last one brought,
+  never by going over the rest again; "waits for nothing more" is asked of the rows and not of the recorded
+  list, since a row the site made itself (N-2) is on that list and is here; and the list of what a change
+  still waits for need not be written for a change that a later round of the same transaction takes.
+- **A purge is never judged at the end of a transaction** (140, D-5, X-4): one whose turn went by while it
+  waited for a dependency, which only a forgery gives it, is judged at its turn at the next exchange. An
+  **embedding set that waits for a generation** is judged after the last round (141), and when one is
+  applied the others of its source are looked at again (D-4), as the product does today.
 - **Not in this package:** decision 122's behaviour (seed 104,362) and rule R-9, which are packages of their
   own.
 
@@ -131,10 +196,12 @@ go; hand back at a token limit.
 
 ## Done when
 
-- C-167 to C-180 and C-149's addition have tests that pass against the model and against the product on
+- C-167 to C-181 and C-149's addition have tests that pass against the model and against the product on
   SQLite and PostgreSQL, and their lines are gone from the pending list.
 - The fuzzer's two known findings of decisions 138 and 139 (a second turn for a change held for skew; a
   change waiting beside a purge released with what it waits for) are in the fixed set.
+- Every difference the fuzzer recorded while the model was ahead of the product is taken out again, and
+  nothing is left of them.
 - The fuzzer's known finding of decision 134 is in the fixed set, and a hosted survey of a fresh range and
   the seeded faults, the new ones included, are clean or their findings recorded.
 - The review's findings are answered, and the from-clean run is green.
