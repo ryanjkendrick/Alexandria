@@ -85,7 +85,7 @@ internal sealed class DirectSite : IAsyncDisposable
     /// <param name="configure">The bounds both sites are given.</param>
     /// <param name="databases">Where their databases are made: the run's provider (<see cref="TestDatabases"/>) unless given.</param>
     /// <param name="observer">An interceptor both sites' stores are given besides their own, such as one that records their SQL.</param>
-    /// <param name="log">The log both sites' stores are given; none unless the test reads it.</param>
+    /// <param name="log">The log both sites and their stores are given; none unless the test reads it.</param>
     public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(
         Func<SiteEnvironment, SiteEnvironment>? configure = null, ISiteDatabaseProvider? databases = null, IInterceptor? observer = null,
         IProductLog? log = null)
@@ -158,6 +158,7 @@ internal sealed class DirectSite : IAsyncDisposable
         var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
         {
             PasswordIterations = 1_000,
+            Log = log ?? ProductLog.None,
         };
         environment = configure?.Invoke(environment) ?? environment;
         return new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure, observer, log);

@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Clocks;
+using Alexandria.Core.Logging;
 
 namespace Alexandria.Replication.Sites;
 
@@ -16,6 +17,9 @@ public sealed record SiteEnvironment(
     IIdentifierSource Identifiers,
     IRandomSource Random)
 {
+    /// <summary>The product's log; none unless the composition gives one, as it gives the store its own.</summary>
+    public IProductLog Log { get; init; } = ProductLog.None;
+
     /// <summary>T-4, T-5, T-8 (60 seconds by default).</summary>
     public TimeSpan SkewBound { get; init; } = TimeSpan.FromSeconds(60);
 

@@ -181,11 +181,12 @@ internal sealed class Receiver
     /// <summary>
     /// Takes the turns of a judging, each once and in their order, as far as one transaction may (D-5,
     /// X-4): a purge that is released bounds them. Where this transaction has done anything else, by
-    /// <paramref name="alone"/> or by a turn that altered something, it stops before the purge; where it has not, it
-    /// judges the purge and nothing after it. A purge that goes on waiting bounds nothing. The caller ends the
-    /// transaction with <see cref="JudgeWaitingAgain"/>, so that what waited for what was released here is committed
-    /// with it, and goes on from <see cref="BufferTurns.Remaining"/> in the next. An embedding set that waits for a
-    /// generation is kept for after the last round of this transaction (D-4, D-5).
+    /// <paramref name="alone"/>, by a turn that altered something or by that of an embedding set waiting for a generation, it
+    /// stops before the purge; where it has not, it judges the purge and nothing after it. A purge that goes on
+    /// waiting bounds nothing. The caller ends the transaction with <see cref="JudgeWaitingAgain"/>, so that what
+    /// waited for what was released here is committed with it, and goes on from <see cref="BufferTurns.Remaining"/> in
+    /// the next. An embedding set that waits for a generation is judged after the last round of the transaction in
+    /// which its turn came (D-4, D-5).
     /// </summary>
     /// <param name="turns">What the judging has yet to take.</param>
     /// <param name="alone">Whether the transaction judges and does nothing besides.</param>
@@ -218,7 +219,7 @@ internal sealed class Receiver
             var row = await Logged(id);
             if (row.Operation == OperationKind.Purge && await IsReleased(row.ToEnvelope(), entry))
             {
-                if (!alone || _altered)
+                if (!alone || _altered || _setsHadTheirTurn.Count != 0)
                 {
                     break;
                 }

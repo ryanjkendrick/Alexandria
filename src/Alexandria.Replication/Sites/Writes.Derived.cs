@@ -337,7 +337,8 @@ public sealed class PublishEmbeddingsWrite(
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         var rows = new ReaderReads(reader, cancellationToken);
-        if (await reader.Find<DerivationGenerationRow>(generation, cancellationToken) is not { } row || row.Source != source || row.SourceRoot != root
+        if (await reader.Find<DerivationGenerationRow>(generation, cancellationToken) is not { } row || row.Source != source
+            || await SourceOrigin.RootOf(rows, source) != root
             || await reader.Find<EmbeddingSpaceRow>(space, cancellationToken) is null
             || (await reader.SpaceRoles(cancellationToken)).FirstOrDefault(r => r.SpaceId == space && r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming) is not { } served
             || await reader.Find<ModelProfileRow>(served.ProfileId, cancellationToken) is not { } running

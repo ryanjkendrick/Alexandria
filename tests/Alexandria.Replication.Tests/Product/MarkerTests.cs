@@ -11,6 +11,7 @@ using Alexandria.Core.Logging;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Logging;
 using Alexandria.Infrastructure.Persistence;
+using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Simulation.Product;
@@ -32,7 +33,7 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
 {
     // Every project under src is in one of the two lists. A covered project's events must each be
     // raised here, or be named in Unraised with the reason this test cannot raise it.
-    private static readonly string[] Covered = ["Alexandria.Infrastructure"];
+    private static readonly string[] Covered = ["Alexandria.Infrastructure", "Alexandria.Replication"];
 
     private static readonly (string Project, string Reason)[] Exempt =
     [
@@ -43,7 +44,6 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
         ("Alexandria.Inference", "an empty host, with no way to log yet: it does not reference Core"),
         ("Alexandria.Inference.Contracts", "no code yet"),
         ("Alexandria.Jobs", "logs nothing yet: the events of the extraction gate are owed, and its outcomes carry the facts meanwhile"),
-        ("Alexandria.Replication", "logs nothing"),
         ("Alexandria.SandboxSelfTest", "the program of the sandbox self-test: it has no product log, holds no content, and what it writes to its standard streams is what the self-test measures"),
         ("Alexandria.Web", "an empty host: logs nothing"),
     ];
@@ -117,6 +117,8 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
         ("expunge of conversations, reason", async d => await d.Commit(d.A.ExpungeConversationsOf(d.Admin, new ConversationRequest(d.User.Id), d.Mark()))),
         ("the removals received by the peer", async d => await d.PeerPulls()),
         ("a seed exported and loaded", async d => await d.SeedNewPeer()),
+        ("a seed with chunks at fault", async d => await d.SeedChunksAtFault()),
+        ("the override interrupted by the store", async d => await d.OverrideInterrupted()),
         ("a backup restored", async d => await d.RestorePeerBackup()),
         ("change log pruned", async d => await d.A.PruneChangeLog(Cancel)),
         ("retention", async d => await d.RunRetention()),
@@ -488,6 +490,29 @@ public sealed class MarkerTests(MarkerTests.MadeForTheClass made) : IClassFixtur
             await using var seeded = await b.NewInstance();
             await seeded.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
             Assert.Equal(RestorePhase.Open, (await seeded.Site.CompleteRestore(Cancel)).Phase);
+        }
+
+        public async Task SeedChunksAtFault()
+        {
+            var seed = SeedDocument.FromBytes((await a.Site.ExportSeed(Cancel)).Seed!);
+            var altered = seed with { Rows = seed.Rows with { Chunks = [.. seed.Rows.Chunks.Select(c => c with { Text = Mark() })] } };
+            await using var seeded = await b.NewInstance();
+            var load = await seeded.Site.LoadSeed(altered.ToBytes(), new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+            Assert.NotEmpty(load.ChunkSetsAtFault);
+        }
+
+        // The peer defers a label for skew, and its database fails, with content in what it says, once the override
+        // has accepted it. The peer's clock then catches up.
+        public async Task OverrideInterrupted()
+        {
+            var failure = Mark();
+            a.Clock.Advance(TimeSpan.FromSeconds(61));
+            await Commit(a.Site.CreateLabel(administrator, Mark(), Cancel));
+            await b.PullFrom(a);
+            b.Transactions.At(2, () => throw new CounterUnavailableException(failure));
+            Assert.NotEqual(0, (await Commit(b.Site.AcceptSkew(administrator, DirectSite.SiteA, Cancel))).StillDeferred);
+            b.Clock.Advance(TimeSpan.FromSeconds(61));
+            Assert.NotEmpty((await b.PullFrom(a)).FromBuffer);
         }
 
         public async Task RestorePeerBackup()

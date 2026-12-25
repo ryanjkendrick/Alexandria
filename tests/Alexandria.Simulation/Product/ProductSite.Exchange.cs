@@ -281,7 +281,13 @@ public sealed partial class ProductSiteHost
         return forgery switch
         {
             Forgery.ReusedCoordinates or Forgery.OtherCoordinates or Forgery.MaximalCounter => same,
-            Forgery.SecondWrite => same with { Operation = OperationKind.Update },
+            Forgery.SecondWrite => same with
+            {
+                Operation = OperationKind.Update,
+
+                // A stub has no content, and one with some would be another fault than a second write.
+                Payload = original.IsStub ? null : Edited(original, json => WriteOther(json, TextOf(original))),
+            },
             Forgery.ExtraDependency extra => same with { Dependencies = original.Dependencies.Add(extra.Dependency) },
             Forgery.Publication p => same with
             {
@@ -311,6 +317,22 @@ public sealed partial class ProductSiteHost
             _ => throw new NotSupportedException($"The host does not know the forgery {forgery.GetType().Name}."),
         };
     }
+
+    /// <summary>
+    /// The member of a creation's payload that a second write says something else in: a text, so that the payload keeps
+    /// the form of the creation.
+    /// </summary>
+    private static string TextOf(ChangeEnvelope original) =>
+        original.EntityType == EntityKind.PageRevision ? nameof(RevisionPayload.Markdown)
+        : original.EntityType == EntityKind.DocumentVersion ? nameof(VersionPayload.FileName)
+        : original.EntityType == EntityKind.Message ? nameof(MessagePayload.Content)
+        : original.EntityType == EntityKind.AuditEvent ? nameof(AuditEventPayload.Action)
+        : throw new NotSupportedException($"The host knows no second write to a {original.EntityType}, which {original.Coordinates} is of.");
+
+    private static void WriteOther(JsonObject payload, string member) =>
+        payload[member] = payload[member] is JsonValue text
+            ? text.GetValue<string>() + ", written again"
+            : throw new NotSupportedException($"The original has no {member} that a second write could give otherwise.");
 
     /// <summary>The payload's member for a value the data model names.</summary>
     private static string MemberOf(string value) => value switch

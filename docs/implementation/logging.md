@@ -5,20 +5,21 @@ identifiers, not content"; this is how the code holds to it.
 
 No host composes the product's log yet: `LoggerProductLog` (infrastructure) is made by tests only,
 and `ProductLog.None`, the default, discards every event. The host package that first runs the
-store gives it one.
+store gives it one, and gives the same to the site's service.
 
 ## How a package logs
 
 1. Declare the event as a static field of the project's one `...Events` class (the infrastructure's
-   is `InfrastructureEvents`): an identifier, a name, a severity and a fixed template. A parameter
-   is `{Name}`, a letter followed by letters or digits; each name once; no format or alignment.
-   Take the next identifier of the project's range and never reuse one. Ranges are a thousand
-   each: infrastructure 2000; a project that begins to log takes the next free thousand and adds
-   it here. Construct it in the field's initialiser, not in a method or property.
+   is `InfrastructureEvents`, the replication's `ReplicationEvents`): an identifier, a name, a
+   severity and a fixed template. A parameter is `{Name}`, a letter followed by letters or digits;
+   each name once; no format or alignment. Take the next identifier of the project's range and
+   never reuse one. Ranges are a thousand each: infrastructure 2000, replication 3000; a project
+   that begins to log takes the next free thousand and adds it here. Construct it in the field's
+   initialiser, not in a method or property.
 2. Get an `IProductLog` as the project's composition gives it (the store takes it from
-   `SiteDatabaseSettings.Log`) and call `Write` with the event and one `LogValue` for each
-   parameter: an identifier, an enumerated value, a count, a duration, a recorded path or the types
-   of a failure. A value cannot be made from a string. A template is a string, so that it holds no
+   `SiteDatabaseSettings.Log`, a site's service from `SiteEnvironment.Log`) and call `Write` with
+   the event and one `LogValue` for each parameter: an identifier, an enumerated value, a count, a
+   duration, a recorded path or the types of a failure. A value cannot be made from a string. A template is a string, so that it holds no
    content rests on the architecture test, which refuses a construction outside that initialiser,
    and on review. If a kind of value is missing, add a factory that cannot carry content.
 3. Never pass an exception, its message or its stack on. No exception type is declared safe yet.
@@ -49,7 +50,7 @@ identifier is safe only for a capability that cannot be guessed, such as a signe
 ## Owed to the marker test
 
 Entry points not driven: `Initialise` beyond what making the pair does, `RegisterPeer`,
-`DeregisterPeer`, `EnablePeer`, `AcceptSkew`, `DismissConversationFlag`, `SetEmbeddingRole`,
+`DeregisterPeer`, `EnablePeer`, `DismissConversationFlag`, `SetEmbeddingRole`,
 `PublishEmbeddings`, `ReceiveOutOfStream`, `OpenPull` and `PullChanges` on their own,
 `PullChunkSets` on its own, `EnableReplication`, and the single committer in place of the row lock.
 

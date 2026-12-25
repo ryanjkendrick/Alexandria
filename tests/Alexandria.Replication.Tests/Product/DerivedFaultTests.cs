@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 
 namespace Alexandria.Replication.Tests.Product;
@@ -44,6 +45,46 @@ public sealed class DerivedFaultTests
         Assert.Equal(1, link.Altered);
         var waiting = Assert.Single(await b.Read(r => r.Buffer(Cancel)));
         Assert.Equal((change, expected), (waiting.ChangeId, waiting.Reason));
+    }
+
+    // D-7 (decisions 136 and 140): a set is held to the page "its source has", for the site's own set as for a received one. A
+    // seed's rows are loaded as they are, so a site can hold a generation row that gives another page.
+    // Catches: the site's own set held to the row of its generation, so that it refuses the right page and publishes
+    // under the wrong one, which every peer then rejects.
+    [Fact]
+    public async Task The_sites_own_embedding_set_is_held_to_the_page_of_its_source_and_not_to_the_one_its_generations_row_gives()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        var project = (await a.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var (other, _) = (await a.Site.CreatePage(administrator, project.Id, "Other", "Text", null, null, Cancel)).AssertCommitted();
+        var configuration = (await a.Site.CreateChunkingConfiguration(administrator, new ChunkingSettingsRequest("words", 100, 120, 10), Cancel)).AssertCommitted();
+        var space = (await a.Site.CreateEmbeddingSpace(
+            administrator, new EmbeddingSpaceRequest(ModelBackend.Builtin, "model", "pooling", 4), GenerationOutput.Of(["probes"]), Cancel)).AssertCommitted();
+        var profile = (await a.Site.CreateModelProfile(
+            administrator, new ProfileRequest("Embedding", ModelRole.Embedding, ModelBackend.Builtin, "model", space.Id, true), Cancel)).AssertCommitted();
+        var generation = (await a.Site.PublishGeneration(administrator, revision, page, 1, 1, configuration.Id, ["one"], Cancel)).AssertCommitted().Generation;
+        var seed = SeedDocument.FromBytes((await a.Site.ExportSeed(Cancel)).Seed!);
+        var wrong = seed with { Rows = seed.Rows with { Generations = [.. seed.Rows.Generations.Select(g => g with { SourceRoot = other })] } };
+        await using var seeded = await b.NewInstance();
+        await seeded.Site.LoadSeed(wrong.ToBytes(), new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        Assert.Equal(RestorePhase.Open, (await seeded.Site.CompleteRestore(Cancel)).Phase);
+        Assert.Equal(other, (await seeded.Read(r => r.Find<DerivationGenerationRow>(generation.Id, Cancel)))!.SourceRoot);
+        (await seeded.Site.SetEmbeddingRole(administrator, space.Id, profile.Id, EmbeddingSpaceRole.Active, Cancel)).AssertCommitted();
+
+        var underTheWrongPage = await Publish(other);
+        var underItsOwn = await Publish(page);
+
+        Assert.Equal(WriteRefusalKind.Invalid, underTheWrongPage.Refusal?.Kind);
+        underItsOwn.AssertCommitted();
+        (await a.Site.SetEmbeddingRole(administrator, space.Id, profile.Id, EmbeddingSpaceRole.Active, Cancel)).AssertCommitted();
+        var atThePeer = Assert.Single((await a.PullFrom(seeded)).Delivered, d => d.Id == underItsOwn.Changes[0].Id);
+        Assert.Equal(ChangeDisposition.Applied, atThePeer.Disposition);
+
+        Task<LocalWriteOutcome<bool>> Publish(EntityRef root) =>
+            seeded.Site.PublishEmbeddings(administrator, revision, root, generation.Id, space.Id, null, _ => new byte[16], Cancel);
     }
 
     // X-6: the purge of an attachment whose row went with its page is built from the change that wrote it, or from the

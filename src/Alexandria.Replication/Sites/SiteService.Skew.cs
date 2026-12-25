@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Alexandria.Core;
+using Alexandria.Core.Logging;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 
@@ -53,7 +54,8 @@ public sealed partial class SiteService
         }
         catch (Exception failure) when (IsOfTheStore(failure))
         {
-            // What is committed stands, the event among it; the outcome says what is left (T-6).
+            // What is committed stands, the event among it; the outcome says what is left (T-6), and the log why.
+            LogInterrupted(origin, OverrideStage.Judging, failure);
         }
 
         var still = turns.AreOver ? 0 : await StillDeferred(origin, accepted, turns, cancellationToken);
@@ -73,9 +75,13 @@ public sealed partial class SiteService
         }
         catch (Exception failure) when (IsOfTheStore(failure))
         {
+            LogInterrupted(origin, OverrideStage.Counting, failure);
             return left.Remaining.Count;
         }
     }
+
+    private void LogInterrupted(SiteId origin, OverrideStage stage, Exception failure) =>
+        _environment.Log.Write(ReplicationEvents.OverrideInterrupted, LogValue.Of(origin), LogValue.Enumerated(stage), LogValue.Failure(failure));
 
     /// <summary>Whether the database failed, or what reads and writes it because the database did, or gave up waiting for the counter; a cancellation is none, nor is a fault of this code.</summary>
     private static bool IsOfTheStore(Exception? failure) =>

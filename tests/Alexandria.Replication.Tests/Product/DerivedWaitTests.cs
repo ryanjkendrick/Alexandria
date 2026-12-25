@@ -3,6 +3,7 @@ using Alexandria.Replication.Tests.Spec.P0_15;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+using static Alexandria.Replication.Tests.Spec.P1A_1.Forging;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -238,6 +239,54 @@ public sealed class DerivedWaitTests
         Assert.Equal(new Sequence(e1.Coordinates.Sequence.Value - 1), replication.CursorOf(e1.Coordinates.Stream)!.Applied);
     }
 
+    // X-4 and decision 139: "then the purge alone, with what waited only for the entity it puts in the purge set". A set that
+    // waits for a generation is judged at the end of the part in which its turn came, so the purge after it has another. No
+    // site serves the set's space any more, so that the set can be judged though nothing arrived for it (D-4 step 3).
+    // Catches: the set noted at its turn as if nothing had happened, so that the purge after it is taken in the same
+    // transaction and committed with the set.
+    [Fact]
+    public async Task A_purge_released_after_the_turn_of_a_set_that_waits_for_a_generation_is_not_in_the_transaction_that_judges_the_set()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        ChangeRef first = default;
+        ChangeRef second = default;
+        var h = await CollectedAtBothSites(w, async (d, embed) =>
+        {
+            var before = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, d.Project, "Purged before the set", "Text"))).Value.Page;
+            var after = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, d.Project, "Purged after the set", "Text"))).Value.Page;
+            await w.Settle();
+            first = await PurgeAssertCommitted(before);
+            var set = await embed();
+            second = await PurgeAssertCommitted(after);
+            return set;
+        });
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.Page, OperationKind.Purge));
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        var before = await w.Replication(w.A);
+        Assert.Equal(
+            [(first, BufferReason.UnknownOperation), (h.Set, BufferReason.AwaitingGeneration), (second, BufferReason.UnknownOperation)],
+            before.Buffer.OrderBy(e => e.Change.Coordinates.Sequence).Select(e => (e.Change, e.Reason)));
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, h.D.Space, h.D.Profile, EmbeddingSpaceRole.Retired));
+        await w.SetBuild(w.A, SiteBuild.Current);
+
+        var stopped = await w.Act(new Interrupted<DeliveryReport>(
+            new Pull(w.A, w.B, new PullSelection.HandshakeOnly()), w.A, new Moment.Settled(h.Set), new Interruption.Stop()));
+
+        Assert.Equal(MomentReached.BetweenTransactions, stopped.Moment);
+        await w.StartInstance(w.A);
+        Assert.Equal(ChangeDisposition.Applied, await w.Disposition(w.A, first));
+        Assert.Equal(ChangeDisposition.Discarded(3), await w.Disposition(w.A, h.Set));
+        Assert.Equal([second], (await w.Replication(w.A)).Buffer.Select(e => e.Change));
+
+        await w.Handshake(w.A, w.B);
+        Assert.Equal(ChangeDisposition.Applied, await w.Disposition(w.A, second));
+        Assert.Empty((await w.Replication(w.A)).Buffer);
+
+        async Task<ChangeRef> PurgeAssertCommitted(EntityRef page) =>
+            await ChangeAbout(w, w.B, (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(page), "removed"))).Changes, page);
+    }
+
     private static async Task<Sequence> AppliedOf(SpecWorld w, SiteRef instance, ChangeRef change) =>
         (await w.Replication(instance)).CursorOf(change.Coordinates.Stream)!.Applied;
 
@@ -247,14 +296,16 @@ public sealed class DerivedWaitTests
     /// The history of C-106: g = "X" of r1 at A (A is r1's origin), settled; B embeds g (the set);
     /// cut. r2 at A and r3 at B supersede r1; B's reconciler drops r1's vectors; past the minimum age
     /// both collect g's chunks; each expunges its own new revision, so r1 is current again at both,
-    /// g lexically active at both, and neither holds its chunks. Left cut.
+    /// g lexically active at both, and neither holds its chunks. Left cut. What <paramref name="embedding"/> is given
+    /// embeds g; it may write more at B, before the set and after it.
     /// </summary>
-    private static async Task<History> CollectedAtBothSites(SpecWorld w)
+    private static async Task<History> CollectedAtBothSites(
+        SpecWorld w, Func<DerivedWorld, Func<Task<ChangeRef>>, Task<ChangeRef>>? embedding = null)
     {
         var d = await CreateAssertCommitted(w, w.A, w.B);
         var g = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("X"))).Value;
         await w.Settle();
-        var set = (await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, g.Generation, d.Space)).Last();
+        var set = await (embedding is null ? Embed() : embedding(d, Embed));
         await w.Cut(w.A, w.B);
         var r2 = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, d.Page, d.Revision, "at A"))).Value;
         var r3 = (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, d.Page, d.Revision, "at B"))).Value;
@@ -269,6 +320,8 @@ public sealed class DerivedWaitTests
         await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(r2), "removed at A"));
         await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(r3), "removed at B"));
         return new History(d, g, set);
+
+        async Task<ChangeRef> Embed() => (await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, g.Generation, d.Space)).Last();
     }
 
     /// <summary>The set waits at the instance under step 9, and the applied watermark of its stream has passed it (D-5).</summary>

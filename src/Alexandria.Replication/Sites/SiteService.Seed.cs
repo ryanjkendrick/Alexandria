@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Logging;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
 using Alexandria.Replication.Derived;
@@ -148,6 +149,14 @@ public sealed partial class SiteService
         var document = SeedDocument.FromBytes(seed);
         StartRunning(RunningTime.Zero);
         var atFault = await _transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
+
+        // The load is committed, and nothing keeps what was at fault but this answer, which an adoption that
+        // throws or a stop would lose (G-8).
+        foreach (var generation in atFault)
+        {
+            _environment.Log.Write(ReplicationEvents.SeedChunksAtFault, LogValue.Of(generation.Id));
+        }
+
         return await Adopt(peer, cancellationToken) with { ChunkSetsAtFault = atFault };
     }
 
