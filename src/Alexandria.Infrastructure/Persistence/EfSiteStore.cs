@@ -99,7 +99,7 @@ public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
     /// Brings the database to the current schema by the provider's checked-in migrations (decision 113),
     /// as a host or the command does before it opens a site: no procedure of the site makes a schema.
     /// Migrating a database that lacks nothing asks for no lock and changes nothing. A database that has tables
-    /// and no history of migrations, or a migration in it that this build does not have, is of no build this one
+    /// and no migration in its history, or one there that this build does not have, is of no build this one
     /// knows: it is refused, and left as it was.
     /// </summary>
     /// <exception cref="InvalidOperationException">The database is refused.</exception>

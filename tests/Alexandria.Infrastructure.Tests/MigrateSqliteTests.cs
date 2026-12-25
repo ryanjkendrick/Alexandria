@@ -7,6 +7,7 @@ using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
 using Alexandria.Infrastructure.Persistence.Migrations;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Migrations;
 
@@ -20,6 +21,9 @@ namespace Alexandria.Infrastructure.Tests;
 public sealed class MigrateSqliteTests
 {
     private const string Lock = "__EFMigrationsLock";
+
+    /// <summary>The framework's history as it makes it, before anything is written to it.</summary>
+    private const string EmptyHistory = "CREATE TABLE \"__EFMigrationsHistory\" (\"MigrationId\" TEXT NOT NULL CONSTRAINT \"PK___EFMigrationsHistory\" PRIMARY KEY, \"ProductVersion\" TEXT NOT NULL)";
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -149,6 +153,72 @@ public sealed class MigrateSqliteTests
             Assert.Contains("20990101000000_Other", error.Message, StringComparison.Ordinal);
             Assert.Equal(before, await File.ReadAllBytesAsync(directory.Database, Cancel));
         }
+    }
+
+    // Decision 133. The history is one that a first migration made and wrote nothing to before it was stopped, or that
+    // another program has: beside a table it says no more than none does.
+    // Catches: an empty history read as a history, so that the baseline is written beside another program's tables.
+    [Theory]
+    [InlineData("CREATE TABLE \"Notes\" (\"Text\" TEXT); ")]
+    [InlineData("CREATE TABLE \"Notes\" (\"Text\" TEXT); CREATE TABLE \"__EFMigrationsLock\" (\"Id\" INTEGER NOT NULL PRIMARY KEY, \"Timestamp\" TEXT NOT NULL); ")]
+    [InlineData("CREATE TABLE \"Change\" (\"Id\" TEXT); ")]
+    public async Task Tables_beside_an_empty_history_are_refused_and_the_file_keeps_every_byte(string tables)
+    {
+        using var directory = new Files();
+        await Query(directory.Database, tables + EmptyHistory);
+        var before = await File.ReadAllBytesAsync(directory.Database, Cancel);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Migrate(directory.Database));
+
+            Assert.Contains("no migration in its history", error.Message, StringComparison.Ordinal);
+            Assert.Equal(before, await File.ReadAllBytesAsync(directory.Database, Cancel));
+        }
+    }
+
+    // Catches: the framework's history counted among the tables, so that a database that needs only to be migrated again is
+    // refused for good.
+    [Theory]
+    [InlineData("")]
+    [InlineData("CREATE TABLE \"__EFMigrationsLock\" (\"Id\" INTEGER NOT NULL PRIMARY KEY, \"Timestamp\" TEXT NOT NULL); ")]
+    public async Task The_frameworks_own_tables_alone_are_a_migration_that_was_stopped_and_it_is_run_again(string first)
+    {
+        using var directory = new Files();
+        await Query(directory.Database, first + EmptyHistory);
+
+        await Migrate(directory.Database);
+
+        Assert.Contains("Change", await Schema(directory.Database));
+        Assert.Equal("1", await Query(directory.Database, "SELECT COUNT(*) FROM \"__EFMigrationsHistory\""));
+    }
+
+    // Catches: the history read only where there are tables, so that another build's is migrated.
+    [Fact]
+    public async Task A_history_alone_with_a_migration_this_build_does_not_have_is_refused()
+    {
+        using var directory = new Files();
+        await Query(directory.Database, EmptyHistory + "; INSERT INTO \"__EFMigrationsHistory\" VALUES ('20990101000000_Other', '11.0.0')");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Migrate(directory.Database));
+
+        Assert.Contains("20990101000000_Other", error.Message, StringComparison.Ordinal);
+        Assert.Equal(["__EFMigrationsHistory"], await Schema(directory.Database));
+    }
+
+    // The question itself needs a server (MigrateOnPostgreSqlTests); that the provider can put it, and of what, does not.
+    [Fact]
+    public void The_question_for_tables_on_PostgreSQL_reads_the_catalogue_and_leaves_out_the_frameworks_history()
+    {
+        var type = typeof(SiteMigrations).Assembly.GetType($"{typeof(SiteMigrations).Namespace}.PostgreSqlDatabase")!;
+        var builder = (DbContextOptionsBuilder)Activator.CreateInstance(typeof(DbContextOptionsBuilder<>).MakeGenericType(type))!;
+        using var context = (DbContext)Activator.CreateInstance(type, builder.UseNpgsql("Host=none").Options)!;
+
+        var sql = ((IQueryable)type.GetProperty("Tables")!.GetValue(context)!).ToQueryString();
+
+        Assert.Contains("FROM pg_catalog.pg_class", sql, StringComparison.Ordinal);
+        Assert.Contains("<> '__EFMigrationsHistory'", sql, StringComparison.Ordinal);
+        Assert.Contains("FROM pg_catalog.pg_depend", sql, StringComparison.Ordinal);
     }
 
     // A power cut in the middle of a write to a file with a rollback journal, as every file has before its switch to
