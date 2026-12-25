@@ -12,6 +12,8 @@ namespace Alexandria.Replication.Tests.Model;
 // made smaller, with a plain case beside it that shows the change is no wider than the rule. These run on the model alone, whichever implementation the run selects.
 public sealed class FuzzRange106001ModelTests
 {
+    private const string Reason = "asked to";
+
     // ---- D-7: a creation that arrives again over its own row ------------------------------------------------------------------------------------
 
     // D-7: "A replay. The row is present with the same origin coordinates: skipped. Only the coordinates are compared. A seed taken while an earlier change in a stream was
@@ -152,6 +154,173 @@ public sealed class FuzzRange106001ModelTests
         (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
 
         Assert.Equal(Builds.Rules(3, 1).Rules, (await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+    }
+
+    // ---- D-5, X-2: a waiting purge enters the purge set at its own turn ---------------------------------------------------------------------------
+
+    // D-5: "A site that judges its buffer again takes the buffered changes in the order a pull takes them, by site, then incarnation, then sequence"; X-2: a change is a no-op
+    // "when any entity in its purge scope is in the purge set". A's build reads neither a revision nor B's removal version of a page. B creates a page and expunges it; both
+    // the revision and the purge wait at A, and A's next build reads both. The revision's turn is first, when the page is not purged yet: it is applied, and the purge then
+    // removes its row (X-5), which is recorded (K-3). The model took every purge it could read into the set at once, made the revision a no-op and recorded no removal of it.
+    [RuleFact("D-5", "X-2", "X-5", "K-3")]
+    public async Task X2_a_revision_released_with_the_later_purge_of_its_page_is_applied_and_its_removal_recorded()
+    {
+        await using var w = await ModelWorld();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p", "Project"))).Value;
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.PageRevision, OperationKind.AddRevision));
+        await w.SetBuild(w.B, Builds.Removal(EntityKind.Page, 2));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page", "text"))).Value.Page;
+        var revision = (await w.Log(w.B)).Changes.Single(c => c.Envelope.EntityType == EntityKind.PageRevision).Envelope;
+        await w.Settle();
+        var purge = (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(page), Reason))).Changes[0];
+        await w.Settle();
+        var waiting = await w.Replication(w.A);
+        waiting.AssertBufferHolds(RefOf(revision), BufferReason.UnknownOperation);
+        waiting.AssertBufferHolds(purge, BufferReason.UnknownOperation);
+
+        await w.SetBuild(w.A, Builds.Removal(EntityKind.Page, 2));
+        await w.Settle();
+
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, RefOf(revision)))?.Kind);
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, purge))?.Kind);
+        Assert.Contains(await w.Removals(w.A), r => r.Row == revision.Entity && r.Cause == RemovalKind.Purge && r.PurgedEntity == page);
+        var rows = await w.Registers(w.A);
+        Assert.False(rows.Pages.ContainsKey(page.Id));
+        Assert.False(rows.Revisions.ContainsKey(revision.EntityId));
+        Assert.True((await w.Log(w.A)).Changes.Single(c => c.Envelope.Id == revision.Id).Envelope.IsStub, "X-5: the revision's change is replaced by its stub.");
+        Assert.Empty((await w.Replication(w.A)).Buffer);
+    }
+
+    // The order is that of the buffer and not "purges last": two instances of B write, one a revision of a page and the other the page's purge, and both changes wait at A.
+    // Where the incarnation of the purge comes first, the page is in the purge set when the revision's turn comes, and the revision is a no-op; otherwise it is applied and
+    // its removal recorded. Each instance writes the purge in one of the two cases, so one case has each order.
+    [RuleTheory("D-5", "X-2", "K-3")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task X2_a_revision_whose_turn_comes_after_the_purge_of_its_page_is_a_no_op(bool olderInstancePurges)
+    {
+        await using var w = await ModelWorld();
+        var (_, page, first) = await w.CreateProjectWithPageAssertCommitted(w.B);
+        await w.Settle();
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.PageRevision, OperationKind.AddRevision));
+        var b2 = await RestoredBeside(w, w.B);
+        var (purges, revises) = olderInstancePurges ? (w.B, b2) : (b2, w.B);
+        await w.SetBuild(purges, Builds.Removal(EntityKind.Page, 2));
+        var added = await w.ActAssertCommitted(new AddRevision(revises, w.Admin, page, first, "later"));
+        var revision = (await w.Log(revises)).Changes.Single(c => c.Envelope.EntityType == EntityKind.PageRevision && added.Changes.Any(o => o.Id == c.Envelope.Id)).Envelope;
+        var purge = (await w.ActAssertCommitted(new Expunge(purges, w.Admin, ExpungeTarget.Of(page), Reason))).Changes[0];
+        await w.Pull(w.A, w.B);
+        await w.Pull(w.A, b2);
+        var waiting = await w.Replication(w.A);
+        waiting.AssertBufferHolds(RefOf(revision), BufferReason.UnknownOperation);
+        waiting.AssertBufferHolds(purge, BufferReason.UnknownOperation);
+
+        await w.SetBuild(w.A, Builds.Removal(EntityKind.Page, 2));
+        await w.Handshake(w.A, b2);
+
+        // Identifiers are ordered as their bytes are, which is the order of their text.
+        var revisionFirst = string.CompareOrdinal(revision.Coordinates.Incarnation.Value.ToString("N"), purge.Coordinates.Incarnation.Value.ToString("N")) < 0;
+        Assert.Equal(revisionFirst ? DispositionKind.Applied : DispositionKind.NoOpPurged, (await w.Disposition(w.A, RefOf(revision)))?.Kind);
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, purge))?.Kind);
+        Assert.Equal(revisionFirst, (await w.Removals(w.A)).Any(r => r.Row == revision.Entity));
+        Assert.False((await w.Registers(w.A)).Revisions.ContainsKey(revision.EntityId));
+        Assert.Empty((await w.Replication(w.A)).Buffer);
+    }
+
+    // The buffer has one order, whatever a change waits for: "the buffer is judged again in every exchange" (T-4), "by site, then incarnation, then sequence" (D-5). The
+    // revision waits for skew here and the purge as unknown, and one handshake releases both, A's clock having come near and its build reading the purge: the outcome is that
+    // of the test above.
+    [RuleTheory("D-5", "T-4", "X-2", "K-3")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task X2_a_revision_deferred_for_skew_and_a_purge_that_waited_as_unknown_are_judged_in_the_one_order(bool olderInstancePurges)
+    {
+        await using var w = await ModelWorld();
+        var (_, page, first) = await w.CreateProjectWithPageAssertCommitted(w.B);
+        await w.Settle();
+        var b2 = await RestoredBeside(w, w.B);
+        var (purges, revises) = olderInstancePurges ? (w.B, b2) : (b2, w.B);
+        await w.SetBuild(purges, Builds.Removal(EntityKind.Page, 2));
+        await w.Skew(revises, TimeSpan.FromHours(1));
+        var added = await w.ActAssertCommitted(new AddRevision(revises, w.Admin, page, first, "later"));
+        var revision = (await w.Log(revises)).Changes.Single(c => c.Envelope.EntityType == EntityKind.PageRevision && added.Changes.Any(o => o.Id == c.Envelope.Id)).Envelope;
+        var purge = (await w.ActAssertCommitted(new Expunge(purges, w.Admin, ExpungeTarget.Of(page), Reason))).Changes[0];
+        await w.Pull(w.A, w.B);
+        await w.Pull(w.A, b2);
+        var waiting = await w.Replication(w.A);
+        waiting.AssertBufferHolds(RefOf(revision), BufferReason.ClockSkew);
+        waiting.AssertBufferHolds(purge, BufferReason.UnknownOperation);
+
+        await w.Elapse(TimeSpan.FromHours(1));
+        await w.SetBuild(w.A, Builds.Removal(EntityKind.Page, 2));
+        await w.Handshake(w.A, b2);
+
+        var revisionFirst = string.CompareOrdinal(revision.Coordinates.Incarnation.Value.ToString("N"), purge.Coordinates.Incarnation.Value.ToString("N")) < 0;
+        Assert.Equal(revisionFirst ? DispositionKind.Applied : DispositionKind.NoOpPurged, (await w.Disposition(w.A, RefOf(revision)))?.Kind);
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, purge))?.Kind);
+        Assert.Equal(revisionFirst, (await w.Removals(w.A)).Any(r => r.Row == revision.Entity));
+        // X-2, T-3: a no-op "does not move the site's clock"; a change that passed the skew check does.
+        Assert.Equal(revisionFirst, (await w.Replication(w.A)).LastHlc >= revision.Hlc);
+        Assert.Empty((await w.Replication(w.A)).Buffer);
+    }
+
+    // The same of a publication: at its turn the page is not purged, so it is applied and its chunks are stored, and the purge then removes the generation's row and its
+    // chunks (X-5), each removal recorded under it.
+    [RuleFact("D-5", "X-2", "X-5", "K-3")]
+    public async Task X2_a_publication_released_with_the_later_purge_of_its_page_leaves_no_chunk_and_every_removal_recorded()
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.B);
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.DerivationGeneration, OperationKind.PublishGeneration));
+        await w.SetBuild(w.B, Builds.Removal(EntityKind.Page, 2));
+        var published = await PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Chunks("one", "two"));
+        var publication = published.Changes[0];
+        await w.Settle();
+        var purge = (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(d.Page), Reason))).Changes[0];
+        await w.Settle();
+        var waiting = await w.Replication(w.A);
+        waiting.AssertBufferHolds(publication, BufferReason.UnknownOperation);
+        waiting.AssertBufferHolds(purge, BufferReason.UnknownOperation);
+
+        await w.SetBuild(w.A, Builds.Removal(EntityKind.Page, 2));
+        await w.Handshake(w.A, w.B);
+
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, publication))?.Kind);
+        await AssertChunksNotHeld(w, w.A, published.Value.Generation, "its page is purged (X-5)");
+        var removals = await w.Removals(w.A);
+        Assert.Single(removals, r => r.Table == "DerivationGeneration" && r.Cause == RemovalKind.Purge && r.PurgedEntity == d.Page);
+        Assert.Equal(2, removals.Count(r => r.Table == "Chunk" && r.Cause == RemovalKind.Purge && r.PurgedEntity == d.Page));
+    }
+
+    // D-2: "An entity that exists live, exists as a tombstone, or is in the purge set" satisfies a dependency. A's build reads neither the creation of a project nor B's
+    // removal version of one. One instance of B creates a page in the project, which waits for it, and another, which does not hold the page, expunges the project; the purge
+    // waits as unknown. A's next build reads the purge and still not the creation: the purge is judged, the project is in the purge set, and the page, which waits for nothing
+    // else, follows it in the same judging, orphaned (X-2), whichever of the two comes first in the buffer.
+    [RuleFact("D-2", "D-5", "X-2")]
+    public async Task D2_a_change_that_waits_for_a_project_follows_the_waiting_purge_of_it_that_is_released()
+    {
+        await using var w = await ModelWorld();
+        await w.Settle();
+        var unread = new ValueSet<ChangeType>([new ChangeType(EntityKind.Project, OperationKind.Create)]);
+        await w.SetBuild(w.A, SiteBuild.Current with { UnknownChangeTypes = unread });
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p", "Project"))).Value;
+        var b2 = await RestoredBeside(w, w.B);
+        await w.SetBuild(b2, Builds.Removal(EntityKind.Project, 2));
+        var page = await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page", "text"));
+        var purge = (await w.ActAssertCommitted(new Expunge(b2, w.Admin, ExpungeTarget.Of(project), Reason))).Changes[0];
+        await w.Pull(w.A, w.B);
+        await w.Pull(w.A, b2);
+        var waiting = await w.Replication(w.A);
+        waiting.AssertBufferHolds(page.Changes[0], BufferReason.MissingDependencies);
+        waiting.AssertBufferHolds(purge, BufferReason.UnknownOperation);
+
+        await w.SetBuild(w.A, Builds.Removal(EntityKind.Project, 2) with { UnknownChangeTypes = unread });
+        await w.Handshake(w.A, b2);
+
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, purge))?.Kind);
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, page.Changes[0]))?.Kind);
+        Assert.True((await w.Registers(w.A)).Pages.ContainsKey(page.Value.Page.Id));
+        Assert.Empty((await w.Replication(w.A)).Buffer);
     }
 
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------

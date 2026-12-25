@@ -98,8 +98,14 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
     // ---- The set, and what is computed from it --------------------------------------------------
 
-    /// <summary>D-1, D-2, D-9: the changes that count now.</summary>
-    public List<ChangeRecord> Counted() => Recomputation.Counted(Store.Records, Store.BaseRows, Build);
+    /// <summary>
+    /// D-1, D-2, D-9: the changes that count now. X-2, D-5: a received purge is in the purge set once it has been judged, in its turn; while others that left the buffer with
+    /// it are judged before it, it takes nothing from them.
+    /// </summary>
+    public List<ChangeRecord> Counted() => Recomputation.Counted(Store.Records.Where(r => !AwaitsItsTurn(r)), Store.BaseRows, Build);
+
+    /// <summary>X-2: a received purge that has not been judged yet. No transaction ends with one that could be: it is judged in the transaction that lets it be.</summary>
+    private static bool AwaitsItsTurn(ChangeRecord record) => record.Envelope.Operation == OperationKind.Purge && !record.Own && record.Disposition is null;
 
     /// <summary>The registers, recomputed from nothing.</summary>
     public RegisterState Rows()
@@ -373,10 +379,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     public bool BatchJudging { get; set; }
 
     /// <summary>D-1, D-2: the entities that exist for the changes that have joined: the loaded rows', the purged ones, and every row a joined change created.</summary>
-    private HashSet<EntityRef> JoinedEntities(List<ChangeRecord> prefix, List<ChangeRecord> counted)
+    private HashSet<EntityRef> JoinedEntities(List<ChangeRecord> prefix)
     {
         var existing = Recomputation.ExistingInRows(Store.BaseRows);
-        existing.UnionWith(Recomputation.PurgedEntities(counted.Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows));
+        existing.UnionWith(Recomputation.PurgedEntities(prefix.Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows));
         foreach (var record in prefix)
         {
             existing.UnionWith(Recomputation.Creates(record.Envelope));
@@ -387,53 +393,67 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
     /// <summary>
     /// D-5, decision 59 (n61): the changes that join now, in the order they are judged. The change that has just arrived comes first; the buffered changes it released follow
-    /// in <see cref="BufferOrder"/>, each once what it depends on has joined (D-1), so that a dependency always joins before the change that waits for it.
+    /// in <see cref="BufferOrder"/>, each once what it depends on has joined (D-1), so that a dependency always joins before the change that waits for it. X-2: a purge
+    /// enters the purge set at its own turn: what was judged before it was judged without it, what names its entity in its purge scope after it is no longer judged but a
+    /// no-op (X-5, <see cref="Scrub"/>), and what depends on its entity follows it (D-2).
     /// </summary>
-    private List<ChangeRecord> JudgementOrder(List<ChangeRecord> pending, ChangeRecord? subject, List<ChangeRecord> prefix, List<ChangeRecord> counted)
+    private List<ChangeRecord> JudgementOrder(List<ChangeRecord> pending, ChangeRecord? subject, List<ChangeRecord> prefix)
     {
         if (BatchJudging && subject is not null)
         {
             // D-5, decision 59 (n107, c60): inside a pulled batch only the change that has just arrived joins, and only if what it depends on has already joined; what it
             // releases, and the change itself where it depends on something released, are judged at the end of the batch's transaction.
-            return pending.Contains(subject) && Recomputation.MissingDependencies(subject.Envelope, JoinedEntities(prefix, counted)).Count == 0 ? [subject] : [];
+            return pending.Contains(subject) && Recomputation.MissingDependencies(subject.Envelope, JoinedEntities(prefix)).Count == 0 ? [subject] : [];
         }
 
-        if (pending.Count < 2)
-        {
-            return pending;
-        }
-
-        var existing = JoinedEntities(prefix, counted);
+        var existing = JoinedEntities(prefix);
         var remaining = new List<ChangeRecord>(pending);
         var ordered = new List<ChangeRecord>();
         while (remaining.Count != 0)
         {
             var ready = remaining.Where(r => Recomputation.MissingDependencies(r.Envelope, existing).Count == 0).ToList();
-            var next = ready.Count == 0 ? remaining[0]
-                : subject is not null && ready.Contains(subject) ? subject
+            if (ready.Count == 0)
+            {
+                break; // what it depends on was made a no-op by a purge judged before it: it goes on waiting.
+            }
+
+            var next = subject is not null && ready.Contains(subject) ? subject
                 : ready.Min(BufferOrder)!;
             ordered.Add(next);
             remaining.Remove(next);
             existing.UnionWith(Recomputation.Creates(next.Envelope));
+            if (next.Envelope.Operation == OperationKind.Purge)
+            {
+                existing.Add(next.Envelope.Entity);
+                remaining.RemoveAll(r => IsInScopeOf(next, r));
+            }
         }
 
         return ordered;
     }
 
+    /// <summary>X-2, X-5: whether <paramref name="purge"/> makes a no-op or a stub of <paramref name="record"/>, which no purge ever becomes.</summary>
+    private static bool IsInScopeOf(ChangeRecord purge, ChangeRecord record) =>
+        record.Envelope.Operation != OperationKind.Purge && record.Envelope.PurgeScope.Entities.Contains(purge.Envelope.Entity);
+
+    /// <summary>The received changes that would leave the buffer now, those that a purge among them would make a no-op were it judged first included.</summary>
+    private List<ChangeRecord> Pending(List<ChangeRecord> counted) =>
+        [.. (Store.Records.Any(AwaitsItsTurn) ? counted.Union(Recomputation.Counted(Store.Records, Store.BaseRows, Build)) : counted).Where(r => !r.Own && r.Disposition is null)];
+
     /// <summary>
     /// D-1, D-9: judges the buffer again. Every change that counts now and has no disposition yet
     /// joins the set, one at a time in the order of <see cref="JudgementOrder"/>; its disposition is found by
     /// comparing the rows before and after it joins (D-7). Returns the fate of
-    /// <paramref name="subject"/>, which is buffered if it did not join.
+    /// <paramref name="subject"/>, which is buffered if it did not join. Where <paramref name="only"/> is given, no other change is judged.
     /// </summary>
-    public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? movedOnRelease = null)
+    public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? movedOnRelease = null, HashSet<ChangeRecord>? only = null)
     {
         JudgeArrived(); // D-9 (decision 74): a change whose dependencies have arrived is judged under the build the site runs now.
         var counted = Counted();
         var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
         var rows = Recomputation.Registers(prefix, Store.BaseRows);
         DeliveredChange? result = null;
-        foreach (var record in JudgementOrder(counted.Where(r => !r.Own && r.Disposition is null).ToList(), subject, prefix, counted))
+        foreach (var record in JudgementOrder([.. Pending(counted).Where(r => only?.Contains(r) ?? true)], subject, prefix))
         {
             var (disposition, next) = Join(record, prefix, rows);
             if (disposition is null)

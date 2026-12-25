@@ -265,7 +265,7 @@ internal sealed partial class SiteLogic
         {
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
-            var joined = Store.Records.Where(r => r.Own || r.Disposition is not null || r.Envelope.Operation == OperationKind.Purge);
+            var joined = Store.Records.Where(r => r.Own || r.Disposition is not null);
             Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
