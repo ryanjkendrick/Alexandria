@@ -1222,6 +1222,7 @@ public static partial class Oracle
                 // R6 of the review: a step counts once performed, not once drawn.
                 coverage.Count("Step " + step.GetType().Name.Replace("Step", string.Empty, StringComparison.Ordinal));
                 await CountRestoreShapes(world, step, result.Outcome, coverage);
+                coverage.Fields(step, result.Outcome);
                 await CarryTies(world, step, result.Outcome);
                 NoteForgedCoordinates(world, result);
             }

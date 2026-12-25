@@ -817,7 +817,7 @@ public sealed class WorldRun : IAsyncDisposable
                 Position = s.Position is null ? Edit<string>.Unchanged : s.Position,
                 RequestedParent = s.Parent is null ? Edit<EntityRef?>.Unchanged : Edit<EntityRef?>.To(s.Parent.Length == 0 ? null : E(s.Parent)),
             },
-            CreateDocumentStep s => new CreateDocument(At(s.Site), admin, E(s.Project), "Document " + s.Sym, s.Sym + ".txt", s.Content),
+            CreateDocumentStep s => new CreateDocument(At(s.Site), admin, E(s.Project), "Document " + s.Sym, s.Sym + ".txt", s.Content) { Comment = s.Line, MediaType = s.MediaType },
             UpdateDocumentStep s => new UpdateDocument(At(s.Site), admin, E(s.Document))
             {
                 Title = s.Title is null ? Edit<string>.Unchanged : s.Title,
@@ -829,8 +829,11 @@ public sealed class WorldRun : IAsyncDisposable
                 MergedFrom = new ValueList<EntityRef>(s.MergedFrom.Select(E)),
                 ThroughEditor = s.ThroughEditor,
                 FileName = Entity(s.Target)?.Kind == EntityKind.Document ? s.Sym + ".txt" : null,
+                Summary = Entity(s.Target)?.Kind == EntityKind.Page ? s.Line : null,
+                Comment = Entity(s.Target)?.Kind == EntityKind.Document ? s.Line : null,
+                MediaType = Entity(s.Target)?.Kind == EntityKind.Document ? s.MediaType : null,
             },
-            AddAttachmentStep s => new AddAttachment(At(s.Site), admin, E(s.Page), s.Sym + ".bin", s.Content),
+            AddAttachmentStep s => new AddAttachment(At(s.Site), admin, E(s.Page), s.Sym + ".bin", s.Content) { MediaType = s.MediaType },
             DeleteStep s => new Delete(At(s.Site), admin, E(s.Target)),
             RestoreEntityStep s => new Restore(At(s.Site), admin, E(s.Target)),
             CreateLabelStep s => new CreateLabel(At(s.Site), admin, s.Name),
@@ -852,6 +855,7 @@ public sealed class WorldRun : IAsyncDisposable
                 IsEnabled = s.Enabled is { } en ? en : Edit<bool>.Unchanged,
                 IsBreakGlass = s.BreakGlass is { } bg ? bg : Edit<bool>.Unchanged,
                 MustChangePassword = s.MustChange is { } mc ? mc : Edit<bool>.Unchanged,
+                SignInName = s.SignInName is null ? Edit<string?>.Unchanged : Edit<string?>.To(s.SignInName.Length == 0 ? null : s.SignInName),
             },
             SetMemberStep s => new SetMember(At(s.Site), admin, s.Relation switch
             {

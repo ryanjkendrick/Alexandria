@@ -3,15 +3,20 @@ using Alexandria.Simulation;
 namespace Alexandria.Fuzzing;
 
 /// <summary>
-/// Histories that find something today for a reason that is known, reduced from the hosted survey of seeds 105,001 to 105,600. Each
-/// is recorded with what it finds and why (docs/implementation/fuzzer.md, "Seeds 105,001 to 105,600"). A test fails only where a
+/// Histories that find something today for a reason that is known. Each is recorded with what it finds and why
+/// (docs/implementation/fuzzer.md, "Seeds 105,001 to 105,600" and "Phase 1A: the fields of P1A-1"). A test fails only where a
 /// history finds something else than what is recorded; once a history is clean it says so, and belongs in the fixed set.
+/// Nothing is excused for them: no other run knows of them.
 /// </summary>
 public sealed class KnownFindingTests(ITestOutputHelper output)
 {
     private const string Removed = "a committed change not received, its row removed where it was held";
 
-    private sealed record Known(string Reason, string[] Signatures, History History);
+    private sealed record Known(string Reason, string[] Signatures, History History)
+    {
+        /// <summary>Whether a finding of a recorded signature is the recorded one, where the signature says less than what is known.</summary>
+        public Func<Finding, bool> Is { get; init; } = _ => true;
+    }
 
     private static readonly Dictionary<string, Known> s_known = new(StringComparer.Ordinal)
     {
@@ -33,7 +38,35 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
             {
                 Unregistered = true,
             }),
+        ["d134-blank-media-type"] = new(
+            "Decision 134: a blank media type is not given, and is stored as application/octet-stream. The product does so; the model stores the blank.",
+            ["State differs at State.Registers.Revisions"],
+            new History(8103UL, true,
+            [
+                new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+                new CreateProjectStep(2, "A", "p2", "ops"),
+                new CreateDocumentStep(3, "A", "d3", "v3", "p2", "bytes 3") { MediaType = " " },
+                new ConvergeStep(4),
+            ]))
+        {
+            Is = OnlyTheModelsMediaTypeIsBlank,
+        },
     };
+
+    /// <summary>The signature names every register of every revision, so the lines are held to the one field: the model's blank read as decision 134 has it gives the product's lines.</summary>
+    private static bool OnlyTheModelsMediaTypeIsBlank(Finding f) =>
+        f.Model.Count > 0 && f.Model.All(l => l.Contains("MediaType=\" \"", StringComparison.Ordinal))
+        && f.Product.SequenceEqual(f.Model.Select(l => l.Replace("MediaType=\" \"", "MediaType=\"application/octet-stream\"", StringComparison.Ordinal)), StringComparer.Ordinal);
+
+    [Fact]
+    public void The_blank_media_type_covers_no_other_difference_of_a_revision()
+    {
+        static Finding Of(string product, string model) => new("product-model", "State differs at State.Registers.Revisions", 3, "x") { Product = [product], Model = [model] };
+        Assert.True(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"application/octet-stream\", SizeBytes=7}", "R{MediaType=\" \", SizeBytes=7}")));
+        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"application/octet-stream\", SizeBytes=8}", "R{MediaType=\" \", SizeBytes=7}")));
+        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"text/plain\", SizeBytes=7}", "R{MediaType=\" \", SizeBytes=7}")));
+        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\" \", SizeBytes=7}", "R{MediaType=\"application/octet-stream\", SizeBytes=7}")));
+    }
 
     public static TheoryData<string> Names => [.. s_known.Keys];
 
@@ -43,7 +76,7 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
     {
         var known = s_known[name];
         var report = await Oracle.Run(known.History, new OracleOptions { Comparisons = Comparisons.All, MaxFindings = 50, Excuses = KnownDisagreements.All });
-        var other = report.Findings.Where(f => !known.Signatures.Contains(f.Signature, StringComparer.Ordinal)).ToList();
+        var other = report.Findings.Where(f => !known.Signatures.Contains(f.Signature, StringComparer.Ordinal) || !known.Is(f)).ToList();
         Assert.True(other.Count == 0, $"{name} finds something not recorded for it: {report.Summary()}");
         output.WriteLine(report.Failed
             ? $"{name}: found as recorded ({report.Findings.Count}). {known.Reason}"

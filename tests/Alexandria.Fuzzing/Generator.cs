@@ -54,6 +54,12 @@ public sealed record Weights
     /// </summary>
     public int GoneBack { get; init; } = 10;
 
+    /// <summary>
+    /// P1A-1: shapes of the fields it brought, and those fields given to the steps of the other families (none at weight 0). Only
+    /// for seeds from <see cref="Generator.FirstSeedThatNamesFields"/> up, whatever this weight.
+    /// </summary>
+    public int SliceFields { get; init; } = 10;
+
     /// <summary>How many steps a history has before its final convergence.</summary>
     public int Steps { get; init; } = 60;
 
@@ -76,6 +82,7 @@ public sealed record Weights
         Family.Shapes => Shapes,
         Family.MoreShapes => MoreShapes,
         Family.GoneBack => GoneBack,
+        Family.SliceFields => SliceFields,
         _ => 0,
     };
 
@@ -113,6 +120,7 @@ public sealed record Weights
                 "MoreShapes" => weights with { MoreShapes = n },
                 "Unregistered" => weights with { Unregistered = n },
                 "GoneBack" => weights with { GoneBack = n },
+                "SliceFields" => weights with { SliceFields = n },
                 "Steps" => weights with { Steps = n },
                 "ConvergeEvery" => weights with { ConvergeEvery = n },
                 _ => throw new ArgumentException($"ALEXANDRIA_FUZZ_WEIGHTS names no family {kv[0]}."),
@@ -172,6 +180,12 @@ public sealed class Generator
     /// </summary>
     public const ulong FirstSeedThatGoesBack = 100_001;
 
+    /// <summary>
+    /// The first seed that gives the fields of P1A-1 (<see cref="Family.SliceFields"/>). As above: every seed below draws exactly
+    /// what it drew before, the fixed seeds and the seeds of the known findings (104,362, 105,131 and 105,422) among them.
+    /// </summary>
+    public const ulong FirstSeedThatNamesFields = 106_001;
+
     public Generator(ulong seed, Weights weights)
     {
         _random = new SeededRandom(SeededRandom.Derive(seed, "fuzz history"));
@@ -217,7 +231,7 @@ public sealed class Generator
 
         // Drawn after everything else, and only with a weight, so that the histories drawn without it stay as they were.
         var unregistered = _weights.Unregistered > 0 && _random.Next(100) < _weights.Unregistered;
-        return new History(Seed, LowerSiteIsA: lowerSiteIsA, _steps) { Unregistered = unregistered };
+        return new History(Seed, LowerSiteIsA: lowerSiteIsA, WeightOf(Family.SliceFields) > 0 ? WithFields(_steps) : _steps) { Unregistered = unregistered };
     }
 
     private T Last<T>() where T : Step => (T)_steps[^1];
@@ -250,7 +264,12 @@ public sealed class Generator
         return families[^1];
     }
 
-    private int WeightOf(Family family) => family == Family.GoneBack && Seed < FirstSeedThatGoesBack ? 0 : _weights.Of(family);
+    private int WeightOf(Family family) => family switch
+    {
+        Family.GoneBack when Seed < FirstSeedThatGoesBack => 0,
+        Family.SliceFields when Seed < FirstSeedThatNamesFields => 0,
+        _ => _weights.Of(family),
+    };
 
     private string Sym(string prefix) => prefix + _next.ToString(CultureInfo.InvariantCulture);
 
@@ -288,6 +307,7 @@ public sealed class Generator
         Family.Shapes => DrawShape(),
         Family.MoreShapes => DrawMoreShape(),
         Family.GoneBack => DrawGoneBack(),
+        Family.SliceFields => DrawSliceFields(),
         _ => null,
     };
 
@@ -1878,6 +1898,261 @@ public sealed class Generator
         {
             Settle();
         }
+    }
+
+    // ---- The fields of P1A-1 --------------------------------------------------------------------
+    //
+    // Two ways: shapes of their own, drawn as a family, and the same fields given to the steps every other family
+    // draws, from a stream of its own once the history is drawn, so that they move nothing else in it.
+
+    /// <summary>Names of P-10, few, so that they meet, and in both cases of their letters, which are one name.</summary>
+    private static readonly string[] Names = ["pat", "Pat", "sam.k", "SAM.K", "a_b-1"];
+
+    /// <summary>What a person writes about a version or a revision: something, or a blank, which is nothing (decision 123).</summary>
+    private static readonly string[] Lines = ["what changed", "", "  ", "\t\n", "\u00a0", " kept as given ", "two\r\nlines", "caf\u00e9 \ud834\udd1e"];
+
+    /// <summary>Media types as a client gives them, which are kept as given (decision 115). None is blank until the model follows decision 134 (a blank one is not given).</summary>
+    private static readonly string[] MediaTypes = ["text/plain", "Text/Plain; charset=utf-8", "application/pdf", "application/octet-stream"];
+
+    private static string FileContent(int kind, int id) => kind switch
+    {
+        0 => string.Empty,
+        1 => "the same bytes",
+        2 => "caf\u00e9 \ud834\udd1e " + id.ToString(CultureInfo.InvariantCulture),
+        _ => new string('x', 3000 + id),
+    };
+
+    private string? AnyLine() => Chance(2) ? null : Pick(Lines);
+
+    private Step? DrawSliceFields()
+    {
+        if (_projects.Count == 0)
+        {
+            return null;
+        }
+
+        switch (N(6))
+        {
+            case 0 or 1:
+                OneNameAtTwoSites();
+                break;
+            case 2:
+                OneCredentialNamedAtTwoSites();
+                break;
+            case 3:
+                NameHeldHere();
+                break;
+            case 4:
+                FilesDescribed();
+                break;
+            default:
+                TextsOfChunks();
+                break;
+        }
+
+        return null;
+    }
+
+    private string NamedUser(string site)
+    {
+        var user = new CreatePrincipalStep(_next, site, Sym("u"), "LocalUser", Chance(2) ? "Pat" : "Sam", null);
+        Add(user);
+        _users.Add(user.Sym);
+        return user.Sym;
+    }
+
+    private void Name(string site, string user, string name, bool alone = true) =>
+        Add(new SetCredentialStep(_next, site, user, alone ? null : "pw" + _next.ToString(CultureInfo.InvariantCulture), null, null, null) { SignInName = name });
+
+    /// <summary>
+    /// P-10: one name given to two people at two sites apart, which stands on both credentials once they exchange; then what a
+    /// site writes of it: the name of its own again, a third person given it, one of the two cleared, and the cleared one given it back.
+    /// </summary>
+    private void OneNameAtTwoSites()
+    {
+        var site = Site();
+        var first = NamedUser(site);
+        var second = NamedUser(Chance(2) ? site : Other(site));
+        Settle();
+        var name = Pick(Names);
+        Name(site, first, name, Chance(2));
+        if (Chance(3))
+        {
+            Add(new ClockChangeStep(_next, null, "Elapse", 60, false, 0));
+        }
+
+        Name(Other(site), second, Chance(2) ? name : name.ToUpperInvariant(), Chance(2));
+        Settle();
+        var at = Site();
+        var one = Chance(2) ? first : second;
+        for (var i = 1 + N(3); i > 0; i--)
+        {
+            switch (N(5))
+            {
+                case 0:
+                    Name(at, one, name);
+                    break;
+                case 1:
+                    Name(at, NamedUser(at), name);
+                    break;
+                case 2:
+                    Add(new SetCredentialStep(_next, at, one, null, false, null, null));
+                    break;
+                default:
+                    Name(at, one, string.Empty);
+                    Name(Chance(2) ? at : Other(at), one, name);
+                    break;
+            }
+        }
+
+        if (Chance(2))
+        {
+            Settle();
+        }
+    }
+
+    /// <summary>R-2, decision 123: one credential's name written at two sites apart, a clearing over no name among the writes, which must not take the other's away.</summary>
+    private void OneCredentialNamedAtTwoSites()
+    {
+        var site = Site();
+        var user = NamedUser(site);
+        if (Chance(2))
+        {
+            Name(site, user, Pick(Names));
+        }
+
+        Settle();
+        Name(site, user, Chance(2) ? string.Empty : Pick(Names));
+        if (Chance(2))
+        {
+            Name(site, user, Pick(Names));
+        }
+
+        Name(Other(site), user, Chance(2) ? string.Empty : Pick(Names), Chance(2));
+        Settle();
+    }
+
+    /// <summary>P-10: a name another credential here holds, in either case, refused with whatever is written beside it; a text that is no name, refused; then the holder cleared or disabled and the name given again.</summary>
+    private void NameHeldHere()
+    {
+        var site = Site();
+        var holder = NamedUser(site);
+        var other = NamedUser(site);
+        var name = Pick(Names);
+        Name(site, holder, name);
+        Name(site, other, name.ToUpperInvariant(), Chance(2));
+        if (Chance(3))
+        {
+            Name(site, other, Pick(new[] { "not a name", "0f8fad5b-d9cb-469f-a165-70867728950e", new string('n', 65), "caf\u00e9" }));
+        }
+
+        if (Chance(2))
+        {
+            Name(site, holder, string.Empty);
+        }
+        else
+        {
+            Add(new SetCredentialStep(_next, site, holder, null, false, null, null));
+        }
+
+        Name(site, other, name);
+    }
+
+    /// <summary>
+    /// Decisions 115 and 123: a document and a page whose first and later versions are described and typed or not, at both sites,
+    /// two files of the same bytes and one of none; and now and then a version or the page expunged, which takes its line away.
+    /// </summary>
+    private void FilesDescribed()
+    {
+        var site = Site();
+        var document = new CreateDocumentStep(_next, site, Sym("d"), Sym("v"), Pick(_projects), FileContent(N(4), _next)) { Line = AnyLine(), MediaType = Chance(2) ? Pick(MediaTypes) : null };
+        Add(document);
+        _documents.Add((document.Sym, document.Project));
+        _revisions[document.Sym] = [document.VersionSym];
+        var page = ShapePage(site, document.Project);
+        Add(new AddAttachmentStep(_next, site, Sym("t"), page.Sym, FileContent(N(4), _next)) { MediaType = Chance(2) ? Pick(MediaTypes) : null });
+        _attachments.Add((Last<AddAttachmentStep>().Sym, page.Sym));
+        Settle();
+        foreach (var at in new[] { site, Other(site) })
+        {
+            Add(new AddRevisionStep(_next, at, Sym("r"), document.Sym, document.VersionSym, [], true, FileContent(N(4), _next)) { Line = AnyLine(), MediaType = Chance(2) ? Pick(MediaTypes) : null });
+            _revisions[document.Sym].Add(Last<AddRevisionStep>().Sym);
+            Add(new AddRevisionStep(_next, at, Sym("r"), page.Sym, page.RevisionSym, [], true, "edit " + _next.ToString(CultureInfo.InvariantCulture)) { Line = AnyLine() });
+            _revisions[page.Sym].Add(Last<AddRevisionStep>().Sym);
+        }
+
+        if (Chance(2))
+        {
+            Settle();
+        }
+
+        if (Chance(3))
+        {
+            Add(new ExpungeStep(_next, Site(), [Chance(3) ? page.Sym : _revisions[Chance(2) ? document.Sym : page.Sym][^1]]));
+        }
+    }
+
+    /// <summary>
+    /// G-3, decision 109: one generation derived at two sites from texts that look alike and are not the same (another line end,
+    /// another form of one letter, an empty chunk more), or that are the same; the hash tells them apart by their bytes and lengths.
+    /// </summary>
+    private void TextsOfChunks()
+    {
+        if (!_derivedSetUp)
+        {
+            SetUpDerived();
+        }
+
+        var site = Site();
+        var page = ShapePage(site);
+        Settle();
+        string[][] texts = [["caf\u00e9\nnext"], ["cafe\u0301\nnext"], ["caf\u00e9\r\nnext"], ["caf\u00e9\nnext", ""], ["caf\u00e9", "\nnext"]];
+        var chosen = Pick(texts);
+        ShapeGeneration(site, page, 1, ActiveConfiguration(), chosen);
+        ShapeGeneration(Other(site), page, 1, ActiveConfiguration(), Chance(3) ? chosen : Pick(texts));
+        Settle();
+    }
+
+    /// <summary>
+    /// The history with the fields given to its steps where they name none: a line, a media type, other bytes, a name, and the
+    /// texts of chunks, where one text becomes one other text throughout, so that what the history publishes twice stays the same.
+    /// </summary>
+    private List<Step> WithFields(List<Step> steps)
+    {
+        var random = new SeededRandom(SeededRandom.Derive(Seed, "fuzz slice fields"));
+        var texts = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? Of(string[] values, int inN) => random.Next(inN) == 0 ? values[random.Next(values.Length)] : null;
+        string Bytes(string content, int id) => random.Next(3) == 0 ? FileContent(random.Next(4), id) : content;
+        string TextOf(string text)
+        {
+            if (!texts.TryGetValue(text, out var given))
+            {
+                given = random.Next(6) switch
+                {
+                    0 => text + "\r\nand a line",
+                    1 => text + " caf\u00e9 \ud834\udd1e",
+                    2 => new string(' ', 900) + text,
+                    _ => text,
+                };
+                texts.Add(text, given);
+            }
+
+            return given;
+        }
+
+        Step With(Step step) => step switch
+        {
+            CreateDocumentStep { Line: null, MediaType: null } s => s with { Line = Of(Lines, 2), MediaType = Of(MediaTypes, 2), Content = Bytes(s.Content, s.Id) },
+            AddRevisionStep { Line: null, MediaType: null } s when s.Target.StartsWith('d') => s with { Line = Of(Lines, 2), MediaType = Of(MediaTypes, 2), Content = Bytes(s.Content, s.Id) },
+            AddRevisionStep { Line: null, MediaType: null } s => s with { Line = Of(Lines, 2) },
+            AddAttachmentStep { MediaType: null } s => s with { MediaType = Of(MediaTypes, 2), Content = Bytes(s.Content, s.Id) },
+            SetCredentialStep { SignInName: null } s => s with { SignInName = random.Next(5) == 0 ? string.Empty : Of(Names, 2) },
+            PublishGenerationStep s => s with { Chunks = [.. s.Chunks.Select(TextOf)] },
+            RaceStep s => s with { First = With(s.First), Second = With(s.Second) },
+            _ => step,
+        };
+
+        return [.. steps.Select(With)];
     }
 
     // ---- Exchange -------------------------------------------------------------------------------

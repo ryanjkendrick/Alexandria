@@ -1,7 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/Writes.Portal.cs b/src/Alexandria.Replication/Sites/Writes.Portal.cs
+index 4483b2f..473a0c9 100644
 --- a/src/Alexandria.Replication/Sites/Writes.Portal.cs
 +++ b/src/Alexandria.Replication/Sites/Writes.Portal.cs
-@@ -27,7 +27,7 @@
+@@ -38,7 +38,7 @@ internal static class Valid
      /// A project key (P-3): ASCII letters, digits and hyphens, not empty. Keys are compared and stored
      /// in their normalised form, their lower-case form; null when the key is not one.
      /// </summary>
@@ -9,4 +10,4 @@ diff --git a/src/Alexandria.Replication/Sites/Writes.Portal.cs b/src/Alexandria.
 +    public static string? Key(string? key) => ProjectKeys.IsValid(key) ? key : null;
  
      /// <summary>
-     /// The hash and size of a file's bytes, computed when the write is made and before its
+     /// A line a person writes about a revision or a version: null where it is empty or blank, by the test an

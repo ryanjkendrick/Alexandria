@@ -52,15 +52,16 @@ This document lists the controls built into the design.
   default) and is younger than the absolute one (24 hours by default), both set per site; neither of
   its times lies further in the future than the skew bound, which only a clock put back can cause;
   the principal is not disabled and the credential is enabled; and the password and those two marks
-  are still the ones it was made under, each recognised by the HLC of the write that set it. This is
-  evaluated from the database at every action and never cached. A password changed or an account
-  disabled at either site, or at the console, therefore ends the account's sessions on their next
-  action, also when the account has been enabled again meanwhile. A session that changes its own
-  password ends too: its row is deleted and a new one made, with a new identifier and a new secret,
-  so that a copy of the old cookie opens nothing and every other circuit and tab of the old session
-  has ended. The new one keeps the time of the sign-in, from which its absolute lifetime runs. The
-  change is therefore made by a request whose answer can set the cookie, and not over an open
-  circuit. While a password must be changed, a session permits that one action and no other.
+  are still the ones it was made under, each recognised by the HLC of the write that set it, or by
+  nobody having written it. This is evaluated from the database at every action and never cached. A
+  password changed or an account disabled at either site, or at the console, therefore ends the
+  account's sessions on their next action, also when the account has been enabled again meanwhile. A
+  session that changes its own password ends too: its row is deleted and a new one made, with a new
+  identifier and a new secret, so that a copy of the old cookie opens nothing and every other
+  circuit and tab of the old session has ended. The new one keeps the time of the sign-in, from
+  which its absolute lifetime runs. The change is therefore made by a request whose answer can set
+  the cookie, and not over an open circuit. While a password must be changed, a session permits that
+  one action and no other.
 - **Use is what the person does.** An action of the person extends the idle lifetime; the traffic
   that an open page causes by itself does not. The mark is written aside from the action, which
   never waits for it and does not fail with it.

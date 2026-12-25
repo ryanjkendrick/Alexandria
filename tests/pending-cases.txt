@@ -78,3 +78,8 @@ C-149 1A
 C-150 1A
 # C-151 closes at P1A-14 (a restore and what it does to the sign-in), with P1A-4 (the name).
 C-151 1A
+
+# P1A-1 follow-up (decisions 126 to 133): cases C-167 to C-174, all of phase 1A, and what decision 130 adds
+# to C-149. No test is written for them yet, and a line for a case with no test fails the meta-test, so they
+# are named here and not listed. Whoever writes the tests adds the lines "C-167 1A" to "C-174 1A" with them;
+# the product and the model take each line out in the P1A-1 follow-up. C-149 stays listed above, until P1A-4.

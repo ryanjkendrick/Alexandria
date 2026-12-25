@@ -7,16 +7,20 @@
 # first run in the copy without any fault, and must find nothing, so that what a fault run finds is
 # the fault's. Run from the repository root:
 #
-#   pwsh tools/fuzz/run-seeded-faults.ps1 [-Only <name>[,<name>...]] [-Out <dir>] [-Limit <seconds>]
+#   pwsh tools/fuzz/run-seeded-faults.ps1 [-Only <name>[,<name>...]] [-Out <dir>] [-Limit <seconds>] [-Budget <seconds>]
 #
 # It prints, per fault, whether it was found, by what, the seed that found it and the time it took. A
 # fault counts as caught only when the first finding is the one its line names: the comparison and the
-# start of the signature (R3 of the review). Every run of the fuzzer is stopped after -Limit seconds.
+# start of the signature (R3 of the review). Every run of the fuzzer is killed after -Limit seconds,
+# 2,100 by default: the 1,800 of the budget and 300 for the start and the history under way when the budget is spent.
+# The fuzzer starts no history once -Budget seconds have passed, and says so. A baseline cut short that way has shown nothing
+# of the histories it did not reach, so it fails the script; a fault's run cut short is not found, and is named as not finished.
 [CmdletBinding()]
 param(
     [string] $Only = '',
     [string] $Out = (Join-Path ([IO.Path]::GetTempPath()) 'alexandria-faults'),
-    [int] $Limit = 1800
+    [int] $Limit = 2100,
+    [int] $Budget = 1800
 )
 
 Set-StrictMode -Version Latest
@@ -28,6 +32,10 @@ foreach ($name in 'ALEXANDRIA_FUZZ_EXCUSES', 'ALEXANDRIA_FUZZ_HISTORY', 'ALEXAND
         Write-Host "$name was set; it is cleared for this run."
         [Environment]::SetEnvironmentVariable($name, $null)
     }
+}
+
+if ($Limit -lt $Budget + 300) {
+    Write-Host "::warning::-Limit $Limit leaves less than 300 s over -Budget ${Budget}: a run still inside its budget may be killed by the limit, and is then said to be. Pass -Limit $($Budget + 300) or more."
 }
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -47,7 +55,7 @@ function Invoke-Fuzzer([string] $name, [string] $comparisons, [string] $seeds) {
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     $env:ALEXANDRIA_FUZZ_MODE = 'fault'
     $env:ALEXANDRIA_FUZZ_SEEDS = $seeds
-    $env:ALEXANDRIA_FUZZ_SECONDS = '1200'
+    $env:ALEXANDRIA_FUZZ_SECONDS = "$Budget"
     $env:ALEXANDRIA_FUZZ_COMPARISONS = $comparisons
     $env:ALEXANDRIA_FUZZ_OUT = $dir
     $env:ALEXANDRIA_FUZZ_WEIGHTS = ''
@@ -60,7 +68,7 @@ function Invoke-Fuzzer([string] $name, [string] $comparisons, [string] $seeds) {
         # Stopped at the limit: the whole tree, the test host with it.
         if ($IsWindows) { taskkill /T /F /PID $process.Id | Out-Null } else { pkill -KILL -P $process.Id; $process.Kill() }
         $code = -1
-        Write-Host "::error::The run $name was stopped after $Limit s."
+        Write-Host "::error::The run $name was killed by -Limit, after $Limit s."
     }
     else {
         $code = $process.ExitCode
@@ -71,7 +79,12 @@ function Invoke-Fuzzer([string] $name, [string] $comparisons, [string] $seeds) {
     $seed = if ($text -match 'FAILED at seed (\d+)') { $Matches[1] } else { '' }
     $finding = if ($text -match '(?m)^\[(\S+)\] step \d+: (.*)$') { "[$($Matches[1])] $($Matches[2])" } else { '' }
     $ran = if ($text -match '(?m)^(\d+) histories') { $Matches[1] } else { '?' }
-    return [pscustomobject]@{ Code = $code; Seed = $seed; Seconds = $seconds; Finding = $finding; Histories = $ran; Text = $text }
+    # Why the run did not reach the end of what it was given, or empty: a finding ends a run too, and is not a run cut short.
+    $cut = if ($code -eq -1) { "killed by -Limit after $Limit s, before the fuzzer reported that its -Budget of $Budget s was spent" }
+        elseif ($text -match '(?m)^\[stopped at its budget\] (.*?)\r?$') { "stopped by its -Budget $($Matches[1])" }
+        elseif ($ran -eq '?') { 'it wrote no report' }
+        else { '' }
+    return [pscustomobject]@{ Code = $code; Seed = $seed; Seconds = $seconds; Finding = $finding; Histories = $ran; Cut = $cut; Text = $text }
 }
 
 Push-Location $tree
@@ -82,6 +95,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The scratch copy did not build.' }
 
     $baseline = Invoke-Fuzzer 'baseline' 'All' 'fixed'
+    if ($baseline.Seed -eq '' -and $baseline.Cut -ne '') {
+        Write-Host "::error::The baseline did not finish: $($baseline.Cut). What it did not reach is not known to be clean, so no fault was run; a slower machine needs a larger -Budget and -Limit."
+        exit 1
+    }
     if ($baseline.Code -ne 0) {
         Write-Host "::error::Without any fault the fixed seeds found something: $($baseline.Finding) (seed $($baseline.Seed))."
         exit 1
@@ -121,6 +138,9 @@ try {
             $found = $run.Code -gt 0 -and $run.Seed -ne ''
             $named = $found -and $run.Finding.StartsWith($expected, [StringComparison]::Ordinal)
             if (-not $named) { $failed++ }
+            if (-not $found -and $run.Cut -ne '') {
+                Write-Host "::error::The run with the fault $name did not finish, so whether the fault is found is not known: $($run.Cut)."
+            }
             $results += [pscustomobject]@{
                 Fault = $name; Breaks = $what; Comparisons = $comparisons; Found = $found; ByWhatItNames = $named
                 Seed = $run.Seed; Histories = $run.Histories; Seconds = $run.Seconds; Finding = $run.Finding

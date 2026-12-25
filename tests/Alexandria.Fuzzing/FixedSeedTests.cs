@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using Alexandria.Simulation;
 
@@ -9,8 +10,8 @@ namespace Alexandria.Fuzzing;
 /// The fixed seeds of the ordinary suite (deliverable 6): each history drawn from one of them runs
 /// against the product and the reference model in lockstep with every comparison, once per test run
 /// (the fixture), and each seed is a test of its own that fails with the finding. The coverage
-/// counters over all of them are held to their floors. Budget: about a minute on SQLite on a
-/// developer's machine (docs/implementation/fuzzer.md gives the measured time).
+/// counters over all of them are held to their floors. Budget: 400 s alone on SQLite on a
+/// developer's machine (docs/implementation/fuzzer.md, "Budgets", gives the measured time).
 /// </summary>
 public sealed class FixedSeedRuns : IAsyncLifetime
 {
@@ -3607,6 +3608,54 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreatePrincipalStep(16, "B", "u16", "DirectoryUser", "Pat", "ext0"),
             new SetCredentialStep(81, "B", "u16", null, null, false, null),
         ])),
+
+        // P1A-1, P-10 and decision 123: one name, in two cases of its letters, given to two people at two sites apart, stands on both credentials
+        // once they exchange (8); there a third person is refused it (10), with the password written beside it; the name a credential already
+        // holds writes nothing (11), nor does a clearing where there is none (13); one of the two cleared, the name given back to it is refused,
+        // since the other holds it (15); and the clearing reaches A, which keeps the other's name (16).
+        ("p10-one-name-at-two-sites", new History(8101UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreatePrincipalStep(2, "A", "u2", "LocalUser", "Sam", null),
+            new CreatePrincipalStep(3, "A", "u3", "LocalUser", "Pat", null),
+            new CreatePrincipalStep(4, "A", "u4", "LocalUser", "Pat", null),
+            new SettleStep(5, 20),
+            new SetCredentialStep(6, "A", "u2", "pw6", null, null, null) { SignInName = "Sam.K" },
+            new SetCredentialStep(7, "B", "u3", null, null, null, null) { SignInName = "SAM.K" },
+            new SettleStep(8, 20),
+            new SetCredentialStep(10, "A", "u4", "pw10", null, null, null) { SignInName = "sam.k" },
+            new SetCredentialStep(11, "A", "u3", null, null, null, null) { SignInName = "sam.k" },
+            new SetCredentialStep(12, "B", "u2", null, null, null, null) { SignInName = "" },
+            new SetCredentialStep(13, "B", "u2", null, null, null, null) { SignInName = "" },
+            new SetCredentialStep(15, "B", "u2", null, null, null, null) { SignInName = "sam.k" },
+            new SettleStep(16, 20),
+            new SetCredentialStep(17, "A", "u4", null, null, null, null) { SignInName = "a_b-1" },
+            new ConvergeStep(18),
+        ])),
+
+        // P1A-1, decisions 115 and 123: a line given, padded and blank, a media type given and not, a file of no bytes and one whose bytes are more
+        // than its characters, for a document's first and later version, a page's revision and an attachment; and two sites deriving one
+        // generation from texts that differ in the form of one letter (G-3).
+        ("fields-of-files-and-texts", new History(8102UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateDocumentStep(3, "A", "d3", "v3", "p2", "caf\u00e9 \ud834\udd1e") { Line = " as given ", MediaType = "Text/Plain; charset=utf-8" },
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new AddAttachmentStep(5, "A", "t5", "g4", ""),
+            new AddAttachmentStep(6, "A", "t6", "g4", "caf\u00e9 \ud834\udd1e") { MediaType = "application/pdf" },
+            new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+            new SetActiveConfigurationStep(8, "A", "k7"),
+            new SettleStep(9, 20),
+            new AddRevisionStep(10, "B", "r10", "d3", "v3", [], true, "") { Line = "\u00a0\t" },
+            new AddRevisionStep(11, "B", "r11", "g4", "r4", [], true, "edit 11") { Line = "two\r\nlines" },
+            new AddRevisionStep(12, "A", "r12", "g4", "r4", [], true, "edit 12") { Line = "" },
+            new PublishGenerationStep(13, "A", "n13", "r4", "g4", 1, 1, "k7", ["caf\u00e9", ""]),
+            new PublishGenerationStep(14, "B", "n14", "r4", "g4", 1, 1, "k7", ["cafe\u0301", ""]),
+            new ConvergeStep(15),
+            new ExpungeStep(16, "B", ["v3"]),
+            new ConvergeStep(17),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4295,6 +4344,27 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Ledger.RetiredWhereNoPeerAnswers, Oracle.RetiredPeerHolderGoneKey],
         },
+        ["p10-one-name-at-two-sites"] = new(16, 0)
+        {
+            Counters = ["Field sign-in name given", "Field sign-in name cleared", "Field sign-in name refused"],
+            Facts = [(8, Fuzzing.Facts.SignInNames("A", "u2", "u3"), "u2 sam.k, u3 sam.k"), (10, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged"),
+                (11, Fuzzing.Facts.Outcome("A"), "committed, nothing logged"),
+                (13, Fuzzing.Facts.Outcome("B"), "committed, nothing logged"), (15, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged"),
+                (16, Fuzzing.Facts.SignInNames("A", "u2", "u3", "u4"), "u2 no name, u3 sam.k, u4 no credential"),
+                (18, Fuzzing.Facts.SignInNames("B", "u2", "u3", "u4"), "u2 no name, u3 sam.k, u4 a_b-1")],
+        },
+        ["fields-of-files-and-texts"] = new(17, 0)
+        {
+            Counters = ["Field comment given", "Field comment blank", "Field summary given", "Field summary blank", "Field media type given", "Field media type not given",
+                "Field file of no bytes", "Alert GenerationOutputDiffers"],
+            Facts =
+            [
+                (15, Fuzzing.Facts.Files("B", "v3", "r10", "r11", "r12", "t5", "t6"),
+                    "v3 ' as given ' 10 bytes, Text/Plain; charset=utf-8; r10 no line 0 bytes, application/octet-stream; r11 'two|lines'; r12 no line; t5 0 bytes, application/octet-stream; t6 10 bytes, application/pdf"),
+                (17, Fuzzing.Facts.Files("A", "v3", "r10", "r11", "r12", "t5", "t6"),
+                    "v3 stub no line; r10 no line 0 bytes, application/octet-stream; r11 'two|lines'; r12 no line; t5 0 bytes, application/octet-stream; t6 10 bytes, application/pdf"),
+            ],
+        },
         ["s105131-a-credential-for-a-group"] = new(3, 0)
         {
             Facts = [(81, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")],
@@ -4355,14 +4425,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     ];
 
     /// <summary>
-    /// How many runs the fixture makes at once (round eighteen): two lanes, each taking the next seed or history
+    /// How many runs the fixture makes at once (round eighteen: two; four since P1A-1): lanes, each taking the next seed or history
     /// in the set's order. Every run builds its own worlds, product and model, and what the simulation keeps for the
     /// whole process (the names of its in-memory databases and stores, the model's vault of seeds) is a set of keys
     /// taken by atomic increments, which no comparison reads; so a run's result does not depend on what runs beside
     /// it, as it does not when the test classes of this assembly run beside each other. The results are gathered,
     /// and the counters summed, in the set's order whichever lane ran them. A fixed number, not the machine's.
     /// </summary>
-    public const int Lanes = 2;
+    public const int Lanes = 4;
 
     private readonly int _lanes;
 
@@ -4593,5 +4663,64 @@ public sealed class GeneratorBoundaryTests
         var drawn = Enumerable.Range(0, 20).Select(i => Generator.Draw(Generator.FirstSeedThatGoesBack + (ulong)i, new Weights())).ToList();
         Assert.Contains(drawn, h => h.Steps.OfType<PutBackStep>().Any());
         Assert.Contains(drawn, h => h.Steps.OfType<RegisterPeerStep>().Any(r => r.Acknowledge != "None"));
+    }
+
+    /// <summary>
+    /// What a seed below <see cref="Generator.FirstSeedThatNamesFields"/> draws is what it drew when it was judged: the fixed and
+    /// extended seeds, 104,362 and 105,001 to 105,600 (105,131 and 105,422 among them), by the hash of their histories, taken before
+    /// the generator gave the fields of P1A-1. A change of the generator that fails this has changed what those seeds mean: draw
+    /// the new thing from a new boundary up, or judge the seeds again and say so in docs/implementation/fuzzer.md.
+    /// </summary>
+    [Fact]
+    public void The_seeds_judged_so_far_draw_the_histories_they_were_judged_by()
+    {
+        Assert.Equal("3f6130b36e7208890bb6458edd8bcedd3b5ec8fa16b533d220c2a3f5c5ca4cd1", Drawn(FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds), FixedSeedRuns.Weights));
+        Assert.Equal("a11b811d1189cc9bed836df931c815d79188ffae3dc8c2739b5c30761c6d24da", Drawn(Enumerable.Range(105_001, 600).Select(i => (ulong)i).Prepend(104_362UL), new Weights()));
+    }
+
+    private static string Drawn(IEnumerable<ulong> seeds, Weights weights) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+        string.Join('\n', seeds.Select(s => Generator.Draw(s, weights).ToJson().ReplaceLineEndings("\n"))))));
+
+    [Fact]
+    public void Seeds_from_the_boundary_of_the_fields_up_name_each_of_them_and_the_boundary_is_theirs_alone()
+    {
+        var last = Generator.FirstSeedThatNamesFields - 1;
+        Assert.Equal(Generator.Draw(last, new Weights { SliceFields = 0 }).ToJson(), Generator.Draw(last, new Weights { SliceFields = 50 }).ToJson());
+
+        var steps = Enumerable.Range(0, 40).SelectMany(i => Generator.Draw(Generator.FirstSeedThatNamesFields + (ulong)i, new Weights()).Steps).ToList();
+        var names = steps.OfType<SetCredentialStep>().Select(s => s.SignInName).ToList();
+        Assert.Contains(null, names);
+        Assert.Contains(string.Empty, names);
+        Assert.Contains("pat", names);
+        Assert.Contains("PAT", names);
+        foreach (var lines in new[]
+        {
+            steps.OfType<CreateDocumentStep>().Select(s => s.Line).ToList(),
+            steps.OfType<AddRevisionStep>().Where(s => s.Target.StartsWith('d')).Select(s => s.Line).ToList(),
+            steps.OfType<AddRevisionStep>().Where(s => s.Target.StartsWith('g')).Select(s => s.Line).ToList(),
+        })
+        {
+            Assert.Contains(null, lines);
+            Assert.Contains(lines, l => l is not null && string.IsNullOrWhiteSpace(l));
+            Assert.Contains(lines, l => !string.IsNullOrWhiteSpace(l));
+        }
+
+        foreach (var files in new[]
+        {
+            steps.OfType<CreateDocumentStep>().Select(s => (s.Content, s.MediaType)).ToList(),
+            steps.OfType<AddRevisionStep>().Where(s => s.Target.StartsWith('d')).Select(s => (s.Content, s.MediaType)).ToList(),
+            steps.OfType<AddAttachmentStep>().Select(s => (s.Content, s.MediaType)).ToList(),
+        })
+        {
+            Assert.Contains(files, f => f.MediaType is null);
+            Assert.Contains(files, f => f.MediaType is not null);
+            Assert.Contains(files, f => f.Content.Length == 0);
+            Assert.Contains(files, f => f.Content.Length > 3000);
+        }
+
+        Assert.Contains(steps.OfType<PublishGenerationStep>().SelectMany(s => s.Chunks), c => c.Length != Encoding.UTF8.GetByteCount(c));
+
+        // Drawn with no weight, the steps of the other families name none of it.
+        Assert.DoesNotContain(Generator.Draw(Generator.FirstSeedThatNamesFields, new Weights { SliceFields = 0 }).Steps, s => s is AddRevisionStep { Line: not null });
     }
 }

@@ -11,7 +11,7 @@ namespace Alexandria.Fuzzing;
 /// <item><c>ALEXANDRIA_FUZZ_MODE</c>: <c>long</c> (the long run) or <c>fault</c> (one seeded fault).</item>
 /// <item><c>ALEXANDRIA_FUZZ_SEEDS</c>: the first seed and how many, as <c>first+count</c>; or <c>history:name,name</c>, the fixed
 /// histories named, alone, each with the facts it watches.</item>
-/// <item><c>ALEXANDRIA_FUZZ_SECONDS</c>: a budget of time; the run stops at the first of the two.</item>
+/// <item><c>ALEXANDRIA_FUZZ_SECONDS</c>: a budget of time; the run stops at the first of the two, and says so where seeds or histories were left.</item>
 /// <item><c>ALEXANDRIA_FUZZ_COMPARISONS</c>: the comparisons to make (names of <see cref="Comparisons"/>, comma separated).</item>
 /// <item><c>ALEXANDRIA_FUZZ_OUT</c>: a directory for the report, the failing history and the reduced test.</item>
 /// <item><c>ALEXANDRIA_FUZZ_WEIGHTS</c>: see <see cref="Weights.FromEnvironment"/>.</item>
@@ -57,6 +57,7 @@ public sealed class EntryPoints
         var coverage = new Coverage();
         RunReport? failed = null;
         string? failedName = null;
+        string? cutShort = null;
         var ran = 0;
         var clean = 0;
         var toTheEnd = 0;
@@ -72,6 +73,9 @@ public sealed class EntryPoints
         {
             if (clock.Elapsed.TotalSeconds >= seconds)
             {
+                // A run cut short is no clean run: run-seeded-faults.ps1 reads this line, and a survey's report shows it.
+                cutShort = string.Create(CultureInfo.InvariantCulture,
+                    $"[stopped at its budget] of {seconds} s after {ran} histories; not run: {(name is null ? $"seed {seed}" : "the fixed history " + name)} and what follows it");
                 break;
             }
 
@@ -144,6 +148,11 @@ public sealed class EntryPoints
 
         // R1 of the review: how many histories stopped comparing product and model, and where; the clean share beside the share compared to the end.
         log.AppendLine(CultureInfo.InvariantCulture, $"{ran} histories in {clock.Elapsed.TotalSeconds:0} s; {clean} clean, {toTheEnd} compared to the end");
+        if (cutShort is not null)
+        {
+            log.AppendLine(cutShort);
+        }
+
         foreach (var where in stopped)
         {
             log.AppendLine("  stopped comparing: " + where);

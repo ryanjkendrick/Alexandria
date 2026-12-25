@@ -18,7 +18,7 @@ made from it with different lifecycles:
 
 | Product | Made by | Lifecycle | Where it lives |
 |---------|---------|-----------|----------------|
-| **Derivation generation** (chunks for search and retrieval) | The worker at the **origin site** of the revision or version | Replicated, immutable, identified by its inputs | `DerivationGeneration`, `Chunk` tables |
+| **Derivation generation** (chunks for search and retrieval) | The worker at the **origin site** of the revision, version or attachment, in the ordinary course. Any other site may derive it as well and publish it where it holds no row of it (G-3), and derives where G-8 or step 9 of D-4 asks it to | Replicated, immutable, identified by its inputs | `DerivationGeneration`, `Chunk` tables |
 | **Rendered view** (reading-view HTML and extracted images for block-rendered formats) | A **site-local render job** at whichever site needs to display the document: on first view (cache miss), on arrival by replication, after a restore or seed | Site-local cache, regenerated on demand, evicted by size and age | `<data-root>/cache/rendered/`, tracked by `RenderedArtifact` |
 
 Rendered views are deliberately not replicated and not backed up: they are large, derived, and every
@@ -262,9 +262,10 @@ result therefore cannot restore an old project assignment after a move.
 
 ### Re-ingestion and embedding-space migration
 
-Re-ingestion is triggered when an extractor or chunker version changes (a new generation for
-every current revision) or when the embedding model changes (a new embedding space). It is
-throttled so that a change on a large corpus progresses in the background.
+Re-ingestion is triggered when an extractor or chunker version changes (a new generation for every
+current revision, derived by its origin site in the ordinary course) or when the embedding model
+changes (a new embedding space). It is throttled so that a change on a large corpus progresses in
+the background.
 
 An embedding-space migration needs the old space to keep answering queries for days. That is only
 possible if an instance keeps serving the **old** model for query embeddings, so the pool
