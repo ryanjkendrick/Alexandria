@@ -160,6 +160,108 @@ public sealed class FollowUpP1A1ModelTests
         Assert.Equal(stored, rows.Attachments[attachment.Id].MediaType);
     }
 
+    // ---- 137: whose versions a refused message records (P-9, K-2) ----------------------------------------------------------------------------------------
+
+    // P-9: "From any other the versions are recorded, also where this site has not heard of its incarnation, since a refused message tells it of none." A is restored onto a build
+    // below the minimum B now runs. Its first request is refused: B, which knew the lost instance's versions, records these, and the alert stands.
+    [RuleFact("P-9", "K-2")]
+    public async Task P9_a_refused_request_from_an_incarnation_never_heard_of_records_its_versions()
+    {
+        var (w, _) = await ModelWorld();
+        await using var _ = w;
+        var siteA = (await w.Replication(w.A)).Site;
+        await w.SetBuild(w.A, Builds.Rules(2, 1));
+        await w.Settle();
+        AssertSetup((await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules == Builds.Rules(2, 1).Rules, "B to hold the versions of the instance that is lost");
+        await w.SetBuild(w.B, Builds.Rules(2, 2));
+        var backup = await w.TakeBackup(w.A);
+        await w.SetBuild(w.A, SiteBuild.Current);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true })).Instance;
+        var unheardOf = (await w.CurrentStream(a2)).Incarnation;
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.PeerBelowMinimumRuleVersion);
+
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        AssertSetup((await w.Replication(w.B)).Incarnations.All(i => i.Incarnation != unheardOf), "B to have heard nothing of A's new incarnation");
+        Assert.Equal(SiteBuild.Current.Rules, (await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.PeerBelowMinimumRuleVersion), a => a.Origin == siteA);
+    }
+
+    // The same of a refused request that names no incarnation.
+    [RuleFact("P-9", "K-2")]
+    public async Task P9_a_refused_request_that_names_no_incarnation_records_its_versions()
+    {
+        var (w, exchange) = await ModelWorld();
+        await using var _ = w;
+        var siteA = (await w.Replication(w.A)).Site;
+        await w.SetBuild(w.A, Builds.Rules(2, 1));
+        await w.Settle();
+        await w.SetBuild(w.B, Builds.Rules(3, 2));
+        exchange.AlterRequest = request =>
+        {
+            request["By"] = null;
+            request["Rules"] = new JsonObject { ["Cur"] = 1, ["Min"] = 1 };
+        };
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        Assert.Equal(SiteBuild.Current.Rules, (await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+    }
+
+    // "A refusal received from the peer names no sender, and the versions in it are not recorded; the peer's own request brings them."
+    [RuleFact("P-9", "K-2")]
+    public async Task P9_the_versions_in_a_refusal_received_from_the_peer_are_not_recorded()
+    {
+        var (w, _) = await ModelWorld();
+        await using var _ = w;
+        var siteB = (await w.Replication(w.B)).Site;
+        await w.Settle();
+        var held = (await w.Replication(w.A)).PeerOf(siteB)!.ReportedRules;
+        AssertSetup(held is not null, "A to hold B's versions");
+        await w.SetBuild(w.B, Builds.Rules(2, 2));
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        Assert.Equal(held, (await w.Replication(w.A)).PeerOf(siteB)!.ReportedRules);
+    }
+
+    // An answer that this site refuses itself names its sender, and is judged as a request is: B's versions are recorded, unless A knows the instance that answered to be an old
+    // one of B. (A responder refuses first, so the answer is altered to carry a version that A does not take.)
+    [RuleTheory("P-9", "K-2")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task P9_an_answer_refused_by_the_puller_records_its_versions_unless_an_old_instance_gave_it(bool old)
+    {
+        var (w, exchange) = await ModelWorld();
+        await using var _ = w;
+        var siteB = (await w.Replication(w.B)).Site;
+        await w.SetBuild(w.B, Builds.Rules(2, 1));
+        await w.Settle();
+        if (old)
+        {
+            var b2 = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false });
+            AssertSetup(b2.Step == RestoreStep.Open, "B's second instance to open");
+            await w.Pull(w.A, b2.Instance);
+        }
+
+        await w.SetBuild(w.A, Builds.Rules(3, 2));
+        exchange.AlterAnswer = answer =>
+        {
+            if (answer["Rules"] is not null)
+            {
+                answer["Result"] = "Ok";
+                answer["Rules"] = new JsonObject { ["Cur"] = 1, ["Min"] = 1 };
+            }
+        };
+        await w.SetBuild(w.B, Builds.Rules(3, 2));
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        Assert.Equal(
+            old ? Builds.Rules(2, 1).Rules : SiteBuild.Current.Rules,
+            (await w.Replication(w.A)).PeerOf(siteB)!.ReportedRules);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------------
 
     private static async Task<SpecWorld> UncorroboratedAtB() =>

@@ -388,15 +388,9 @@ internal sealed partial class SiteLogic
             peer.LastRules = theirs;
             if (RulesRefused(theirs))
             {
-                // P-9: a request refused for the rule version records the peer's rule versions "and nothing else of what it reports", so whether it comes from the peer's
-                // current incarnation is judged as this site knows it now: what the request says of incarnations is not read. A request that is not refused is judged below,
-                // once that is merged (K-1).
-                var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
-                if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
-                {
-                    peer.ReportedRules = theirs;
-                }
-
+                // P-9: a request refused for the rule version records the peer's rule versions "and nothing else of what it reports". A request that is not refused is judged
+                // below, once what it says of incarnations is merged (K-1).
+                RecordRefusedVersions(peer, ReadBy(request), theirs);
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
                 var refused = Refusal("RuleVersion");
                 refused["Rules"] = RulesJson(); // the refusing site tells its version, so the refused one knows at once whether the peer is below its own minimum.
@@ -504,6 +498,19 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>
+    /// P-9, K-2 (decision 137): a message refused for its rule version records the versions it carries unless this site knows its sender, <paramref name="by"/>, to be an old
+    /// instance of the peer: one it holds as retired (I-5). A sender this site has not heard of, or that names no incarnation, counts as any other, since a refused message is
+    /// merged into nothing and so tells of none. It is judged as this site knows the peer now.
+    /// </summary>
+    private void RecordRefusedVersions(PeerRecord peer, IncarnationId? by, RuleVersions theirs)
+    {
+        if (by is not { } sender || !Store.Retired.ContainsKey(sender))
+        {
+            peer.ReportedRules = theirs;
+        }
+    }
+
     /// <summary>K-4 (decision 82, M84): a read-only call refused as deregistered by an instance of <paramref name="site"/> ends the alert of a refusal as not registered.</summary>
     public void EndNotRegisteredFor(SiteId site) => EndNotRegistered(Store.Peers.TryGetValue(site, out var record) ? record : null);
 
@@ -557,6 +564,13 @@ internal sealed partial class SiteLogic
 
         if (result == "RuleVersion" || RulesRefused(ReadRules(answer["Rules"]!)))
         {
+            if (peer is not null && result != "RuleVersion")
+            {
+                // P-9 (decision 137): an answer that this site refuses names its sender. "A refusal received from the peer names no sender, and the versions in it are not
+                // recorded; the peer's own request brings them."
+                RecordRefusedVersions(peer, ReadBy(answer), ReadRules(answer["Rules"]!));
+            }
+
             // K-4 (decision 82, M84): an exchange refused for a rule version ends the alert of a refusal as not registered, whichever instance of the peer answers it and
             // whichever side finds the rule version.
             EndNotRegistered(peer);
