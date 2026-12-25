@@ -270,11 +270,11 @@ public static partial class KnownDisagreements
         LoadedPeerView);
 
     /// <summary>
-    /// The excuses that stand: those of <see cref="ModelAhead"/>, until the product follows, and no other. Findings 104 (a publication of embeddings
+    /// The excuses that stand: none, since the last of phase 1A's package P1A-1 came out. Findings 104 (a publication of embeddings
     /// that writes no vector) and 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold
     /// afterwards, so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
-    public static IReadOnlyList<KnownDisagreement> All { get; } = ModelAhead.Lines;
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [];
 
     /// <summary>The known disagreements of these names (a reduced test names the excuses its reduction ran with, R8).</summary>
     public static IReadOnlyList<KnownDisagreement> Named(params string[] names)

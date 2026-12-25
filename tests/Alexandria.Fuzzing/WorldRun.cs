@@ -986,11 +986,6 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     private async Task<string?> Guard(SimulationAction action)
     {
-        if (await ModelAhead.Skips(this, action) is { } awaited)
-        {
-            return awaited;
-        }
-
         switch (action)
         {
             case RunJob run when !await IsRunning(run.Site):
