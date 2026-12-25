@@ -268,7 +268,7 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// Decision 115: what a file's row holds of it: its name; the SHA-256 of its bytes, which are the write's content as UTF-8; their number; and the media type it was given,
-    /// or that of bytes nothing is known of, whatever the file's name.
+    /// or that of bytes nothing is known of, whatever the file's name. One that is empty or blank is not given (decision 134).
     /// </summary>
     private static JsonObject FileBody(string content, string fileName, string? mediaType)
     {
@@ -278,7 +278,7 @@ internal sealed partial class SiteLogic
             ["FileName"] = fileName,
             ["BlobHash"] = ContentHash.FromBytes(SHA256.HashData(bytes)).ToString(),
             ["SizeBytes"] = (long)bytes.Length,
-            ["MediaType"] = mediaType ?? "application/octet-stream",
+            ["MediaType"] = string.IsNullOrWhiteSpace(mediaType) ? "application/octet-stream" : mediaType,
         };
     }
 

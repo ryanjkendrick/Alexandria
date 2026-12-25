@@ -94,6 +94,29 @@ public sealed class FollowUpP1A1ModelTests
         }
     }
 
+    // ---- 134: a media type that is empty or blank (decision 123) ----------------------------------------------------------------------------------------
+
+    // "Where a write gives no media type, or one that is empty or only white space, the stored media type is application/octet-stream", for a document version and an attachment.
+    [RuleTheory("R-5")]
+    [InlineData(null, "application/octet-stream")]
+    [InlineData("", "application/octet-stream")]
+    [InlineData(" \t\u00A0", "application/octet-stream")]
+    [InlineData("text/plain", "text/plain")]
+    [InlineData(" text/plain", " text/plain")]
+    public async Task A_media_type_that_is_empty_or_blank_is_not_given(string? given, string stored)
+    {
+        var (w, _) = await ModelWorld();
+        await using var _ = w;
+        var (project, page, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
+
+        var document = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Doc", "doc.txt", "text") { MediaType = given })).Value;
+        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page, "file.txt", "text") { MediaType = given })).Value;
+
+        var rows = await w.Registers(w.A);
+        Assert.Equal(stored, rows.Revisions[document.Version.Id].MediaType);
+        Assert.Equal(stored, rows.Attachments[attachment.Id].MediaType);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------------
 
     private static Action<JsonObject> OnPublications(Action<JsonObject> alter) => answer =>
