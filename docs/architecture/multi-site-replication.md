@@ -299,7 +299,8 @@ has caught up on B's stream. Rules D-1 to D-10 in
   asked for. A text that no site may store is replaced as the payload is read, and reported (R-9).
   Before it is judged a change is admitted or turned away: one above a fence is rejected, and one
   already held is skipped. A change moves the site's clock only once it has passed the skew check
-  (T-3), so a no-op stamped far ahead cannot carry the receiver past the skew bound.
+  (T-3), or once the override has accepted it (T-6), so a no-op stamped far ahead cannot carry the
+  receiver past the skew bound.
 - A change is **buffered** until what it names exists, live, tombstoned or purged (D-1, D-2).
   Graph edges are dependencies, so a projection is never computed over a partial graph (D-3).
 - An embedding set is judged against the state of rows, never against a change identifier

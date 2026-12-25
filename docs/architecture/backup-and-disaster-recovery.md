@@ -518,8 +518,10 @@ These limits are stated to the operator rather than hidden:
 - **A faulty change can escape a purge.** A received publication whose purge scope does not name its
   source, or the page or document of that source, is rejected and reported, and its text stays in
   the change log until the log is pruned. Where the page or document was purged first and the
-  publication names another in its place, it waits instead, and is reported as lost history (rule
-  D-10).
+  publication names another in its place, it waits instead, and is reported as lost history is (rule
+  D-10). Its text stays for as long as it waits. In either case an expunge of the source itself, the
+  revision, version or attachment, removes the text, where the publication names that source in its
+  scope.
 - **PostgreSQL's own files and any log archive are outside the purge.** A purged row stays in
   its table's file as dead space until the space is reused, and in the write-ahead log until
   those segments are recycled. An archive kept for point-in-time recovery holds it for as long
