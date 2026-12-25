@@ -560,11 +560,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
         if (isCreation || operation == "SetMember" || operation == "PublishGeneration")
         {
-            // N-4 (round fourteen, M12): a model profile's origin is read from its row, which the view does not show, and not from the change log, which a pruning empties.
+            // "The row is present with the same origin coordinates: skipped. Only the coordinates are compared": whatever later writes have made of its registers.
+            // N-4 (round fourteen, M12): the origin of a row whose view does not show one is read from the row all the same, and not from the change log, which a pruning
+            // empties.
             var held = RowOrigin(before, change.Entity)
-                ?? (kind == "ModelProfile" && before.ModelProfiles.ContainsKey(change.EntityId)
-                    ? Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var profileOrigin) ? profileOrigin.Origin : change.Coordinates
-                    : null);
+                ?? (kind is "Setting" or "ModelProfileAccess" or "LocalCredential" or "Site" or "ModelProfile"
+                    && Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var hiddenOrigin) ? hiddenOrigin.Origin
+                    : kind == "ModelProfile" && before.ModelProfiles.ContainsKey(change.EntityId) ? change.Coordinates : null);
             var derived = IsDerived(change, record.Body);
             // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
             var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted;
@@ -665,11 +667,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         return new HiddenRows(origins.ToImmutable(), archived.ToImmutable());
     }
 
-    /// <summary>N-2: whether the row of this change has a derived identifier.</summary>
+    /// <summary>N-2: whether the row of this change has a derived identifier, or is keyed by the row it belongs to, so that two sites can each create it.</summary>
     private static bool IsDerived(ChangeEnvelope change, JsonObject body) => change.EntityType.Name switch
     {
         "Label" or "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment"
-            or "LocalCredential" or "Site" or "DerivationGeneration" or "ChunkingConfiguration" or "EmbeddingSpace" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" or "Setting" => true,
+            or "LocalCredential" or "ProjectModelPolicy" or "ModelProfileAccess" or "Site" or "DerivationGeneration" or "ChunkingConfiguration" or "EmbeddingSpace" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" or "Setting" => true,
         "Principal" => Payload.Has(body, "Provider"),
         _ => false,
     };
@@ -692,6 +694,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "ChunkingConfiguration" => rows.ChunkingConfigurations.TryGetValue(id, out var cfg) ? cfg.Origin : null,
             "EmbeddingSpace" => rows.EmbeddingSpaces.TryGetValue(id, out var sp) ? sp.Origin : null,
             "Message" => rows.Messages.TryGetValue(id, out var m) ? m.Origin : null,
+            "ProjectModelPolicy" => rows.ProjectModelPolicies.TryGetValue(id, out var policy) ? policy.Origin : null,
             "AuditEvent" => rows.AuditEvents.TryGetValue(id, out var e) ? e.Origin : null,
             "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>
                 rows.Relations.TryGetValue(id, out var x) ? x.Origin : null,
