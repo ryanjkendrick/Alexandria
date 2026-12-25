@@ -74,6 +74,86 @@ public sealed class FuzzRange106001ModelTests
         row.AssertSame(await w.Registers(w.A), await w.Registers(w.B));
     }
 
+    // ---- K-1, X-3: a report from an instance of the peer that is not its current one --------------------------------------------------------------
+
+    // K-1: "A site keeps for each peer the last report made by the incarnation it knows as that peer's current one, once it has merged what the request says of incarnations:
+    // a report from any other instance is not kept and replaces nothing", and X-3 says the same "for the rule version in a pull request". B is backed up before it has
+    // heard anything of A's versions; A is restored beside itself (A#2), of which B learns, and then A#1 from B. B is put back, and A#1 pulls again: its own request says that
+    // A#2 is the current instance. The model stored the versions before it merged that.
+    [RuleFact("K-1", "X-3")]
+    public async Task K1_the_rule_version_in_the_request_that_shows_its_sender_to_be_an_older_instance_is_not_kept()
+    {
+        await using var w = await ModelWorld();
+        var siteA = (await w.Replication(w.A)).Site;
+        var ofB = await w.TakeBackup(w.B);
+        await w.Settle();
+        var a2 = await RestoredBeside(w, w.A);
+        await LearnOf(w, a2);
+        await w.PutBack(ofB);
+        AssertSetup((await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules is null, "B, put back, to have heard nothing of A's versions");
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Null((await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+
+        // The current instance's own request is a report.
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(SiteBuild.Current.Rules, (await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+    }
+
+    // The same where B holds a report: the older instance's "replaces nothing". A#1 runs a later rule version when it pulls B again.
+    [RuleFact("K-1", "X-3")]
+    public async Task K1_the_rule_version_of_an_older_instance_replaces_nothing()
+    {
+        await using var w = await ModelWorld();
+        var siteA = (await w.Replication(w.A)).Site;
+        await w.Settle();
+        var ofB = await w.TakeBackup(w.B);
+        var a2 = await RestoredBeside(w, w.A);
+        await LearnOf(w, a2);
+        await w.PutBack(ofB);
+        AssertSetup((await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules == SiteBuild.Current.Rules, "B, put back, to hold A's versions as they were");
+        await w.SetBuild(w.A, Builds.Rules(2, 1));
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal(SiteBuild.Current.Rules, (await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+    }
+
+    // P-9: "A request or an answer refused for the rule version records the peer's rule versions, so that this alert can stand ... A request from an old instance of the peer
+    // is refused the same and records none (K-2)." B's build no longer takes A's version. A, its site's only instance, is refused and its versions are recorded.
+    [RuleFact("P-9", "K-1")]
+    public async Task P9_a_request_refused_for_its_rule_version_records_the_versions_of_the_current_instance()
+    {
+        await using var w = await ModelWorld();
+        var siteA = (await w.Replication(w.A)).Site;
+        AssertSetup((await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules is null, "B to have heard nothing of A's versions");
+        await w.SetBuild(w.B, Builds.Rules(2, 2));
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        Assert.Equal(SiteBuild.Current.Rules, (await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.PeerBelowMinimumRuleVersion), a => a.Origin == siteA);
+    }
+
+    // The other half of the sentence: B knows A#2 as A's current instance and holds its report; A#1's request is refused the same, and its versions are not recorded.
+    [RuleFact("P-9", "K-1", "K-2")]
+    public async Task P9_a_refused_request_of_an_instance_known_as_older_records_no_versions()
+    {
+        await using var w = await ModelWorld();
+        var siteA = (await w.Replication(w.A)).Site;
+        await w.Settle();
+        var a2 = await RestoredBeside(w, w.A);
+        await w.SetBuild(a2, Builds.Rules(3, 1));
+        await w.Pull(a2, w.B);
+        AssertSetup((await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules == Builds.Rules(3, 1).Rules, "B to hold A#2's versions");
+        await w.SetBuild(w.B, Builds.Rules(3, 3));
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        Assert.Equal(Builds.Rules(3, 1).Rules, (await w.Replication(w.B)).PeerOf(siteA)!.ReportedRules);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>One row of a kind that is keyed by what it belongs to, or by its name (N-2), and two writes that each write every register of it.</summary>
@@ -136,6 +216,23 @@ public sealed class FuzzRange106001ModelTests
     }
 
     private static ChangeRef RefOf(ChangeEnvelope change) => new(change.Id, change.Coordinates, change.Hlc);
+
+    /// <summary>The site of <paramref name="instance"/> restored from a backup taken now, beside that instance, which goes on: the new instance.</summary>
+    private static async Task<SiteRef> RestoredBeside(SpecWorld w, SiteRef instance)
+    {
+        var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(instance)) { Rejoin = true, ReplaceInstance = false });
+        AssertSetup(restored.Step == RestoreStep.Open, "the second instance to open");
+        return restored.Instance;
+    }
+
+    /// <summary>B learns of <paramref name="current"/> as A's current instance, and A#1 learns it from B.</summary>
+    private static async Task LearnOf(SpecWorld w, SiteRef current)
+    {
+        var incarnation = (await w.CurrentStream(current)).Incarnation;
+        await w.Pull(w.B, current);
+        await w.Pull(w.A, w.B);
+        AssertSetup((await w.Replication(w.A)).Incarnations.Any(i => i.Incarnation == incarnation), "A#1 to know of A#2");
+    }
 
     private static async Task<SpecWorld> ModelWorld(string? lowerSite = null)
     {
