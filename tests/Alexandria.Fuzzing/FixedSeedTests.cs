@@ -3036,7 +3036,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(54, "A"),
             new PutBackStep(68, "b49"),
             new ClockChangeStep(69, "B", "Suspend", 3600L, false, 0L),
-            new SetProjectPolicyStep(72, "A", "p48", null, null),
+            new SetProjectPolicyStep(72, "A", "p48", false, null),
             new ClockChangeStep(73, null, "Elapse", 300L, false, 0L),
             new ConfigurePeerStep(76, "B", "A", PeerAction.Deregister),
             new RegisterPeerStep(81, "B", "A", "None"),

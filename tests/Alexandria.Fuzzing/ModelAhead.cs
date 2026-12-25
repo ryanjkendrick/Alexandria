@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Alexandria.Simulation;
 
 namespace Alexandria.Fuzzing;
@@ -36,7 +37,38 @@ public static partial class ModelAhead
     public static ProductBehind NothingGiven { get; } = new(130, "Awaits the product, decision 130: a creation that gives no value, not performed",
         "a write that would create a credential or a project's model policy and gives no value");
 
-    public static IReadOnlyList<ProductBehind> All { get; } = [StampedDefault, StampedDefaultWon, NothingGiven];
+    /// <summary>The override's answer says how many changes are still deferred. The product says nothing where the model says that none is.</summary>
+    public static ProductBehind StillDeferredNotSaid { get; } = new(139, "Awaits the product, decision 139: the override does not say that no change is still deferred",
+        "an answer of null where the model answers 0; any other number is compared");
+
+    /// <summary>The view of a held generation shows its chunks, field by field. The product's shows none yet; that chunks are held, and their hash, is compared.</summary>
+    public static ProductBehind ChunksNotShown { get; } = new(129, "Awaits the product, the contract's words for decision 129: the chunks of a held generation not shown",
+        "the fields of the chunks held, which the product's adapter does not show; the hash of them is compared");
+
+    /// <summary>
+    /// A site below its caller's minimum answers it as any other caller, and the caller refuses the answer (P-9). The product refuses the request and
+    /// keeps nothing of it. Taken at a site that was asked in an exchange refused for a rule version: a corroboration, by the readings
+    /// it had then, that the model shows and the product does not, until the two agree again.
+    /// </summary>
+    public static ProductBehind BelowTheCallersMinimum { get; } = new(140, "Awaits the product, decision 140: a request answered below its caller's minimum corroborates",
+        "the reading of the last corroboration at the site that was asked, where the model's is that of the refused exchange");
+
+    public static IReadOnlyList<ProductBehind> All { get; } =
+        [StampedDefault, StampedDefaultWon, NothingGiven, StillDeferredNotSaid, ChunksNotShown, BelowTheCallersMinimum];
+
+    /// <summary>Those that are taken line by line (<see cref="KnownDisagreement"/>); <see cref="KnownDisagreements.All"/> is this list and nothing else.</summary>
+    public static IReadOnlyList<KnownDisagreement> Lines { get; } =
+    [
+        new(StillDeferredNotSaid.Key,
+            line => line.EndsWith("outcome.StillDeferred = null", StringComparison.Ordinal) ? line[..^4] + "none" : null,
+            line => line.EndsWith("outcome.StillDeferred = 0", StringComparison.Ordinal) ? line[..^1] + "none" : null),
+        new(ChunksNotShown.Key,
+            line => HeldChunks().IsMatch(line) && line.Contains("= HeldGeneration{Chunks=null, ChunksHash=", StringComparison.Ordinal) ? line : null,
+            line => HeldChunks().IsMatch(line) ? HeldChunks().Replace(line, "$1null$2") : null),
+    ];
+
+    [GeneratedRegex(@"^(Derived\.Generations\[[^\]]*\] = HeldGeneration\{Chunks=).*(, ChunksHash=[^,]*, ChunksPresent=true, FullTextIndexed=\w+, Generation=[^,]*\})$", RegexOptions.Singleline)]
+    private static partial Regex HeldChunks();
 
     /// <summary>Why a write is performed in neither world, or null.</summary>
     public static async Task<string?> Skips(WorldRun world, SimulationAction action) => action switch
@@ -121,6 +153,42 @@ public static partial class Oracle
 
                 return new ValueMap<EntityId, T>(aligned);
             }
+        }
+
+        /// <summary>Decision 140: per site that was asked in an exchange refused for a rule version, its wall clock and time since boot at that step's end.</summary>
+        private readonly Dictionary<SiteRef, (DateTimeOffset? Wall, TimeSpan? SinceBoot)> _asked = [];
+
+        /// <summary>The model's replication state as the product shows it for want of decision 140 (<see cref="ModelAhead.BelowTheCallersMinimum"/>). Everything else stands.</summary>
+        private ReplicationState WithoutAnsweringBelowMinimum(SiteRef site, object? outcome, ReplicationState shown, ReplicationState modelled)
+        {
+            var exchanges = Inner(outcome).Prepend(outcome).SelectMany(o => o switch
+            {
+                DeliveryReport one => [one],
+                ValueList<DeliveryReport> several => several,
+                _ => Enumerable.Empty<DeliveryReport>(),
+            });
+            var (product, model) = (shown.Clocks, modelled.Clocks);
+            if (exchanges.Any(e => e.Responder == site && e.Result == ExchangeResult.RefusedRuleVersion))
+            {
+                _asked[site] = (model.WallClock, model.SinceBootIncludingSuspend);
+            }
+
+            if (!_asked.TryGetValue(site, out var asked))
+            {
+                return modelled;
+            }
+
+            var of = (model.LastCorroboratedWallClock, model.LastCorroboratedSinceBoot);
+            if ((product.LastCorroboratedWallClock, product.LastCorroboratedSinceBoot) == of || of != asked)
+            {
+                return modelled;
+            }
+
+            report.Coverage.Count(ModelAhead.BelowTheCallersMinimum.Key);
+            return modelled with
+            {
+                Clocks = model with { LastCorroboratedWallClock = product.LastCorroboratedWallClock, LastCorroboratedSinceBoot = product.LastCorroboratedSinceBoot },
+            };
         }
 
         /// <summary>One row of the model beside the product's, for its registers one after another.</summary>

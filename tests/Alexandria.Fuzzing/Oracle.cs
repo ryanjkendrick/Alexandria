@@ -1077,6 +1077,10 @@ public static partial class Oracle
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
+                if (ModelAhead.All.Any(b => b.Key == name))
+                {
+                    report.Coverage.Count(name);
+                }
             }
 
             return (p, m);
@@ -2999,7 +3003,7 @@ public static partial class Oracle
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
                 CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
-                CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
+                CompareLines(step.Id, site, "Replication", productReplication, WithoutAnsweringBelowMinimum(site, p.Outcome, productReplication, modelReplication));
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);
