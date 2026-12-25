@@ -1,3 +1,5 @@
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
+
 namespace Alexandria.Simulation;
 
 // ---- Derived data ----------------------------------------------------------------------------
@@ -65,6 +67,25 @@ public sealed record PublishGeneration(
     int ChunkerVersion,
     EntityRef Configuration,
     ValueList<string> Chunks) : SiteWrite<GenerationPublished>(Site, Actor);
+
+/// <summary>
+/// <see cref="PublishGeneration"/> with everything a chunk holds (decision 109): its text, its heading trail,
+/// its location (the scheme's version, and at each end a page, a block and an offset) and its count of tokens.
+/// In all else it is that action, and publishing the chunks that its texts stand for
+/// (<see cref="ChunkContent.OfText"/>) is the same write. A chunk that has not the form of G-3 (a page below 1, or
+/// a negative offset, token count or scheme version), whatever its scheme, is refused as invalid, and so is one
+/// with a text, a heading or a block that R-9 refuses; nothing is stored then.
+/// Logs: as <see cref="PublishGeneration"/>.
+/// </summary>
+public sealed record PublishChunks(
+    SiteRef Site,
+    EntityRef Actor,
+    EntityRef Source,
+    EntityRef Root,
+    int ExtractorVersion,
+    int ChunkerVersion,
+    EntityRef Configuration,
+    ValueList<ChunkContent> Chunks) : SiteWrite<GenerationPublished>(Site, Actor);
 
 /// <summary>
 /// Publishes an embedding set of one generation in one space as this site's embedding job would

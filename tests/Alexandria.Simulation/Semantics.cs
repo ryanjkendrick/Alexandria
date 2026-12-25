@@ -144,7 +144,21 @@
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is
 //   rejected at admission (I-2) before D-7 is consulted: a test of D-7 or R-5 forges on a current
 //   stream. `SecondWrite` forges an operation that is not a creation (R-5); `OtherCoordinates` a
-//   creation (D-7 case 3); `ExtraDependency` the same change with the original's HLC.
+//   creation (D-7 case 3); `ExtraDependency` the same change with the original's HLC. The forgeries
+//   of a publication or an embedding set (`Publication`, `NullValue`, `OtherScope`,
+//   `OtherIdentifier`, `OtherGeneration`) and `UnknownMember` alter what the change says and
+//   nothing else.
+// - **`ForgeInLog`** puts such a change into a stream: the row an instance's log holds of a change
+//   is given a forged content under the same identifier, coordinates and HLC, and nothing else at the
+//   instance changes. Whoever pulls the stream receives it at its place: its cursor passes it, its
+//   log holds it as it came, and it serves it on. A test that needs a rejected change to be a part of
+//   a stream uses this and not `DeliverForged`, whose change is in the receiver's log but at
+//   coordinates above its cursor, so it is no part of the stream and is served to nobody (D-5).
+// - **Faulty chunk sets.** `ForgeServedChunks` makes an instance answer for one generation with chunks
+//   of the test's choosing, `ForgeSeed` gives a copy of a seed with one generation's chunks replaced,
+//   and `ForgeHeldChunks` puts them into the rows an instance holds, for a backup of them. In all
+//   three the generation's row and the hash it records are untouched, unless `ForgeSeed` is given a
+//   hash for the row.
 //
 // ## Admission and the order of judgement at apply (D-7, ruling N1)
 //
@@ -158,18 +172,27 @@
 //    pruned): `Replayed`.
 //
 // Every rejection is reported (`AlertKind.ChangeRejected`), whichever rule turned the change away,
-// at admission or by its own rule (I-2, R-5, D-7): a rejected change is a fault or a forgery.
+// at admission or by its own rule (I-2, R-5, R-9, G-3, D-7): a rejected change is a fault or a forgery.
+//
+// A change rejected at step 5 below was admitted: it has a row in the log, as it came, with that
+// disposition, and is a change of its stream as any other. The cursor and the watermark pass it, it
+// is acknowledged, pruned and served, and the site that receives it judges it for itself. A change
+// turned away at admission has no row in the log and is not served; where its coordinates are held
+// under another identifier, the change that holds them is (D-5, decision 126).
 //
 // An admitted change is judged in this fixed order, and the first that applies decides:
 //
 // 1. The purge check (X-2): a stub is a no-op (`NoOpStub`); a whole change with an entity of its
 //    purge scope in the purge set is a no-op (`NoOpPurged`). A purge itself is never either.
 // 2. The skew check of T-4: buffered with `ClockSkew`.
-// 3. An unknown type, or a purge of a removal version the receiver does not implement (D-9):
-//    buffered with `UnknownOperation`.
+// 3. An unknown type or operation, a payload this build cannot read (a member it does not know, or a
+//    null where a value must be), or a purge of a removal version the receiver does not implement
+//    (D-9): buffered with `UnknownOperation`. A payload with a text that R-9 refuses is no such
+//    payload, nor is a publication or an embedding set that contradicts itself: both can be read.
 // 4. Dependencies (D-1): buffered with `MissingDependencies`. For an embedding set, D-4's steps 1
 //    and 2 are the purge check and this one; its steps 3 to 9 follow (step 9 buffers with
-//    `AwaitingGeneration`).
+//    `AwaitingGeneration`). A set that contradicts itself is rejected after step 2 of D-4 and before
+//    its step 3, so it never waits for its generation (decision 131).
 // 5. Applied by its own rule: `Applied` when it altered anything at the receiver (for a purge, its
 //    entity was not yet in the purge set; the losing creation of a relation row whose write still
 //    wins the register is applied), `Merged` (a purge of an entity already in it), `Replayed` (a
@@ -177,8 +200,15 @@
 //    field it writes already holds, the same write arriving again, R-1), `Superseded` only when it
 //    altered nothing (every field it wrote lost to a higher HLC, or it is the losing creation of a
 //    row that two sites, or two incarnations of one site, created and changed nothing there, D-7
-//    case 2), `Discarded` with the step of D-4, or `Rejected` with its reason (`Fault` for D-7 case
-//    3, `SecondWrite` for R-5). An update that arrives again after a higher write overwrote it
+//    case 2), `Discarded` with the step of D-4, or `Rejected` with its reason: `SecondWrite` for R-5;
+//    `Fault` for D-7 case 3, and for a publication or an embedding set that contradicts itself (its
+//    purge scope does not name both its source and the page or document it gives for it, or an
+//    identifier in it is not the one that the values beside it give); `MalformedChunk` for a
+//    publication with a chunk that has not the form of G-3; `WrongOutputHash` for one whose chunks do
+//    not give the hash it carries; and a publication with a text R-9 refuses is rejected too. All
+//    these but D-7 case 3 and R-5 depend on the change alone and are judged before D-7's three cases
+//    are told apart, so a replay whose copy is at fault is rejected, not replayed, and the row it
+//    finds stays as it is (decision 127). An update that arrives again after a higher write overwrote it
 //    cannot be told from a losing write and is `Superseded` (R-1). The purge of a revision whose
 //    page is purged already is `Applied`: the revision was not yet in the purge set, and no stub
 //    row is created (X-6). A buffered change that a purge turns into a stub leaves the buffer as
@@ -200,6 +230,11 @@
 //   transaction stamps every change and register it writes with one HLC; no two transactions share
 //   one (ruling N10). Each change's HLC is on its `ChangeRef`; `WriteOutcome.Hlc` is that of the
 //   write's last transaction. An expunge or a retention run is several transactions (X-4).
+// - **A creation of a row that another site can also create writes only what it was given** (R-2,
+//   decision 130): of a project's model policy, a credential and a directory principal's
+//   `IsDisabled`. A register nobody has written has no HLC, holds its default, and is named in the
+//   view's `Unwritten`, where the register shows `default(Hlc)`; any write to it stands. Two sites
+//   that agree agree on `Unwritten` too, and so do a seeded and a restored site.
 // - **A creation carries no content with a scope of its own** (ruling N2). Creating a page logs
 //   the page and its first revision; a document, the document and its first version. A
 //   conversation is created empty, and each message is a change of its own (ruling D7).

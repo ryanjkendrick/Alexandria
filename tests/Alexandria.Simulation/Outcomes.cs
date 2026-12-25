@@ -258,6 +258,14 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
 
     /// <summary>A refusal, when the state machine stopped (pruned history, or the command refused).</summary>
     public Refusal? Refusal { get; init; }
+
+    /// <summary>
+    /// The generations whose chunk sets the load of a seed found at fault (G-8, decision 129): it loaded the row of
+    /// each and stored neither its chunks nor the vectors on them. A generation for which the seed carries no chunk is
+    /// not one, whatever the reason. The report of <see cref="SeedSite"/> gives them, whether or not it stops before
+    /// the replay; every other report, that of a restore and of a later completion, gives none.
+    /// </summary>
+    public ValueSet<EntityRef> ChunkSetsAtFault { get; init; } = ValueSet<EntityRef>.Empty;
 }
 
 /// <summary>
