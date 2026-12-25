@@ -7,8 +7,9 @@ the ledger as they open.
 ## Goal
 
 Decisions 126 to 134 came out of the review of P1A-1 and of the reference model's work on decision 125.
-The rules say them; nothing builds them. This package builds them, and closes cases C-167 to C-174 and what
-decision 130 adds to C-149.
+Decisions 135 to 139 came out of the review of this package's own specification tests and of the model's
+work on a survey's findings. The rules say them; nothing builds them. This package builds them, and closes
+cases C-167 to C-180 and what decision 130 adds to C-149.
 
 **Decision 130 is a defect of the code on `develop`, in the product and the model alike**, and is the reason
 this package comes before any further package of phase 1A that writes a creation. A creation stamps the
@@ -27,6 +28,11 @@ gone. In the same way a password is emptied or a disabled account enabled.
 | 132, K-2 | nothing changes | what an instance with no incarnation commits stores the counter, and so does its service when it stops | the model's own test changes |
 | 133, tables beside an empty history | the migration looks for tables first, then reads the history; on PostgreSQL its own question for tables | none | the product's migration tests |
 | 134, a blank media type is not given | nothing changes | a blank is stored as the default | the contract's words; the fuzzer's known finding moves to the fixed set |
+| 135, a contradiction is judged before the dependencies | the check stands between "cannot read" and the missing dependencies, not in the rule's own application and not after the wait | the same place in its own order | C-175, and C-174 as before |
+| 136, what the two changes give; a wrong page is rejected | the embedding set's payload gains the page or document of its source; a publication or a set that gives another page or document than its source has is rejected after the dependencies; check how the page of an attachment whose row is gone is found (see below) | the publication gives its page, the set its two versions and its configuration; the same rejection; removals by a purge then agree with the product's | C-174's new lines |
+| 137, a refused message's versions | one condition in each of the two refused branches: record unless the sender is known to be an old instance | the same condition | tests of a refused request and a refused answer |
+| 138, one order and one turn | the buffer is judged in one pass and then what waited, in rounds; a change held for skew at its turn is not asked again in that judging, nor are the later ones of its stream whose HLC is no lower | at the end, rounds and not "the lowest ready one, then look again"; a dependency released from skew before a change's turn does not send it to the end | C-180 |
+| 139, a purge released from the buffer bounds the judging | the buffer in parts at a handshake, before a batch and at the override, as a batch is cut today; the override raises the clock and writes its event first | what waited is judged before a released purge; a stop between two parts must be possible | C-176 to C-179 |
 
 ## Order
 
@@ -39,6 +45,9 @@ gone. In the same way a password is emptied or a disabled account enabled.
    rules, as the section below says. The tests of the new cases are
    written against the contract, pending for product and model, with their lines in
    `tests/pending-cases.txt`. They are reviewed against the rules before anything is built to them.
+   For decisions 138 and 139 the contract also needs a stop between two parts of one judging and a failure
+   at a named part; one variant of C-180 needs a wall clock that moves within an exchange, which a world
+   whose clock stands still cannot show.
 2. **The model**, on its own, never reading the product.
 3. **The product**, never reading the model. The model's and the product's sides of the new contract words
    are each their own engineer's.
@@ -66,6 +75,27 @@ gone. In the same way a password is emptied or a disabled account enabled.
   pruning; under 131 a faulty change that does not name its source keeps its text in the log after a purge.
   No code closes either.
 - **When a site other than the origin derives unasked** is open (128) and is not decided here.
+- **The buffer in parts** (139). Three judgings release a purge: the handshake's, the one of a stream's
+  deferred changes before a batch of it, and the override's. What was released before the purge is
+  committed first, with what waited for it; then the purge alone, with what waited only for the entity it
+  purges; then the judging goes on from where it stopped, never from the start. Each later part asks again,
+  under the lock, that the instance has adopted and has not gone back; the parts after a stop at pruned
+  history run. A stream's deferred changes are judged once before its batch, not at each part of it. A
+  judging with no purge in it stays one transaction: that is not ruled here.
+- **The override in two stages** (139, T-6). First every check and refusal, the clock raised over every
+  deferred change of the origin, and the audit event, in one transaction; then the judging in parts. The
+  event can give only how many were deferred; the answer is built after the parts and, where a later part
+  fails, says the changes were accepted and how many are still deferred. It is not a refusal.
+- **One turn** (138). The product goes over the whole buffer again today for as long as anything leaves it,
+  so a change held for skew can pass in the same handshake once another has moved the clock. The rule is one
+  turn.
+- **Where an expunge finds its page** (136). The page of an attachment whose row is gone is found today from
+  the changes that name the attachment. A faulty publication names a wrong page there. Prefer the
+  attachment's own creation, or the record of its removal, so that the expunge D-10 now recommends cannot
+  take the wrong page as its root.
+- **The limit of 136:** where the right page was purged before a change that gives a wrong one arrived, the
+  change waits and is reported as lost history is; an expunge of its source ends the wait. No code closes
+  it.
 - **Not in this package:** decision 122's behaviour (seed 104,362) and rule R-9, which are packages of their
   own.
 
@@ -79,12 +109,17 @@ author's file.
   a null where a value must be), or a purge of a removal version the receiver does not implement (D-9), is
   buffered as an unknown operation. A text that R-9 refuses is no such payload, nor is a publication or a set
   that contradicts itself.
-- **Step 4:** a set that contradicts itself is rejected after step 2 of D-4 and before its step 3, so it
-  never waits for its generation.
+- **Step 4:** a publication or a set that contradicts itself is rejected after step 3 of D-7 and before the
+  dependencies, so before step 2 of D-4 (decision 135): it waits neither for its source nor for its
+  generation.
 - **Step 5:** rejected as a fault are D-7's case 3; a publication with a text R-9 refuses, a chunk without
-  the form of G-3, or chunks that do not give its hash; and a publication or a set that contradicts itself.
-  The last two groups are judged before the three cases of D-7, so a replay with a damaged copy is rejected
-  and not replayed. A second write stays R-5's.
+  the form of G-3, or chunks that do not give its hash; and a publication or a set that gives another page
+  or document than its source has (decision 136; for a set after step 2 of D-4 and before its step 3).
+  These are judged before the three cases of D-7, so a replay with a damaged copy is rejected and not
+  replayed. A second write stays R-5's.
+- **The judging of the buffer:** the turns of decision 138, the parts at a released purge of decision 139,
+  and the override's two stages and its answer. What each of the two changes gives is the data model's
+  table; point to it.
 - **New:** a change rejected at step 5 has a row in the log, and is acknowledged, pruned and served. One
   turned away at admission has none and is not served.
 
@@ -96,8 +131,10 @@ go; hand back at a token limit.
 
 ## Done when
 
-- C-167 to C-174 and C-149's addition have tests that pass against the model and against the product on
+- C-167 to C-180 and C-149's addition have tests that pass against the model and against the product on
   SQLite and PostgreSQL, and their lines are gone from the pending list.
+- The fuzzer's two known findings of decisions 138 and 139 (a second turn for a change held for skew; a
+  change waiting beside a purge released with what it waits for) are in the fixed set.
 - The fuzzer's known finding of decision 134 is in the fixed set, and a hosted survey of a fresh range and
   the seeded faults, the new ones included, are clean or their findings recorded.
 - The review's findings are answered, and the from-clean run is green.
