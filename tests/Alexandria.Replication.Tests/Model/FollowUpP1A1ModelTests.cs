@@ -94,6 +94,49 @@ public sealed class FollowUpP1A1ModelTests
         }
     }
 
+    // ---- 132: what an instance that has adopted no incarnation commits (K-2) ---------------------------------------------------------------------------
+
+    // K-2: "What it does commit stores the counter as any transaction does: the load, an attempt at adoption that records why it was refused ...; and so does its service when it
+    // stops", and "runs no job and makes no transaction at the interval, so neither stores anything there". The seeded instance's adoption is refused, since nothing corroborates
+    // its clock (T-5); an hour later it runs a job and passes the interval, or completes its load and is refused again, or is stopped.
+    [RuleTheory("K-2", "T-5", "I-9")]
+    [InlineData("nothing", false)]
+    [InlineData("a job", false)]
+    [InlineData("the interval", false)]
+    [InlineData("a completion", true)]
+    [InlineData("a stop", true)]
+    public async Task K2_an_instance_with_no_incarnation_stores_the_counter_with_what_it_commits_and_at_no_other_time(string what, bool stores)
+    {
+        await using var w = await UncorroboratedAtB();
+        var export = await w.ExportSeed(w.A);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, w.B);
+        var seeded = await w.Act(new SeedSite(export, w.B) { StopBeforeReplay = true });
+        AssertSetup(seeded.Incarnation is null, "the adoption to be refused");
+        await w.Elapse(TimeSpan.FromHours(1));
+
+        switch (what)
+        {
+            case "a job":
+                await w.RunJob(seeded.Instance, SiteJob.ChangeLogPruning);
+                break;
+            case "the interval":
+                await w.Act(new StoreRunningTime(seeded.Instance));
+                break;
+            case "a completion":
+                Assert.Null((await w.Act(new CompleteRestore(seeded.Instance))).Incarnation);
+                break;
+            case "a stop":
+                await w.Act(new StopInstance(seeded.Instance));
+                await w.Act(new StartInstance(seeded.Instance));
+                break;
+        }
+
+        var backup = await w.TakeBackup(seeded.Instance);
+        var restored = await w.Act(new RestoreBackup(backup) { StopBeforeReplay = true });
+        Assert.Equal(stores ? TimeSpan.FromHours(1) : TimeSpan.Zero, (await w.Replication(restored.Instance)).Clocks.RunningTime.Elapsed);
+    }
+
     // ---- 134: a media type that is empty or blank (decision 123) ----------------------------------------------------------------------------------------
 
     // "Where a write gives no media type, or one that is empty or only white space, the stored media type is application/octet-stream", for a document version and an attachment.
@@ -118,6 +161,9 @@ public sealed class FollowUpP1A1ModelTests
     }
 
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------------
+
+    private static async Task<SpecWorld> UncorroboratedAtB() =>
+        (await ModelWorld(WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]) })).World;
 
     private static Action<JsonObject> OnPublications(Action<JsonObject> alter) => answer =>
     {
