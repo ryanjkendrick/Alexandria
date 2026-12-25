@@ -1,12 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
+index ce58679..d24330b 100644
 --- a/src/Alexandria.Replication/Apply/Receiver.cs
 +++ b/src/Alexandria.Replication/Apply/Receiver.cs
-@@ -316,7 +316,8 @@
-         //    wall clock and the physical component of the site's HLC, is deferred, unaltered and
-         //    without moving the clock; exactly the bound is accepted. A change that passes moves the
-         //    clock before anything else is judged, and records the origin that carried it (T-3, T-8).
--        if (!skewAccepted && _context.Counter.IsBeyondSkewBound(change.Hlc, _now, _skewBound))
-+        if (!skewAccepted && (_context.Counter.IsBeyondSkewBound(change.Hlc, _now, _skewBound)
-+            || (await Data.BufferedOf(change.Coordinates.Stream, BufferReason.ClockSkew, Cancel)).Any(e => e.Coordinates.Sequence < change.Coordinates.Sequence)))
-         {
-             return Waiting(change, BufferReason.ClockSkew, ValueSet<EntityRef>.Empty, moved: false);
-         }
+@@ -357,7 +357,7 @@ internal sealed class Receiver
+     /// </summary>
+     private bool IsHeldForSkew(ChangeEnvelope change, BufferReason? waitedFor) =>
+         _context.Counter.IsBeyondSkewBound(change.Hlc, _now, _skewBound)
+-        || (waitedFor is null or BufferReason.ClockSkew && _heldForSkew.TryGetValue(change.Coordinates.Stream, out var held) && change.Hlc >= held);
++        || (waitedFor is null or BufferReason.ClockSkew && _heldForSkew.ContainsKey(change.Coordinates.Stream));
+ 
+     /// <summary>
+     /// Moves the received cursor of a stream over the changes of a batch that follow it without a
