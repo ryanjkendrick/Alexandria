@@ -208,6 +208,27 @@ public sealed class WaitingSetModelTests
         report.FromBufferOf(set).AssertDisposition(ChangeDisposition.Discarded(5), "the set of the lower one");
     }
 
+    // D-4, G-8: a set that waits for "the chunks of the lexically active generation not yet held here" waits "until that changes": it is judged in the pull that fetches them. B is
+    // seeded from a seed whose chunks of the generation are at fault, so it holds the row without them.
+    [RuleFact("D-4", "G-8")]
+    public async Task D4_a_waiting_set_is_judged_when_the_chunks_it_waits_for_are_fetched()
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var chunks = Forging.ChunksOf("text");
+        var generation = (await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, chunks)).Value.Generation;
+        var original = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, generation, d.Space)).Changes[0];
+        var load = await w.SeedFrom(await w.Act(new ForgeSeed(await w.ExportSeed(w.A), generation, chunks.With(ChunkFault.RefusedText))), w.B);
+        AssertSetup(load.ChunkSetsAtFault.Contains(generation), "B#2 to hold the generation's row without its chunks");
+        await w.ActAssertCommitted(new SetEmbeddingRole(load.Instance, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Active));
+        var set = Assert.Single((await w.DeliverForged(load.Instance, original, new Forgery.OtherCoordinates())).Delivered).AssertBuffered(BufferReason.AwaitingGeneration, "the set").Change;
+
+        var pulled = await w.Pull(load.Instance, w.A);
+
+        Assert.Contains(generation, pulled.ChunkSetsObtained);
+        pulled.FromBufferOf(set).AssertDisposition(ChangeDisposition.Applied, "the set, whose chunks are here");
+    }
+
     // R-5, and the contract on SecondWrite: it writes "other content to the row the original created". What it gives keeps the form of the creation, and differs in one text that the
     // row shows, so that a site that rejected the change and wrote it all the same would be seen to.
     [RuleTheory("R-5", "D-7")]
