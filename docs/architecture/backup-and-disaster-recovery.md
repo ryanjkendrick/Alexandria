@@ -515,9 +515,13 @@ These limits are stated to the operator rather than hidden:
   custody, and restoring one brings the content back only until replay re-applies the purge.
 - **Seed exports are not rewritten either.** The report lists the seed exports this site wrote
   that still hold the content.
-- **A faulty change can escape a purge.** A received publication whose purge scope does not name
-  its source, or the page or document of that source, is rejected and reported, and its text stays
-  in the change log until the log is pruned.
+- **A faulty change can escape a purge.** A received publication whose purge scope does not name its
+  source, or the page or document of that source, is rejected and reported, and its text stays in
+  the change log until the log is pruned. Where the page or document was purged first and the
+  publication names another in its place, it waits instead, and is reported as lost history is (rule
+  D-10). Its text stays for as long as it waits. In either case an expunge of the source itself, the
+  revision, version or attachment, removes the text, where the publication names that source in its
+  scope.
 - **PostgreSQL's own files and any log archive are outside the purge.** A purged row stays in
   its table's file as dead space until the space is reused, and in the write-ahead log until
   those segments are recycled. An archive kept for point-in-time recovery holds it for as long

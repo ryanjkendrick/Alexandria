@@ -3656,6 +3656,33 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ExpungeStep(16, "B", ["v3"]),
             new ConvergeStep(17),
         ])),
+
+        // Seed 106,221 reduced (I-6, I-10): B#2, whose incarnation is B's current one, is put back and writes another change where A holds
+        // the lost one (7 to 10), and does not know it. B#3, its restore, opens degraded while A is stopped (16) and has gone back by A's
+        // next pull, of which A learns nothing (18). A's restore lacks what the older B#1 alone holds (13, 14) and waits for a report of B's
+        // current incarnation (21): the convergence point (22) asks B#2, which is not B's newest, and B#2 is shown that it has gone back.
+        ("s106221-the-current-instance-behind-a-newest-gone-back", new History(106221UL, true,
+        [
+            new TakeBackupStep(2, "B", "b1"),
+            new RestoreBackupStep(3, "b1", true, false, false, false, null),
+            new TakeBackupStep(6, "B", "b2"),
+            new CreateLabelStep(7, "B", "lost", "lost"),
+            new SettleStep(8, 20),
+            new PutBackStep(9, "b2"),
+            new CreateLabelStep(10, "B", "other", "other"),
+            new TakeBackupStep(11, "B", "b3"),
+            new TakeBackupStep(12, "A", "a1"),
+            new CreateLabelStep(13, "A", "late", "late"),
+            new PullStep(14, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new StopInstanceStep(15, "A"),
+            new RestoreBackupStep(16, "b3", true, false, false, true, null),
+            new StartInstanceStep(17, "A"),
+            new PullStep(18, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(19, "a1", true, false, true, false, null),
+            new PullStep(20, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(21, "A"),
+            new ConvergeStep(22),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4353,6 +4380,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (16, Fuzzing.Facts.SignInNames("A", "u2", "u3", "u4"), "u2 no name, u3 sam.k, u4 no credential"),
                 (18, Fuzzing.Facts.SignInNames("B", "u2", "u3", "u4"), "u2 no name, u3 sam.k, u4 a_b-1")],
         },
+        ["s106221-the-current-instance-behind-a-newest-gone-back"] = new(19, 0)
+        {
+            Counters = [Oracle.CurrentBehindANewerPulledKey, Oracle.RestoredAgainKey, Oracle.GoneBackReplacedKey],
+            Facts = [(18, Fuzzing.Facts.Instances(), "A Open, B Open, read-only IncarnationRetired, B#2 Open, B#3 GoneBack"),
+                (21, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "restore Replaying; A Stopped, A#2 Maintenance, B Open, read-only IncarnationRetired, B#2 Open, B#3 GoneBack")],
+        },
         ["fields-of-files-and-texts"] = new(17, 0)
         {
             Counters = ["Field comment given", "Field comment blank", "Field summary given", "Field summary blank", "Field media type given", "Field media type not given",
@@ -4668,7 +4701,7 @@ public sealed class GeneratorBoundaryTests
     /// <summary>
     /// What a seed below <see cref="Generator.FirstSeedThatNamesFields"/> draws is what it drew when it was judged: the fixed and
     /// extended seeds, 104,362 and 105,001 to 105,600 (105,131 and 105,422 among them), by the hash of their histories, taken before
-    /// the generator gave the fields of P1A-1. A change of the generator that fails this has changed what those seeds mean: draw
+    /// the generator gave the fields of P1A-1; and 106,001 to 106,600, as the hosted survey judged them. A change of the generator that fails this has changed what those seeds mean: draw
     /// the new thing from a new boundary up, or judge the seeds again and say so in docs/implementation/fuzzer.md.
     /// </summary>
     [Fact]
@@ -4677,6 +4710,10 @@ public sealed class GeneratorBoundaryTests
         Assert.Equal("3f6130b36e7208890bb6458edd8bcedd3b5ec8fa16b533d220c2a3f5c5ca4cd1", Drawn(FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds), FixedSeedRuns.Weights));
         Assert.Equal("a11b811d1189cc9bed836df931c815d79188ffae3dc8c2739b5c30761c6d24da", Drawn(Enumerable.Range(105_001, 600).Select(i => (ulong)i).Prepend(104_362UL), new Weights()));
     }
+
+    [Fact]
+    public void The_first_seeds_that_name_fields_draw_the_histories_they_were_judged_by() =>
+        Assert.Equal("a7d1f6198113eefc557a56c66cd6349d5fe1a92375db8bb90ba14f913e3ace44", Drawn(Enumerable.Range(106_001, 600).Select(i => (ulong)i), new Weights()));
 
     private static string Drawn(IEnumerable<ulong> seeds, Weights weights) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
         string.Join('\n', seeds.Select(s => Generator.Draw(s, weights).ToJson().ReplaceLineEndings("\n"))))));
