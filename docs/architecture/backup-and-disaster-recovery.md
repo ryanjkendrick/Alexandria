@@ -362,17 +362,17 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
 through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
 jobs resume, users are admitted, and replication stays entirely off (puller, serving endpoint and
-hints), so the peer cannot learn of the new incarnation by pulling from the restored site and
-retire the production incarnation by accident. This is the mode for drills, for a single-site
-deployment (which has no peer, so every restore is isolated and ends here) and for deliberately
-restoring clean content after an incident. `alexandria replication enable` later runs steps 3 to 5
-against a high-water mark captured at that moment. It puts the site back into **maintenance
-mode** first and reopens it at step 5, as `--rejoin` does: step 4 is where the revocations,
-disabled accounts, changed passwords and removals made at the peer since the backup arrive, and
-users admitted before it finishes would be using access the peer has since withdrawn. It is
-refused while step 3 fails. A refused enable changes nothing and says where the restore stands: for
-a restore that the check of step 3 has stopped, and that is not open isolated, it reports pruned
-history, as completing that restore does.
+hints), so the peer cannot learn of the new incarnation by pulling from the restored site and retire
+the production incarnation by accident. This is the mode for drills, for a single-site deployment
+(which has no peer, so every restore is isolated and ends here) and for deliberately restoring clean
+content after an incident. `alexandria replication enable` later runs steps 3 to 5 against a
+high-water mark captured at that moment. It puts the site back into **maintenance mode** first and
+reopens it at step 5, as `--rejoin` does: step 4 is where the revocations, disabled accounts,
+changed passwords and removals made at the peer since the backup arrive, and users admitted before
+it finishes would be using access the peer has since withdrawn. It is refused while step 3 fails. A
+refused enable leaves the site as it is, but for the record of a stop (rule K-2), and says where the
+restore stands: for a restore that the check of step 3 has stopped, and that is not open isolated,
+it reports pruned history, as completing that restore does.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so. It is not a refusal, since the

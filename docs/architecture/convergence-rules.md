@@ -332,31 +332,30 @@ incarnation it showed last, which the retired map holds.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
-HLC before adopting its new incarnation, and a seed does the same with its exporter. A load does
-the same with its own rows: the adoption HLC they give for an incarnation of the loading site is
-merged whether or not anyone answers, since the instance knows that incarnation as surely as if it
-had been reported. That is all the
-contest of I-5 needs: the new incarnation adopts above every other incarnation of its site. The
-adoption HLCs of another site's incarnations are not merged: another site's clock reaches this one
-only through changes that pass the skew check (T-4), or the merge would be an override nobody ran. A
-restore whose mark was pending because its peer was out of reach makes the same check when the peer
-answers, and adopts afresh where the peer holds an incarnation of the site with a higher adoption
-HLC. The peer answers when an instance of it answers the call a completion makes, whether or not
-the restore holds a row for it (K-4) and whether or not that instance is the peer's current
-incarnation: whoever answers is a holder in reach (I-7), and the restore takes its mark from that
-answer and does not wait for a pull. An exchange gives no mark: what a pull brings while the mark is
-pending is applied, and the next completion still asks. A completion whose call is not answered
-leaves the mark pending, whatever an exchange has brought since. A restore that a pull has told,
-before a completion of its own is answered, that its incarnation is retired does not adopt afresh:
-it stays retired (I-8), and the remedy is another restore. A
-restore that rejoins does not open before the peer's current incarnation has reported to it as I-10
-asks, whatever its mark says. While only an instance answers that the site knows to be an older one
-of its peer, the peer is out of reach, and the restore opens degraded or waits. A
-peer that refuses the request as not registered (K-4), or that a transport failure keeps out
-of reach, is one it cannot reach. A restore that cannot reach its peer opens degraded, and only on
-the operator's acknowledgement, because it may lack its own site's later writes, which the peer
-holds. A seed that cannot reach its exporter opens, and not degraded: it adopts a fresh incarnation
-from the exporter's own state and lacks only what replication brings.
+HLC before adopting its new incarnation, and a seed does the same with its exporter. A load does the
+same with its own rows: the adoption HLC they give for an incarnation of the loading site is merged
+whether or not anyone answers, since the instance knows that incarnation as surely as if it had been
+reported. That is all the contest of I-5 needs: the new incarnation adopts above every other
+incarnation of its site. The adoption HLCs of another site's incarnations are not merged: another
+site's clock reaches this one only through changes that pass the skew check (T-4), or the merge
+would be an override nobody ran. A restore whose mark was pending because its peer was out of reach
+makes the same check when the peer answers, and adopts afresh where the peer holds an incarnation of
+the site with a higher adoption HLC. The peer answers when an instance of it answers the call a
+completion makes, whether or not the restore holds a row for it (K-4) and whether or not that
+instance is the peer's current incarnation: whoever answers is a holder in reach (I-7), and the
+restore takes its mark from that answer and does not wait for a pull. An exchange gives no mark:
+what a pull brings while the mark is pending is applied, and the next completion still asks, unless
+that pull stopped the restore (I-7, I-10). A completion whose call is not answered leaves the mark
+pending, whatever an exchange has brought since. A restore that a pull has told, before a completion
+of its own is answered, that its incarnation is retired does not adopt afresh: it stays retired
+(I-8), and the remedy is another restore. A restore that rejoins does not open before the peer's
+current incarnation has reported to it as I-10 asks, whatever its mark says. While only an instance
+answers that the site knows to be an older one of its peer, the peer is out of reach, and the
+restore opens degraded or waits. A peer that refuses the request as not registered (K-4), or that a
+transport failure keeps out of reach, is one it cannot reach. A restore that cannot reach its peer
+opens degraded, and only on the operator's acknowledgement, because it may lack its own site's later
+writes, which the peer holds. A seed that cannot reach its exporter opens, and not degraded: it
+adopts a fresh incarnation from the exporter's own state and lacks only what replication brings.
 
 **I-7. Retired streams are ordinary streams.** Every cycle pulls every known incarnation of every
 site up to its fence, including the puller's own retired incarnations held by the peer. A cursor is
@@ -401,22 +400,22 @@ check and is seeded; it does not replay for good. The check is made at every han
 restore stops at the handshake that shows it, not when it is next completed. It stops only for what
 its replay still needs: a stream of which it has not yet received the changes up to its mark, or any
 stream while the mark is pending; what the peer has pruned above the mark stops nothing, also while
-a change at or below the mark still waits in the buffer: the site holds that change, which keeps the
-mark from being reached, and so the restore from opening, and needs nobody to serve it. Nor, at the
-adoption, at an enabling or in the replay, does what an older instance of the peer has pruned of a
-stream it is not asked for (I-10): the peer's current incarnation may serve it. The peer's part of a
-mark is what the peer's current incarnation reports, and it falls with that report: where the peer
-reports less of any stream than the mark asks for, its own current one included, or no longer
-reports a stream at all, that part is what it now reports. The peer was seeded since, or was put
-back to an earlier state (I-10), and the changes above what it reports existed only in what it lost:
-no exchange with it can bring them. A peer whose own stream falls so has gone back, and nothing more
-is made of it here: where nobody received what it lost, what it writes there next parts from
-nothing. The fall is of that part alone: a mark never falls below what the site itself has received
-of the stream, the loaded rows and what it has received since, which it holds already and has
-nothing to wait for. Nor does it ever raise one: a site that has received more of a stream than its
-mark asks for, some of it still waiting in its buffer, keeps the mark it has. The peer's part of the
-mark of a stream of the peer's own site is nothing where the peer's current incarnation answers a
-request for that stream that it holds another change at the sequence asked from (I-10): what it
+a change at or below the mark still waits in the buffer: the site holds that change and needs nobody
+to serve it, though the mark may not be reached, nor the restore open, before it leaves the buffer.
+Nor, at the adoption, at an enabling or in the replay, does what an older instance of the peer has
+pruned of a stream it is not asked for (I-10): the peer's current incarnation may serve it. The
+peer's part of a mark is what the peer's current incarnation reports, and it falls with that report:
+where the peer reports less of any stream than the mark asks for, its own current one included, or
+no longer reports a stream at all, that part is what it now reports. The peer was seeded since, or
+was put back to an earlier state (I-10), and the changes above what it reports existed only in what
+it lost: no exchange with it can bring them. A peer whose own stream falls so has gone back, and
+nothing more is made of it here: where nobody received what it lost, what it writes there next parts
+from nothing. The fall is of that part alone: a mark never falls below what the site itself has
+received of the stream, the loaded rows and what it has received since, which it holds already and
+has nothing to wait for. Nor does it ever raise one: a site that has received more of a stream than
+its mark asks for, some of it still waiting in its buffer, keeps the mark it has. The peer's part of
+the mark of a stream of the peer's own site is nothing where the peer's current incarnation answers
+a request for that stream that it holds another change at the sequence asked from (I-10): what it
 reports of the stream is of another history than the site holds, no exchange with it can bring what
 would follow the site's own rows, and the mark is what the site itself has received. That peer has
 gone back, and nothing more is made of it here: it is found as I-10 says once it knows this site's
@@ -965,17 +964,19 @@ the part that released the last of what it waited for (X-4). One that waits for 
 keeps its turn, since it does not wait for that dependency yet. One that at its turn depends on a
 change still in the buffer, whatever that one was buffered for, is judged at the end of the
 transaction that releases what it waits for, after every change that had its turn there, and not as
-soon as that change has left the buffer. The changes so judged take the same order among themselves,
-and what waits for one of them, whatever else it waited for, is judged after them all in the same
-way, until nothing more is released. A purge is never judged there, since it has a transaction of
-its own (X-4): it is judged at its turn, and one whose turn went by while it waited for a
-dependency, which no origin writes, at its turn at the next exchange. A change that the skew check
-holds at its turn has had its turn: it is held until the buffer is judged for skew again (T-4),
-though the clock has moved meanwhile, and so is every later change of its stream whose HLC is no
-lower, whether that one waits for skew as well, or arrives in the batch before which the first was
-held or in the one that brought it. Where only the changes deferred for skew are taken, those of a
-stream before a batch of it (T-4) or those of the origin it names by the override (T-6), the turns
-are theirs alone, and what else waits for one of them is judged at the end.
+soon as that change has left the buffer. The changes so judged are taken in rounds. A round takes,
+in the same order, every one of them that waits for nothing more as the round begins; what waits for
+one of these, whatever else it waited for, is of a later round, until nothing more is released. An
+embedding set that waits for a generation is judged after the last round. A purge is never judged
+there, since it has a transaction of its own (X-4): it is judged at its turn, and one whose turn
+went by while it waited for a dependency, which no origin writes, at its turn at the next exchange.
+A change that the skew check holds at its turn has had its turn: it is held until the buffer is
+judged for skew again (T-4), though the clock has moved meanwhile, and so is every later change of
+its stream whose HLC is no lower, whether that one waits for skew as well, or arrives in the batch
+before which the first was held or in the one that brought it. Where only the changes deferred for
+skew are taken, those of a stream before a batch of it (T-4) or those of the origin it names by the
+override (T-6), the turns are theirs alone, and what else waits for one of them is judged at the
+end.
 
 A write of the site's own judges nothing in the buffer, D-4's own case apart: a derivation at the
 site judges again the embedding sets that wait for a generation. Where the site itself creates the
@@ -1777,20 +1778,23 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   counter in a transaction of its own. A refused write stores nothing, nor does a read served to a
   peer. Nor does the completion of a restore at an instance that is already open: it has nothing to
   complete, answers that the instance is open, and records nothing. Nor does the completion of a
-  restore that has adopted and had stopped before it, gone back (I-10) or at pruned history (I-7),
-  nor an enabling at an instance that had gone back before it: each only answers so. Any other
-  completion of a restore that has adopted stores the counter, whatever it answers: the one at which
-  the restore stops for either among them, and one that finds the instance retired (I-8). So does an
-  enabling that is refused for either, also where one was refused at pruned history before, since
-  the peer is asked and the refusal recorded again. An instance that has adopted no incarnation runs
-  no job and makes no transaction at the interval, so neither stores anything there. What it does
-  commit stores the counter as any transaction does: the load, an attempt at adoption that records
-  why it was refused, an event of the index feed; and so does its service when it stops. A responder
-  that refuses a request as deregistered or as not registered records nothing and stores nothing,
-  wherever in its handling the refusal is found; the puller that is refused records the refusal and
-  stores the counter. A refusal by rule version stores it, and records the caller's rule versions
-  (P-9) unless this site knows the caller to be an old instance of the peer: a request from one says
-  nothing of what the peer now runs (K-1), and the versions recorded stay as they were.
+  restore that had stopped before it, gone back (I-10) or at pruned history (I-7), whether or not it
+  had adopted, nor an enabling at an instance that had gone back before it: each asks the peer
+  nothing and only answers so. Any other completion of a restore that has adopted stores the
+  counter, whatever it answers: the one at which the restore stops for either among them, and one
+  that finds the instance retired (I-8). So does an enabling that is refused for either, also where
+  one was refused at pruned history before, since the peer is asked and the refusal recorded again.
+  An enabling that is refused for anything else, or that cannot reach its peer, records nothing and
+  stores nothing; a refusal as deregistered is recorded as K-4 says. An instance that has adopted no
+  incarnation runs no job and makes no transaction at the interval, so neither stores anything
+  there. What it does commit stores the counter as any transaction does: the load, an attempt at
+  adoption that records why it was refused, an event of the index feed; and so does its service when
+  it stops. A responder that refuses a request as deregistered or as not registered records nothing
+  and stores nothing, wherever in its handling the refusal is found; the puller that is refused
+  records the refusal and stores the counter. A refusal by rule version stores it, and records the
+  caller's rule versions (P-9) unless this site knows the caller to be an old instance of the peer:
+  a request from one says nothing of what the peer now runs (K-1), and the versions recorded stay as
+  they were.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
@@ -2161,11 +2165,11 @@ named after the rules it exercises.
 | C-171 | Two sites, while apart, each create the model policy of one project: one restricts the project and says nothing of a default profile, the other names a default profile and says nothing of a restriction. In both orders of the HLCs and in both orders of delivery the project is restricted at both sites and has that default profile. Where the other creation says that the project is not restricted, that is a write as any other, and the higher HLC decides. A creation that gives neither value writes nothing and succeeds | R-2, N-2, R-1 | 1A |
 | C-172 | Two sites, while apart, each create the credential of one local account. One gives a password and says nothing else, the other disables the account and gives no password: in both orders of the HLCs and of delivery the account is disabled at both, with that password. The same where the other marks the account as a break-glass one, and where it asks for the password to be changed: the mark and the request stand at both beside the password. A creation that gives no value, or no sign-in name and nothing else, writes nothing and succeeds | R-2, N-2, R-3 | 1A |
 | C-173 | A principal of a directory is created and disabled at one site, and is created for the first time at the other, while apart, by a directory entry that is not disabled. In both orders of the HLCs and of delivery it is disabled at both, until a site that holds the row finds that the directory says otherwise and writes it | R-2, N-2, R-3 | 1A |
-| C-174 | A received publication whose purge scope leaves out its source, one whose scope leaves out the page or document it gives for the source, and one whose identifier is not what its source, versions and configuration give; an embedding set whose scope leaves out its source, one whose scope leaves out the page or document it gives for the source, one whose identifier is not what its generation and space give, and one that names another generation than its source, versions and configuration give; a publication that gives another page or document than its source has, and names that one in its scope; and an embedding set that does the same; each of the sets also where it would otherwise wait for its generation. Each is rejected and reported, stores nothing, and lets the applied watermark pass; the changes after it apply. Where the page or document the source has was purged at the receiving site before a change that gives another one arrives, nothing there shows the fault: the change waits for its source, and an expunge of the source at that site ends the wait, makes the change a stub, lets the applied watermark pass and leaves nothing of what it carried in the log. A publication and a set with a null where a value must be, or with a member the build does not know, wait as unknown (D-9) | D-7, D-4, D-9, D-10, X-5, X-7, X-9, N-2 | 1A |
+| C-174 | A received publication whose purge scope leaves out its source, one whose scope leaves out the page or document it gives for the source, and one whose identifier is not what its source, versions and configuration give; an embedding set whose scope leaves out its source, one whose scope leaves out the page or document it gives for the source, one whose identifier is not what its generation and space give, and one that names another generation than its source, versions and configuration give; a publication that gives another page or document than its source has, and names that one in its scope; and an embedding set that does the same; each of the sets also where it would otherwise wait for its generation. Each is rejected and reported, stores nothing, and lets the applied watermark pass; the changes after it apply. Where the page or document the source has was purged at the receiving site before a change that gives another one arrives, nothing there shows the fault: the change waits for its source, and an expunge of the source at that site ends the wait, makes the change a stub, lets the applied watermark pass and leaves nothing of its payload in the log. A publication and a set with a null where a value must be, or with a member the build does not know, wait as unknown (D-9) | D-7, D-4, D-9, D-10, X-5, X-7, X-9, N-2 | 1A |
 | C-175 | A page is expunged at a site. A publication of one of its revisions and an embedding set of the same revision then arrive, each with a purge scope that names the revision and not the page. Each is rejected and reported, and neither waits for the revision, which the purge took; the applied watermark passes them, nothing is reported as lost history, and a restore that must replay them opens. The same where each was held for clock skew, or as unknown, when the page was expunged, and is then judged again | D-7, D-4, D-2, X-5, X-9 | 1A |
 | C-176 | At a site, a page's creation and its later purge wait as unknown, and a revision of the page waits for the creation, in a stream whose site is the lower, such as that of a retired incarnation of the site itself. The build is upgraded, and one handshake releases all three. The revision is judged after the creation and before the purge: it is recorded as applied, and the purge then removes it and records the removal, as when the same changes come in a batch. The same where the revision's site is the higher, so that its own turn would come after the purge's. A second purge, of another page, that this build still does not know bounds nothing and goes on waiting | X-4, D-5, D-9, X-5 | 1A |
 | C-177 | The history of C-176, and the site stops after the first part of the judging. The page and its revision are there, the purge still waits, the applied watermark stands below it, and the site issues no purge of its own by retention. The next exchange applies the purge, and nothing released before the stop is judged again | X-4, D-5, T-4, X-3 | 1A |
 | C-178 | A creation and two purges of one origin, deferred for skew, are released before a batch of that stream, which itself brings a purge. The creation is committed first, with what waited for it; then each purge has a transaction of its own, the batch's included, with what waited only for the entity it puts in the purge set, and nothing else released before the batch shares it. A failure at the second purge leaves the creation and the first purge applied, the second purge deferred, and the batch not received | X-4, D-5, T-4 | 1A |
 | C-179 | The override is run for an origin of which a creation, a purge and a later creation are deferred for skew, and the site stops after the transaction that writes its audit event. The event stands, stamped above all three, with the alert that the override was run; nothing was refused; and the next exchange passes all three without a second override, the purge in a transaction of its own. Without the stop the same is done at once. Where a part after the first fails, the answer says that the changes were accepted and how many are still deferred | T-6, X-4, T-4 | 1A |
 | C-180 | Two streams have a change deferred for skew, that of the lower site stamped 100 seconds ahead of the wall clock and that of the higher 50 seconds ahead. At one handshake the second passes the check and moves the clock to within the bound of the first. The first stays deferred, with the later changes of its stream, whether the second was applied or then waited for something else, and also where a released purge lay between the two; the next judging for skew passes it. The same within one batch that a purge cuts in parts: a change just beyond the bound is deferred, the wall clock moves between the parts, and the purge and what follows it are deferred with it | D-5, T-4, T-3 | 1A |
-| C-181 | Three changes of one stream wait, in this order: X, a new title of a page, for another page, which Y creates; Y, for a document; and W, a later title of the first page, for the same document. No origin gives a title such a dependency, so X and W are forged. The document's creation Z is of a stream whose site is the higher, and waits as unknown. The build is upgraded, and one handshake releases them: Z, then Y and W, then X, which waited for Y. X is recorded as superseded, and the title is W's. The same where origins write it all, in the order Y, X, W: Y creates a page in a project, X moves another page into the project and beneath that one, W moves it again, to the project's root, and Z creates the project. X waited for the project too, and is still judged after Y and W, and recorded as superseded | D-5, D-7 | 1A |
+| C-181 | Three changes of one stream wait, in this order: X, a new title of a page, for another page, which Y creates; Y, for a document; and W, a later title of the first page, for the same document. No origin gives a title or a page's creation such a dependency, so the three are forged. The document's creation Z is of a stream whose site is the higher, and waits as unknown. The build is upgraded, and one handshake releases them: Z, then Y and W, then X, which waited for Y. X is recorded as superseded, and the title is W's. The same where origins write it all, in the order Y, X, W: Y creates a page in a project, X moves another page into the project and beneath that one, W moves it into the same project once more, with no parent, which names the project again (a change of the parent alone would name nothing and would not wait), and Z creates the project. X waited for the project too, and is still judged after Y and W, and recorded as superseded | D-5, D-7 | 1A |
