@@ -68,20 +68,25 @@ public sealed class SeedChunkSetTests
         await AssertHolds(w, seeded, replacing.Value.Generation, ChunksOf("replacing"));
         await AssertHolds(w, seeded, empty.Published.Generation, ValueList<ChunkContent>.Empty);
 
-        // As any generation whose chunks the site lacks: its peer serves them.
-        var catchUp = await w.Pull(seeded, w.A);
+        // As any generation whose chunks the site lacks: it derives the source, and where that gives another hash than
+        // the row's it asks its peer. A site may have asked before.
+        await w.CompleteAssertOpen(seeded, w.A);
+        foreach (var source in faulty)
+        {
+            Assert.Empty((await Forging.PublishAssertCommitted(w, seeded, source.Revision, source.Page, d.Configuration, ChunksOf("another derivation"))).Changes);
+        }
 
-        Assert.Equal(named, new ValueSet<EntityRef>(catchUp.ChunkSetsObtained));
+        await w.Pull(seeded, w.A);
+
         foreach (var source in faulty)
         {
             await AssertHolds(w, seeded, source.Published.Generation, source.Chunks);
         }
-
-        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(seeded))).Step);
     }
 
-    // The exporter's own copy is served at fault too, so the seeded site cannot obtain the chunks and derives them.
-    // The seed is loaded and catches up in one, and the report still names the generation.
+    // The exporter's own copy is served at fault too, so the seeded site, whose first derivation gives another hash,
+    // cannot obtain the chunks from it. A second derivation gives the hash the row records. The seed is loaded and
+    // catches up in one, and the report still names the generation.
     // Catches: a served set stored without being judged (a null, a form, a hash); a site that does not open for it; a
     // derivation refused or published anew where it gives the hash the row records.
     [CaseTheory("C-170", "G-8", "G-3", Phase = "1A")]
@@ -103,7 +108,8 @@ public sealed class SeedChunkSetTests
         var load = await w.SeedFrom(seed, w.B);
 
         Assert.Equal((RestoreStep.Open, new ValueSet<EntityRef>([generation])), (load.Step, load.ChunkSetsAtFault));
-        await AssertChunksNotHeld(w, load.Instance, generation, "G-8: neither the seed's set nor the one the peer served is stored.");
+        await AssertChunksNotHeld(w, load.Instance, generation, "G-8: the seed's set is not stored.");
+        await Forging.PublishAssertCommitted(w, load.Instance, source.Revision, source.Page, d.Configuration, ChunksOf("another derivation"));
         Assert.DoesNotContain(generation, (await w.Pull(load.Instance, w.A)).ChunkSetsObtained);
         await AssertChunksNotHeld(w, load.Instance, generation, "G-8: a served set at fault counts as one the peer has not supplied.");
 
