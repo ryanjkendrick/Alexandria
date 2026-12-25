@@ -3636,6 +3636,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // P1A-1, decisions 115 and 123: a line given, padded and blank, a media type given and not, a file of no bytes and one whose bytes are more
         // than its characters, for a document's first and later version, a page's revision and an attachment; and two sites deriving one
         // generation from texts that differ in the form of one letter (G-3).
+        ("d134-blank-media-type", new History(8103UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateDocumentStep(3, "A", "d3", "v3", "p2", "bytes 3") { MediaType = " " },
+            new ConvergeStep(4),
+        ])),
         ("fields-of-files-and-texts", new History(8102UL, true,
         [
             new ClockChangeStep(1, null, "Elapse", 1, false, 0),
@@ -4655,6 +4662,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; "
                 + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; alerts LostHistory naming A; "
                 + "alerts LostHistory naming A")],
+        },
+        ["d134-blank-media-type"] = new(4, 0)
+        {
+            Facts = [(4, Fuzzing.Facts.All(Fuzzing.Facts.Files("A", "v3"), Fuzzing.Facts.Files("B", "v3")),
+                "v3 no line 7 bytes, application/octet-stream; v3 no line 7 bytes, application/octet-stream")],
         },
         ["fields-of-files-and-texts"] = new(17, 0)
         {
