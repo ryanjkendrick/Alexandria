@@ -304,10 +304,19 @@ internal sealed partial class SiteLogic
 
         // G-8 (decision 129): "The load of a seed judges the chunk set of each generation it carries in the same way: where a chunk has not the form of G-3, a text in it holds what
         // R-9 refuses, a null stands where a value must be, or the chunks do not give the hash the row records, the row is loaded, neither the chunks nor the vectors on them are
-        // stored, the load names the generation, and the site holds it as one whose chunks it lacks".
+        // stored, the load names the generation, and the site holds it as one whose chunks it lacks". Decision 142: "A chunk that is null as a whole names no generation. Where the seed
+        // carries no other chunk of its generation, the load treats the generation as one whose exporter did not hold the chunks, though vectors in the seed may show otherwise: it is
+        // not named, no vector on it is stored, and it is held as one whose chunks the site lacks".
         var atFault = new HashSet<EntityId>();
+        var notCarried = new HashSet<EntityId>();
         foreach (var held in seed.Chunks)
         {
+            if (held.Value.Chunks.Count != 0 && held.Value.Chunks.All(c => c is null))
+            {
+                notCarried.Add(held.Key);
+                continue;
+            }
+
             if (HeldChunk.Readable(held.Value.Chunks) is { } chunks && chunks.All(c => c.HasForm && !c.HoldsARefusedText)
                 && HeldChunk.OutputHashOf(chunks) == seed.Rows.Generations[held.Key].OutputHash)
             {
@@ -326,7 +335,7 @@ internal sealed partial class SiteLogic
             Store.Chunks.TryAdd(generation.Generation.Id, new HeldChunks(generation.OutputHash, []));
         }
 
-        foreach (var (key, (view, generation)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation)))
+        foreach (var (key, (view, generation)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation) && !notCarried.Contains(v.Value.Generation)))
         {
             Store.Vectors[key] = view;
             Store.VectorGeneration[key] = generation;
