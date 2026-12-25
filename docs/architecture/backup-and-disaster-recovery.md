@@ -305,15 +305,16 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    adoption is judged by the clock guard as after a reboot, against the last HLC the backup holds: a
    time beyond the skew bound is accepted when the operating system reports its clock synchronised
    or the peer's clock in the incarnation answer agrees, and otherwise the adoption is refused as
-   uncorroborated and nothing is written (rule T-5). It is the new incarnation's first write, and
-   logs an update of the site's own `Site` row, or its creation where the backup holds none (rule
-   I-9). It merges every incarnation the peer knows for this site, except the new one, into the
-   grow-only retired map, each with the **maximum** of the backup's own counter and the peer's
-   received sequence for that incarnation. If the peer is unreachable, or refuses the call because
-   this site is not a registered peer there (rule K-4), only the backup's counter is known; that is
-   safe because fences only rise, and the peer raises the fence to cover whatever it received when
-   the link returns (see the replication document). The identifier is random, not an increment of
-   the snapshot's value, so restoring the same backup twice produces two distinct incarnations; the
+   uncorroborated and nothing replicated is written (rule T-5); why it was refused and what the peer
+   answered are recorded (rules K-2 and K-4). It is the new incarnation's first write, and logs an
+   update of the site's own `Site` row, or its creation where the backup holds none (rule I-9). It
+   merges every incarnation the peer knows for this site, except the new one, into the grow-only
+   retired map, each with the **maximum** of the backup's own counter and the peer's received
+   sequence for that incarnation. If the peer is unreachable, or refuses the call because this site
+   is not a registered peer there (rule K-4), only the backup's counter is known; that is safe
+   because fences only rise, and the peer raises the fence to cover whatever it received when the
+   link returns (see the replication document). The identifier is random, not an increment of the
+   snapshot's value, so restoring the same backup twice produces two distinct incarnations; the
    later one supersedes the earlier by HLC among the non-retired incarnations, and the peer retires
    the earlier automatically with a fence covering what it received. Fencing is a high-water mark:
    changes under a retired incarnation at or below its fence are still accepted, so the restored
@@ -370,10 +371,10 @@ high-water mark captured at that moment. It puts the site back into **maintenanc
 reopens it at step 5, as `--rejoin` does: step 4 is where the revocations, disabled accounts,
 changed passwords and removals made at the peer since the backup arrive, and users admitted before
 it finishes would be using access the peer has since withdrawn. It is refused while step 3 fails. A
-refused enable leaves the site as it is, but for the record of a stop, or of a refusal as
-deregistered (rules K-2 and K-4), and says where the restore stands: for a restore that the check of
-step 3 has stopped, and that is not open isolated, it reports pruned history, as completing that
-restore does.
+refused enable leaves the site as it is, but for the record of a stop, of a refusal as deregistered,
+or of an answer that ends an alert (rules K-2 and K-4), and says where the restore stands: for a
+restore that the check of step 3 has stopped, and that is not open isolated, it reports pruned
+history, as completing that restore does.
 
 **Have the peer register the site first** where the peer has deregistered it. An enable at a peer
 that has deregistered this site is answered by that refusal. The site then stays open isolated and
@@ -384,13 +385,14 @@ open isolated and read-only. It may be enabled again, but that passes only if th
 serve what the site lacks. Otherwise it is seeded, or restored from a later backup.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
-nothing: the site stays open isolated and the command says so. It is not a refusal, since the check
-of step 3 has not run. A peer that has not registered the site counts here as one that cannot be
-reached (rule K-4), and the remedy is to have it register the site. **A known limit:** an isolated
-site serves nothing, so two sites that are both open isolated cannot be enabled, each needing the
-other to answer; and two sites that are both rejoining wait on each other in the same way. The way
-out is to restore one of them with `--rejoin` and the acknowledgement that its peer is out of reach.
-A restore that waits for its peer should say why; the restore tool is to report it.
+nothing: the site stays open isolated and the command says so, and whether the peer was out of reach
+or has not registered the site, since no alert tells the second. It is not a refusal, since the
+check of step 3 has not run. A peer that has not registered the site counts here as one that cannot
+be reached (rule K-4), and the remedy is to have it register the site. **A known limit:** an
+isolated site serves nothing, so two sites that are both open isolated cannot be enabled, each
+needing the other to answer; and two sites that are both rejoining wait on each other in the same
+way. The way out is to restore one of them with `--rejoin` and the acknowledgement that its peer is
+out of reach. A restore that waits for its peer should say why; the restore tool is to report it.
 
 A restore that could not reach its peer at step 2 adopted its incarnation without merging the
 peer's HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call.
