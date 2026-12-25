@@ -97,6 +97,32 @@ public static class Facts
         return derived.DueForLocalEmbedding.Count == 0 ? "nothing due" : $"{derived.DueForLocalEmbedding.Count} due";
     };
 
+    /// <summary>The sign-in names the site holds of the principals' credentials, by symbol (P-10). P1A-1.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> SignInNames(string site, params string[] principals) => async (world, _) =>
+    {
+        var credentials = (await world.Observe.State(world.Site(site)!)).Registers.Credentials;
+        return string.Join(", ", principals.Select(p => world.Entity(p) is { } e && credentials.TryGetValue(e.Id, out var held)
+            ? $"{p} {held.SignInName?.Value ?? "no name"}"
+            : $"{p} no credential"));
+    };
+
+    /// <summary>
+    /// What the site holds of each version, revision or attachment, by symbol: the line a person wrote (its line
+    /// ends as bars), the number of the file's bytes and its media type (decisions 115 and 123). P1A-1.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Files(string site, params string[] symbols) => async (world, _) =>
+    {
+        var registers = (await world.Observe.State(world.Site(site)!)).Registers;
+        return string.Join("; ", symbols.Select(s => world.Entity(s) is not { } e ? $"{s} unresolved"
+            : registers.Revisions.TryGetValue(e.Id, out var r)
+                ? $"{s}{(r.IsStub ? " stub" : string.Empty)} {Line(r.Comment ?? r.Summary)}{File(r.SizeBytes, r.MediaType)}"
+                : registers.Attachments.TryGetValue(e.Id, out var a) ? s + File(a.SizeBytes, a.MediaType) : $"{s} no row"));
+
+        static string Line(string? line) => line is null ? "no line" : "'" + line.ReplaceLineEndings("|") + "'";
+
+        static string File(long? size, string? mediaType) => size is null && mediaType is null ? string.Empty : $" {size?.ToString(CultureInfo.InvariantCulture) ?? "no size"} bytes, {mediaType ?? "no type"}";
+    };
+
     /// <summary>The kind of the principal of the symbol as the site holds it (N-2). Round eighteen, part fifteen: M75.</summary>
     public static Func<WorldRun, StepResult, Task<string>> PrincipalKind(string site, string symbol) => async (world, _) =>
     {

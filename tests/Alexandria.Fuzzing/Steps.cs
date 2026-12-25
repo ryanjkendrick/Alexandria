@@ -103,6 +103,13 @@ public enum Family
     /// seeds from <see cref="Generator.FirstSeedThatGoesBack"/> up, so that every seed below draws what it drew before.
     /// </summary>
     GoneBack,
+
+    /// <summary>
+    /// P1A-1: shapes of the fields that package brought (sign-in names, comments and summaries, media types, files of other sizes),
+    /// drawn, as those fields are given to the steps of the other families, only for seeds from
+    /// <see cref="Generator.FirstSeedThatNamesFields"/> up.
+    /// </summary>
+    SliceFields,
 }
 
 // ---- Content ------------------------------------------------------------------------------------
@@ -130,6 +137,12 @@ public sealed record UpdatePageStep(int Id, string Site, string Page, string? Ti
 
 public sealed record CreateDocumentStep(int Id, string Site, string Sym, string VersionSym, string Project, string Content) : Step(Id)
 {
+    /// <summary>What the person wrote about the first version, blank included; null gives nothing.</summary>
+    public string? Line { get; init; }
+
+    /// <summary>The media type given with the file; null gives none.</summary>
+    public string? MediaType { get; init; }
+
     public override Family Family => Family.Content;
 }
 
@@ -145,11 +158,20 @@ public sealed record MoveStep(int Id, string Site, string Target, string Project
 
 public sealed record AddRevisionStep(int Id, string Site, string Sym, string Target, string Parent, string[] MergedFrom, bool ThroughEditor, string Content) : Step(Id)
 {
+    /// <summary>What the person wrote about it, blank included: a page revision's summary, a document version's comment; null gives nothing.</summary>
+    public string? Line { get; init; }
+
+    /// <summary>For a document's version: the media type given with the file; null gives none.</summary>
+    public string? MediaType { get; init; }
+
     public override Family Family => Family.Content;
 }
 
 public sealed record AddAttachmentStep(int Id, string Site, string Sym, string Page, string Content) : Step(Id)
 {
+    /// <summary>The media type given with the file; null gives none.</summary>
+    public string? MediaType { get; init; }
+
     public override Family Family => Family.Content;
 }
 
@@ -183,6 +205,9 @@ public sealed record UpdatePrincipalStep(int Id, string Site, string Principal, 
 
 public sealed record SetCredentialStep(int Id, string Site, string Principal, string? Password, bool? Enabled, bool? BreakGlass, bool? MustChange) : Step(Id)
 {
+    /// <summary>The sign-in name (P-10): null unchanged, "" none.</summary>
+    public string? SignInName { get; init; }
+
     public override Family Family => Family.Access;
 }
 

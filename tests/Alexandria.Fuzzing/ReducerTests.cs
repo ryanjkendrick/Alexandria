@@ -64,6 +64,31 @@ public sealed class ReducerTests
         Assert.EndsWith("[cut off] 4 more finding(s) not shown: 1 of the product, 2 of the model, 1 of neither alone", report.Summary(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The fields a step names beside its parameters (P1A-1) are saved, read back and printed as C#, whatever characters they hold,
+    /// and a step that names none is saved and printed as it was before there were any.
+    /// </summary>
+    [Fact]
+    public void A_step_with_the_fields_of_P1A_1_is_saved_read_and_printed_with_them()
+    {
+        var history = new History(5UL, true,
+        [
+            new CreateDocumentStep(1, "A", "d1", "v1", "p1", "\"a\"\r\n") { Line = "caf\u00e9 \ud834\udd1e", MediaType = "text/plain" },
+            new SetCredentialStep(2, "A", "u1", null, null, null, null) { SignInName = string.Empty },
+            new SetCredentialStep(3, "A", "u1", "pw3", null, null, null),
+        ]);
+        var json = history.ToJson();
+        Assert.Equal(json, History.FromJson(json).ToJson());
+        Assert.Equal(history.Steps[0], History.FromJson(json).Steps[0]);
+        Assert.Single(json.Split("SignInName").Skip(1));
+
+        Assert.Equal(
+            """new CreateDocumentStep(1, "A", "d1", "v1", "p1", "\"a\"\u000d\u000a") { Line = "caf\u00e9 \ud834\udd1e", MediaType = "text/plain" }""",
+            Reducer.Literal(history.Steps[0]));
+        Assert.Equal("""new SetCredentialStep(2, "A", "u1", null, null, null, null) { SignInName = "" }""", Reducer.Literal(history.Steps[1]));
+        Assert.Equal("""new SetCredentialStep(3, "A", "u1", "pw3", null, null, null)""", Reducer.Literal(history.Steps[2]));
+    }
+
     [Fact]
     public void A_reduced_test_carries_the_options_the_reduction_ran_with()
     {

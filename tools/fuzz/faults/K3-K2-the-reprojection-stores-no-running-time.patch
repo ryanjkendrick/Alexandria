@@ -1,11 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.cs b/src/Alexandria.Replication/Sites/SiteService.cs
+index 5fd15f7..3c78a11 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.cs
-@@ -160,7 +160,7 @@
-             public async Task<TransactionEnd<T>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
-             {
+@@ -264,7 +264,7 @@ public sealed partial class SiteService
+                 // Seen by what this call awaits and by nothing outside it: it is gone as the call returns.
+                 site._reading.Value = reading;
                  var end = await transaction.UnderExclusion(writer, counter, cancellationToken);
--                return end.Commit && (end.Counter ?? counter) is { } kept && now() is { } reading && kept.RunTime < reading
-+                return transaction is not ReprojectTransaction && end.Commit && (end.Counter ?? counter) is { } kept && now() is { } reading && kept.RunTime < reading
-                     ? end with { Counter = kept with { RunTime = reading } }
-                     : end;
-             }
+-                if (!end.Commit || (end.Counter ?? counter) is not { } kept)
++                if (transaction is ReprojectTransaction || !end.Commit || (end.Counter ?? counter) is not { } kept)
+                 {
+                     return end;
+                 }

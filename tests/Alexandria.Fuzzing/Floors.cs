@@ -15,6 +15,15 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["E11 current incarnation compared"] = 1,  // round eighteen: held by the fixed history m46-pruned
+        ["Field comment blank"] = 1,  // P1A-1: every "Field" counter is held by the fixed histories p10-one-name-at-two-sites and fields-of-files-and-texts
+        ["Field comment given"] = 1,
+        ["Field file of no bytes"] = 1,
+        ["Field media type given"] = 1,
+        ["Field sign-in name cleared"] = 1,
+        ["Field sign-in name given"] = 1,
+        ["Field sign-in name refused"] = 1,
+        ["Field summary blank"] = 1,
+        ["Field summary given"] = 1,
         ["Alert BufferedUnknown"] = 4,
         ["Alert ChangeRejected"] = 6,
         ["Alert ClockJumped"] = 2,

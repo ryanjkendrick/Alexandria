@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 173 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 175 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 173 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 175 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -60,6 +60,8 @@ convergence point every `ConvergeEvery` steps and at the end.
 | Shapes | 6 | the macros of round eight: one of eleven short shapes per draw |
 | MoreShapes | 4 | the macros of round nine and of round fourteen (a skew of 59, 60, 61, 119 or 120 seconds reaching a receipt; retention meeting an aged, a delete-conflicted and a young delete; a user's conversations a month apart expunged by period): one of twelve per draw |
 | Unregistered | 10 | the chance in hundredths that the world's first site registers no peer |
+| GoneBack | 10 | from seed 100,001 up: instances put back in place, and peers registered again with the purges acknowledged (P1A-0) |
+| SliceFields | 10 | from seed 106,001 up: shapes of the fields of P1A-1, which the steps of every family are given too ("Phase 1A: the fields of P1A-1") |
 
 The weights are per run (`Weights`, `ALEXANDRIA_FUZZ_WEIGHTS`). Older instances are named now and
 then (`A#1` after A was restored), so stale instances write, pull and are pulled from.
@@ -157,8 +159,8 @@ What is left out, and why. None was added to make a run pass; each is listed her
   seed; which vectors, of what text and origin, are compared.
 - The known disagreements in `KnownDisagreements.cs`, each cancelling only lines of the exact shape it
   was reduced to (round three: F47 only; rounds four and five: none; round six: the eleven of "Named
-  excuses" below, the lead's worklist, each to come out when its fix lands; the four that stand now are in
-  "Phase 1A: the excuses of P1A-1").
+  excuses" below, the lead's worklist, each to come out when its fix lands; phase 1A: four, while P1A-1 was built;
+  none stands now).
 - F104 and F105, left out of histories rather than excused, because each changes what the worlds hold
   afterwards: a publication of embeddings that would write no vector (another text, a source not
   current and live, a generation whose vectors in the space the site holds; decision 52 has both refuse
@@ -421,6 +423,9 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
+- **Fixed seeds and histories in four lanes (P1A-1): the budget is 400 s alone**, by the lead's ruling; it was 300 s, with a target of
+  270 s, and what is below speaks of that. 175 histories and 15 seeds took 336 s on a quiet machine. When the set grows past 400 s, histories move to the hosted run by the
+  V8 criteria (no seeded fault's first finder, and no floor held alone).
 - **Fixed seeds and histories in two lanes (round eighteen, part four):** 13 core seeds and 53 histories took 270 s
   in one lane and 159 s in two, back to back with the machine otherwise idle as far as could be seen (166 s to
   200 s for two lanes and 280 s to 721 s for one while another engineer's suites ran). Within the budget of 300 s
@@ -1728,13 +1733,7 @@ and 103,347, with their counts unchanged.
 *Cost.* The whole fixed set: 177 histories, all clean and compared to the end. Every history that was there performs and
 skips the same steps. Every coverage count that differs differs by exactly the counts of the two new histories run alone.
 
-**The fixed set's budget, today.** The budget of 300 s alone (the target 270 s) applies to the suite's `FixedSeedTests`:
-the core seeds and the fixed histories, run in two lanes. The extended seeds run only in the faults script, which has no
-budget of its own. The last measure, 507 s for 334 tests at develop's head on a quiet machine, breaks that budget. The
-histories have grown past it since round eighteen, and what V8 left open ("a budget that counts them") is still unruled. A ruling is proposed, and nothing has been changed for it: first more lanes (the machine has 16 logical
-processors; four lanes, measured alone), then, if still over, the V8 criteria applied to the histories. Under those criteria
-a history that is no seeded fault's first finder, and whose floors are held elsewhere, moves to the extended run on the hosted
-runners.
+**The fixed set's budget, then.** 507 s for 334 tests in two lanes, alone, against 300 s. Ruled since: four lanes and 400 s ("Budgets").
 
 ### Decision 106, part one
 
@@ -1932,66 +1931,79 @@ or set a clock none of the three steps is taken, and all 66 are clean.
 *Runs.* The whole of `FixedSeedTests` passes, 358 tests in 571 s, over the budget of 300 s as before; `InstrumentTests`, `LedgerTests`
 and `PlantTests` pass, 131. 104,136 is clean and compared to the end. The seeded faults were not run for this change.
 
-## Phase 1A: the excuses of P1A-1
+## Phase 1A: the fields of P1A-1
 
-The reference model shows what P1A-1 (the schema) adds, and the product does not until its engineer has built it. Four known
-disagreements (`KnownDisagreements.cs`) excuse exactly that, and nothing else does. For all four the side that is behind is the
-product, by design, until P1A-1's schema lands. Each is applied only to a line that differs, and only to the shape in the table; every
-other field on the line is compared as before.
+**No excuse stands.** While the model was ahead of the product, four known disagreements excused what P1A-1 (the schema) added: the
+register of a sign-in name (decision 108), the file of a version and of an attachment (decision 115), and the output hash (decisions
+109 and 120). Each came out with the part of the package that built it, and `KnownDisagreements.All` is empty. The mechanism stays
+for the next disagreement that must be ruled on while the search goes on. A change row is compared in the files it names as well
+(`ChangeEnvelope.BlobHashes`, K-5).
 
-| Excuse | Rests on | Covers | Over the fixed set |
-|---|---|---|---|
-| `P1A1-no-sign-in-name-register` | decision 108 (P-10) | a credential: no `SignInName` in the product, a register without a name in the model. Comes out when P1A-1's product lands. | 4 lines in 1 run |
-| `P1A1-no-file-fields-of-a-version` | decision 115 | a document version that is no stub: `BlobHash`, `SizeBytes` and `MediaType` all three missing in the product and all three held by the model, the media type `application/octet-stream`. Comes out when P1A-1's product lands. | 492 lines in 4 runs |
-| `P1A1-no-file-fields-of-an-attachment` | decision 115 | the same three fields of an attachment. Comes out when P1A-1's product lands. | 263 lines in 11 runs |
-| `P1A1-output-hash-of-phase-0` | decisions 109 and 120 (G-3) | an `OutputHash` or `ChunksHash`: the product's is the hash of phase 0, and the model's the new one, of one and the same list of chunks that a history published. Comes out when P1A-1's product lands. | 3,954 lines in 37 runs |
+*The hash of an output.* Ruling F-6 (`Oracle.ChunkCounts`) counts the chunks of a tied generation by the hash of its output, which
+`PublishedOutput` computes for a history's texts by neither the product's function nor the model's.
 
-*What they hide.* A product that fills one of the three fields of a file and not the others, fills them with a wrong value, or shows
-a name, is found at once: the product must show nothing for the excuse to apply. The output hash is computed for the excuse by the
-fuzzer itself, before and after, by neither the product's function nor the model's, so a hash of anything else, on either side, is
-found, today's product included. What stays unseen until the product lands: that its hash does not cover headings and locations, which
-is the disagreement itself; a wrong value of the model in the fields of a file (its hash and its size) or in the HLC of the name's
-register, with no product value to hold it against. The specification tests of P1A-1 hold those.
+*Tests.* `SliceFieldTests`, which was `KnownDisagreementTests`, runs one short history and plants thirteen wrong values, on one side
+at a time, in those fields; each is found.
 
-*A change's files.* The change rows are now compared in the files they name as well (`ChangeEnvelope.BlobHashes`, K-5), which no
-comparison showed before. Product and model agree on them, so there is no excuse.
+**What the generator gives.** From seed 106,001 (`Generator.FirstSeedThatNamesFields`) the steps carry these fields, in two ways: a
+family of shapes (`SliceFields`, weight 10), and the same fields given to the steps every other family draws, from a random stream of
+their own once the history is drawn, so that they move nothing else in it. `SliceFields=0` gives none of either.
 
-*The running time of an instance that has adopted nothing (K-2; decisions 116 and 120): not excused.* The model no longer stores the
-counter when such an instance stops; the product still does. E11 compares no clock there, so it shows only once the instance, or a
-restore of its backup, has adopted. No fixed history does that with running time passed before the stop. The shape that does is seed
-4,546's (`PlantTests.AdoptedAtAStart`) with 100 seconds more between the restore and the restart of the service: B#2, whose adoption
-was refused for the exhausted counter, adopts at the start, and shows a running time of 1 min 41 s in the product and 1 s in the
-model, in its clocks and in the change rows it stores. A finding of that shape is this one. No excuse was made: a line does not say
-which instance it is of or how long it had run, so one would leave running time uncompared everywhere.
+| Field | Values | Where |
+|---|---|---|
+| Sign-in name (P-10, decisions 108 and 123) | five names that are three in lower case; none | two fifths of the credentials the other families write, and a fifth cleared. Shapes: one name given to two people at two sites apart, then the holder's own name again, a third person, a clearing and the name given back; one credential named and cleared at two sites apart; a name held here given to another, in the other case, now and then with a text that is no name (a space, the form of a UUID, 65 characters, a letter outside ASCII) |
+| A version's comment and a revision's summary (decision 123) | something, with spaces kept, two lines, characters outside ASCII and outside the basic plane; four blanks (empty, spaces, a tab and a line end, a no-break space); absent | half the documents, versions and revisions |
+| Media type (decision 115) | four, one with a parameter and capitals; not given | half the documents, versions and attachments |
+| Size of a file | none, a few bytes, more bytes than characters, over 3,000, and the same bytes in several files | a third of the documents, versions and attachments |
+| Texts of chunks (G-3) | another line end, characters of more than one byte or code unit, 900 spaces in front; one text becomes one other text throughout a history, so what is published twice stays the same. A shape: one generation derived at two sites from texts that look alike (a letter composed or not, an empty chunk more) | half the texts |
 
-*Tied generations.* Ruling F-6 counts the chunks of a tied generation that a collection removed by the hash of its output, and it
-knew only the product's function. It now takes both hashes (`KnownDisagreements.OutputHashesOf`). Neither the fixed set nor the 56
-seeds below showed this; seven tests of `PlantTests` did.
+Not given, and why:
 
-*Tests.* `KnownDisagreementTests` runs one short history that needs every excuse, without each of them in turn, and with twelve
-wrong values planted in what they cover; each of those is found. It goes with the excuses.
+- *Headings, locations and counts of tokens of a chunk.* The contract cannot say them: `PublishGeneration.Chunks` is a list of texts,
+  each of which stands for a chunk with no heading, in scheme 0, its tokens not counted. The product takes whole chunks
+  (`ProductSlice.PublishChunks`), the model has no such door, and a view of a chunk would be needed to compare the count of tokens,
+  which the hash does not cover. See "What the contract cannot express".
+- *A malformed chunk received* (decision 125): in a later round, once the model follows.
+- *A blank media type.* The two sides differ, by one history of a document given the type `" "`: the product stores
+  `application/octet-stream` (`FileUpload.TypeOrUnknown` takes a blank for none), the model stores the blank. Decision 134: one that
+  is empty or blank is not given and is stored as `application/octet-stream`, so the product is right. The generator draws blank ones
+  once the model follows. Until then the history is in `KnownFindingTests` (`d134-blank-media-type`), which excuses nothing: it takes
+  the finding only where the model's lines, their blank read as the decision has it, are the product's lines.
+- *`StoreRunningTime`* (K-2): the action is in the contract and no step names it yet.
 
-*Seeded faults.* Thirteen whose findings touch attachments, revisions, generations or the running time were run with the excuses in
-place, and all are found: `X-attachment-purge-keeps-its-row`, `G2-the-inactive-configuration-ranks-higher` and
-`G3-the-lower-chunker-ranks-higher` over the fixed set (the seeds the older tables name, 108, 134 and 265, no longer find these
-three), `R-higher-write-loses-a-field` over 108, `G-lower-extractor-ranks-higher` over 115, and `G4-G6`, `G5-G6`, `G8-G6`, `G11-G7`,
-`G12-G5`, `G16-G3`, `G18` and `K3-K2` over the history that catches each. The rest were not run.
+**What a seed means.** Every seed below 106,001 draws what it drew before, by the hash of the histories of the fixed and extended
+seeds and of 104,362 and 105,001 to 105,600, taken before this change and held by `GeneratorBoundaryTests`. No recorded history
+changes: the fixed set, `s105131-a-credential-for-a-group`, 105,422 in `KnownFindingTests` and 104,362 stand as they were. A step that
+gives none of the fields is saved and printed as before.
 
-*Runs.* `FixedSeedTests` passes, 358 tests in 560 s. Of 56 fresh seeds, 105,001 to 105,056, all are compared to the end with no other
-difference of product and model, and 55 are clean. 105,038 fails in the ledger, in the product and the model alike, and the same way
-on `develop`, without this change. It is traced in the next section.
+**Two fixed histories** hold the counters (`Field ...`), each with a floor of 1: `p10-one-name-at-two-sites` (16 steps) and
+`fields-of-files-and-texts` (17 steps). They make 175.
 
-*Owed when P1A-1's product lands.*
+*Runs.* Seeds 106,001 to 106,020 with the default weights: 20 clean, all compared to the end, 901 s. In the product's world they gave
+a sign-in name 81 times, had one refused 90 times and cleared one 43 times, gave 5 comments and 9 summaries, 11 and 16 blank ones,
+29 media types, and 12 files of no bytes. Nothing new was found but the blank media type above, which no seed draws. The project's 535
+tests (526 before) pass: 368 of `FixedSeedTests` and 167 others.
 
-- Empty `KnownDisagreements.All`, and remove the four excuses, `NoteOutput` with its call in `WorldRun.BuildAction`, and
-  `KnownDisagreementTests`; F-6 (`Oracle.ChunkCounts`) then needs the new hash alone. The floors test prints how often each excuse was used; one at nought is stale.
-- `WorldRun` gives an embedding set of another text the hash `GenerationOutput.Of`, which changes with the product.
-- Teach the generator what the contract gained, which it does not draw yet because the product's adapter has none of it: the action
-  `StoreRunningTime`, and the properties `SetCredential.SignInName`, `Comment` and `MediaType` of a document's first and later
-  versions, `Summary` of a page's revision, and `MediaType` of an attachment. No step of a history can name them today.
-- Expect one difference the excuse for versions covers today only because the product shows no media type. The payload of the product's
-  version already has one, taken from the file's name (`text/plain` for the `.txt` names the fuzzer gives), where the model has
-  `application/octet-stream` when the write gives none (the contract's words), whatever the file's name. Shown so, it is a finding.
+*The fixed set's time.* `FixedSeedTests`, 368 tests, alone on a quiet machine: 446 s in two lanes, and 336 s in four, which it
+now has, within its budget of 400 s. The 190 runs take 888 s one after another by their own clocks in two lanes: the 15 seeds 283 s,
+the 175 histories 605 s, the two new ones 14 s.
+
+**The seeded faults.** Four patches no longer applied after P1A-1 moved the code under them (`P2-keys-compared-without-normalising`,
+`G6-G6-the-minimum-age-runs-from-chunks-stored-again`, `G18-a-generation-naming-another-root-accepted` and
+`K3-K2-the-reprojection-stores-no-running-time`); each is made again at the same place, plants the same fault, and is found: P2 by seed
+110 at step 88 (`State.Registers.Projects`), G6 by `m50` at step 26 (the generations collected), G18 by `m91` at step 121 (the outcome's
+changes) and K3 by `m64` at step 59 (the running time). Of the other patches, the 125 `faults.txt` lists apply. Two it does not list do not:
+`I21-I3-the-batch-in-hand-not-counted` (not found, below) and `OF7-X7-stopped-expunge-writes-no-audit-event` (its place taken by OF7b).
+
+*A baseline cut short.* `run-seeded-faults.ps1` gave the fuzzer 1,200 s, and a run that spends its budget starts no
+further history. The script took such a baseline for a clean one. The entry point now says what it did not reach (`[stopped at its budget] of
+...`), the script fails on a baseline that did not finish, whatever stopped it, and a fault not found by a run cut short is named as
+not finished.
+
+*The two numbers.* `-Budget`, 1,800 s, is the fuzzer's: no history starts after it. `-Limit`, 2,100 s, is the script's: the process is
+killed then, whatever it is doing. The 300 s between them are for the start of the process and the history under way when the budget
+is spent. With less between them the script warns at its start, since the limit may then kill a run inside its budget. The error names
+the one that ended the run. Before this the hosted baselines, 190 histories, took 410 s to 1,039 s.
 
 ## Seeds 105,001 to 105,600: four with findings, traced
 
@@ -2080,7 +2092,7 @@ Of the range, 56 seeds (105,057 to 105,112) are clean and compared to the end, w
 any of them, so they show only that nothing else moved. The whole seeds 105,038 and 105,382, where they act, and 100,246 and 101,245,
 which are in ruling F-8's state too, are clean and compared to the end with the last form.
 
-*Known findings.* `KnownFindingTests` holds 105,422. It fails only where a history finds something else than recorded, and
+*Known findings.* `KnownFindingTests` holds 105,422 (and, since, the blank media type of decision 134). It fails only where a history finds something else than recorded, and
 says so when one is clean, which then belongs in the fixed set. The histories of A, B and D of the seeds 104,001 to 104,600 could go there too; they were not added.
 
 ## Round twenty-one
@@ -5471,6 +5483,7 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 | The model's handler names and removal declarations (M43; round eighteen) | the oracle never reads them: removals are compared by cause and row with the table left out (E5), and a declaration the model lacks shows only as the model's own exception | the handler's name on `RowRemoval` |
 | A search for a marker (`FindText`; round eighteen) | the contract defines it (whether content survives anywhere, rows or payloads) and the oracle never calls it, so text left in chunk rows or in a seed's chunk sets after an expunge is not looked for | none in the contract: a `FindText` of each expunged page's markers after each expunge and collection, in the oracle |
 | Delivery outside an exchange (D-9, decision 74; round eighteen) | a change reaches a site only in a pull, and every pull opens with a handshake that judges the whole buffer again; a forgery of a change the receiver lacks is skipped, so a waiting change judged again by a lone arrival is never generated | a `Deliver` step: one change, delivered with no handshake |
+| A chunk's headings, location and count of tokens (G-3, decision 109; P1A-1) | every chunk of a history is a bare text, so a hash that leaves out a heading or a page, or a count of tokens lost on the way to the peer, is not found here; the specification tests of P1A-1 hold them on the product alone | chunks with those fields on `PublishGeneration`, beside the list of texts, and the stored chunks of a generation in what a site shows |
 
 ## Not reached, and next
 
