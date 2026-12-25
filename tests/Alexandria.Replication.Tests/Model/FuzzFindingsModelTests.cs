@@ -1,6 +1,8 @@
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 
 namespace Alexandria.Replication.Tests.Model;
@@ -265,11 +267,11 @@ public sealed class FuzzFindingsModelTests
 
     // ---- 14: R-1, N-2 ----------------------------------------------------------------------------
 
-    // Decision 130 (R-2): the creation writes the register it gives a value for, and no other.
+    // Decision 130 (R-2): the creation writes the register it gives a value for, and no other. It runs on the model alone, whichever implementation the run selects.
     [RuleFact("R-2", "N-2")]
     public async Task F14_only_the_register_a_policy_rows_creation_gives_is_stamped_by_it_and_its_audit_event_targets_the_policy_row()
     {
-        await using var w = await SpecWorld.TwoSites();
+        await using var w = await ModelWorld();
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p", "P"))).Value;
         var write = await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = true }));
 
@@ -460,6 +462,10 @@ public sealed class FuzzFindingsModelTests
 
         Assert.True((await w.Replication(w.A)).IncarnationOf(incarnationB)?.IsCurrent, "A holds B's row now and knows its incarnation.");
     }
+
+    /// <summary>Two sites on the model alone, whichever implementation the run selects.</summary>
+    private static async Task<SpecWorld> ModelWorld(WorldSpec? spec = null) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec ?? WorldSpec.TwoSites, TestContext.Current.CancellationToken));
 
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");

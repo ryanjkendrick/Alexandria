@@ -119,9 +119,9 @@ public sealed class DerivedPayloadModelTests
 
     // ---- D-9: what a build cannot read, whatever the change ----------------------------------------------------------------------------------------
 
-    // D-9: "a change of a known type whose payload the receiver's build cannot read, or whose payload carries a member that build does not know". Not of a publication and a set
+    // D-9 (decision 136): "a change of a known type whose payload the receiver's build cannot read, or whose payload carries a member that build does not know". Not of a publication and a set
     // alone: of every type.
-    [RuleTheory("D-9", "136")]
+    [RuleTheory("D-9")]
     [InlineData("label")]
     [InlineData("page")]
     [InlineData("revision")]
@@ -155,8 +155,8 @@ public sealed class DerivedPayloadModelTests
 
     // ---- D-7, D-4: the order of the reasons --------------------------------------------------------------------------------------------------------
 
-    // D-7: a contradiction is judged "after step 3 and before step 4", so where the source has not arrived too; another page than the source has only "after step 4".
-    [RuleTheory("D-7", "D-4", "135", "136")]
+    // D-7 (decisions 135 and 136): a contradiction is judged "after step 3 and before step 4", so where the source has not arrived too; another page than the source has only "after step 4".
+    [RuleTheory("D-7", "D-4")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -189,8 +189,8 @@ public sealed class DerivedPayloadModelTests
         (await w.Disposition(w.B, delivered.Change)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault), "decision 136, once the source is here");
     }
 
-    // D-7: unknown (step 3) comes before the contradiction, and the skew check (step 2) before both.
-    [RuleFact("D-7", "D-9", "T-4", "135")]
+    // D-7 (decision 135): unknown (step 3) comes before the contradiction, and the skew check (step 2) before both.
+    [RuleFact("D-7", "D-9", "T-4")]
     public async Task A_contradicting_change_that_is_beyond_the_skew_bound_is_deferred_and_rejected_once_it_has_passed()
     {
         await using var w = await ModelWorld();
@@ -210,9 +210,9 @@ public sealed class DerivedPayloadModelTests
         (await w.Disposition(w.B, forged)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault), "after step 2");
     }
 
-    // D-4: "One that gives another page or document than its source has is rejected after step 2 and before step 3": B does not serve the space, which discards the sound set at
+    // D-4 (decision 136): "One that gives another page or document than its source has is rejected after step 2 and before step 3": B does not serve the space, which discards the sound set at
     // step 3.
-    [RuleFact("D-4", "136")]
+    [RuleFact("D-4")]
     public async Task A_set_of_another_page_is_rejected_where_the_sound_one_would_be_discarded_for_its_space()
     {
         await using var w = await ModelWorld();
@@ -231,7 +231,7 @@ public sealed class DerivedPayloadModelTests
 
     // The data model (decision 136): the set gives the versions and the configuration of its generation, "so that step 5 of D-4 can rank the set before the generation's row is
     // here". B holds the higher generation, embedded, and receives the set of the lower one without its row.
-    [RuleTheory("D-4", "P-8", "136")]
+    [RuleTheory("D-4", "P-8")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_set_whose_generation_is_not_here_is_ranked_by_what_it_gives(bool lower)
@@ -258,8 +258,8 @@ public sealed class DerivedPayloadModelTests
         }
     }
 
-    // P-8: the active configuration ranks before every version. B holds the generation under it, embedded, and the set gives another configuration and a later extractor.
-    [RuleFact("D-4", "P-8", "136")]
+    // P-8, D-4 (decision 136): the active configuration ranks before every version. B holds the generation under it, embedded, and the set gives another configuration and a later extractor.
+    [RuleFact("D-4", "P-8")]
     public async Task A_set_of_a_configuration_that_is_not_active_ranks_below_whatever_its_versions()
     {
         await using var w = await ModelWorld();
@@ -278,9 +278,9 @@ public sealed class DerivedPayloadModelTests
         delivered.Disposition.AssertDisposition(ChangeDisposition.Discarded(5), "the active configuration's generation is embedded here");
     }
 
-    // G-1, N-2: the identifiers in a set are two, and either may be the one that is wrong. The set keeps its own, which is that of the generation the values beside it give, and
+    // G-1, N-2 (decision 131): the identifiers in a set are two, and either may be the one that is wrong. The set keeps its own, which is that of the generation the values beside it give, and
     // names another generation.
-    [RuleFact("D-7", "G-1", "131")]
+    [RuleFact("D-7", "G-1")]
     public async Task A_set_that_names_another_generation_under_its_right_identifier_contradicts_itself()
     {
         await using var w = await ModelWorld();
@@ -333,7 +333,7 @@ public sealed class DerivedPayloadModelTests
     }
 
     // A set that names another page than its source has, or a generation of another source, is one every other site would reject (decision 136): it is not written.
-    [RuleTheory("D-7", "D-4", "136")]
+    [RuleTheory("D-7", "D-4")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_local_set_that_every_other_site_would_reject_is_refused_as_invalid(bool anotherPage)
@@ -358,7 +358,7 @@ public sealed class DerivedPayloadModelTests
     // ---- R-2, P-10 (decision 130): what a directory's entry says of a row the site holds ------------------------------------------------------------
 
     // "Where it differs from the stored value", in one update of what differs; an entry that was not asked whether the principal is disabled says nothing of it.
-    [RuleTheory("R-2", "N-2", "130")]
+    [RuleTheory("R-2", "N-2")]
     [InlineData("One", null, false, false)]
     [InlineData("One", true, false, false)]
     [InlineData("Two", null, true, false)]
@@ -381,9 +381,9 @@ public sealed class DerivedPayloadModelTests
         Assert.Equal(writesDisabled ? new Register<bool>(false, again.Changes[0].Hlc) : before.IsDisabled, row.IsDisabled);
     }
 
-    // ---- T-6: the answer of the override -----------------------------------------------------------------------------------------------------------
+    // ---- T-6 (decision 139): the answer of the override -----------------------------------------------------------------------------------------------------------
 
-    [RuleFact("T-6", "139")]
+    [RuleFact("T-6")]
     public async Task A_refused_override_and_every_other_write_say_nothing_of_what_is_still_deferred()
     {
         await using var w = await ModelWorld();
@@ -398,7 +398,7 @@ public sealed class DerivedPayloadModelTests
 
     // ---- G-8 (decision 129): what a seed or a peer gives with a text that is refused ----------------------------------------------------------------
 
-    [RuleTheory("G-8", "R-9", "129")]
+    [RuleTheory("G-8", "R-9")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_chunk_set_with_a_text_that_is_refused_is_not_stored_whoever_gives_it(bool served)

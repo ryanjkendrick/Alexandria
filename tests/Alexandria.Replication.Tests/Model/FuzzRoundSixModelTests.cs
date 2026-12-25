@@ -1,6 +1,8 @@
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
 
@@ -136,10 +138,11 @@ public sealed class FuzzRoundSixModelTests
     // Seed 47: the sites converge; B is set to rules 2 with minimum 2; a seed is exported at A and B is seeded from it; B pulls from A. B holds no report from A until then,
     // and the alert that a peer is below the minimum stands from the peer's last report: there is none. A's answer carries rules 1, and B refuses it: decision 137 has an
     // answer refused for the rule version record the versions of its sender, "so that this alert can stand", which overrules the "no alert" this test once ended with.
-    [RuleFact("P-9", "137")]
+    // It runs on the model alone, whichever implementation the run selects.
+    [RuleFact("P-9")]
     public async Task F109_the_below_minimum_alert_stands_from_the_peers_last_report_and_there_is_no_alert_with_no_report()
     {
-        await using var w = await SpecWorld.TwoSites();
+        await using var w = await ModelWorld();
         await w.Settle();
         await w.SetBuild(w.B, Builds.Rules(2, 2));
         var seed = await w.ExportSeed(w.A);
@@ -312,6 +315,10 @@ public sealed class FuzzRoundSixModelTests
         var alert = Assert.Single((await w.Report(w.A)).AssertAlertActive(AlertKind.HlcAheadOfWallClock));
         Assert.Equal(siteA, alert.Origin);
     }
+
+    /// <summary>Two sites on the model alone, whichever implementation the run selects.</summary>
+    private static async Task<SpecWorld> ModelWorld(WorldSpec? spec = null) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec ?? WorldSpec.TwoSites, TestContext.Current.CancellationToken));
 
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
