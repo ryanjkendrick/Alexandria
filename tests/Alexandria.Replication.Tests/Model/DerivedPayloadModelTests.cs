@@ -258,6 +258,41 @@ public sealed class DerivedPayloadModelTests
         }
     }
 
+    // D-4: "every set buffered for a source is judged again whenever a generation of that source is published, embedded or collected at the site". B holds the sets of a lower and a
+    // higher generation, and the row of neither. It publishes the higher one: that applies its set, which embeds the generation, and the set of the lower one then ends at step 5,
+    // whichever of the two comes first in the order of the buffer.
+    [RuleTheory("D-4", "P-8", "D-5")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_waiting_set_ends_at_step_5_in_the_transaction_that_applies_the_set_of_a_higher_generation(bool lowerFirst)
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A, "other");
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var sets = new Dictionary<int, ChangeRef>();
+        foreach (var extractor in new[] { 1, 2 })
+        {
+            var published = await Forging.PublishAssertCommitted(w, w.A, revision, page, d.Configuration, Forging.ChunksOf("text"), extractor: extractor);
+            sets[extractor] = (await EmbedAssertCommitted(w, w.A, revision, page, published.Value.Generation, d.Space)).Changes[0];
+        }
+
+        foreach (var extractor in lowerFirst ? new[] { 1, 2 } : [2, 1])
+        {
+            sets[extractor] = Assert.Single((await w.DeliverForged(w.B, sets[extractor], new Forgery.OtherCoordinates())).Delivered).Change;
+            (await w.Replication(w.B)).AssertBufferHolds(sets[extractor], BufferReason.AwaitingGeneration);
+        }
+
+        AssertSetup(sets[1].Coordinates.Stream == sets[2].Coordinates.Stream && sets[1].Coordinates.Sequence < sets[2].Coordinates.Sequence == lowerFirst, "the sets to wait in the order asked for");
+
+        await Forging.PublishAssertCommitted(w, w.B, revision, page, d.Configuration, Forging.ChunksOf("text"), extractor: 2);
+
+        (await w.Disposition(w.B, sets[2])).AssertDisposition(ChangeDisposition.Applied, "its generation is here");
+        (await w.Disposition(w.B, sets[1])).AssertDisposition(ChangeDisposition.Discarded(5), "a higher-ranked generation is embedded here");
+        (await w.Replication(w.B)).AssertBufferEmpty();
+    }
+
     // P-8, D-4 (decision 136): the active configuration ranks before every version. B holds the generation under it, embedded, and the set gives another configuration and a later extractor.
     [RuleFact("D-4", "P-8")]
     public async Task A_set_of_a_configuration_that_is_not_active_ranks_below_whatever_its_versions()

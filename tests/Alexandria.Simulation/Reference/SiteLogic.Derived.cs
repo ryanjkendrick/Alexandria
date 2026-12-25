@@ -759,6 +759,18 @@ internal sealed partial class SiteLogic
             return;
         }
 
+        // D-4: "every set buffered for a source is judged again whenever a generation of that source is published, embedded or collected at the site": a set applied here embeds one,
+        // so those that go on waiting are judged again, in the same order, until a round applies none.
+        while (JudgeWaitingSets(waiting, fromBuffer, movedInThis))
+        {
+            waiting.RemoveAll(r => !r.Awaiting);
+        }
+    }
+
+    /// <summary>One round of <see cref="RetryAwaiting"/>. Returns whether it applied a set.</summary>
+    private bool JudgeWaitingSets(List<ChangeRecord> waiting, List<DeliveredChange>? fromBuffer, HashSet<ChangeRecord>? movedInThis)
+    {
+        var applied = false;
         var rows = Rows();
         foreach (var record in waiting)
         {
@@ -773,6 +785,7 @@ internal sealed partial class SiteLogic
             var outcome = JudgeSet(record, rows);
             if (outcome is not null)
             {
+                applied |= outcome.Kind == DispositionKind.Applied;
                 record.Awaiting = false;
                 record.Disposition = outcome;
                 var change = record.Envelope;
@@ -783,6 +796,8 @@ internal sealed partial class SiteLogic
                 });
             }
         }
+
+        return applied;
     }
 
     // ---- Site-local bookkeeping after each transaction (G-6, G-7) -----------------------------------------------------
