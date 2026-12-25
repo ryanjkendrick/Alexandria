@@ -104,7 +104,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// </summary>
     public List<ChangeRecord> Counted() => Recomputation.Counted(Store.Records.Where(r => !AwaitsItsTurn(r)), Store.BaseRows, Build);
 
-    /// <summary>X-2: a received purge that has not been judged yet. No transaction ends with one that could be: it is judged in the transaction that lets it be.</summary>
+    /// <summary>X-2: a received purge that has not been judged yet: it is judged at its own turn, in a transaction of its own (X-4).</summary>
     private static bool AwaitsItsTurn(ChangeRecord record) => record.Envelope.Operation == OperationKind.Purge && !record.Own && record.Disposition is null;
 
     /// <summary>The registers, recomputed from nothing.</summary>
@@ -352,7 +352,8 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         // and does not pass the received cursor's applied watermark. T-4 (decision 75, M59): the check reads the change's own physical time and nothing
         // of its stream; that a later change of a stream never passes while an earlier one is held is a consequence for what an origin writes, not a
         // second check, so a change claiming a later sequence and an earlier time than one held passes it and goes on to the checks that follow.
-        if (BeyondSkew(change.Hlc))
+        // D-5: in a batch, what the skew check has held, of this batch or before it, holds the later changes of the stream whose HLC is no lower, though the clock has moved.
+        if (!PassesTheSkewCheck(change, _batchHolds))
         {
             record.Deferred = true;
             return new DeliveredChange(reference, change.Type) { Buffered = BufferReason.ClockSkew };
@@ -372,12 +373,6 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         : IdentifierOrder.Incarnations.Compare(a.Stream.Incarnation, b.Stream.Incarnation) is var byIncarnation && byIncarnation != 0 ? byIncarnation
         : a.Envelope.Coordinates.Sequence.CompareTo(b.Envelope.Coordinates.Sequence));
 
-    /// <summary>
-    /// D-5, decision 59 (n107, c60): set while a pulled batch, or the part of one that a purge bounds (X-4), is being applied. A waiting change is judged again at the end of
-    /// the transaction that brings what it waits for, not at the moment that arrives.
-    /// </summary>
-    public bool BatchJudging { get; set; }
-
     /// <summary>D-1, D-2: the entities that exist for the changes that have joined: the loaded rows', the purged ones, and every row a joined change created.</summary>
     private HashSet<EntityRef> JoinedEntities(List<ChangeRecord> prefix)
     {
@@ -391,69 +386,26 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         return existing;
     }
 
-    /// <summary>
-    /// D-5, decision 59 (n61): the changes that join now, in the order they are judged. The change that has just arrived comes first; the buffered changes it released follow
-    /// in <see cref="BufferOrder"/>, each once what it depends on has joined (D-1), so that a dependency always joins before the change that waits for it. X-2: a purge
-    /// enters the purge set at its own turn: what was judged before it was judged without it, what names its entity in its purge scope after it is no longer judged but a
-    /// no-op (X-5, <see cref="Scrub"/>), and what depends on its entity follows it (D-2).
-    /// </summary>
-    private List<ChangeRecord> JudgementOrder(List<ChangeRecord> pending, ChangeRecord? subject, List<ChangeRecord> prefix)
-    {
-        if (BatchJudging && subject is not null)
-        {
-            // D-5, decision 59 (n107, c60): inside a pulled batch only the change that has just arrived joins, and only if what it depends on has already joined; what it
-            // releases, and the change itself where it depends on something released, are judged at the end of the batch's transaction.
-            return pending.Contains(subject) && Recomputation.MissingDependencies(subject.Envelope, JoinedEntities(prefix)).Count == 0 ? [subject] : [];
-        }
-
-        var existing = JoinedEntities(prefix);
-        var remaining = new List<ChangeRecord>(pending);
-        var ordered = new List<ChangeRecord>();
-        while (remaining.Count != 0)
-        {
-            var ready = remaining.Where(r => Recomputation.MissingDependencies(r.Envelope, existing).Count == 0).ToList();
-            if (ready.Count == 0)
-            {
-                break; // what it depends on was made a no-op by a purge judged before it: it goes on waiting.
-            }
-
-            var next = subject is not null && ready.Contains(subject) ? subject
-                : ready.Min(BufferOrder)!;
-            ordered.Add(next);
-            remaining.Remove(next);
-            existing.UnionWith(Recomputation.Creates(next.Envelope));
-            if (next.Envelope.Operation == OperationKind.Purge)
-            {
-                existing.Add(next.Envelope.Entity);
-                remaining.RemoveAll(r => IsInScopeOf(next, r));
-            }
-        }
-
-        return ordered;
-    }
-
-    /// <summary>X-2, X-5: whether <paramref name="purge"/> makes a no-op or a stub of <paramref name="record"/>, which no purge ever becomes.</summary>
-    private static bool IsInScopeOf(ChangeRecord purge, ChangeRecord record) =>
-        record.Envelope.Operation != OperationKind.Purge && record.Envelope.PurgeScope.Entities.Contains(purge.Envelope.Entity);
-
     /// <summary>The received changes that would leave the buffer now, those that a purge among them would make a no-op were it judged first included.</summary>
     private List<ChangeRecord> Pending(List<ChangeRecord> counted) =>
         [.. (Store.Records.Any(AwaitsItsTurn) ? counted.Union(Recomputation.Counted(Store.Records, Store.BaseRows, Build)) : counted).Where(r => !r.Own && r.Disposition is null)];
 
     /// <summary>
-    /// D-1, D-9: judges the buffer again. Every change that counts now and has no disposition yet
-    /// joins the set, one at a time in the order of <see cref="JudgementOrder"/>; its disposition is found by
-    /// comparing the rows before and after it joins (D-7). Returns the fate of
-    /// <paramref name="subject"/>, which is buffered if it did not join. Where <paramref name="only"/> is given, no other change is judged.
+    /// D-1, D-7, D-9: judges the change that has just arrived, <paramref name="subject"/>, or these, in <see cref="BufferOrder"/>. Each that counts now joins the set, one at a time;
+    /// its disposition is found by comparing the rows before and after it joins (D-7). What they release is judged by <see cref="JudgeWhatWaited"/>, at the end of the
+    /// transaction. Returns the fate of <paramref name="subject"/>, which is buffered if it did not join.
     /// </summary>
-    public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? movedOnRelease = null, HashSet<ChangeRecord>? only = null)
+    private DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? movedOnRelease = null, List<ChangeRecord>? these = null)
     {
         JudgeArrived(); // D-9 (decision 74): a change whose dependencies have arrived is judged under the build the site runs now.
         var counted = Counted();
         var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
         var rows = Recomputation.Registers(prefix, Store.BaseRows);
+        var existing = JoinedEntities(prefix);
         DeliveredChange? result = null;
-        foreach (var record in JudgementOrder([.. Pending(counted).Where(r => only?.Contains(r) ?? true)], subject, prefix))
+        foreach (var record in Pending(counted)
+            .Where(r => (ReferenceEquals(r, subject) || (these?.Contains(r) ?? false)) && Recomputation.MissingDependencies(r.Envelope, existing).Count == 0)
+            .Order(BufferOrder).ToList())
         {
             var (disposition, next) = Join(record, prefix, rows);
             if (disposition is null)
@@ -520,11 +472,6 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             {
                 fromBuffer.Add(delivered);
             }
-        }
-
-        if (!BatchJudging)
-        {
-            RetryAwaiting(fromBuffer, movedOnRelease); // D-5, decision 59: inside a pulled batch, sets waiting for a generation are judged again at the end of the transaction.
         }
 
         fromBuffer.AddRange(Scrub(movedOnRelease)); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.

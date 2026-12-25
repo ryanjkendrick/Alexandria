@@ -394,92 +394,7 @@ internal sealed partial class SiteLogic
     private bool BeyondSkew(Hlc hlc) =>
         hlc.PhysicalMilliseconds > Math.Max(WallMilliseconds, Store.LastHlc?.PhysicalMilliseconds ?? 0) + BoundMilliseconds;
 
-    /// <summary>T-4: the buffer is judged again in every exchange: a deferred change that passes the check now is released, and moves the clock.</summary>
-    private HashSet<ChangeRecord> ReleaseDeferred(List<DeliveredChange> fromBuffer, OriginStream? only = null)
-    {
-        // T-4: the deferred changes of a stream are judged again in sequence order; no later change passes while an earlier one is held (D-7). D-5, decision 59 (n61): the
-        // streams are taken in the order a pull takes them, ascending site identifier and then incarnation identifier, not in the order their changes came. D-5: where the
-        // whole buffer is judged again, at a handshake, what else leaves it is taken in the same one order: a change that comes before a deferred one is judged before it.
-        var released = new HashSet<ChangeRecord>();
-        List<ChangeRecord> others = only is null ? Pending(Counted()) : [];
-        foreach (var stream in Store.Records.Where(r => r.Deferred && (only is null || r.Stream == only)).Select(r => r.Stream).Distinct()
-            .OrderBy(s => s.Site, IdentifierOrder.Sites).ThenBy(s => s.Incarnation, IdentifierOrder.Incarnations).ToList())
-        {
-            foreach (var record in Store.Records.Where(r => r.Deferred && r.Stream == stream).OrderBy(r => r.Envelope.Coordinates.Sequence).ToList())
-            {
-                if (!record.Deferred)
-                {
-                    continue; // X-2: a purge released before it in this judging made it a no-op, which leaves the skew buffer without passing the check.
-                }
-
-                if (BeyondSkew(record.Envelope.Hlc))
-                {
-                    break;
-                }
-
-                JudgeBefore(record, others, fromBuffer, released);
-                if (!record.Deferred)
-                {
-                    continue; // X-2: a purge judged before it made it a no-op.
-                }
-
-                record.Deferred = false;
-                AdvanceTo(record.Envelope.Hlc);
-                released.Add(record);
-                JudgeReleased(record, fromBuffer, released); // T-4, D-7 (finding 98): each is judged as it is released, so a revision deferred before its own purge is applied and then stubbed by it.
-            }
-        }
-
-        return released;
-    }
-
-    /// <summary>D-5: judges those of <paramref name="others"/> that come before <paramref name="record"/> in the buffer's order; what waits for them is left to the end of the transaction.</summary>
-    private void JudgeBefore(ChangeRecord record, List<ChangeRecord> others, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord> released)
-    {
-        var before = others.Where(r => r.Disposition is null && BufferOrder.Compare(r, record) < 0).ToHashSet();
-        if (before.Count == 0)
-        {
-            return;
-        }
-
-        var batch = BatchJudging;
-        BatchJudging = true;
-        try
-        {
-            Rejudge(null, fromBuffer, released, only: before);
-        }
-        finally
-        {
-            BatchJudging = batch;
-        }
-    }
-
-    /// <summary>
-    /// T-4, D-7 (finding 98): a change released from the skew buffer is judged as it is released, alone, where what it depends on has joined. D-5 (round fourteen, M11:
-    /// n61): one that then waits for a change still in the buffer, and every change that waited for what it brings, is judged again as any change that waits for a
-    /// dependency is: at the end of that transaction, after every change the judging released, by the caller's judging of the buffer.
-    /// </summary>
-    private void JudgeReleased(ChangeRecord record, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord> released)
-    {
-        // D-9, T-6: a change released from the skew buffer is judged again under the build the site now runs, whichever route releases it (an exchange, which has judged the
-        // whole buffer under that build already, or the override), so its form is derived from the purge set as that build reads it.
-        record.Judged(Build);
-        var batch = BatchJudging;
-        BatchJudging = true;
-        try
-        {
-            if (Rejudge(record, fromBuffer, released) is { Disposition: not null } judged)
-            {
-                fromBuffer.Add(judged);
-            }
-        }
-        finally
-        {
-            BatchJudging = batch;
-        }
-    }
-
-    /// <summary>T-6: the override passes the changes of one origin deferred for skew through the check as they are, moves the clock to each, and does nothing else.</summary>
+    /// <summary>T-6: the override passes the changes of one origin deferred for skew through the check as they are, and does nothing else: this is its first transaction.</summary>
     private WriteOutcome<Done> AcceptSkew(AcceptSkew write)
     {
         var origin = Context.Directory.IdOf(write.Origin);
@@ -497,19 +412,15 @@ internal sealed partial class SiteLogic
             return new WriteOutcome<Done>(default, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.LogicalCounterExhausted }, ValueList<ChangeRef>.Empty);
         }
 
-        // T-4, T-6, D-7 (ruling of P0-17, finding 98): the changes it passes are judged in stream order, one at a time, so that a revision deferred
-        // before its own purge is applied and then stubbed by the purge; it is a no-op only if it was received as a stub.
-        var released = new HashSet<ChangeRecord>();
+        // T-6, X-4 (decision 139): "The override first raises the site's HLC over every change of the named origin that is deferred for skew and writes its audit event, stamped after
+        // them, in one transaction; it is refused there or not at all. Those changes are then judged, each purge among them in a transaction of its own (X-4), and they pass
+        // the skew check because the reference time has reached them". Until then they stay deferred, and where the site stops in between the next exchange passes them.
         foreach (var record in held)
         {
-            record.Deferred = false;
             AdvanceTo(record.Envelope.Hlc);
-            released.Add(record);
-            JudgeReleased(record, [], released);
         }
 
-        Rejudge(null, [], released); // D-5 (round fourteen, M11): what waits is judged at the end, after every change the override released.
-
+        AcceptedOverride = new JudgingProgress { Overridden = held.Select(r => r.Envelope.Id).ToHashSet() };
         var tx = Begin(write.Actor);
         AddAudit(tx, AuditClass.Administrative, AuditActions.SkewAccepted, new EntityRef(EntityKind.Site, new EntityId(origin.Value)));
         return tx.Done(default(Done));

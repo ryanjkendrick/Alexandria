@@ -638,10 +638,11 @@ public sealed class FuzzRoundFourteenModelTests
     }
 
     // (c) The same old instance B receives B#2's title of A's page, and then A's expunge of the page, all deferred for skew. One handshake releases them: B#2's title,
-    // B's stream first, waits for the page; A's creation of the page is applied and A's purge then stubs the title, which leaves the buffer as a no-op. All of that is
-    // one transaction, in which the title passed the skew check: its one entry says so (the contract). The model's entry said false.
+    // B's stream first, passes the skew check and waits for the page; A's creation of the page is applied, and the title at the end of that transaction, before A's purge has
+    // its own (X-4, decision 139; the model once made it a no-op, in one transaction with the purge). The title passed the skew check in the transaction that applied it: its
+    // one entry says so (the contract). The purge then removes the page.
     [RuleFact("T-4", "X-5", "D-5", "T-3")]
-    public async Task M14_a_change_released_from_skew_and_stubbed_by_a_purge_in_the_same_transaction_says_it_moved_the_clock()
+    public async Task M14_a_change_released_from_skew_that_waits_and_is_applied_in_the_same_transaction_says_it_moved_the_clock()
     {
         await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
@@ -662,8 +663,9 @@ public sealed class FuzzRoundFourteenModelTests
         var released = await w.Handshake(w.B, w.A);
 
         var entry = released.FromBufferOf(retitled);
-        Assert.Equal(ChangeDisposition.NoOpPurged, entry?.Disposition);
-        Assert.True(entry!.MovedClock, "the entry of a change that passed the skew check in this transaction and was stubbed in it");
+        Assert.Equal(ChangeDisposition.Applied, entry?.Disposition);
+        Assert.True(entry!.MovedClock, "the entry of a change that passed the skew check in this transaction and was applied in it");
+        Assert.False((await w.Registers(w.B)).Pages.ContainsKey(page.Id), "the purge, in the next, removes the page");
     }
 
     // ---- M10, l46: I-7, the contract on HighWaterMark ---------------------------------------------------------------------------------

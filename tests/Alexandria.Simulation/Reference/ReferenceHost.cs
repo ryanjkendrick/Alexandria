@@ -178,6 +178,27 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return (WriteOutcome<T>)(object)outcome;
         }
 
+        if (write is AcceptSkew)
+        {
+            // T-6 (decision 139): every refusal, the clock and the audit event in one transaction; then the changes it passes are judged, in parts (X-4).
+            SiteLogic.JudgingProgress? accepted = null;
+            var answer = await Transact(
+                l =>
+                {
+                    var result = l.Write(write);
+                    accepted = l.AcceptedOverride;
+                    return result;
+                },
+                storesWhen: o => o.Refusal is null,
+                rollsBackWhen: o => o.Refusal is not null);
+            if (answer.Refusal is null && accepted is not null)
+            {
+                await GoOnJudging(accepted);
+            }
+
+            return answer;
+        }
+
         // K-2: a write that is refused commits nothing and stores nothing. T-5, decision 67 (round seventeen, M27): "A write that is refused accepts no time, whatever it is
         // refused for ...: a refused write changes nothing." Whatever the write found on the way in (a time accepted on the operating system's flag, a corroboration
         // reading, an acceptance owed and settled) is not kept when it ends refused, at whatever point of it the refusal comes.
@@ -258,7 +279,26 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         var json = Wire.Read(answer);
         _handshakeBy = (responder.Peer, SiteLogic.ReadBy(json));
-        return await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, []));
+        var judging = new SiteLogic.JudgingProgress();
+        var handshake = await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, judging));
+        return judging.Started ? handshake with { FromBuffer = new ValueList<DeliveredChange>([.. handshake.FromBuffer, .. await GoOnJudging(judging)]) } : handshake;
+    }
+
+    /// <summary>
+    /// X-4 (decision 139): the parts of a judging of the buffer that are still to run, each a transaction, one after another: a purge that the judging releases has one of its
+    /// own. What stops the site between two of them leaves the parts before committed, and the rest of the buffer as it was.
+    /// </summary>
+    private async Task<List<DeliveredChange>> GoOnJudging(SiteLogic.JudgingProgress judging)
+    {
+        var fromBuffer = new List<DeliveredChange>();
+        while (!judging.Done)
+        {
+            var part = new List<DeliveredChange>();
+            await Transact(l => l.GoOnJudging(judging, part));
+            fromBuffer.AddRange(part);
+        }
+
+        return fromBuffer;
     }
 
     /// <summary>I-10: the instance that answered the last handshake and the incarnation it named, by which each request of that exchange is judged before it is made.</summary>

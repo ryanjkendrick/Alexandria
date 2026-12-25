@@ -516,11 +516,13 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
-    /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence.
+    /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence. It runs the first part of the judging of the buffer (T-4, X-4), and
+    /// leaves in <paramref name="judging"/> where that stands.
     /// </summary>
-    public PullHandshake EvaluateHandshake(SiteId peerSite, JsonObject answer, List<DeliveredChange> fromBuffer)
+    public PullHandshake EvaluateHandshake(SiteId peerSite, JsonObject answer, JudgingProgress judging)
     {
         var result = (string)answer["Result"]!;
+        var fromBuffer = new List<DeliveredChange>();
 
         // I-10: the answer reports how far the responder has received every stream it knows, with the identifier of the change there. The puller compares what it says of
         // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back. Of a stream of
@@ -658,14 +660,16 @@ internal sealed partial class SiteLogic
             LowerMarkTo(peerSite, entries);
         }
 
-        // T-4: the buffer is judged again in every exchange, under the build as it is now.
-        foreach (var record in Store.Records)
+        // T-4: the buffer is judged again in every exchange, under the build as it is now, each change at its turn (D-5). X-4 (decision 139): this is the first part, in the
+        // transaction that records the handshake; where a purge bounds it, the host runs the parts that follow, each a transaction of its own.
+        foreach (var record in Store.Records.Where(r => r.Own || r.Disposition is not null))
         {
             record.Judged(Build); // D-9 (decision 74): judged, so its form is next derived from the whole purge set, where the build reads it.
         }
 
-        var released = ReleaseDeferred(fromBuffer);
-        Rejudge(null, fromBuffer, released);
+        var released = new HashSet<ChangeRecord>();
+        JudgePart(judging, fromBuffer, released, began: true);
+        JudgeWhatWaited(fromBuffer, released);
 
         var streams = new List<StreamExtent>();
         // K-1, I-7, X-3 (M73): what this site holds of its peer's pruned history is the peer's own report, taken from its current incarnation: an answer from any other
@@ -716,8 +720,10 @@ internal sealed partial class SiteLogic
         // I-7, decision 58 (n119): a restore whose peer has pruned what its replay still needs stops at that check, and the check is made at every handshake: the step moves
         // when the handshake shows it, not when the restore is next completed. I-7 (e10, e77): only what the replay still needs counts, a stream below its mark, or any while
         // the mark is pending; what was pruned above a mark already reached is not needed.
+        // X-4 (decision 139): "needed" is read from what the site has received: the gap lies above that, so where the mark does not, what was pruned is above the mark, which "stops
+        // nothing", whatever still waits in the buffer or for the parts of the judging that follow this one.
         // Decision 80 (M81): no rule asks for a peer row before a restore stops (I-6 takes the mark "whether or not the restore holds a row for it").
-        if (shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
+        if (shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Received(s) < needed))
             && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;
