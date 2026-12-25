@@ -138,7 +138,7 @@ public sealed class RejectedPublicationTests
     }
 
     /// <summary>A's publication of the chunks "right", which A's log then holds with another text under the same hash.</summary>
-    private static async Task<WriteOutcome<GenerationPublished>> PublishDamaged(SpecWorld w, EntityRef source, EntityRef root, EntityRef configuration, int extractor)
+    internal static async Task<WriteOutcome<GenerationPublished>> PublishDamaged(SpecWorld w, EntityRef source, EntityRef root, EntityRef configuration, int extractor)
     {
         var published = await Forging.PublishAssertCommitted(w, w.A, source, root, configuration, ChunksOf("right"), extractor);
         await w.Act(new ForgeInLog(w.A, published.Last(), published.Last(), PublicationWith(ChunksOf("right"), ChunkFault.AnotherText)));

@@ -99,7 +99,8 @@ public sealed class OverrideStagesTests
         await AssertAllPassed(w, deferred);
     }
 
-    // A part of the judging fails: the first of them, the purge, or one after it.
+    // The store fails in a part of the judging: the first of them, the purge, or one after it. A failure that is not of the
+    // store comes out as the fault it is (decision 142), which no action here can make.
     // Catches: a failure of a later part that comes out as the override's refusal or as an exception, though the clock
     // was raised and the event stands; an answer that says nothing of what is still deferred, or counts what was
     // passed; the changes of the failed part counted as passed.
