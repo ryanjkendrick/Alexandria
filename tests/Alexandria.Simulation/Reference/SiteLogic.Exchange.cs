@@ -223,10 +223,16 @@ internal sealed partial class SiteLogic
     /// </summary>
     public static List<IncarnationEntry> Known(IEnumerable<IncarnationEntry> report) => [.. report.Where(e => !SaysNothingOfItsIncarnation(e))];
 
+    /// <summary>
+    /// G-3, I-7: a change that its own rule rejected "is kept in the log", and is served from there as any change of the stream is, or the site whose stream it is could never
+    /// replay past it. A forged change that was rejected is no part of the stream: it moved no cursor, and its coordinates are none its origin reaches (I-10).
+    /// </summary>
+    private static bool IsServed(ChangeRecord record) => !(record.Forged && record.Disposition is { Kind: DispositionKind.Rejected });
+
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
     private Sequence ServedFrom(OriginStream stream)
     {
-        var rows = Store.Records.Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected }).Select(r => r.Envelope.Coordinates.Sequence.Value).ToList();
+        var rows = Store.Records.Where(r => r.Stream == stream && IsServed(r)).Select(r => r.Envelope.Coordinates.Sequence.Value).ToList();
         return rows.Count == 0 ? new Sequence(Received(stream).Value + 1) : new Sequence(rows.Min());
     }
 
@@ -476,7 +482,7 @@ internal sealed partial class SiteLogic
         var gap = after + 1 < ServedFrom(stream).Value;
         var changes = Store.Records
             .Where(r => !gap)
-            .Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected })
+            .Where(r => r.Stream == stream && IsServed(r))
             .Where(r => r.Envelope.Coordinates.Sequence.Value > after && r.Envelope.Coordinates.Sequence.Value <= through)
             .OrderBy(r => r.Envelope.Coordinates.Sequence)
             .Take(limit)

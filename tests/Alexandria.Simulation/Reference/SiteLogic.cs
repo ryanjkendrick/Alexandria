@@ -550,6 +550,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             return (ChangeDisposition.Rejected(RejectionReason.SecondWrite), before);
         }
 
+        // D-7, G-3 (decisions 123 and 125): "none of its rows is stored: no generation and no chunk. The change itself is kept in the log, as any change is that its own rule
+        // rejects." G-3 says it of every received publication, so it comes before what the site holds of the generation is asked.
+        if (change.Operation == OperationKind.PublishGeneration && IsAtFault(record.Body))
+        {
+            return (ChangeDisposition.Rejected(RejectionReason.Fault), before);
+        }
+
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
         if (isCreation || operation == "SetMember" || operation == "PublishGeneration")
         {
