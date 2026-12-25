@@ -77,11 +77,14 @@ of an embedding set, share the coordinates recorded for the set. The `ProjectId`
 or document also records the coordinates of the write it holds (`ProjectIdOrigin`), not of the write
 last applied, because only that converges. A row with a derived identifier that two sites, or two
 incarnations of one site, created records the coordinates of the creation that wins under its rule:
-the origin site of the source for a generation or a vector (G-3, G-4), otherwise the lowest site id
-and then the lowest HLC (N-2). Both sites therefore record the same coordinates, whichever creation
-each saw first. A setting's row is such a row: a creation that comes before every creation of it
-already held moves the recorded coordinates, and so has changed the row, though the value written
-under the higher HLC stands.
+for a generation or a vector the origin site of the source first (G-3, G-4), then for every such row
+the lowest site id, and then the lowest HLC (N-2). The HLC of that creation is recorded with its
+coordinates. Both are part of the row and not of the log: a seed and a backup carry them, and
+pruning the change leaves them, so that another creation is judged against the one recorded however
+the row came to the site, and no row counts as the earliest because its change is not held. Both
+sites therefore record the same coordinates, whichever creation each saw first. A setting's row is
+such a row: a creation that comes before every creation of it already held moves the recorded
+coordinates, and so has changed the row, though the value written under the higher HLC stands.
 
 **N-4. Nothing refers to a change identifier.** No dependency, projection or rule names a change
 or needs the change log to be evaluated. Seeds carry no log and the log is pruned, so a rule over
@@ -215,8 +218,8 @@ completion, so that it goes on once the wall clock has passed the counter's mill
 the service attempts it too. A loaded instance that has not adopted, its adoption refused as a write
 is or as uncorroborated, or not finished, attempts the adoption when it starts, as the load did: it
 asks its peer where it has one and makes every check an adoption makes, and where it is refused
-again it stays as it was. One that the pruned-history check has stopped is not attempted again
-(I-9).
+again it goes on having adopted nothing, and records why (K-2) and what its peer answered (K-4). One
+that the pruned-history check has stopped is not attempted again (I-9).
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
 passes the changes deferred for skew through the skew check as they are, and does nothing else:
@@ -546,23 +549,24 @@ that row has arrived, and a backup of a site that had gone back is found by it b
 None of this helps a site that does not know that a newer instance of its peer exists. An older
 instance of the peer that still runs is therefore to be stopped, or cut off, before a restore.
 
-An instance that has gone back stops for good. It refuses every write as read-only for that,
-before any other reason, and answers a completion and an enabling for that too, before any other
-reason. It takes part in no exchange, so that whatever calls it finds it out of
-reach, treats no peer as current (X-3), applies nothing of one that was under way when it stopped,
-gives no seed, purges, prunes and removes nothing by retention, and raises an alert that stands and
-names the peer. It goes on serving readers. It tells the peer nothing, and its incarnation is not
-retired by this: the restore or seed that replaces it does that. What it wrote since it went back
-may exist nowhere else, and is carried over by hand. So is what it wrote before, where an older
-instance of the peer that still runs alone received it: the alert that stands is the notice of that
-loss too. A seed from the peer's current instance does not bring it, and the comparison may not show
-it again once the seed has replaced this instance. A restore that finds so of its loaded rows, an
-enabling after an isolated restore included, stops where it stands and does not open: before its
-adoption where the answer to the incarnation call shows it, so that it adopts nothing and refuses
-writes as not adopted (I-9), and in its replay otherwise; the remedy is a backup from before the
-instance went back, or a seed. The comparison comes before the pruned-history check (I-7), which
-judges whether to go on from rows that this one may show are wrong. The read-only incarnation call
-tells the side that answers nothing of what the caller has received, and judges nothing there.
+An instance that has gone back stops for good. It refuses every write as read-only for that, before
+any other reason, and answers a completion and an enabling for that too, before any other reason. It
+takes part in no exchange, so that whatever calls it finds it out of reach, treats no peer as
+current (X-3), applies nothing of one that was under way when it stopped, gives no seed, purges,
+prunes and removes nothing by retention, ends its alert of a refusal as not registered (K-4), and
+raises an alert that stands and names the peer. It goes on serving readers. It tells the peer
+nothing, and its incarnation is not retired by this: the restore or seed that replaces it does that.
+What it wrote since it went back may exist nowhere else, and is carried over by hand. So is what it
+wrote before, where an older instance of the peer that still runs alone received it: the alert that
+stands is the notice of that loss too. A seed from the peer's current instance does not bring it,
+and the comparison may not show it again once the seed has replaced this instance. A restore that
+finds so of its loaded rows, an enabling after an isolated restore included, stops where it stands
+and does not open: before its adoption where the answer to the incarnation call shows it, so that it
+adopts nothing and refuses writes as not adopted (I-9), and in its replay otherwise; the remedy is a
+backup from before the instance went back, or a seed. The comparison comes before the pruned-history
+check (I-7), which judges whether to go on from rows that this one may show are wrong. The read-only
+incarnation call tells the side that answers nothing of what the caller has received, and judges
+nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
@@ -900,7 +904,11 @@ one generation in one space, carrying the output hash *h* of the text it embedde
 6. the generation row exists and holds *h*, and this site holds the generation's chunks (G-8):
    applied, replacing any stored set computed from another hash;
 7. the generation row exists, holds another hash, and was published by the origin site of the
-   source: discarded, because that publication is final (G-3) and *h* is a losing text;
+   source: discarded, because *h* is a losing text here, and no publication of another site can make
+   it the winner (G-3). An earlier publication of the origin site itself, under another incarnation,
+   still can (N-2) where it has yet to arrive. The set is discarded then too: nothing at this site
+   tells that such a one is to come, and a set that waited for it would as a rule wait for nothing
+   and hold pruning (K-1). Where one does come, the reconciler supplies the vectors (G-7);
 8. the generation row exists and holds *h*, this site does not hold its chunks, and the generation
    is not the lexically active one (P-8): discarded and recorded. A site keeps chunks only for the
    lexically active generation and for cited ones (G-6), so it will never hold these;
@@ -1496,9 +1504,10 @@ visible.
 derived identifier (N-2) is the hash of its settings. Which one is active is the replicated
 register `GlobalSetting(ActiveChunkingConfigurationId)` (R-1).
 
-**G-3. One text per generation, chosen by origin.** If two sites publish the same generation with
-different output hashes, the publication from the origin site of the source wins (ties by lowest
-site id). The loser's chunks are replaced, embeddings derived from them are discarded, and an alert
+**G-3. One text per generation, chosen by origin.** If two sites, or two incarnations of one site,
+publish the same generation with different output hashes, the publication from the origin site of
+the source wins (ties by lowest site id, and between two publications of one site by the lowest HLC,
+N-2). The loser's chunks are replaced, embeddings derived from them are discarded, and an alert
 names the source. The alert stands while that generation is the lexically active one of its source,
 and is read from what the site holds and not from the log, so pruning the changes does not end it; a
 newer generation, which is the remedy (G-8), ends it. A publication that is applied stores the
@@ -1537,9 +1546,10 @@ upgrade (D-9) and rejects nothing.
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
-site id. The rule decides between sets that meet at one site and is no claim across sites: a
-site's vectors are what it indexed (R-7), and a site that discarded the origin's set under D-4 and
-then embedded for itself (G-7) keeps its own vectors, since a discarded set is not sent again. What
+site id, and between two sets of one site the one with the lowest HLC (N-2), whichever arrived
+first. The rule decides between sets that meet at one site and is no claim across sites: a site's
+vectors are what it indexed (R-7), and a site that discarded the origin's set under D-4 and then
+embedded for itself (G-7) keeps its own vectors, since a discarded set is not sent again. What
 converges is which generation is selected (P-8), not the vector rows.
 
 **G-5. Embeddable is a predicate, never an event.** A source is *embeddable* in a space when it is
@@ -1663,21 +1673,25 @@ one whose output is empty has none to carry, and is held as G-6 says. A chunk th
 whole names no generation. Where the seed carries no other chunk of its generation, the load treats
 the generation as one whose exporter did not hold the chunks, though vectors in the seed may show
 otherwise: it is not named, no vector on it is stored, and it is held as one whose chunks the site
-lacks. The restore of a backup judges nothing of the kind: it puts back the site's own rows as they
-were. If no site can supply chunks with the recorded hash, which a site knows only once it holds
-none itself, its own derivation has given another hash and its peer, asked, has not supplied them,
-the source has no active generation of that identity, an alert names it, and the remedy is the one
-G-3 already calls for: the extraction difference is fixed and the tool-chain version raised, which
-gives a new generation identifier under which the source is derived afresh. Until then a cut-over
-waits for the source as for any embeddable one (G-5), and the alert is what tells an administrator
-why. The alert stands only while that generation is the lexically active one of its source: a newer
-generation, which is the remedy, ends it, as it ends the alert of G-3. A site never holds chunks of
-one text under a row that records another, and never applies vectors to chunks it does not hold
-(D-4). The origin site of a source derives and publishes its generations in the ordinary course; any
-other site may derive one as well, and publish it where it holds no row of it (G-3), and derives
-where this rule or step 9 of D-4 asks it to. None of this overrides G-3: the origin site of a source
-publishes its own derivation even when a row from another site is already there, its publication
-replaces that one, and it stores its chunks under the hash the row then records.
+lacks. Where the recorded output of a generation is empty, the site lacks nothing of it in either
+case: it holds the empty chunk set as G-6 says, and has nothing to get back. The load names such a
+generation where the seed carries a chunk for it that is not null as a whole, since no chunk gives
+the hash of an empty output. The restore of a backup judges nothing of the kind: it puts back the
+site's own rows as they were. If no site can supply chunks with the recorded hash, which a site
+knows only once it holds none itself, its own derivation has given another hash and its peer, asked,
+has not supplied them, the source has no active generation of that identity, an alert names it, and
+the remedy is the one G-3 already calls for: the extraction difference is fixed and the tool-chain
+version raised, which gives a new generation identifier under which the source is derived afresh.
+Until then a cut-over waits for the source as for any embeddable one (G-5), and the alert is what
+tells an administrator why. The alert stands only while that generation is the lexically active one
+of its source: a newer generation, which is the remedy, ends it, as it ends the alert of G-3. A site
+never holds chunks of one text under a row that records another, and never applies vectors to chunks
+it does not hold (D-4). The origin site of a source derives and publishes its generations in the
+ordinary course; any other site may derive one as well, and publish it where it holds no row of it
+(G-3), and derives where this rule or step 9 of D-4 asks it to. None of this overrides G-3: the
+origin site of a source publishes its own derivation even when a row from another site is already
+there, its publication replaces that one, and it stores its chunks under the hash the row then
+records.
 
 ## Retention and removal
 
@@ -1905,23 +1919,28 @@ fence refuses no enabling. An enabling that is answered ends the alert and leave
 it enables the site, with a fresh adoption or without, the site replays under the fence, and may
 open under it, until an exchange completes; where it is refused at pruned history (I-7), or finds
 that the instance has gone back (I-10), the site stays fenced where it stands. One that is refused
-at its fresh adoption records nothing (K-2), and so keeps the alert as well as the fence. A restore
-that takes no answer from its peer keeps what its loaded rows hold of the peer's last answer, the
-fence and the alert alike, until an answer changes them: the last answer its rows hold is the last
-it has. While that fence stands no password can be set at the console either (I-9), and no sign-in
-name, so such a site opens neither isolated nor degraded while an enabled break-glass account has to
-be given either. There are two ways to open it. A restore that rejoins opens it once the peer has
-registered it again and the high-water mark is reached, which ends the requirement for every
-account. A restore with `--keep-site-credentials` requires no reset, and opens it read-only under
-its fence where every enabled break-glass account has a name that belongs to it. A running site that
-holds no row for the peer that refuses it fences itself and raises the alert as any site does, since
-what it writes reaches nobody either. The other way round, a restore or a seed load asks nothing of
-a peer that its own loaded rows hold deregistered, and takes no mark from its answer: what the
-loaded rows themselves hold of a stream is its mark still (I-7), and is reached at once. For the
-load that site is not a peer, since the loaded site will pull nothing from it and a mark taken from
-its answer could never be reached. A site so left with no peer restores as a site with no peer does.
-A site that holds no peer row at all is not so left: it asks the peer its restore was pointed at,
-and while that peer is out of reach its mark is pending (I-6). When that peer answers the call of a
+at its fresh adoption records nothing (K-2), and so keeps the alert as well as the fence. What the
+peer answers any other of these calls, a refusal as deregistered or an answer that ends an alert, is
+recorded no later than what became of the attempt that made the call: the adoption; the reason where
+the adoption is refused, at the load or at a later attempt by a completion or a start (T-5); or the
+stop, where a load stops before it adopts (I-7, I-10). The rows of an instance that has adopted
+nothing therefore hold the peer's last answer, and so does a backup of it. A restore that takes no
+answer from its peer keeps what its loaded rows hold of the peer's last answer, the fence and the
+alert alike, until an answer changes them: the last answer its rows hold is the last it has. While
+that fence stands no password can be set at the console either (I-9), and no sign-in name, so such a
+site opens neither isolated nor degraded while an enabled break-glass account has to be given
+either. There are two ways to open it. A restore that rejoins opens it once the peer has registered
+it again and the high-water mark is reached, which ends the requirement for every account. A restore
+with `--keep-site-credentials` requires no reset, and opens it read-only under its fence where every
+enabled break-glass account has a name that belongs to it. A running site that holds no row for the
+peer that refuses it fences itself and raises the alert as any site does, since what it writes
+reaches nobody either. The other way round, a restore or a seed load asks nothing of a peer that its
+own loaded rows hold deregistered, and takes no mark from its answer: what the loaded rows
+themselves hold of a stream is its mark still (I-7), and is reached at once. For the load that site
+is not a peer, since the loaded site will pull nothing from it and a mark taken from its answer
+could never be reached. A site so left with no peer restores as a site with no peer does. A site
+that holds no peer row at all is not so left: it asks the peer its restore was pointed at, and while
+that peer is out of reach its mark is pending (I-6). When that peer answers the call of a
 completion, the restore takes its mark from the answer and goes on as any restore does. Registering
 a peer makes it enabled. While a site is deregistered nothing it reported is read, and no alert of
 pruned history rests on it. Registering a peer again starts it with no report. What its current
@@ -1956,19 +1975,28 @@ restore pointed at no peer waits for none.
 
 Every replication request from a site that was never registered is refused as not registered, the
 read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
-A site that is loading a seed or restoring treats "not registered" as a peer it cannot reach (I-6).
-A running site that receives it does the same for that exchange and raises an alert, and does not
-fence itself: the other site has not registered it yet, which is a state of configuration and not a
-fault. The alert ends at an answer credited to the peer's current incarnation (K-1), the answer to a
-read-only incarnation call included; at an exchange refused in another way, as deregistered or for a
-rule version; and at such a call refused as deregistered, whichever instance of the peer refuses:
-that refusal takes its place, since the site has then been told something else of where it stands. A
-completed exchange answered by an old instance of the peer does not end it: it says nothing of
-whether the current one has registered this site. An instance that learns that it is retired before
-it has registered its peer cannot register it any more, since a registration writes an audit event
-and a retired instance writes nothing (I-8). It goes on refusing that peer, so what it wrote reaches
-nobody and is carried over by hand; the alert of its retirement, which stands for good, is the
-notice, and the peer it refuses raises its own.
+A site that is loading a seed or restoring treats "not registered" as a peer it cannot reach (I-6),
+whichever request met it, and so does an enabling, which records nothing and leaves its site open
+isolated (K-2). To them that refusal is no answer: it raises no alert and ends none, so that the
+fence and the alert of an earlier refusal as deregistered stand. What an operator has to do is the
+same for both refusals: have the peer register the site. A running site that receives it does the
+same for that exchange and raises an alert, and does not fence itself: the other site has not
+registered it yet, which is a state of configuration and not a fault. The alert ends at an answer
+credited to the peer's current incarnation (K-1), the answer to a read-only incarnation call
+included; at an exchange refused in another way, as deregistered or for a rule version; and at such
+a call refused as deregistered, whichever instance of the peer refuses: that refusal takes its
+place, since the site has then been told something else of where it stands. A completed exchange
+answered by an old instance of the peer does not end it: it says nothing of whether the current one
+has registered this site. An instance that stops because it has gone back (I-10) ends the alert as
+it stops, whichever instance of the peer showed it, and in whichever exchange or call. No answer is
+credited there, since nothing of the exchange is merged: the alert ends because what it asks for no
+longer helps. The instance takes part in no exchange again, whoever registers it, so nothing could
+end the alert later either, and the restore or seed that replaces it finds for itself whether its
+site is registered. An instance that learns that it is retired before it has registered its peer
+cannot register it any more, since a registration writes an audit event and a retired instance
+writes nothing (I-8). It goes on refusing that peer, so what it wrote reaches nobody and is carried
+over by hand; the alert of its retirement, which stands for good, is the notice, and the peer it
+refuses raises its own.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
@@ -2194,7 +2222,7 @@ named after the rules it exercises.
 | C-167 | A site rejects three changes of one stream by their own rules: a second write to a revision, the creation of a page it holds under other coordinates, and a publication whose chunks do not give its hash; one of them is the lowest it holds of the stream and one the last. It acknowledges the stream to its end. The origin, restored from a backup taken before them, is served all three with the rest of the stream, without a gap, judges each for itself and opens. Once acknowledged and past the minimum age they are pruned as any other. A change that was turned away because its coordinates are held under another identifier is not served on by the site that turned it away: the change that holds them is | D-5, D-7, I-7, K-1, R-9 | 1A |
 | C-168 | A seeded site holds a generation whose publication catch-up replays, and the copy that arrives has a chunk whose text is not what the hash was taken of; the same with a chunk without its form and with a text that R-9 refuses. Each is rejected and reported and not skipped as a replay, and the row, its coordinates, its chunks and its vectors stay as they were. The same copy gives the same answer at a site that holds no row of the generation and at one that holds a row of its own publishing | D-7, G-3, R-9 | 1A |
 | C-169 | A publication by the origin of a source is rejected at the other site for its hash. An older generation of the source goes on answering there, and a source without one is not found. The other site then publishes that generation itself, and in the other order has published it before the rejected one arrives: its row stands and the source is found by it. The origin's row stays its own, the alert of the rejection stands and names the generation, and nothing is claimed of the two rows. Once the origin publishes a newer generation both sites select it, with the same output | G-3, G-8, G-6, N-3 | 1A |
-| C-170 | A seed that carries, for each of several generations, a chunk set with one fault: a page of 0, a negative token count, a null where a value must be, a text that R-9 refuses, a text that does not give the hash; each with vectors on its chunks. Each row is loaded, none of the chunks nor of the vectors is, and the load names each generation and no other, not one of a superseded source, nor one whose chunks the exporter did not hold, nor one of which every chunk is null as a whole, nor one whose output is empty. The site obtains or derives the chunks as for any generation whose chunks it lacks. A backup whose rows have the same faults, as far as a store can hold them, is restored as it is and names none: a column of the store that takes no null has none to restore, but a location and a heading trail are kept as JSON and can hold one | G-8, G-3, G-6, I-9, R-9 | 1A |
+| C-170 | A seed that carries, for each of several generations, a chunk set with one fault: a page of 0, a negative token count, a null where a value must be, a text that R-9 refuses, a text that does not give the hash; each with vectors on its chunks. Each row is loaded, none of the chunks nor of the vectors is, and the load names each generation and no other, not one of a superseded source, nor one whose chunks the exporter did not hold, nor one of which every chunk is null as a whole, nor one whose output is empty and for which the seed carries no chunk. The site obtains or derives the chunks as for any generation whose chunks it lacks. A generation whose recorded output is empty is named where the seed carries a chunk for it, and not where that chunk is null as a whole; in both cases it is held as empty, no chunk is stored, and nothing is asked of the peer or derived for it. A backup whose rows have the same faults, as far as a store can hold them, is restored as it is and names none: a column of the store that takes no null has none to restore, but a location and a heading trail are kept as JSON and can hold one | G-8, G-3, G-6, I-9, R-9 | 1A |
 | C-171 | Two sites, while apart, each create the model policy of one project: one restricts the project and says nothing of a default profile, the other names a default profile and says nothing of a restriction. In both orders of the HLCs and in both orders of delivery the project is restricted at both sites and has that default profile. Where the other creation says that the project is not restricted, that is a write as any other, and the higher HLC decides. A creation that gives neither value writes nothing and succeeds | R-2, N-2, R-1 | 1A |
 | C-172 | Two sites, while apart, each create the credential of one local account. One gives a password and says nothing else, the other disables the account and gives no password: in both orders of the HLCs and of delivery the account is disabled at both, with that password. The same where the other marks the account as a break-glass one, and where it asks for the password to be changed: the mark and the request stand at both beside the password. A creation that gives no value, or no sign-in name and nothing else, writes nothing and succeeds | R-2, N-2, R-3 | 1A |
 | C-173 | A principal of a directory is created and disabled at one site, and is created for the first time at the other, while apart, by a directory entry that is not disabled. In both orders of the HLCs and of delivery it is disabled at both, until a site that holds the row finds that the directory says otherwise and writes it | R-2, N-2, R-3 | 1A |
@@ -2208,4 +2236,9 @@ named after the rules it exercises.
 | C-181 | Three changes of one stream wait, in this order: X, a new title of a page, for another page, which Y creates; Y, for a document; and W, a later title of the first page, for the same document. No origin gives a title or a page's creation such a dependency, so the three are forged. The document's creation Z is of a stream whose site is the higher, and waits as unknown. The build is upgraded, and one handshake releases them: Z, then Y and W, then X, which waited for Y. X is recorded as superseded, and the title is W's. The same where origins write it all, in the order Y, X, W: Y creates a page in a project, X moves another page into the project and beneath that one, W moves it into the same project once more, with no parent, which names the project again (a change of the parent alone would name nothing and would not wait), and Z creates the project. X waited for the project too, and is still judged after Y and W, and recorded as superseded | D-5, D-7 | 1A |
 | C-182 | A restore that rejoins adopts while its peer is out of reach, and is interrupted before it opens, its mark pending; no enabled break-glass account has to be given a password or a name. The peer deregisters the site and is in reach again, and the restore is completed. Its call is refused as deregistered, and its mark stays pending. With the operator's acknowledgement it opens degraded, refuses every write as read-only for that cause, and the alert stands; once the peer has registered it again and an exchange completes, the fence and the alert are gone. Without the acknowledgement it answers that it is replaying, with no refusal, and the override, run for a change deferred for skew, is refused for that cause; once the peer has registered it again, a completion whose call is answered takes the mark, which the audit event of that registration puts above what the site holds: it goes on replaying, and the override is refused for that cause still. The next completed exchange lifts the fence, and once the mark is reached a completion opens the site, which writes. Where instead the peer was put back, without the restore tool, to a state from before it deregistered the site, in which it holds nothing that the restore lacks, and has written nothing since, the answered completion of such a restore with nothing deferred finds its mark reached and opens the site: the alert is gone, and every write is refused for that cause until an exchange completes | K-4, I-6, K-2, T-6 | 1A |
 | C-183 | A site is restored isolated, and the peer that its rows hold deregisters it. The call of its enabling is refused as deregistered: it stays open isolated, refuses every write as read-only for that cause, and the alert stands. Once the peer has registered it again, an enabling that is answered ends the alert and leaves the fence: where the site is enabled, with a fresh adoption or without, until an exchange completes; where it is refused at pruned history, for as long as it stays isolated, and it may be enabled again. An enabling that is refused at its fresh adoption changes neither. Where the rows hold instead the alert of a refusal as not registered, and the peer has registered the site since, an enabling that the peer's current incarnation answers ends that alert, also where it is refused at pruned history | K-4, K-2, I-7, I-9 | 1A |
-| C-184 | The buffer of a site holds, in the order of one stream, the purge of a page, which waits as unknown, an embedding set of another page, which waits for its generation, and the purge of a third page, unknown as well. The site retires the set's space, and its build is upgraded: neither judges the set. One handshake releases the purges. Stopped once the first purge is applied, the set and the second purge wait still; stopped once the set is discarded, at step 3 of D-4, the second purge waits still; the next exchange goes on from there. Where the first purge is of the set's own page, the set is a recorded no-op. A set whose source a later revision supersedes, which a batch brings, waits until its turn in the next exchange and is then discarded, at step 4; one that waits for chunks that the site fetches from its peer is judged in the transaction that stores them. A site that derives once more a generation whose chunks it holds judges no set by it. Where the build that reads the purges can no longer read the set, the set has its turn between them all the same, and waits as unknown from then on, and the second purge is applied after that, in a transaction of its own | D-5, D-4, D-9, X-4, X-2, G-8 | 1A |
+| C-184 | The buffer of a site holds, in the order of one stream, the purge of a page, which waits as unknown, an embedding set of another page, which waits for its generation, and the purge of a third page, unknown as well. The site retires the set's space, and its build is upgraded: neither judges the set. One handshake releases the purges. Stopped once the first purge is applied, the set and the second purge wait still; stopped once the set is discarded, at step 3 of D-4, the second purge waits still; the next exchange goes on from there. Where a purge of the set's own page waits as unknown in another stream, which comes earlier in the order, the set has its turn after it and is a recorded no-op; in one stream no site writes a set for a page it has purged. A set whose source a later revision supersedes, which a batch brings, waits until its turn in the next exchange and is then discarded, at step 4; one that waits for chunks that the site fetches from its peer is judged in the transaction that stores them. A site that derives once more a generation whose chunks it holds judges no set by it. Where the build that reads the purges can no longer read the set, the set has its turn between them all the same, and waits as unknown from then on, and the second purge is applied after that, in a transaction of its own | D-5, D-4, D-9, X-4, X-2, G-8 | 1A |
+| C-185 | A restore that rejoins has its adoption refused as uncorroborated at its load, whose call the peer has refused as deregistered; no enabled break-glass account has to be given a password or a name. A backup is taken of it before it adopts. The peer is then out of reach and the operating system reports the clock synchronised: completed with the operator's acknowledgement, the restore opens degraded under the fence, and the alert stands; the backup, restored isolated with the peer out of reach, opens under both as well. Where the loaded rows held the fence and the alert already and the peer, which has registered the site again, answers the load's call, the adoption being refused all the same, the fence stands in both and the alert in neither | K-4, T-5, I-9, I-6 | 1A |
+| C-186 | Two restores that rejoin have adopted while their peer was out of reach, their marks pending, and the peer has deregistered the site; no enabled break-glass account has to be given a password or a name. The first has learned in its replay, before that, that a later restore of its site has retired it. Its completion, refused as deregistered, answers as before that it replays and is retired; a backup of it, restored isolated with the peer out of reach, opens under the fence with the alert. Once the peer has registered the site again and answered a completion, it is retired still, and a backup of it opens under the fence without the alert. The second is of a backup of an instance that had gone back. Its completion is refused in the same way; the next one, which the peer answers after registering the site again, stops it as gone back: the alert of the refusal is gone, that of an instance that has gone back stands, and it refuses writes for that | K-4, I-8, I-10, K-2 | 1A |
+| C-187 | A site is refused as not registered, its database is copied while that alert stands, and its peer then registers it and receives what it writes. The database is put back to the copy, without the restore tool, and the alert stands again. At the next exchange, whichever side asks, the site stops as gone back: the alert of the refusal is gone and that of an instance that has gone back stands. So it is where an older instance of the peer shows it. An enabling of a site open isolated that its peer refuses as not registered changes nothing: the site stays open isolated and writes, and shows no alert of that refusal. Where an earlier enabling was refused as deregistered, and the peer was then put back to a state from before it first registered the site, the fence and the alert of the first refusal stand after the second | K-4, I-10, K-2, I-6 | 1A |
+| C-188 | The origin site of a source publishes a generation and embeds it in a space. It is restored from a backup taken before, and publishes and embeds the same again under its new incarnation, with a higher HLC. With the same output both sites end with the coordinates of the first publication, and a site to which both sets come, and which discards neither, with the vectors of the first, in either order of arrival. With another output the first publication wins at both sites, its text replaces the other, and at each site that has met both the alert of two outputs names the source. A set computed from the first output that reaches a site holding only the second publication is discarded, at step 7 of D-4; once the first publication has arrived the reconciler supplies the vectors there | G-3, G-4, D-4, N-2, N-3, G-7 | 1A |
+| C-189 | One site creates a row with a derived identifier twice, under two incarnations, as in C-127. The other site holds one of the two creations without its change when the other creation arrives: from a seed; from a backup of a site so seeded; or with the change pruned. Whichever of the two it holds, and whichever has the lower HLC, it ends with the coordinates of the creation with the lower HLC, and with what follows that creation: the probe vectors of a space, the output of a generation, the kind of a principal | N-2, N-3, D-7, K-1 | 1A |

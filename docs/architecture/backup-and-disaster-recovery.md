@@ -384,12 +384,13 @@ open isolated and read-only. It may be enabled again, but that passes only if th
 serve what the site lacks. Otherwise it is seeded, or restored from a later backup.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
-nothing: the site stays open isolated and the command says so. It is not a refusal, since the
-check of step 3 has not run. **A known limit:** an isolated site serves nothing, so two sites that
-are both open isolated cannot be enabled, each needing the other to answer; and two sites that
-are both rejoining wait on each other in the same way. The way out is to restore one of them
-with `--rejoin` and the acknowledgement that its peer is out of reach. A restore that waits for
-its peer should say why; the restore tool is to report it.
+nothing: the site stays open isolated and the command says so. It is not a refusal, since the check
+of step 3 has not run. A peer that has not registered the site counts here as one that cannot be
+reached (rule K-4), and the remedy is to have it register the site. **A known limit:** an isolated
+site serves nothing, so two sites that are both open isolated cannot be enabled, each needing the
+other to answer; and two sites that are both rejoining wait on each other in the same way. The way
+out is to restore one of them with `--rejoin` and the acknowledgement that its peer is out of reach.
+A restore that waits for its peer should say why; the restore tool is to report it.
 
 A restore that could not reach its peer at step 2 adopted its incarnation without merging the
 peer's HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call.
