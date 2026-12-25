@@ -169,8 +169,9 @@ them. The table names the values and not the members of the payload that hold th
 
 The purge scope of each names the source and the page or document (X-9). A change whose scope leaves
 out either of the two it gives, or in which an identifier is not what the values beside it give,
-contradicts itself and is rejected. One in which a value is null, or which has a member the build
-does not know, waits as unknown (D-9).
+contradicts itself and is rejected; so is one that gives another page or document than its source
+has (D-7). One in which a null stands where a value must be, or which has a member the build does
+not know, waits as unknown (D-9).
 
 ## Replicated versus site-local tables
 

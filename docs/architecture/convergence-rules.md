@@ -114,8 +114,9 @@ id (N-3) and every ascending order of identifier the rules ask for. A site's clo
 wall clock and with the HLC of every received change that has **passed the skew check** (T-4),
 whatever becomes of the change afterwards. A recorded no-op of X-2 and a stub are judged before that
 check and do not move it: otherwise a no-op stamped a month ahead would carry the receiver's clock
-past T-4. Once assigned, an HLC is not changed: not on the change, not on a row, and not when a
-receiver advances its own clock.
+past T-4. Only the override, which someone ran, raises the clock over a deferred change that then
+proves to be one (T-6). Once assigned, an HLC is not changed: not on the change, not on a row, and
+not when a receiver advances its own clock.
 
 **T-4. Skew is deferred, not rewritten.** A received change whose physical time is more than the
 skew bound (default 60 seconds) ahead of the receiver's **reference time** is stored in the buffer
@@ -129,11 +130,12 @@ later change of a stream passes the skew check while an earlier one is held by i
 stream HLCs rise with sequences (T-2), so whenever a later change would pass, the earlier one passes
 too. That is a consequence and not a second check: the skew check reads the change's own physical
 time and nothing of its stream, so a change that claims a later sequence and an earlier time than
-one held for skew, which no origin writes, passes it and goes on to the checks that follow. The
-reference time is the later of the receiver's wall clock and the physical component of the
-receiver's own last HLC: if the receiver's clock is already there, accepting the change costs
-nothing. The skew check comes after the purge check and before every other judgement (D-7), so a
-recorded no-op of X-2 and a stub are never buffered for skew.
+one held for skew, which no origin writes, passes it and goes on to the checks that follow. Where
+one judging or one batch falls into several transactions (X-4), the reference time can move between
+them, and D-5 says what then stays held. The reference time is the later of the receiver's wall
+clock and the physical component of the receiver's own last HLC: if the receiver's clock is already
+there, accepting the change costs nothing. The skew check comes after the purge check and before
+every other judgement (D-7), so a recorded no-op of X-2 and a stub are never buffered for skew.
 
 **T-5. An origin does not stamp a write from a jumped clock.** A site refuses a write, and raises an
 alert that stands while it refuses, when its wall clock is more than the skew bound ahead of its
@@ -232,13 +234,19 @@ adopted its incarnation and is still replaying, since a catch-up that meets a ch
 bound could otherwise not open until time passes; and it may name the site itself where the deferred
 changes belong to an incarnation of the site that is retired, whose stream is an ordinary stream
 (I-7). That permission lifts the refusal of maintenance and no other: an instance that would refuse
-a write for another cause were it open, a fence (I-8, K-4) among them, refuses the override for
-that cause while it replays. Its audit event is stamped after everything it accepted. The alert that the override was run
-names the origin and stands until the site's wall clock has passed the HLC of that audit event,
-since until then the site's clock runs ahead because of it; it is worked out from the audit event,
-which is kept, and not from the change log, which is pruned. The site's own next stamps then follow
-from that HLC, and the guard of T-5 measures from them, as it does after any applied change: the
-site never stamps further ahead than the HLC it already held plus the bound.
+a write for another cause were it open, a fence (I-8, K-4) among them, refuses the override for that
+cause while it replays. The override first raises the site's HLC over every change of the named
+origin that is deferred for skew and writes its audit event, stamped after them, in one transaction;
+it is refused there or not at all. Those changes are then judged, each purge among them in a
+transaction of its own (X-4), and they pass the skew check because the reference time has reached
+them (T-4). If the site stops in between, the rest stays deferred until the next exchange, or the
+override run again, judges it. A failure after that first transaction is no refusal: the answer is
+that the changes were accepted, and how many still wait. The alert that the override was run names
+the origin and stands until the site's wall clock has passed the HLC of that audit event, since
+until then the site's clock runs ahead because of it; it is worked out from the audit event, which
+is kept, and not from the change log, which is pruned. The site's own next stamps then follow from
+that HLC, and the guard of T-5 measures from them, as it does after any applied change: the site
+never stamps further ahead than the HLC it already held plus the bound.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
 Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
@@ -791,12 +799,16 @@ below its minimum, as for a protocol mismatch. The check is made in the handshak
 release notes. The alert that a peer is below the minimum stands whenever the peer's last report is
 below the minimum the site now runs, so it appears as soon as the site is upgraded and not only at
 the next exchange. A request or an answer refused for the rule version records the peer's rule
-versions, so that this alert can stand, and nothing else of what it reports: what such a message
-says beyond its versions is not read, but for the incarnation that it names as its sender's, which
-tells whose versions they are and is merged into nothing. A request from an instance that this site
-knows to be an old one of the peer is refused the same and records none (K-2); from one it does not
-yet know to be old the versions are recorded, and the next message of the current incarnation puts
-them right.
+versions, so that this alert can stand, and nothing else of what it reports. Two other things in
+such a message are read: what it reports of this site's own streams, which I-10 compares before this
+refusal is judged, and the incarnation it names as its sender's, which tells whose versions they
+are. Neither is merged into anything. A refusal received from the peer names no sender, and the
+versions in it are not recorded; the peer's own request brings them. A message from an instance that
+this site knows to be an old one of the peer is refused the same and records none (K-2). From any
+other the versions are recorded, also where this site has not heard of its incarnation, since a
+refused message tells it of none. Where two instances of the peer run, each such message replaces
+the versions the one before it left, until an exchange that is not refused tells this site that one
+of them is old (I-5).
 
 **P-10. Sign-in name.** Inputs: the `SignInName` registers of every local credential, enabled or
 not. A name is made of 1 to 64 ASCII letters, digits, dots, hyphens and underscores, and does not
@@ -866,7 +878,8 @@ the graph until it does, and the projections are recomputed then.
 **D-4. An embedding set is judged against rows, in a fixed order.** For a `PublishEmbeddings` of
 one generation in one space, carrying the output hash *h* of the text it embedded:
 
-1. the source, or the page or document it belongs to, is purged: recorded no-op (X-2, X-9);
+1. the set's purge scope names an entity that is purged, its source or its page or document:
+   recorded no-op (X-2, X-9);
 2. the source row or the `EmbeddingSpace` row is absent: buffered (D-1);
 3. the space is neither active nor warming at this site: discarded and recorded, since no query
    here could use the vectors;
@@ -890,7 +903,8 @@ one generation in one space, carrying the output hash *h* of the text it embedde
 Steps 1 and 2 are the purge check and the dependency check that every change passes in the order of
 D-7, so the skew check (T-4) and the check for an unknown type (D-9) fall between them. A set that
 contradicts itself is rejected after both of those and before step 2 (D-7): none of the steps from 2
-on is asked of it, and it waits neither for its source or its space nor under step 9.
+on is asked of it, and it waits neither for its source or its space nor under step 9. One that gives
+another page or document than its source has is rejected after step 2 and before step 3.
 
 Buffering under step 9 is never passive. A set that waits for the chunks of the lexically active
 generation makes the site derive them or fetch them (G-8), and every set buffered for a source is
@@ -932,19 +946,25 @@ served, and does not count as where the stream is served from.
 
 A change buffered for a missing dependency is judged again when what it waits for arrives, in the
 batch that brings it and not only at the next exchange, so that the applied watermark is held back
-no longer than the wait itself. It is judged at the end of the transaction that brings what it waits
-for: after every change of the batch, or of the part of a batch that a purge bounds (X-4), and not
-in the middle, so that what waited does not go ahead of changes that arrived in the same batch. An
-embedding set that waits for a generation is judged then too. A site that judges its buffer again
-takes the buffered changes in the order a pull takes them, by site, then incarnation, then sequence,
-and never one before a change it depends on. Everything released at one judging takes that one
-order, whatever each of them waits for, clock skew included. Each change has one turn in that order.
-One that depends on a change still in the buffer at its turn, whatever it was buffered for, is
-judged at the end of the transaction, after every change released in it, and not as soon as what it
-waits for has left the buffer; one whose dependency was released before its turn is judged at its
-turn. Where only the changes deferred for skew are taken, before a batch of their stream (T-4) or by
-the override (T-6), the turns are theirs alone, and what else waits for one of them is judged at the
-end.
+no longer than the wait itself. It is judged at the end of the transaction that brings or releases
+what it waits for: after every change of the batch, or of the part that a purge bounds, of a batch
+and of a judging of the buffer alike (X-4), and not in the middle, so that what waited does not go
+ahead of changes that arrived in the same batch. An embedding set that waits for a generation is
+judged then too. A site that judges its buffer again takes the buffered changes in the order a pull
+takes them, by site, then incarnation, then sequence, and never one before a change it depends on.
+Everything released at one judging takes that one order, whatever each of them waits for, clock skew
+included. Each change has one turn in that order. One whose dependency was released before its turn
+is judged at its turn. One that at its turn depends on a change still in the buffer, whatever that
+one was buffered for, is judged at the end of the transaction that releases what it waits for, after
+every change that had its turn there, and not as soon as that change has left the buffer. The
+changes so judged take the same order among themselves, and what waits for one of them is judged
+after them all in the same way, until nothing more is released. A change that the skew check holds
+at its turn has had its turn: it is held until the buffer is judged for skew again (T-4), though the
+clock has moved meanwhile, and so is every later change of its stream whose HLC is no lower, whether
+that one waits for skew as well or arrives in the batch before which the first was held. Where only
+the changes deferred for skew are taken, those of a stream before a batch of it (T-4) or those of
+the origin it names by the override (T-6), the turns are theirs alone, and what else waits for one
+of them is judged at the end.
 
 A write of the site's own judges nothing in the buffer, D-4's own case apart: a derivation at the
 site judges again the embedding sets that wait for a generation. Where the site itself creates the
@@ -997,16 +1017,21 @@ cannot read it, a later one may, and it waits.
 
 Only after step 4 is the change applied by its own rule. A received publication is rejected by that
 rule where a text in it holds what R-9 refuses, a chunk in it has not the form G-3 gives, or its
-chunks do not give the output hash it carries (G-3). This rejection, and that of a contradiction,
-are judged before the three cases below are told apart: they depend on the change alone and on
-nothing the site holds, so every site that comes to judge the change for them gives the same answer
-in every order, and a replay whose copy is at fault is reported and leaves the row it finds as it
-is. The site's clock moves with every change that has passed step 2 (T-3). A change that alters
-anything at the receiver is recorded as applied, and as superseded only when it alters nothing; so
-the losing creation of a relation row whose write still wins the register is applied. An update
-whose HLC equals the one a field it writes already holds is recorded as replayed (R-1). The
-coordinates a row records as its origin (N-3) are part of the row: a received creation that changes
-them and nothing else has altered the row, and is recorded as applied.
+chunks do not give the output hash it carries (G-3). A received publication or embedding set is
+rejected after step 4, too, where the page or document it gives is not the one its source has. The
+source's row is held by then, and its page or document never changes, so every site that comes to
+this gives the same answer. One case remains: where the page or document the source has was purged
+before this could be asked, the source's row is gone, nothing shows that the change gives another,
+and it waits as one whose source has not arrived (D-10). These rejections, and that of a
+contradiction, are judged before the three cases below are told apart: the others depend on the
+change alone and on nothing the site holds, so for all of them every site that comes to judge the
+change gives the same answer in every order, and a replay whose copy is at fault is reported and
+leaves the row it finds as it is. The site's clock moves with every change that has passed step 2
+(T-3). A change that alters anything at the receiver is recorded as applied, and as superseded only
+when it alters nothing; so the losing creation of a relation row whose write still wins the register
+is applied. An update whose HLC equals the one a field it writes already holds is recorded as
+replayed (R-1). The coordinates a row records as its origin (N-3) are part of the row: a received
+creation that changes them and nothing else has altered the row, and is recorded as applied.
 
 A change that writes a row with a derived identifier says whether it created the row at its
 origin. Only a creation contests the row's coordinates: a later write to a row the receiver
@@ -1076,30 +1101,31 @@ dependency** longer than a bound (default 24 hours) is reported with the missing
 report is made for each origin of the waiting changes: it names that origin and holds the changes
 and every identifier they wait for. The bound is measured in the site's running time (K-2) since the
 change was buffered, so a clock that jumps does not turn every buffered change into lost history.
-With purged entities settled by X-2 and D-2, the only cause left is lost history, and the outcome is
-to reseed the lagging site. A restore that such a change keeps short of its mark does not open: it
-is reported as any other site is, and is seeded. A seed is the exception where its exporter waits
-as it does: a seed that has received every stream to its mark, and that only such changes keep short
-of one, opens where the exporter's current incarnation holds each of them waiting too (I-7). A
-reseed is then no remedy at either site. The seed reports those changes when it opens, without
-waiting for the bound, and the exporter reports them at the bound as it does any other. Both keep
-them in the buffer, and each applies them if what they wait for arrives; until then what is lost is
-carried over by hand (I-10). A change buffered as unknown (D-9) or for clock
-skew (T-4) is reported as that, with its own remedy, and never as lost history; and the time it
-spent so buffered does not count towards the bound if it then waits on for a missing dependency: the
-bound runs from when it began to wait for that. That is the only time taken again: a change that
-passes from waiting for skew to waiting as unknown, or back, has no bound to restart and keeps the
-time of its receipt. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is never
-reported as lost history either: it ends under D-4's own re-judging. A change waiting for an entity
-named by a purge that waits in the buffer, as unknown or deferred for skew, is reported with that
-purge, after the same bound, and not as lost history: the purge settles it once it applies (D-2).
-Beside a purge buffered as unknown that report is one of its own, with the shape of lost history's,
-one for each origin, with the purge beside the waiting changes. Beside a purge deferred for skew it
-is that purge's own report of skew (T-4), which the waiting change joins at the bound, and no other
-report is made. Where purges of both kinds name what it waits for, the report beside the unknown
-ones is the one made; where more than one purge deferred for skew names it, it joins the report of
-one, the first in the order in which the buffer is taken (D-5). Its buffer reason stays the missing
-dependency; that it waits on such a purge is worked out when it is reported, not stored.
+With purged entities settled by X-2 and D-2, the only cause left, but for the one faulty change that
+D-7 names, is lost history, and the outcome is to reseed the lagging site. A restore that such a
+change keeps short of its mark does not open: it is reported as any other site is, and is seeded. A
+seed is the exception where its exporter waits as it does: a seed that has received every stream to
+its mark, and that only such changes keep short of one, opens where the exporter's current
+incarnation holds each of them waiting too (I-7). A reseed is then no remedy at either site. The
+seed reports those changes when it opens, without waiting for the bound, and the exporter reports
+them at the bound as it does any other. Both keep them in the buffer, and each applies them if what
+they wait for arrives; until then what is lost is carried over by hand (I-10). A change buffered as
+unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy, and never as lost
+history; and the time it spent so buffered does not count towards the bound if it then waits on for
+a missing dependency: the bound runs from when it began to wait for that. That is the only time
+taken again: a change that passes from waiting for skew to waiting as unknown, or back, has no bound
+to restart and keeps the time of its receipt. An embedding set buffered under step 9 of D-4
+(`AwaitingGeneration`) is never reported as lost history either: it ends under D-4's own re-judging.
+A change waiting for an entity named by a purge that waits in the buffer, as unknown or deferred for
+skew, is reported with that purge, after the same bound, and not as lost history: the purge settles
+it once it applies (D-2). Beside a purge buffered as unknown that report is one of its own, with the
+shape of lost history's, one for each origin, with the purge beside the waiting changes. Beside a
+purge deferred for skew it is that purge's own report of skew (T-4), which the waiting change joins
+at the bound, and no other report is made. Where purges of both kinds name what it waits for, the
+report beside the unknown ones is the one made; where more than one purge deferred for skew names
+it, it joins the report of one, the first in the order in which the buffer is taken (D-5). Its
+buffer reason stays the missing dependency; that it waits on such a purge is worked out when it is
+reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The site
@@ -1252,7 +1278,15 @@ expunge of a project already purged purges the content orphaned in it at the iss
 purges the content a project holds. An expunge reports its purges in the order of their changes. A
 received batch that holds a purge is applied as the changes before it, then the purge alone, then
 the rest, each in its own transaction, so a failure part-way rolls back only to the last purge's
-boundary and what was applied before it stays.
+boundary and what was applied before it stays. The buffer is judged in the same way wherever a
+judging of it releases a purge: at a handshake and before a batch of a stream (T-4), and by the
+override (T-6). What was released before the purge is committed first, with what waited for it
+(D-5); then the purge alone, with what waited only for the entity it puts in the purge set (D-2);
+and the judging then goes on with the next change in the order. A purge that goes on waiting bounds
+nothing. What a judging before a batch releases is never in the transaction of a purge that the
+batch brings. Each part asks again, as a part of a batch does, that the instance has adopted and has
+not gone back (I-10). Where the handshake stops a restore at pruned history (I-7), the parts after
+the first run as at any other.
 
 **X-5. What a purge removes.** The entity's rows, its revisions or versions with any stub rows among
 them (X-6), attachments and label assignments, the memberships, model policy and policy entries of a
@@ -1264,12 +1298,13 @@ and the payload of a change that carries such a citation loses that quoted text 
 the entity's remaining change-log rows, the purge's own excepted (X-2), are replaced by stubs, so
 sequences stay gap-free (T-1) and no peer or seed is sent the content again. One change escapes
 this: a received publication or embedding set whose scope does not name its source, or the page or
-document the source belongs to, is rejected (D-7), and a purge of what the scope leaves out does not
-find it, whichever of the two came first, so its payload stays in the log, and is served from it,
-until K-1 prunes the row. A change in the buffer that has the entity in its purge scope becomes a
-stub and leaves the buffer, so nothing waits for what the purge removed and the applied watermark is
-not held back (D-5); it is recorded as a no-op for a purged entity, since it arrived whole. Its
-blobs become unreferenced and pass through the collector (K-5).
+document the source belongs to, is rejected (D-7), but for the one case that D-7 names, and a purge
+of what the scope leaves out does not find it, whichever of the two came first, so its payload stays
+in the log, and is served from it, until K-1 prunes the row; in that one case it stays for as long
+as the change waits. A change in the buffer that has the entity in its purge scope becomes a stub
+and leaves the buffer, so nothing waits for what the purge removed and the applied watermark is not
+held back (D-5); it is recorded as a no-op for a purged entity, since it arrived whole. Its blobs
+become unreferenced and pass through the collector (K-5).
 
 **X-6. A single revision, version or attachment may be purged.** Only an expunge does this:
 retention purges whole pages, documents and projects (X-3), so a purge record of a revision, a
@@ -1729,9 +1764,9 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   it stops. A responder that refuses a request as deregistered or as not registered records nothing
   and stores nothing, wherever in its handling the refusal is found; the puller that is refused
   records the refusal and stores the counter. A refusal by rule version stores it, and records the
-  caller's rule versions (P-9) where the caller is the peer's current incarnation as this site knows
-  it: a request from an instance it knows to be an old one says nothing of what the peer now runs
-  (K-1), and the versions recorded stay those of the current one.
+  caller's rule versions (P-9) unless this site knows the caller to be an old instance of the peer:
+  a request from one says nothing of what the peer now runs (K-1), and the versions recorded stay as
+  they were.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
@@ -2102,5 +2137,10 @@ named after the rules it exercises.
 | C-171 | Two sites, while apart, each create the model policy of one project: one restricts the project and says nothing of a default profile, the other names a default profile and says nothing of a restriction. In both orders of the HLCs and in both orders of delivery the project is restricted at both sites and has that default profile. Where the other creation says that the project is not restricted, that is a write as any other, and the higher HLC decides. A creation that gives neither value writes nothing and succeeds | R-2, N-2, R-1 | 1A |
 | C-172 | Two sites, while apart, each create the credential of one local account. One gives a password and says nothing else, the other disables the account and gives no password: in both orders of the HLCs and of delivery the account is disabled at both, with that password. The same where the other marks the account as a break-glass one, and where it asks for the password to be changed: the mark and the request stand at both beside the password. A creation that gives no value, or no sign-in name and nothing else, writes nothing and succeeds | R-2, N-2, R-3 | 1A |
 | C-173 | A principal of a directory is created and disabled at one site, and is created for the first time at the other, while apart, by a directory entry that is not disabled. In both orders of the HLCs and of delivery it is disabled at both, until a site that holds the row finds that the directory says otherwise and writes it | R-2, N-2, R-3 | 1A |
-| C-174 | A received publication whose purge scope leaves out its source, one whose scope leaves out the page or document it gives for the source, and one whose identifier is not what its source, versions and configuration give; an embedding set whose scope leaves out its source, one whose scope leaves out the page or document it gives for the source, one whose identifier is not what its generation and space give, and one that names another generation than its source, versions and configuration give, each of them also where the set would otherwise wait for its generation. Each is rejected and reported, stores nothing, and lets the applied watermark pass; the changes after it apply. A publication and a set with a null where a value must be, or with a member the build does not know, wait as unknown (D-9) | D-7, D-4, D-9, X-9, N-2 | 1A |
+| C-174 | A received publication whose purge scope leaves out its source, one whose scope leaves out the page or document it gives for the source, and one whose identifier is not what its source, versions and configuration give; an embedding set whose scope leaves out its source, one whose scope leaves out the page or document it gives for the source, one whose identifier is not what its generation and space give, and one that names another generation than its source, versions and configuration give; a publication that gives another page or document than its source has, and names that one in its scope; and an embedding set that does the same; each of the sets also where it would otherwise wait for its generation. Each is rejected and reported, stores nothing, and lets the applied watermark pass; the changes after it apply. A publication and a set with a null where a value must be, or with a member the build does not know, wait as unknown (D-9) | D-7, D-4, D-9, X-9, N-2 | 1A |
 | C-175 | A page is expunged at a site. A publication of one of its revisions and an embedding set of the same revision then arrive, each with a purge scope that names the revision and not the page. Each is rejected and reported, and neither waits for the revision, which the purge took; the applied watermark passes them, nothing is reported as lost history, and a restore that must replay them opens. The same where each was held for clock skew, or as unknown, when the page was expunged, and is then judged again | D-7, D-4, D-2, X-5, X-9 | 1A |
+| C-176 | At a site, a page's creation and its later purge wait as unknown, and a revision of the page waits for the creation, in a stream whose site is the lower, such as that of a retired incarnation of the site itself. The build is upgraded, and one handshake releases all three. The revision is judged after the creation and before the purge: it is recorded as applied, and the purge then removes it and records the removal, as when the same changes come in a batch. A second purge, of another page, that this build still does not know bounds nothing and goes on waiting | X-4, D-5, D-9, X-5 | 1A |
+| C-177 | The history of C-176, and the site stops after the first part of the judging. The page and its revision are there, the purge still waits, the applied watermark stands below it, and the site issues no purge of its own by retention. The next exchange applies the purge, and nothing released before the stop is judged again | X-4, D-5, T-4, X-3 | 1A |
+| C-178 | A creation and two purges of one origin, deferred for skew, are released before a batch of that stream, which itself brings a purge. The creation is committed first, with what waited for it; then each purge has a transaction of its own, the batch's included, and nothing released before the batch shares it. A failure at the second purge leaves the creation and the first purge applied, and the rest deferred | X-4, D-5, T-4 | 1A |
+| C-179 | The override is run for an origin of which a creation, a purge and a later creation are deferred for skew, and the site stops after the transaction that writes its audit event. The event stands, stamped above all three, with the alert that the override was run; nothing was refused; and the next exchange passes all three without a second override, the purge in a transaction of its own. Without the stop the same is done at once. Where a part after the first fails, the answer says that the changes were accepted and how many still wait | T-6, X-4, T-4 | 1A |
+| C-180 | Two streams have a change deferred for skew, that of the lower site stamped 100 seconds ahead of the wall clock and that of the higher 50 seconds ahead. At one handshake the second passes the check and moves the clock to within the bound of the first. The first stays deferred, with the later changes of its stream, whether the second was applied or then waited for something else, and also where a released purge lay between the two; the next judging for skew passes it | D-5, T-4, T-3 | 1A |
