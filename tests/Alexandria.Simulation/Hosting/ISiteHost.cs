@@ -311,7 +311,10 @@ public interface IInterleaving
     /// action holds no open transaction at any instance and no lock or other resource the other
     /// action could wait for. A synchronous caller may block on it. It fails when one action yields
     /// from two pieces of work at once, and when it is called during a race from work that lost
-    /// the action's asynchronous flow (execution-context flow suppressed).
+    /// the action's asynchronous flow (execution-context flow suppressed). It is also where a test meets the
+    /// instance between two transactions (<see cref="Interrupted{TResult}"/>), and fails with
+    /// <see cref="InstanceStoppedException"/> or <see cref="StoreFailedException"/>: the host does not begin the
+    /// transaction, and lets the product meet the failure as one of its store.
     /// </summary>
     ValueTask Yield();
 

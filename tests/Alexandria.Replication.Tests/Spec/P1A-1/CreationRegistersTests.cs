@@ -71,7 +71,7 @@ public sealed class CreationRegistersTests
     }
 
     // Catches: the absence of an HLC lost on the way, so that a register nobody wrote has one at the other site, in a
-    // seeded or in a restored one; the default stored under no HLC and yet taken for a write that a lower one loses to.
+    // seeded or in a restored one.
     [CaseTheory("C-171", "R-2", "N-2", Phase = "1A")]
     [InlineData(true)]
     [InlineData(false)]
@@ -85,22 +85,16 @@ public sealed class CreationRegistersTests
             restriction
                 ? new Policy.ProjectModelPolicy(project) { IsRestricted = true }
                 : new Policy.ProjectModelPolicy(project) { DefaultProfile = Edit<EntityRef?>.To(profile) })));
-        await w.Settle();
-        var restored = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true })).Instance;
         var expected = (
             restriction ? new Register<bool>(true, change.Hlc) : new Register<bool>(false, default),
             restriction ? new Register<EntityRef?>(null, default) : new Register<EntityRef?>(profile, change.Hlc),
             new ValueSet<string>([restriction ? UnwrittenRegisters.DefaultProfileId : UnwrittenRegisters.IsRestricted]));
 
-        await AssertPolicy(w.B);
-        await AssertPolicy(restored);
-        await AssertPolicy((await w.SeedFrom(restored, w.B)).Instance);
-
-        async Task AssertPolicy(SiteRef site)
+        await AssertCarried(w, async site =>
         {
             var policy = (await w.Registers(site)).ProjectModelPolicies[project.Id];
             Assert.Equal(expected, (policy.IsRestricted, policy.DefaultProfile, policy.Unwritten));
-        }
+        });
     }
 
     // ---- C-172: a local account's credential -----------------------------------------------------------
@@ -177,6 +171,29 @@ public sealed class CreationRegistersTests
         Assert.False((await w.Registers(w.A)).Credentials.ContainsKey(account.Id));
     }
 
+    // Catches: the same loss as for the policy, in the row of a credential, whose registers a seed and a backup carry
+    // apart from the policy's.
+    [CaseFact("C-172", "R-2", "N-2", Phase = "1A")]
+    public async Task C172_what_a_password_alone_did_not_write_has_no_HLC_at_any_site_nor_after_a_seed_or_a_restore()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var account = await User(w);
+        var change = PolicyChange(await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, account) { Password = "a-test-value-only" }));
+        var hash = (await w.Registers(w.A)).Credentials[account.Id].PasswordHash.Value;
+
+        await AssertCarried(w, async site =>
+        {
+            var credential = (await w.Registers(site)).Credentials[account.Id];
+            Assert.Equal(new Register<string>(hash, change.Hlc), credential.PasswordHash);
+            Assert.Equal(
+                (new Register<bool>(true, default), new Register<bool>(false, default), new Register<bool>(false, default), new Register<string?>(null, default)),
+                (credential.IsEnabled, credential.IsBreakGlass, credential.MustChangePassword, credential.SignInName));
+            Assert.Equal(
+                new ValueSet<string>([UnwrittenRegisters.IsEnabled, UnwrittenRegisters.IsBreakGlass, UnwrittenRegisters.MustChangePassword, UnwrittenRegisters.SignInName]),
+                credential.Unwritten);
+        });
+    }
+
     // ---- C-173: a principal of a directory -------------------------------------------------------------
 
     // A creates the principal and disables it, by hand after an entry that is not disabled, or in one with an entry
@@ -249,13 +266,38 @@ public sealed class CreationRegistersTests
         }
     }
 
+    // A group's entry says so as a user's does.
+    // Catches: the absence of an HLC lost in a seed or a restore; what the entry of a group says not read.
+    [CaseTheory("C-173", "R-2", "N-2", Phase = "1A")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task C173_whether_a_principal_was_disabled_when_it_was_created_or_nothing_was_written_of_it_is_carried_by_a_seed_and_a_restore(
+        bool group, bool disabled)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        PrincipalSpec entry = group
+            ? new PrincipalSpec.DirectoryGroup("directory", "example.test", "external-1", "One") { IsDisabled = disabled }
+            : new PrincipalSpec.DirectoryUser("directory", "example.test", "external-1", "One") { IsDisabled = disabled };
+        var created = await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, entry));
+
+        await AssertCarried(w, async site =>
+        {
+            var row = (await w.Registers(site)).Principals[created.Value.Id];
+            Assert.Equal(disabled ? new Register<bool>(true, created.Last().Hlc) : new Register<bool>(false, default), row.IsDisabled);
+            Assert.Equal(disabled ? ValueSet<string>.Empty : new ValueSet<string>([UnwrittenRegisters.IsDisabled]), row.Unwritten);
+        });
+    }
+
     // ---- C-149: no name is no value --------------------------------------------------------------------
 
     // The account has a credential and no name. A gives it one; at B a form that gives none is saved for it.
     // Catches: "no name" written over no name, which has an HLC and takes the name away where it is the later.
     [CaseTheory("C-149", "P-10", "R-2", Phase = "1A")]
-    [MemberData(nameof(BothOrders))]
-    public async Task C149_a_name_given_at_one_site_stands_though_a_form_that_gives_none_is_saved_at_the_other(bool laterAtA, bool deliveredFromAFirst)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C149_a_name_given_at_one_site_stands_though_a_form_that_gives_none_is_saved_at_the_other(bool laterAtA)
     {
         await using var w = await SpecWorld.TwoSites();
         var account = await User(w);
@@ -276,7 +318,8 @@ public sealed class CreationRegistersTests
             await SaveTheForm();
         }
 
-        await AssertAtEach(w, new TwoApart(before, named, []), deliveredFromAFirst, async site =>
+        // The form writes nothing, so there is one change and no second order to deliver.
+        await AssertAtEach(w, new TwoApart(before, named, []), fromAFirst: true, async site =>
             Assert.Equal(new Register<string?>("reader", named[^1].Hlc), (await w.Registers(site)).Credentials[account.Id].SignInName));
 
         async Task SaveTheForm() => await AssertWritesNothing(
@@ -365,6 +408,17 @@ public sealed class CreationRegistersTests
         await holds(observer);
         await w.AssertRegistersEqual(w.A, observer);
         return observer;
+    }
+
+    /// <summary>What holds at A, where it was written, holds at B, at A restored from a backup, and at B seeded from that.</summary>
+    private static async Task AssertCarried(SpecWorld w, Func<SiteRef, Task> holds)
+    {
+        await holds(w.A);
+        await w.Settle();
+        await holds(w.B);
+        var restored = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true })).Instance;
+        await holds(restored);
+        await holds((await w.SeedFrom(restored, w.B)).Instance);
     }
 
     private static async Task AssertWritesNothing(SpecWorld w, SiteWrite<Done> write)

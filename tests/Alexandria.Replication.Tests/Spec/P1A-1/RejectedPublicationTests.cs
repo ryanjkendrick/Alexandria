@@ -48,7 +48,7 @@ public sealed class RejectedPublicationTests
     // The rejected generation, published by B itself: after the rejection, and before the origin's publication
     // arrives. B's chunks are those A derived, or others.
     // Catches: B refused, or answered with nothing published, because its log or its alert says the generation was
-    // rejected; B's row not found, or replaced by the origin's when that arrives at fault; A's row given up to B's;
+    // rejected; the origin's vectors kept waiting at B although B's own row has the hash they were made of; B's row not found, or replaced by the origin's when that arrives at fault; A's row given up to B's;
     // the alert ended by B's own publication; two sites that go on differing after the newer generation.
     [CaseTheory("C-169", "G-3", "G-8", "N-3", Phase = "1A")]
     [InlineData(false, true)]
@@ -85,6 +85,13 @@ public sealed class RejectedPublicationTests
         Assert.Equal(rowOfA, (await w.Registers(w.A)).Generations[generation.Id]);
         await AssertAnswers(w, w.A, d.Revision, generation, ChunksOf("right"));
         await AssertAlertNames(w, atA);
+        if (sameChunks)
+        {
+            // Step 6 of D-4: B's row holds the hash that A's has, and B holds the chunks.
+            var set = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, generation, d.Space)).Last();
+            (await w.Pull(w.B, w.A)).Got(set).AssertDisposition(ChangeDisposition.Applied, "the origin's vectors for the text both sites derived");
+            Assert.Equal(chunksOfB.Count, (await VectorsOf(w, w.B, d.Space, rowOfB.OutputHash)).Count);
+        }
 
         var newer = await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, ChunksOf("newer"), extractor: 2);
         await w.Settle();

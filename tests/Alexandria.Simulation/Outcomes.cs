@@ -18,6 +18,13 @@ public sealed record WriteOutcome<T>(T? Result, Refusal? Refusal, ValueList<Chan
     /// </summary>
     public Hlc? Hlc { get; init; }
 
+    /// <summary>
+    /// The answer of the override (<see cref="AcceptSkew"/>): how many of the changes it accepted are deferred for skew
+    /// still, because a part of the judging after its first transaction failed (T-6, decision 139); 0 where none is. Null
+    /// for every other write, for a refused one, and from a host that does not say it yet.
+    /// </summary>
+    public long? StillDeferred { get; init; }
+
     /// <summary>The result of a committed write; reading it from a refused write is a test error.</summary>
     public T Value => IsCommitted
         ? Result!

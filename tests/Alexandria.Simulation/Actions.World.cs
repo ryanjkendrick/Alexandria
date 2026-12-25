@@ -43,8 +43,12 @@ public sealed record PeerResult(long UnreceivedChanges);
 /// The <c>accept-skew</c> override for a deferred origin, run at the deferring site (T-6). It
 /// passes the origin's changes deferred for skew through the skew check unaltered, and does
 /// nothing else: their judgement continues in the order of D-7, so one of an unknown type then
-/// waits as unknown and one whose dependencies are absent waits for them. The site's HLC advances
-/// to every change it passes (T-3). It is not a standing exemption for the origin: a later change
+/// waits as unknown and one whose dependencies are absent waits for them. It has two stages (T-6, decision 139).
+/// One transaction raises the site's HLC over every one of those changes and writes the audit event, stamped after
+/// them; the override is refused there or not at all. The changes are then judged, each purge among them in a
+/// transaction of its own (X-4). Where a part of that judging fails the write is committed all the same, and
+/// <see cref="WriteOutcome{T}.StillDeferred"/> says how many are deferred still; the next exchange passes them, or the
+/// override run again. It is not a standing exemption for the origin: a later change
 /// of that origin more than the bound past the site's reference time is deferred again (T-4, T-6).
 /// Logs: an administrative audit event (<see cref="AuditActions.SkewAccepted"/>).
 /// </summary>
@@ -323,8 +327,8 @@ public sealed record ForgeInLog(SiteRef Site, ChangeRef Change, ChangeRef Origin
 /// <summary>
 /// Puts other chunks into the rows an instance holds of a generation, as a faulty store or an earlier faulty build
 /// would have them: as many as it holds, each at its ordinal, under the same identifiers. The generation's row, its
-/// recorded hash, the vectors on the chunks and everything else stay. A chunk here has no null, since a store takes
-/// none. What the instance goes on to do with such rows is not defined, but for a backup of them and its restore.
+/// recorded hash, the vectors on the chunks and everything else stay. A null may stand here where the store can hold one,
+/// inside a chunk's location or its heading trail, which are kept as JSON (C-170), and nowhere else. What the instance goes on to do with such rows is not defined, but for a backup of them and its restore.
 /// </summary>
 public sealed record ForgeHeldChunks(SiteRef Site, EntityRef Generation, ValueList<ChunkContent> Chunks) : SimulationAction<Done>;
 
@@ -386,7 +390,9 @@ public abstract record Forgery
     /// </summary>
     public sealed record MaximalCounter : Forgery;
 
-    // The forgeries below alter what a publication or an embedding set says (decisions 125, 127 and 131). Each is
+    // The forgeries below alter what a publication or an embedding set says (decisions 125, 127, 131 and 136). What
+    // each of the two gives of itself is the table of the data model, "What a publication and an embedding set give of
+    // themselves"; the names here are the table's, whatever a side's own payload calls them. Each forgery is
     // the same change but for what it names. Delivered by DeliverForged it has a new identifier, coordinates of the
     // original's stream that its origin will never reach, and the original's HLC, as OtherCoordinates has.
 
@@ -400,8 +406,8 @@ public abstract record Forgery
 
     /// <summary>
     /// A null for one value that must be there (D-9). <paramref name="Value"/> is the data model's name for it on
-    /// <c>DerivationGeneration</c>: <c>Source</c>, <c>SourceRoot</c> or <c>OutputHash</c> of a publication;
-    /// <c>Source</c> or <c>OutputHash</c> of the generation that an embedding set is of. Defined for those two.
+    /// <c>DerivationGeneration</c>: <c>Source</c>, <c>SourceRoot</c> (the page or document the source belongs to) or
+    /// <c>OutputHash</c>. Defined for a publication and for an embedding set, which gives all three as well.
     /// </summary>
     public sealed record NullValue(string Value) : Forgery;
 
@@ -410,6 +416,13 @@ public abstract record Forgery
 
     /// <summary>The change names this purge scope in place of its own (X-9). Its payload is as it was.</summary>
     public sealed record OtherScope(PurgeScope Scope) : Forgery;
+
+    /// <summary>
+    /// The change gives <paramref name="Root"/> as the page or document its source belongs to, and names it in its purge
+    /// scope where it named the right one, so that it does not contradict itself: only the source's row shows that it is
+    /// wrong (decision 136). The rest is as it was. Defined for a publication and for an embedding set.
+    /// </summary>
+    public sealed record OtherSourceRoot(EntityRef Root) : Forgery;
 
     /// <summary>
     /// The change is about this identifier: a publication's generation, or an embedding set's own. What stands beside

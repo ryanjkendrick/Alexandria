@@ -33,4 +33,21 @@ public sealed class MediaTypeTests
                 (rows.Revisions[document.Version.Id].MediaType, rows.Revisions[version.Id].MediaType, rows.Attachments[attachment.Id].MediaType));
         }
     }
+
+    // Catches: a type that is given trimmed, judged or put in another form with the blank ones.
+    [SubjectFact(Subjects.BlankMediaType, "115", "134")]
+    public async Task A_media_type_that_is_given_stays_as_it_is_with_the_space_around_it()
+    {
+        const string Given = " text/plain ";
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.CreateProjectWithPageAssertCommitted(w.A)).Project;
+
+        var document = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Guide", "guide.txt", "one") { MediaType = Given })).Value;
+        await w.Settle();
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.Equal(Given, (await w.Registers(site)).Revisions[document.Version.Id].MediaType);
+        }
+    }
 }

@@ -120,6 +120,42 @@ public sealed class ServedRejectionTests
         (await w.Report(restored)).AssertNoActiveAlert(AlertKind.ChangeRejected);
     }
 
+    // The other row that a site does not serve: B holds A's stream, and in its log a copy at coordinates beyond any that
+    // A will reach, which it rejected or did not. A is restored from a backup taken before the genuine changes. Both
+    // sides keep this today, since each serves a stream no further than its cursor; the test is there for a change of
+    // what is served.
+    // Catches: a row above the received cursor served with the stream, so that A#2 receives a change nobody wrote there
+    // or meets a gap; the high-water mark taken from such a row, so that A#2 never opens.
+    [CaseTheory("C-167", "D-5", "I-7", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C167_a_change_that_stands_above_the_received_cursor_is_not_served(bool rejected)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.CreateProjectWithPageAssertCommitted(w.A)).Project;
+        await w.Settle();
+        var stream = await w.CurrentStream(w.A);
+        var backup = await w.TakeBackup(w.A);
+        var created = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Another", "Text"));
+        var renamed = await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, created.Value.Page) { Title = "Renamed" });
+        var genuine = created.Changes.Concat(renamed.Changes).ToList();
+        await w.Pull(w.B, w.A);
+        var original = rejected ? await ChangeAbout(w, w.A, created.Changes, created.Value.Page) : renamed.Last();
+        var copy = Assert.Single((await w.DeliverForged(w.B, original, new Forgery.OtherCoordinates())).Delivered);
+        copy.AssertDisposition(
+            rejected ? ChangeDisposition.Rejected(RejectionReason.Fault) : ChangeDisposition.Replayed, "the copy beyond A's stream at B");
+        AssertSetup(await w.StoredChange(w.B, copy.Change) is not null, "B to hold the copy in its log");
+        AssertSetup((await w.Replication(w.B)).CursorOf(stream)!.Received < copy.Change.Coordinates.Sequence, "the copy to stand above B's received cursor");
+
+        var restored = await RestoreAssertStoppedBeforeReplay(w, backup);
+        var replay = await w.Pull(restored, w.B);
+
+        Assert.Equal(genuine, replay.Delivered.Where(c => c.Change.Coordinates.Stream == stream).Select(c => c.Change));
+        Assert.Null(await w.StoredChange(restored, copy.Change));
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(restored))).Step);
+        (await w.Report(restored)).AssertNoActiveAlert(AlertKind.ChangeRejected);
+    }
+
     private static async Task<IEnumerable<ChangeRef>> HeldOf(SpecWorld w, SiteRef site, OriginStream stream) =>
         (await w.Log(site)).Changes.Where(c => c.Ref.Coordinates.Stream == stream).Select(c => c.Ref);
 

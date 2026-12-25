@@ -12,7 +12,7 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // C-170 (G-8, decision 129): the load of a seed judges each chunk set it carries. The row of a generation whose
 // set is at fault is loaded, its chunks and the vectors on them are not, and the load names it. The restore of a
 // backup judges nothing of the kind. The clause on a text that R-9 refuses waits for the package of that rule: its
-// test is here and is filed under case C-166.
+// test is here, under a subject of its own.
 public sealed class SeedChunkSetTests
 {
     private static readonly ChunkFault[] s_faults =
@@ -150,13 +150,15 @@ public sealed class SeedChunkSetTests
         Assert.True((await w.Registers(load.Instance)).Generations.ContainsKey(collected.Published.Generation.Id));
     }
 
-    // The same faults, but for the nulls, which no store takes, in the rows a site holds when it is backed up.
+    // The same faults in the rows a site holds when it is backed up, as far as a store can hold them: a null in a
+    // location, which is kept as JSON, but no other.
     // Catches: the judgement made at a restore as well, which would take from a site chunks and vectors of its own.
     [CaseTheory("C-170", "G-8", "I-9", Phase = "1A")]
     [InlineData(ChunkFault.PageZero)]
     [InlineData(ChunkFault.NegativeTokenCount)]
     [InlineData(ChunkFault.NegativeOffset)]
     [InlineData(ChunkFault.NegativeSchemeVersion)]
+    [InlineData(ChunkFault.NullBlock)]
     [InlineData(ChunkFault.AnotherText)]
     public async Task C170_a_backup_with_the_same_rows_is_restored_as_it_is_and_names_none(ChunkFault fault)
     {
@@ -186,8 +188,8 @@ public sealed class SeedChunkSetTests
     public Task C170_a_chunk_set_without_its_form_is_at_fault_though_it_gives_the_hash_its_row_records(ChunkFault fault) =>
         AtFaultUnderItsOwnHash(fault);
 
-    [CaseFact("C-166", "R-9", "G-3", Phase = "1A")]
-    public Task C166_a_chunk_set_with_a_refused_text_in_a_seed_is_at_fault_though_it_gives_the_hash_its_row_records() =>
+    [SubjectFact(Subjects.RefusedText, "R-9", "G-8", "G-3", "129")]
+    public Task A_chunk_set_with_a_refused_text_in_a_seed_is_at_fault_though_it_gives_the_hash_its_row_records() =>
         AtFaultUnderItsOwnHash(ChunkFault.RefusedText);
 
     private static async Task AtFaultUnderItsOwnHash(ChunkFault fault)

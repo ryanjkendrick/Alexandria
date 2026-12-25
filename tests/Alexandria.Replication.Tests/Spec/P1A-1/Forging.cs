@@ -31,7 +31,7 @@ public enum ChunkFault
     /// <summary>A null where a chunk's text must be.</summary>
     NullText,
 
-    /// <summary>A null where a block's identifier must be.</summary>
+    /// <summary>A null where a block's identifier must be: the one null here that a store can hold, since it keeps a location as JSON.</summary>
     NullBlock,
 
     /// <summary>A null where a whole chunk must be.</summary>

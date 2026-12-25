@@ -124,30 +124,59 @@
 //   applied in their order first, and what waited does not go ahead of them; an embedding set
 //   waiting for a generation is judged again at the same point (D-5, decision 59). The changes of
 //   a stream deferred for skew are judged again before each batch of that stream, never in the
-//   middle of one (T-4). Otherwise only `AcceptSkew` judges anything again: it passes the changes
-//   deferred for skew through the skew check and does nothing else, so their judgement continues
-//   (T-6). D-4 adds one case of its
+//   middle of one (T-4). Otherwise only `AcceptSkew` judges anything again (see "The turns and the
+//   parts of a judging", below). D-4 adds one case of its
 //   own: an embedding set buffered at step 9 is judged again whenever a generation of its source is
 //   published, embedded or collected at the site, including by a local write or a job. Never when
 //   a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to see a
-//   buffered change apply. Whenever a site judges its buffer again, it takes the buffered changes
-//   in the order a pull takes them: ascending site identifier, then incarnation identifier, then
-//   sequence, and not in the order they arrived. A buffered change is never judged before one it
+//   buffered change apply. A buffered change is never judged before one it
 //   depends on. Outside a pulled batch (a forged delivery, the handshake, a local write), a change
 //   that has just arrived is judged first and what it releases right after it (D-5, decision 59).
 //   D-4's case above aside, a write of the site's own judges nothing in the buffer (D-5, decision
 //   75): where the site
 //   itself creates the row a buffered change waits for, the change goes on waiting, and shows as it
 //   did, until the next exchange judges the buffer, or until something it waits for arrives.
+// - **The turns and the parts of a judging** (D-5, X-4; decisions 138 and 139). Whenever a site judges
+//   its buffer again, it takes the buffered changes in the order a pull takes them: ascending site
+//   identifier, then incarnation identifier, then sequence, not in the order they arrived, and
+//   whatever each waits for, clock skew included. Each has one turn.
+//   - One whose dependency was released before its turn is judged at its turn. One that at its turn
+//     depends on a change still in the buffer is judged at the end of the transaction that releases
+//     that, after every change that had its turn there; those so judged take the same order among
+//     themselves, and what waits for one of them comes after them all.
+//   - One that the skew check holds has had its turn. It stays held until the buffer is next judged for
+//     skew, though the clock has moved meanwhile, and so does every later change of its stream whose HLC
+//     is no lower, in the buffer or in the batch.
+//   - A purge that is released bounds the judging, as one bounds a batch. What was released before it is
+//     committed first, with what waited for that, also where the turn of what waited would come after the
+//     purge; then the purge alone, with what waited only for the entity it puts in the purge set; then the
+//     judging goes on with the next change, and does not start again. A purge that goes on waiting bounds
+//     nothing. This holds of the handshake's judging, of that of a stream's deferred changes before a batch,
+//     and of the override's; what a judging before a batch releases is never in the transaction of a purge
+//     that the batch brings. The last two take only changes deferred for skew, so the turns are theirs.
+//   - `AcceptSkew` first raises the site's HLC over the changes of the named origin that are deferred for
+//     skew and writes its audit event, in one transaction, and is refused there or not at all. They are then
+//     judged in parts, and pass the skew check because the reference time has reached them; nothing else is
+//     passed, so their judgement continues (T-6). Where a later part fails, the write is committed all the
+//     same, with the changes it logged, and `WriteOutcome.StillDeferred` says how many are deferred still.
+// - **Between two transactions.** `Interrupted` performs an action and, once, at the first place between two
+//   transactions of one instance at which what it has committed shows a named moment, stops the instance,
+//   lets the transaction it is about to begin fail, or steps its clocks. The moment is of the change log (a
+//   change settled, a change held, a change of the instance's own), so that a test says where without
+//   knowing how a side divides its work: a side that commits everything at once reaches the moment only at
+//   the end of the action, and the outcome says so. The engine does it at `IInterleaving.Yield`, which
+//   every host awaits before each transaction.
 // - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
 //   origin will never reach. It is admitted and judged like any received change and moves no
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is
 //   rejected at admission (I-2) before D-7 is consulted: a test of D-7 or R-5 forges on a current
 //   stream. `SecondWrite` forges an operation that is not a creation (R-5); `OtherCoordinates` a
 //   creation (D-7 case 3); `ExtraDependency` the same change with the original's HLC. The forgeries
-//   of a publication or an embedding set (`Publication`, `NullValue`, `OtherScope`,
+//   of a publication or an embedding set (`Publication`, `NullValue`, `OtherScope`, `OtherSourceRoot`,
 //   `OtherIdentifier`, `OtherGeneration`) and `UnknownMember` alter what the change says and
-//   nothing else.
+//   nothing else. What each of the two changes gives of itself, so that a forgery can alter it and D-7
+//   can hold the change to it, is the table "What a publication and an embedding set give of themselves"
+//   in docs/architecture/data-model.md: both sides carry every value of it (decision 136).
 // - **`ForgeInLog`** puts such a change into a stream: the row an instance's log holds of a change
 //   is given a forged content under the same identifier, coordinates and HLC, and nothing else at the
 //   instance changes. Whoever pulls the stream receives it at its place: its cursor passes it, its
@@ -158,7 +187,8 @@
 //   of the test's choosing, `ForgeSeed` gives a copy of a seed with one generation's chunks replaced,
 //   and `ForgeHeldChunks` puts them into the rows an instance holds, for a backup of them. In all
 //   three the generation's row and the hash it records are untouched, unless `ForgeSeed` is given a
-//   hash for the row.
+//   hash for the row. A null in the rows an instance holds can stand only in a location or a heading
+//   trail, which a store keeps as JSON; a seed and an answer can carry one anywhere in a chunk.
 //
 // ## Admission and the order of judgement at apply (D-7, ruling N1)
 //
@@ -172,9 +202,9 @@
 //    pruned): `Replayed`.
 //
 // Every rejection is reported (`AlertKind.ChangeRejected`), whichever rule turned the change away,
-// at admission or by its own rule (I-2, R-5, R-9, G-3, D-7): a rejected change is a fault or a forgery.
+// at admission or after it (I-2, R-5, R-9, G-3, D-7): a rejected change is a fault or a forgery.
 //
-// A change rejected at step 5 below was admitted: it has a row in the log, as it came, with that
+// A change rejected at step 4 or 5 below was admitted: it has a row in the log, as it came, with that
 // disposition, and is a change of its stream as any other. The cursor and the watermark pass it, it
 // is acknowledged, pruned and served, and the site that receives it judges it for itself. A change
 // turned away at admission has no row in the log and is not served; where its coordinates are held
@@ -189,10 +219,13 @@
 //    null where a value must be), or a purge of a removal version the receiver does not implement
 //    (D-9): buffered with `UnknownOperation`. A payload with a text that R-9 refuses is no such
 //    payload, nor is a publication or an embedding set that contradicts itself: both can be read.
-// 4. Dependencies (D-1): buffered with `MissingDependencies`. For an embedding set, D-4's steps 1
-//    and 2 are the purge check and this one; its steps 3 to 9 follow (step 9 buffers with
-//    `AwaitingGeneration`). A set that contradicts itself is rejected after step 2 of D-4 and before
-//    its step 3, so it never waits for its generation (decision 131).
+// 4. A publication or an embedding set that contradicts itself: `Rejected` (`Fault`). Its purge scope
+//    does not name both its source and the page or document it gives for it, or an identifier in it is
+//    not the one that the values beside it give. D-7 judges this after its step 3 and before its step 4,
+//    so before step 2 of D-4: such a change waits for no source, space or generation, also where a purge
+//    of the page took the source (decisions 131 and 135). Then dependencies (D-1), step 4 of D-7:
+//    buffered with `MissingDependencies`. For an embedding set, D-4's steps 1 and 2 are the purge check
+//    and the dependencies; its steps 3 to 9 follow (step 9 buffers with `AwaitingGeneration`).
 // 5. Applied by its own rule: `Applied` when it altered anything at the receiver (for a purge, its
 //    entity was not yet in the purge set; the losing creation of a relation row whose write still
 //    wins the register is applied), `Merged` (a purge of an entity already in it), `Replayed` (a
@@ -201,14 +234,16 @@
 //    altered nothing (every field it wrote lost to a higher HLC, or it is the losing creation of a
 //    row that two sites, or two incarnations of one site, created and changed nothing there, D-7
 //    case 2), `Discarded` with the step of D-4, or `Rejected` with its reason: `SecondWrite` for R-5;
-//    `Fault` for D-7 case 3, and for a publication or an embedding set that contradicts itself (its
-//    purge scope does not name both its source and the page or document it gives for it, or an
-//    identifier in it is not the one that the values beside it give); `MalformedChunk` for a
+//    `Fault` for D-7 case 3, and for a publication or an embedding set that gives another page or
+//    document than its source has, which the source's row, held by now, shows (for a set after step 2
+//    of D-4 and before its step 3; decision 136); `MalformedChunk` for a
 //    publication with a chunk that has not the form of G-3; `WrongOutputHash` for one whose chunks do
-//    not give the hash it carries; and a publication with a text R-9 refuses is rejected too. All
-//    these but D-7 case 3 and R-5 depend on the change alone and are judged before D-7's three cases
-//    are told apart, so a replay whose copy is at fault is rejected, not replayed, and the row it
-//    finds stays as it is (decision 127). An update that arrives again after a higher write overwrote it
+//    not give the hash it carries; and a publication with a text R-9 refuses is rejected too. The last
+//    three and a contradiction depend on the change alone. All of them are judged before D-7's three
+//    cases are told apart, so a replay whose copy is at fault is rejected, not replayed, and the row it
+//    finds stays as it is (decision 127). Where the page the source has was purged first, the source's
+//    row is gone, nothing shows that the page given is another, and the change waits for its source
+//    (D-7, D-10). An update that arrives again after a higher write overwrote it
 //    cannot be told from a losing write and is `Superseded` (R-1). The purge of a revision whose
 //    page is purged already is `Applied`: the revision was not yet in the purge set, and no stub
 //    row is created (X-6). A buffered change that a purge turns into a stub leaves the buffer as
@@ -222,7 +257,8 @@
 // afterwards, buffered changes included (T-3; `DeliveredChange.MovedClock`). A change turned away
 // at admission, a no-op of X-2, a stub and a change buffered for skew do not move it. Only a no-op
 // of X-2 and a stub are never buffered for skew; a discarded embedding set is judged after the
-// skew check.
+// skew check. The override alone raises the clock over a deferred change that then proves to be a no-op
+// (T-3, T-6).
 //
 // ## Writes
 //
@@ -377,10 +413,13 @@
 //   - where the site's HLC is ahead only because its wall clock was set back afterwards, and none of
 //     the above put it there, the site names itself;
 //   - an event that raises only the logical counter changes nothing in who is named.
-// - A request or an answer refused for the rule version records the peer's rule versions, so that the
-//   alert of P-9 can stand, and nothing else of what it reports: not its applied watermarks, heads or
-//   incarnations. Replication with that peer is refused as for a protocol mismatch, and what such a
-//   message says beyond its versions is not read (P-9; finding 113).
+// - A request or an answer refused for the rule version records the versions of the peer that sent it, so
+//   that the alert of P-9 can stand, and nothing else of what it reports: not its applied watermarks, heads
+//   or incarnations. It does so unless the site knows the sender to be an old instance of the peer; a sender
+//   whose incarnation it has not heard of, or that names none, counts as any other. A refusal received
+//   from the peer names no sender, and nothing of it is recorded. Two things more are read of a refused
+//   message and merged into nothing: what it reports of the site's own streams (I-10), judged first, and
+//   the incarnation it names as its sender's (P-9, K-2; finding 113, decision 137).
 // - A site waits for an origin's vectors only while the origin's own row says it serves the space
 //   (`Site.ServedEmbeddingSpaces`, which each site writes about itself, R-7), the origin has been
 //   reached within the timeout, and the grace period has not run; an origin that does not serve the

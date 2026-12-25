@@ -11,7 +11,7 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // C-168 (D-7, decision 127): whether a publication is at fault depends on the change alone and is judged before
 // the site asks whether it holds the row. So a replay whose copy is damaged is rejected and reported, not skipped,
 // and every site gives the same answer. The clause of the case on a text that R-9 refuses waits for the package of
-// that rule: its tests are here and are filed under case C-166.
+// that rule: its tests are here, under a subject of their own.
 public sealed class DamagedReplayTests
 {
     [CaseTheory("C-168", "D-7", "G-3", Phase = "1A")]
@@ -37,14 +37,46 @@ public sealed class DamagedReplayTests
     public Task C168_the_same_copy_is_rejected_at_a_site_with_no_row_of_the_generation_and_at_one_with_its_own(ChunkFault fault, bool ownRow) =>
         ReceivedInTheOrdinaryCourse(fault, ownRow);
 
-    [CaseFact("C-166", "R-9", "D-7", "G-3", Phase = "1A")]
-    public Task C166_a_publication_that_catch_up_replays_with_a_refused_text_is_rejected_and_the_seeded_row_stays_as_it_was() =>
+    // B is the origin of the source, and both sites publish the generation while apart, from chunks of their own. A's
+    // publication would lose the contest of G-3 whatever became of its copy, and B holds the row that wins it.
+    // Catches: the contest settled first, and the form and the hash asked of a winner alone: the copy is then superseded
+    // and nobody is told; or an alert that the two outputs differ, raised by a publication that is at fault.
+    [CaseTheory("C-168", "D-7", "G-3", Phase = "1A")]
+    [InlineData(ChunkFault.PageZero)]
+    [InlineData(ChunkFault.AnotherText)]
+    public async Task C168_a_damaged_copy_that_would_lose_to_the_row_the_site_holds_is_rejected_and_reported_all_the_same(ChunkFault fault)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var source = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, d.Project, "Of B", "Text"))).Value;
+        await w.Settle();
+        var atA = await Forging.PublishAssertCommitted(w, w.A, source.Revision, source.Page, d.Configuration, ChunksOf("text"));
+        await w.Act(new ForgeInLog(w.A, atA.Last(), atA.Last(), PublicationWith(ChunksOf("text"), fault)));
+        var atB = await Forging.PublishAssertCommitted(w, w.B, source.Revision, source.Page, d.Configuration, ChunksOf("B's own"));
+        var generation = atB.Value.Generation;
+        Assert.Equal(atA.Value.Generation, generation);
+        await EmbedAssertCommitted(w, w.B, source.Revision, source.Page, generation, d.Space);
+        var rows = (await w.Registers(w.B)).Generations;
+        AssertSetup(rows[generation.Id].Origin == atB.Last().Coordinates, "B's row to be of its own publishing");
+        var derived = await w.Derived(w.B);
+
+        var pulled = await w.Pull(w.B, w.A);
+
+        await AssertRejected(w, w.B, pulled, atA.Last(), fault);
+        Assert.Equal(rows, (await w.Registers(w.B)).Generations);
+        Assert.Equal(derived, await w.Derived(w.B));
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.GenerationOutputDiffers);
+        await AssertPassed(w, w.B, atA.Last());
+    }
+
+    [SubjectFact(Subjects.RefusedText, "R-9", "D-7", "G-3", "127")]
+    public Task A_publication_that_catch_up_replays_with_a_refused_text_is_rejected_and_the_seeded_row_stays_as_it_was() =>
         ReplayedAtASeededSite(ChunkFault.RefusedText);
 
-    [CaseTheory("C-166", "R-9", "D-7", "G-3", Phase = "1A")]
+    [SubjectTheory(Subjects.RefusedText, "R-9", "D-7", "G-3", "127")]
     [InlineData(false)]
     [InlineData(true)]
-    public Task C166_a_publication_with_a_refused_text_is_rejected_at_a_site_with_no_row_of_the_generation_and_at_one_with_its_own(bool ownRow) =>
+    public Task A_publication_with_a_refused_text_is_rejected_at_a_site_with_no_row_of_the_generation_and_at_one_with_its_own(bool ownRow) =>
         ReceivedInTheOrdinaryCourse(ChunkFault.RefusedText, ownRow);
 
     // B publishes a generation and embeds it, after a label that A's build does not know. A takes the publication and
@@ -87,9 +119,9 @@ public sealed class DamagedReplayTests
     }
 
     // The same damaged copy of A's publication, arriving at B as any change does: where B holds nothing of the
-    // generation, and where it has published the generation itself.
-    // Catches: an answer that depends on what the site holds, as "an independent creation that loses" or "a replay"
-    // for the one that has a row; a row or a chunk stored of a rejected publication; B's own row replaced by the
+    // generation, and where it has published the generation itself. A is the origin of the source, so its publication
+    // would win over B's; one that would lose is the test above.
+    // Catches: an answer that depends on what the site holds, as "a replay" for the one that has a row; a row or a chunk stored of a rejected publication; B's own row replaced by the
     // publication of the source's origin although that is at fault; the changes after it held up.
     private static async Task ReceivedInTheOrdinaryCourse(ChunkFault fault, bool ownRow)
     {
