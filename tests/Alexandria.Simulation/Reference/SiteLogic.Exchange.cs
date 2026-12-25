@@ -326,9 +326,11 @@ internal sealed partial class SiteLogic
     private static RuleVersions ReadRules(JsonNode node) =>
         new(new RuleVersion((int)node["Cur"]!), new RuleVersion((int)node["Min"]!));
 
-    /// <summary>P-9: one side's version is below the other's minimum compatible version.</summary>
-    private bool RulesRefused(RuleVersions theirs) =>
-        theirs.Current < Build.Rules.MinimumCompatible || Build.Rules.Current < theirs.MinimumCompatible;
+    /// <summary>
+    /// P-9: "a site refuses to replicate with a peer below its minimum": it judges the peer's version by its own minimum, and leaves it to the peer to judge its own version by the
+    /// peer's. So a responder below its caller's minimum answers, and the caller refuses the answer, which names its sender.
+    /// </summary>
+    private bool RulesRefused(RuleVersions theirs) => theirs.Current < Build.Rules.MinimumCompatible;
 
     /// <summary>
     /// I-10, the contract on Respond: the answer of an instance that has gone back, which says nothing but that it takes part in no exchange. The caller treats it as no

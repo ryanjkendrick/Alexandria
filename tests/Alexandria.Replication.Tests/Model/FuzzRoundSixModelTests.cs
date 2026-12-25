@@ -133,9 +133,10 @@ public sealed class FuzzRoundSixModelTests
 
     // ---- 109: P-9, decision 47 ---------------------------------------------------------------------
 
-    // Seed 47: the sites converge; B is set to rules 2 with minimum 2; a seed is exported at A and B is seeded from it; B pulls from A. A's answer carries rules 1: the
-    // pull is refused. B holds no report from A, and the alert that a peer is below the minimum stands from the peer's last report: there is none.
-    [RuleFact("P-9")]
+    // Seed 47: the sites converge; B is set to rules 2 with minimum 2; a seed is exported at A and B is seeded from it; B pulls from A. B holds no report from A until then,
+    // and the alert that a peer is below the minimum stands from the peer's last report: there is none. A's answer carries rules 1, and B refuses it: decision 137 has an
+    // answer refused for the rule version record the versions of its sender, "so that this alert can stand", which overrules the "no alert" this test once ended with.
+    [RuleFact("P-9", "137")]
     public async Task F109_the_below_minimum_alert_stands_from_the_peers_last_report_and_there_is_no_alert_with_no_report()
     {
         await using var w = await SpecWorld.TwoSites();
@@ -144,9 +145,11 @@ public sealed class FuzzRoundSixModelTests
         var seed = await w.ExportSeed(w.A);
         var seeded = await w.SeedFrom(seed, w.B, stop: true);
 
-        await w.Pull(seeded.Instance, w.A);
-
         (await w.Report(seeded.Instance)).AssertNoActiveAlert(AlertKind.PeerBelowMinimumRuleVersion);
+
+        (await w.Handshake(seeded.Instance, w.A)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        (await w.Report(seeded.Instance)).AssertAlertActive(AlertKind.PeerBelowMinimumRuleVersion);
     }
 
     // ---- 111: T-4, decision 51 (95) ---------------------------------------------------------------------
