@@ -458,9 +458,9 @@ public interface ISiteStore
     /// Truncates the write-ahead log of a database that has one, so that nothing a purge removed is left in it
     /// (decision 112), once every transaction of the caller has ended. Where something stands in its way it gives
     /// up and says so, never by an exception. A store whose database has no such log answers that it does not
-    /// apply, as one that does not implement this does.
+    /// apply; one that wraps another hands the question on.
     /// </summary>
-    Task<LogTruncation> TruncateLog(CancellationToken cancellationToken) => Task.FromResult(LogTruncation.NotApplicable);
+    Task<LogTruncation> TruncateLog(CancellationToken cancellationToken);
 
     /// <summary>Reads outside any transaction, as observations do; each read sees what is committed then.</summary>
     Task<T> Read<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken);
