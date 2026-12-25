@@ -1066,17 +1066,21 @@ public static partial class Oracle
 
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
-        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model, IReadOnlyList<string> compared)
         {
             if (product.Count == 0 && model.Count == 0)
             {
                 return (product, model);
             }
 
-            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
+            var (p, m, excused) = KnownDisagreement.Apply(ModelAhead.Applying(options.Excuses, compared), product, model);
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
+                if (ModelAhead.All.Any(b => b.Key == name))
+                {
+                    report.Coverage.Count(name);
+                }
             }
 
             return (p, m);
@@ -1281,6 +1285,10 @@ public static partial class Oracle
                 else if (result.Skipped.Contains("F105", StringComparison.Ordinal))
                 {
                     coverage.Count("Excluded F105: an exchange or completion of an instance with no incarnation");
+                }
+                else if (ModelAhead.All.FirstOrDefault(b => result.Skipped.Contains(b.Key, StringComparison.Ordinal)) is { } awaited)
+                {
+                    coverage.Count(awaited.Key);
                 }
             }
 
@@ -2983,7 +2991,7 @@ public static partial class Oracle
                 }
 
                 var productState = await product.Observe.State(site);
-                var modelState = await model.Observe.State(site);
+                var modelState = await WithStampedDefaults(await model.Observe.State(site), productState);
                 var productTies = ConfigurationTies(productState);
                 var modelTies = ConfigurationTies(modelState);
                 CheckConfigurationTies(product, step.Id, site, productState, productTies);
@@ -2994,8 +3002,10 @@ public static partial class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
-                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
-                CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
+                var modelShown = await WithoutAnsweringBelowMinimum(site, p.Outcome, productReplication, modelReplication);
+                var productReport = await product.Observe.Report(site);
+                CompareLines(step.Id, site, "Report", productReport, WithoutAcknowledged(site, productReport, await model.Observe.Report(site)));
+                CompareLines(step.Id, site, "Replication", productReplication, modelShown);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);
@@ -3421,7 +3431,7 @@ public static partial class Oracle
         {
             var po = Marked(_pairing.Product, () => OutcomeLines(p, _pairing.Product)).Where(l => !IsBuildDetail(l)).ToList();
             var mo = Marked(_pairing.Model, () => OutcomeLines(m, _pairing.Model)).Where(l => !IsBuildDetail(l)).ToList();
-            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
+            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight, mo);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
@@ -3470,7 +3480,7 @@ public static partial class Oracle
             var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
             var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
-            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight, []);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 // R8 of the review: the finding keeps every differing line, which the reducer matches; the text

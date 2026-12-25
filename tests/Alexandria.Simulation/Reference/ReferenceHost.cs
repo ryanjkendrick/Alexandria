@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
 
 namespace Alexandria.Simulation.Reference;
 
@@ -25,6 +27,17 @@ public sealed class ReferenceProduct : ISiteProduct
         return Task.FromResult(new SeedContents(payload.Rows, payload.Cursors));
     }
 
+    /// <summary>
+    /// The contract on ForgeSeed: a copy of the seed with the chunks of one generation replaced, and the hash its row records where one is given: "the vectors on the chunks and all
+    /// else are the seed's, and the seed it is made from stays as it is".
+    /// </summary>
+    public Task<SeedFile> ForgeSeed(SeedFile seed, EntityRef generation, ValueList<ChunkContent> chunks, ContentHash? recordedHash)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        ArgumentNullException.ThrowIfNull(chunks);
+        return Task.FromResult(SeedPayload.FromFile(seed).WithChunks(generation, HeldChunk.Of(chunks), recordedHash).ToFile());
+    }
+
     public Task<TextOccurrences> FindText(SiteDatabase database, string marker) =>
         Task.FromResult(SiteLogic.FindText(ReferenceDatabaseProvider.StoreOf(database), marker));
 
@@ -45,7 +58,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// <summary>
     /// Runs one transaction on a copy of the store and commits it. K-2, decision 58: every transaction a site runs to its end stores the running-time counter, whether
     /// or not it changed anything (a job that found nothing to do, a refusal recorded site-locally), unless <paramref name="storesWhen"/> says it is one that stores
-    /// nothing: a refused write, a restore's refusal step, a start's re-projection and clock acceptance. An instance that has adopted no incarnation stores nothing.
+    /// nothing: a refused write, a refusal of a restore that records nothing, a start's re-projection and clock acceptance. What an instance that has adopted no incarnation
+    /// commits stores it as any transaction does (decision 132).
     /// Where <paramref name="acceptsNoTimeWhen"/> holds, the transaction is committed but keeps the clock's acceptance as it was before it (T-5, decision 68).
     /// </summary>
     private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null, Func<T, bool>? acceptsNoTimeWhen = null)
@@ -70,7 +84,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.LearnPending();
         logic.SyncCursorTimes();
         logic.AssertNoFenceBelowItsCursor(); // I-3 (decision 92): no transaction commits a fence below the received sequence it commits beside it.
-        if (!(storesWhen?.Invoke(result) ?? true) || copy.Incarnation is null || copy.NotAdopted || copy.AdoptionRefused) // K-2, I-9 (round fifteen, M18): AdoptedNone's predicate.
+        if (!(storesWhen?.Invoke(result) ?? true))
         {
             // K-2: a transaction that stores nothing leaves the counter as last stored.
             (copy.RunTimeBase, copy.AwakeAtStart) = counterBefore;
@@ -122,13 +136,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         if (Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
         {
             var (asked, deregistered) = _pointedAt is { } link ? await CallIncarnations(link) : (null, false);
-            await Transact(l => l.AdoptAtStart(asked, deregistered), storesWhen: r => r is not null && StoresStep(r));
+            await Transact(l => l.AdoptAtStart(asked, deregistered), storesWhen: r => r is not null); // K-2 (decision 132): "an attempt at adoption that records why it was refused" stores.
         }
     }
 
     /// <summary>
     /// K-2: the counter is stored "at least every five minutes by each process that runs, in a transaction of its own where the process has stored nothing else in that time",
-    /// at five minutes exactly too (decision 120), and not by "an instance that has adopted no incarnation, at the interval as at any other time". The five minutes are the
+    /// at five minutes exactly too (decision 120). An instance that has adopted no incarnation "makes no transaction at the interval" (decision 132). The five minutes are the
     /// running time not yet stored, so the counter as last stored, and the awake reading it was stored at, say whether a store is due.
     /// </summary>
     public async Task StoreRunningTime()
@@ -145,11 +159,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         if (_store.Running)
         {
-            if (!Observe(l => l.AdoptedNone)) // K-2: the counter is stored when a service stops, but an instance that has adopted no incarnation stores nothing at any time.
-            {
-                _store.RunTimeBase += context.Sources.Monotonic.SinceBootAwake - _store.AwakeAtStart;
-            }
-
+            _store.RunTimeBase += context.Sources.Monotonic.SinceBootAwake - _store.AwakeAtStart; // K-2: whether or not the instance has adopted an incarnation (decision 132).
             _store.Running = false;
         }
 
@@ -179,6 +189,37 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             }
             while (outcome is null);
             return (WriteOutcome<T>)(object)outcome;
+        }
+
+        if (write is AcceptSkew)
+        {
+            // T-6 (decision 139): every refusal, the clock and the audit event in one transaction; then the changes it passes are judged, in parts (X-4).
+            SiteLogic.JudgingProgress? accepted = null;
+            var answer = await Transact(
+                l =>
+                {
+                    var result = l.Write(write);
+                    accepted = l.AcceptedOverride;
+                    return result;
+                },
+                storesWhen: o => o.Refusal is null,
+                rollsBackWhen: o => o.Refusal is not null);
+            if (answer.Refusal is null && accepted is not null)
+            {
+                try
+                {
+                    await GoOnJudging(accepted);
+                }
+                catch (DbException)
+                {
+                    // T-6 (decision 139): "A failure after that first transaction is no refusal: the answer is that the changes were accepted, and how many are still deferred." What is
+                    // left waits for the next exchange, or the override run again. A stop of the instance is no failure of its store, and goes through.
+                }
+
+                return answer with { StillDeferred = Observe(l => l.StillDeferredOf(accepted)) };
+            }
+
+            return answer;
         }
 
         // K-2: a write that is refused commits nothing and stores nothing. T-5, decision 67 (round seventeen, M27): "A write that is refused accepts no time, whatever it is
@@ -261,7 +302,26 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         var json = Wire.Read(answer);
         _handshakeBy = (responder.Peer, SiteLogic.ReadBy(json));
-        return await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, []));
+        var judging = new SiteLogic.JudgingProgress();
+        var handshake = await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, judging));
+        return judging.Started ? handshake with { FromBuffer = new ValueList<DeliveredChange>([.. handshake.FromBuffer, .. await GoOnJudging(judging)]) } : handshake;
+    }
+
+    /// <summary>
+    /// X-4 (decision 139): the parts of a judging of the buffer that are still to run, each a transaction, one after another: a purge that the judging releases has one of its
+    /// own. What stops the site between two of them leaves the parts before committed, and the rest of the buffer as it was.
+    /// </summary>
+    private async Task<List<DeliveredChange>> GoOnJudging(SiteLogic.JudgingProgress judging)
+    {
+        var fromBuffer = new List<DeliveredChange>();
+        while (!judging.Done)
+        {
+            var part = new List<DeliveredChange>();
+            await Transact(l => l.GoOnJudging(judging, part));
+            fromBuffer.AddRange(part);
+        }
+
+        return fromBuffer;
     }
 
     /// <summary>I-10: the instance that answered the last handshake and the incarnation it named, by which each request of that exchange is judged before it is made.</summary>
@@ -473,6 +533,21 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118), M18: an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
             : Transact(l => l.ReceiveForged(original, forgery));
 
+    /// <summary>
+    /// The three faults a test puts into this instance. None is a transaction of the site: no counter is stored, no clock is looked at, and nothing interleaves with it.
+    /// </summary>
+    public Task ForgeInLog(ChangeRef change, ChangeEnvelope original, Forgery forgery) => Put(l => l.ForgeInLog(change, original, forgery));
+
+    public Task ForgeHeldChunks(EntityRef generation, ValueList<ChunkContent> chunks) => Put(l => l.ForgeHeldChunks(generation, chunks));
+
+    public Task ForgeServedChunks(EntityRef generation, ValueList<ChunkContent> chunks) => Put(l => l.ForgeServedChunks(generation, chunks));
+
+    private Task Put(Action<SiteLogic> fault)
+    {
+        fault(new SiteLogic(context, _store));
+        return Task.CompletedTask;
+    }
+
     // ---- Restore and seed -----------------------------------------------------------------------------------------
 
     /// <summary>I-6: the read-only incarnation call, which records nothing at the peer; a refusal as not registered, or a peer out of reach, is a peer it cannot reach.</summary>
@@ -507,7 +582,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         });
         var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
         _pointedAt = peer;
-        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).Restore(restore, answer, deregistered), storesWhen: StoresStep);
+        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).Restore(restore, answer, deregistered)); // K-2 (decision 132): the load stores, whatever becomes of its adoption.
     }
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
@@ -517,9 +592,24 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return Observe(l => l.EnableReplication(null)); // I-10 (decision 97): answered for having gone back before any other reason; it asks the peer nothing and stores nothing.
         }
 
-        var (answer, _) = await CallIncarnations(peer);
+        var (answer, deregistered) = await CallIncarnations(peer);
         _pointedAt = peer;
-        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: StoresStep);
+
+        // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter, each time it is
+        // refused so. "An enabling that is refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a refusal as deregistered is recorded as
+        // K-4 says."
+        var recordsTheRefusal = deregistered && Observe(l => l.Store.Mode == SiteMode.OpenIsolated);
+        return await Transact(
+            l =>
+            {
+                if (recordsTheRefusal)
+                {
+                    l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));
+                }
+
+                return l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer);
+            },
+            rollsBackWhen: r => !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
     }
 
     /// <summary>
@@ -535,6 +625,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// </summary>
     public async Task<RestoreReport> CompleteRestore()
     {
+        if (Observe(l => l.StoppedAtPrunedHistory || l.HasGoneBack))
+        {
+            return Observe(l => l.CompleteRestore()); // K-2: "One that only answers that the restore has stopped so already records nothing and stores nothing."
+        }
+
         PeerAnswer? asked = null;
         var askedAgain = false;
         var deregistered = false;
@@ -553,6 +648,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
         // records nothing, nor stores the running-time counter, so the transaction is discarded.
+        // Any other completion stores the counter, whatever it answers: one of an instance that has adopted, the one at which the restore stops, gone back or at pruned history, and one
+        // that finds the instance retired among them; and an attempt at adoption, which records why it was refused (decision 132).
         var alreadyOpen = false;
         return await Transact(
             l =>
@@ -570,12 +667,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
                 return l.CompleteRestore(markAnswer: asked);
             },
-            storesWhen: StoresStep,
             rollsBackWhen: _ => alreadyOpen);
     }
-
-    /// <summary>K-2, decision 58: a restore's refusal steps store nothing.</summary>
-    private static bool StoresStep(RestoreReport report) => report.Refusal is null && report.Step != RestoreStep.PrunedHistory;
 
     public Task<SeedFile> ExportSeed() => Task.FromResult(Observe(l => l.ExportSeed().ToFile()));
 
@@ -585,7 +678,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var payload = SeedPayload.FromFile(seed);
         var (answer, deregistered) = await CallIncarnations(peer);
         _pointedAt = peer; // decision 61: a load whose adoption is refused asks its exporter again at each completion.
-        return await Transact(l => l.LoadSeed(payload, answer, deregistered), storesWhen: StoresStep);
+        return await Transact(l => l.LoadSeed(payload, answer, deregistered)); // K-2 (decision 132): the load stores, whatever becomes of its adoption.
     }
 
     // ---- Observations ----------------------------------------------------------------------------------------------

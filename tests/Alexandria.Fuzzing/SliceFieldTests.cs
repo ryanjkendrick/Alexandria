@@ -34,7 +34,7 @@ public sealed class SliceFieldTests(ITestOutputHelper output)
         {
             Comparisons = Comparisons.ProductAgainstModel,
             StopAtFirst = true,
-            Excuses = [],
+            Excuses = KnownDisagreements.All,
             Plant = plant,
         });
         output.WriteLine(report.Summary());

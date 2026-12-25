@@ -1,3 +1,5 @@
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
+
 namespace Alexandria.Simulation;
 
 // ---- Administration --------------------------------------------------------------------------
@@ -41,8 +43,12 @@ public sealed record PeerResult(long UnreceivedChanges);
 /// The <c>accept-skew</c> override for a deferred origin, run at the deferring site (T-6). It
 /// passes the origin's changes deferred for skew through the skew check unaltered, and does
 /// nothing else: their judgement continues in the order of D-7, so one of an unknown type then
-/// waits as unknown and one whose dependencies are absent waits for them. The site's HLC advances
-/// to every change it passes (T-3). It is not a standing exemption for the origin: a later change
+/// waits as unknown and one whose dependencies are absent waits for them. It has two stages (T-6, decision 139).
+/// One transaction raises the site's HLC over every one of those changes and writes the audit event, stamped after
+/// them; the override is refused there or not at all. The changes are then judged, each purge among them in a
+/// transaction of its own (X-4). Where a part of that judging fails the write is committed all the same, and
+/// <see cref="WriteOutcome{T}.StillDeferred"/> says how many are deferred still; the next exchange passes them, or the
+/// override run again. It is not a standing exemption for the origin: a later change
 /// of that origin more than the bound past the site's reference time is deferred again (T-4, T-6).
 /// Logs: an administrative audit event (<see cref="AuditActions.SkewAccepted"/>).
 /// </summary>
@@ -301,6 +307,40 @@ public sealed record Settle : SimulationAction<ValueList<DeliveryReport>>
 /// </summary>
 public sealed record DeliverForged(SiteRef Receiver, ChangeRef Original, Forgery Forgery) : SimulationAction<DeliveryReport>;
 
+/// <summary>
+/// Puts a forged change into a stream: the row that <paramref name="Site"/>'s log holds of
+/// <paramref name="Change"/>, of its own stream or of another's, is given the content of
+/// <paramref name="Original"/> as <paramref name="Forgery"/> alters it, as a faulty build of that instance would
+/// have logged it. The change keeps its identifier, its coordinates, its HLC and its creation time, so its
+/// <see cref="ChangeRef"/> goes on naming it, and it keeps its place, its form and what the instance recorded of
+/// it. Everything else (type, entity, purge scope, operation, payload, dependencies, blobs, graph fields, actor)
+/// is the forged change's. Nothing else at the instance changes: no row, no cursor, no clock, and nothing there
+/// judges it. Whoever pulls the stream from the instance is served the forged change at its place and judges it as
+/// any other, and from then on its log holds it and its cursor has passed it.
+/// Any forgery may be named that alters what a change says; <see cref="Forgery.OtherCoordinates"/> is then the
+/// original's content as it stands. The two that are about coordinates or clocks alone,
+/// <see cref="Forgery.ReusedCoordinates"/> and <see cref="Forgery.MaximalCounter"/>, are not defined here. The
+/// change is one the instance holds whole, and no purge, stub or change in its buffer.
+/// </summary>
+public sealed record ForgeInLog(SiteRef Site, ChangeRef Change, ChangeRef Original, Forgery Forgery) : SimulationAction<Done>;
+
+/// <summary>
+/// Puts other chunks into the rows an instance holds of a generation, as a faulty store or an earlier faulty build
+/// would have them: as many as it holds, each at its ordinal, under the same identifiers. The generation's row, its
+/// recorded hash, the vectors on the chunks and everything else stay. A null may stand here where the store can hold one,
+/// inside a chunk's location or its heading trail, which are kept as JSON (C-170), and nowhere else. What the
+/// instance goes on to do with such rows is not defined, but for a backup of them and its restore.
+/// </summary>
+public sealed record ForgeHeldChunks(SiteRef Site, EntityRef Generation, ValueList<ChunkContent> Chunks) : SimulationAction<Done>;
+
+/// <summary>
+/// Makes an instance a faulty peer for one generation: from now on it answers every request for the generation's
+/// chunk set (G-8) with these chunks, whatever it holds and without judging them, as if they were what it holds
+/// under the recorded hash. A member of a chunk that must have a value may be null, and so may a whole chunk. Its
+/// own rows, and all else it serves, stay as they are.
+/// </summary>
+public sealed record ForgeServedChunks(SiteRef Site, EntityRef Generation, ValueList<ChunkContent> Chunks) : SimulationAction<Done>;
+
 public abstract record Forgery
 {
     private Forgery()
@@ -350,6 +390,57 @@ public abstract record Forgery
     /// peer may send (T-3, T-5; ruling of P0-17, round ten).
     /// </summary>
     public sealed record MaximalCounter : Forgery;
+
+    // The forgeries below alter what a publication or an embedding set says (decisions 125, 127, 131 and 136). What
+    // each of the two gives of itself is the table of the data model, "What a publication and an embedding set give of
+    // themselves"; the names here are the table's, whatever a side's own payload calls them. Each forgery is
+    // the same change but for what it names. Delivered by DeliverForged it has a new identifier, coordinates of the
+    // original's stream that its origin will never reach, and the original's HLC, as OtherCoordinates has.
+
+    /// <summary>
+    /// A publication that carries these chunks and this output hash, whether or not the one is the hash of the
+    /// other: a wrong hash (G-3; <see cref="RejectionReason.WrongOutputHash"/>), or, under the hash its chunks do
+    /// give, a chunk without its form (<see cref="RejectionReason.MalformedChunk"/>) or a text that R-9 refuses
+    /// (<see cref="RejectionReason.Fault"/>, decision 140). A chunk's text,
+    /// heading trail, location, end or block may be null, and so may a whole chunk: a null where a value must be
+    /// (D-9). Defined for a publication.
+    /// </summary>
+    public sealed record Publication(ValueList<ChunkContent> Chunks, ContentHash OutputHash) : Forgery;
+
+    /// <summary>
+    /// A null for one value that must be there (D-9). <paramref name="Value"/> is the data model's name for it on
+    /// <c>DerivationGeneration</c>: <c>Source</c>, <c>SourceRoot</c> (the page or document the source belongs to) or
+    /// <c>OutputHash</c>. Defined for a publication and for an embedding set, which gives all three as well.
+    /// </summary>
+    public sealed record NullValue(string Value) : Forgery;
+
+    /// <summary>The payload has one member more, of this name, that no build the contract knows of knows (D-9). Defined for any change with a payload.</summary>
+    public sealed record UnknownMember(string Name) : Forgery;
+
+    /// <summary>The change names this purge scope in place of its own (X-9). Its payload is as it was.</summary>
+    public sealed record OtherScope(PurgeScope Scope) : Forgery;
+
+    /// <summary>
+    /// The change gives <paramref name="Root"/> as the page or document its source belongs to, and names it in its purge
+    /// scope where it named the right one, so that it does not contradict itself: only the source's row shows that it is
+    /// wrong (decision 136). The rest is as it was. Defined for a publication and for an embedding set.
+    /// </summary>
+    public sealed record OtherSourceRoot(EntityRef Root) : Forgery;
+
+    /// <summary>
+    /// The change is about this identifier: a publication's generation, or an embedding set's own. What stands beside
+    /// it, from which the identifier ought to follow (G-1, N-2), is as it was; for a set, that includes the generation
+    /// it names. Defined for a publication and for an embedding set.
+    /// </summary>
+    public sealed record OtherIdentifier(EntityId Identifier) : Forgery;
+
+    /// <summary>
+    /// An embedding set that names this generation, and has the identifier <paramref name="SetIdentifier"/>, while the
+    /// source, the versions and the configuration beside them are as they were, and so give another generation.
+    /// <paramref name="SetIdentifier"/> is that of a set of <paramref name="Generation"/> in the same space, so that
+    /// the one thing wrong is the generation. Defined for an embedding set.
+    /// </summary>
+    public sealed record OtherGeneration(EntityRef Generation, EntityId SetIdentifier) : Forgery;
 }
 
 // ---- Backup, restore, seed, instances --------------------------------------------------------
@@ -440,8 +531,11 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// <c>replication enable</c> after an isolated restore: the read-only incarnation call, a fresh
 /// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
 /// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
-/// enable changes nothing: refused for pruned history, the instance stays opened isolated and the alert says
-/// why (dispute 3; ruling of P0-17, finding 69). An enable refused at its fresh adoption reports the
+/// enable changes nothing but for the record of a stop: refused for pruned history, the instance stays opened
+/// isolated and the alert says why (dispute 3; ruling of P0-17, finding 69), and refused because it has gone
+/// back, it stops, as below. That record stores the running-time counter, each time an enabling is refused so;
+/// one refused for anything else, or that cannot reach its peer, records and stores nothing (T-5, K-2, decision
+/// 140), but for a refusal as deregistered (K-4). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
 /// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
 /// (K-4, decision 95). An instance that has gone back, isolated or not, answers an enabling for that,
@@ -459,7 +553,9 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// Ends a restore or seed stopped before its replay: checks that the cursors reached the high-water
 /// mark and nothing below it is buffered (or, at a seed, only what its exporter holds waiting for a
 /// missing dependency too: I-7, decision 106), and opens the instance; otherwise reports
-/// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance. An instance that learned
+/// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance. A restore that has received everything up
+/// to its mark, some of it waiting in the buffer, is replaying: what its peer has pruned does not stop it
+/// (I-7, decision 140). An instance that learned
 /// during its replay that its incarnation is retired does not open: it reports
 /// <see cref="RestoreStep.Replaying"/> with the refusal read-only, incarnation retired, and
 /// completing it again answers the same (I-8). Completing a restore or seed that is loaded and not
@@ -472,10 +568,13 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// unreachable, a refusal included; where none has answered since, it reaches the one its restore,
 /// its seed or its enabling was given. The link lasts for the life of the instance, across a stop and
 /// a start. Completing an instance that is already open answers <see cref="RestoreStep.Open"/> and
-/// changes nothing: it records nothing and stores nothing (K-2, decision 79). Completing one that
-/// stopped because it has gone back answers <see cref="RestoreStep.GoneBack"/> and asks nothing of
-/// the peer (I-10). A restore that rejoins, or an enabling, whose mark is reached but to which the
-/// peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>,
+/// changes nothing: it records nothing and stores nothing (K-2, decision 79). Completing one that had
+/// stopped before, because it has gone back (I-10) or at pruned history (I-7), answers
+/// <see cref="RestoreStep.GoneBack"/> or <see cref="RestoreStep.PrunedHistory"/> and nothing more: it asks
+/// nothing of the peer, takes no mark that is pending, clears no stop though the peer could serve again, and
+/// stores nothing. Any other completion of a restore that has adopted stores the running-time counter, the one
+/// at which the restore stops included (K-2, decision 140). A restore that rejoins, or an enabling, whose
+/// mark is reached but to which the peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>,
 /// or opens degraded where the operator acknowledged that at the load (I-6, I-10, decision 98).
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
@@ -489,6 +588,22 @@ public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreRep
 /// action cannot carry a refusal, and the product refuses it, as not adopted or as gone back), and tests and generators do not do it.
 /// </summary>
 public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
+
+/// <summary>
+/// A copy of a seed export in which the chunk set of one generation is another: as many chunks as it carries of the
+/// generation, each at its ordinal. The generation's row, its recorded hash, the vectors on the chunks and all else
+/// are the seed's, and the seed it is made from stays as it is. A member of a chunk that must have a value may be
+/// null, and so may a whole chunk. Defined for a generation whose chunks the seed carries. Several generations are
+/// put at fault by forging the copy again.
+/// </summary>
+public sealed record ForgeSeed(SeedRef Seed, EntityRef Generation, ValueList<ChunkContent> Chunks) : SimulationAction<SeedRef>
+{
+    /// <summary>
+    /// The output hash that the generation's row records in the copy; null leaves the seed's. Given the hash of the
+    /// forged chunks, it leaves the set no other fault than the one put into a chunk.
+    /// </summary>
+    public ContentHash? RecordedHash { get; init; }
+}
 
 /// <summary>
 /// Rebuilds one of the world's two sites from a seed export taken at the other into a new instance
@@ -508,6 +623,8 @@ public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 /// the exporter registers it again and an exchange completes (K-4). An exporter that is out of
 /// reach, or never registered the rebuilt site and refuses the call as not registered, is a peer
 /// the load cannot reach, and the seed opens, not degraded (K-4, I-6).
+/// The load judges each chunk set the seed carries (G-8, decision 129), and its report names the generations of
+/// those at fault (<see cref="RestoreReport.ChunkSetsAtFault"/>), which the site holds as ones whose chunks it lacks.
 /// </summary>
 public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<RestoreReport>
 {

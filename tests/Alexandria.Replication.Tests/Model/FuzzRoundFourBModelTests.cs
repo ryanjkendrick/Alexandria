@@ -34,7 +34,7 @@ public sealed class FuzzRoundFourBModelTests
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p", "P"))).Value;
         await w.Settle();
         var fromA = (await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }))).Last();
-        var fromB = (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project)))).Last();
+        var fromB = (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }))).Last();
         AssertSetup(fromA.Hlc.PhysicalMilliseconds == fromB.Hlc.PhysicalMilliseconds && fromA.Hlc.Logical == fromB.Hlc.Logical, "the two HLCs to be equal in time and counter");
         Assert.True(fromA.Hlc > fromB.Hlc, "the higher site identifier in the canonical text is the higher HLC");
         (await w.Pull(w.A, w.B)).Got(fromB).AssertDisposition(ChangeDisposition.Applied, "B's creation at A");

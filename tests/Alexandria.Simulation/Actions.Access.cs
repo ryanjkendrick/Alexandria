@@ -30,6 +30,11 @@ public sealed record UpdatePrincipal(SiteRef Site, EntityRef Actor, EntityRef Pr
 /// user: a write for a group, local or of a directory, is refused as invalid (decision 124), whatever it
 /// edits. A directory's group and user of one external identifier are one principal (N-2), and it is
 /// judged by the kind its row has at this site at the time of the write.
+/// A creation writes the registers it is given a value for, and no other (R-2, decision 130): one that is not
+/// set here has no HLC, holds its default and is named in <see cref="CredentialView.Unwritten"/>, and any write to
+/// it stands. A value that is given is written, also where it equals the default; no sign-in name is no value
+/// (P-10). Where the site holds no credential of the user, a write that gives no value, or no sign-in name and
+/// nothing else, writes nothing and succeeds (R-1).
 /// Logs: <c>LocalCredential.Create</c> the first time, <c>LocalCredential.Update</c> after.
 /// </summary>
 public sealed record SetCredential(SiteRef Site, EntityRef Actor, EntityRef Principal) : SiteWrite<Done>(Site, Actor)
@@ -104,7 +109,10 @@ public sealed record UpdateModelProfile(SiteRef Site, EntityRef Actor, EntityRef
 }
 
 /// <summary>
-/// Writes a policy register that is not a relation row.
+/// Writes a policy register that is not a relation row. The first write of a project's model policy creates it with
+/// the registers it is given a value for, and no other (R-2, decision 130): the other has no HLC, holds its default
+/// and is named in <see cref="ProjectModelPolicyView.Unwritten"/>. A write that gives neither writes nothing, no
+/// audit event either, and succeeds (R-1).
 /// Logs: <c>ProjectModelPolicy.Update</c> or <c>ModelProfileAccess.Update</c> (<c>Create</c> the first
 /// time), then an administrative audit event (<see cref="AuditActions.PermissionChanged"/>).
 /// </summary>
@@ -151,10 +159,26 @@ public abstract record PrincipalSpec
     public sealed record LocalGroup(string DisplayName) : PrincipalSpec;
 
     public sealed record DirectoryUser(string IdentityProvider, string Realm, string ExternalId, string DisplayName)
-        : PrincipalSpec;
+        : PrincipalSpec
+    {
+        /// <summary>
+        /// Whether the directory has the principal disabled, as its entry says; unchanged is an entry that was not
+        /// asked. A creation writes the register only where the directory has it disabled (R-2, decision 130), so
+        /// one from an entry that is not disabled leaves it without an HLC
+        /// (<see cref="PrincipalView.Unwritten"/>). At a site that holds the row, what the entry says is written
+        /// where it differs from the stored value, the name and this in one update, and otherwise nothing is
+        /// (N-2). An entry that was not asked says nothing of it, so it is neither compared nor written (R-2,
+        /// decision 140).
+        /// </summary>
+        public Edit<bool> IsDisabled { get; init; }
+    }
 
     public sealed record DirectoryGroup(string IdentityProvider, string Realm, string ExternalId, string DisplayName)
-        : PrincipalSpec;
+        : PrincipalSpec
+    {
+        /// <summary>As <see cref="DirectoryUser.IsDisabled"/>.</summary>
+        public Edit<bool> IsDisabled { get; init; }
+    }
 }
 
 /// <summary>

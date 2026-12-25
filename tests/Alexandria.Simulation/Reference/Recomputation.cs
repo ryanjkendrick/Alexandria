@@ -11,11 +11,11 @@ internal static class Recomputation
 {
     // ---- Which changes count (D-1, D-2, D-3, D-9) -----------------------------------------------
 
-    /// <summary>D-9: a change of a type this build does not know, or a publication whose payload it cannot read (decision 125), is not applied; it waits.</summary>
+    /// <summary>D-9: a change of a type this build does not know, or one whose payload it cannot read (decisions 125 and 136), is not applied; it waits.</summary>
     public static bool IsUnknown(ChangeEnvelope change, SiteBuild build) =>
         !change.EntityType.IsKnown || !change.Operation.IsKnown || build.UnknownChangeTypes.Contains(change.Type)
         || (change.RemovalVersion is { } removal && removal > RemovalVersionOf(build, change.EntityType))
-        || (change.Operation == OperationKind.PublishGeneration && !change.IsStub && !HeldChunk.ReadsPublication(change.Payload));
+        || !PayloadForms.Reads(change);
 
     /// <summary>D-9: the removal version a build implements for an entity type; 1 when the map does not name it.</summary>
     public static RemovalVersion RemovalVersionOf(SiteBuild build, EntityKind kind) =>
@@ -168,9 +168,17 @@ internal static class Recomputation
         }));
     }
 
-    /// <summary>D-1: the entities a change requires that do not exist.</summary>
+    /// <summary>
+    /// D-1: the entities a change requires that do not exist. D-7 (decision 135): a publication or an embedding set that contradicts itself is judged before its dependencies are
+    /// asked for: it waits for none of them, also where a purge of the page its scope leaves out took the source.
+    /// </summary>
     public static ValueSet<EntityRef> MissingDependencies(ChangeEnvelope change, HashSet<EntityRef> existing)
     {
+        if (PayloadForms.Contradicts(change))
+        {
+            return ValueSet<EntityRef>.Empty;
+        }
+
         // D-1: a change lists the entities it names and no others; the row an update, a delete or a restore writes is required without being listed.
         var required = change.Dependencies.AsEnumerable();
         if (!CreatesRow(change.Operation) && change.Operation != OperationKind.Purge && s_requiredWhenWritten.Contains(change.EntityType.Name))
@@ -481,12 +489,14 @@ internal static class Recomputation
                     relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc, provisional);
                     break;
                 case ("Principal", "Create"):
+                    // R-2 (decision 130): the creation writes the registers it gives a value for, and the display name is the one it always gives. A register nobody has
+                    // written holds its default and has no HLC, so any write to it stands: a creation at the other site does not enable a disabled principal again.
                     var created = new PrincipalView(
                         change.Entity,
                         Enum.Parse<PrincipalKind>(Payload.Str(body, "Kind")),
                         change.Coordinates,
                         new(Payload.Str(body, "DisplayName"), hlc),
-                        new(false, hlc));
+                        Payload.Has(body, "IsDisabled") ? new(Payload.Flag(body, "IsDisabled"), hlc) : new(false, default));
                     var hadPrincipal = principals.TryGetValue(id, out var oldPrincipal);
                     if (!hadPrincipal && earlyPrincipals.Remove(id, out var early))
                     {
@@ -494,7 +504,7 @@ internal static class Recomputation
                         principals[id] = created with
                         {
                             DisplayName = Put(early.DisplayName, created.DisplayName.Value, hlc),
-                            IsDisabled = Put(early.IsDisabled, false, hlc),
+                            IsDisabled = Put(early.IsDisabled, created.IsDisabled.Value, created.IsDisabled.Hlc),
                         };
                     }
                     else if (hadPrincipal)
@@ -507,7 +517,7 @@ internal static class Recomputation
                             Origin = origin,
                             Kind = origin == change.Coordinates ? created.Kind : oldPrincipal.Kind,
                             DisplayName = Put(oldPrincipal.DisplayName, created.DisplayName.Value, hlc),
-                            IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
+                            IsDisabled = Put(oldPrincipal.IsDisabled, created.IsDisabled.Value, created.IsDisabled.Hlc),
                         };
                     }
                     else
@@ -557,8 +567,9 @@ internal static class Recomputation
                     }
                 case ("LocalCredential", "Create"):
                 case ("LocalCredential", "Update"):
-                    // R-2, N-2: one row per principal, however many sites created it; each field its own register.
-                    var blank = new CredentialView(Payload.Reference(body, "Principal"), new(string.Empty, default), new(false, default), new(false, default), new(false, default))
+                    // R-2, N-2: one row per principal, however many sites created it; each field its own register. A register nobody has written holds its default and has
+                    // no HLC (decision 130): no name, no password, enabled, not a break-glass account and no change of password asked for (the data model).
+                    var blank = new CredentialView(Payload.Reference(body, "Principal"), new(string.Empty, default), new(true, default), new(false, default), new(false, default))
                     {
                         SignInName = new(null, default),
                     };
@@ -702,7 +713,8 @@ internal static class Recomputation
                 case ("ProjectModelPolicy", "Create"):
                 case ("ProjectModelPolicy", "Update"):
                     {
-                        // R-1, N-2: every register of a new row is stamped by the write that creates it, written or not.
+                        // R-2, N-2 (decision 130): the creation writes the registers it gives a value for, and no other. One that says nothing of the restriction does not lift
+                        // the one set at the other site; a register nobody has written holds its default and has no HLC.
                         var isNew = !policies.TryGetValue(id, out var heldPolicy);
                         var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) { Origin = change.Coordinates } : heldPolicy!;
                         if (isNew && change.Operation == OperationKind.Create)
@@ -730,8 +742,8 @@ internal static class Recomputation
 
                         policies[id] = policy with
                         {
-                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : change.Operation == OperationKind.Create ? Put(policy.IsRestricted, false, hlc) : policy.IsRestricted,
-                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : change.Operation == OperationKind.Create ? Put<EntityRef?>(policy.DefaultProfile, null, hlc) : policy.DefaultProfile,
+                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : policy.IsRestricted,
+                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : policy.DefaultProfile,
                         };
                         break;
                     }
@@ -767,8 +779,16 @@ internal static class Recomputation
             Attachments = new(attachments),
             Labels = new(labels),
             Relations = new(relations),
-            Principals = new(principals),
-            Credentials = new(credentials),
+            Principals = new(principals.Select(p => KeyValuePair.Create(p.Key, p.Value with { Unwritten = Unwritten((UnwrittenRegisters.IsDisabled, p.Value.IsDisabled.Hlc)) }))),
+            Credentials = new(credentials.Select(c => KeyValuePair.Create(c.Key, c.Value with
+            {
+                Unwritten = Unwritten(
+                    (UnwrittenRegisters.SignInName, c.Value.SignInName!.Value.Hlc),
+                    (UnwrittenRegisters.PasswordHash, c.Value.PasswordHash.Hlc),
+                    (UnwrittenRegisters.IsEnabled, c.Value.IsEnabled.Hlc),
+                    (UnwrittenRegisters.IsBreakGlass, c.Value.IsBreakGlass.Hlc),
+                    (UnwrittenRegisters.MustChangePassword, c.Value.MustChangePassword.Hlc)),
+            }))),
             Conversations = new(conversations),
             Messages = new(messages),
             AuditEvents = new(auditEvents),
@@ -777,12 +797,18 @@ internal static class Recomputation
             ChunkingConfigurations = new(configurations),
             EmbeddingSpaces = new(spaces),
             ModelProfiles = new(profiles),
-            ProjectModelPolicies = new(policies),
+            ProjectModelPolicies = new(policies.Select(p => KeyValuePair.Create(p.Key, p.Value with
+            {
+                Unwritten = Unwritten((UnwrittenRegisters.IsRestricted, p.Value.IsRestricted.Hlc), (UnwrittenRegisters.DefaultProfileId, p.Value.DefaultProfile.Hlc)),
+            }))),
             ModelProfileAccess = new(access),
             Generations = ResolveGenerations(baseRows?.Generations, publications, revisions, attachments),
         };
         return RemovePurged(state, removals, gone);
     }
+
+    /// <summary>R-2 (decision 130): the registers of a row that nobody has written, which have no HLC. No write has the HLC that stands for none.</summary>
+    private static ValueSet<string> Unwritten(params (string Register, Hlc Hlc)[] registers) => new(registers.Where(r => r.Hlc == default).Select(r => r.Register));
 
     /// <summary>
     /// G-1, G-3: the generation rows. A generation's identity holds everything that determines its output, so

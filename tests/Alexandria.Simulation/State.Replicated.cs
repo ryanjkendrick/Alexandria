@@ -1,6 +1,25 @@
 namespace Alexandria.Simulation;
 
 /// <summary>
+/// The registers that a creation may leave unwritten (R-2, decision 130), by the data model's names for them, as
+/// <c>Unwritten</c> of <see cref="PrincipalView"/>, <see cref="CredentialView"/> and
+/// <see cref="ProjectModelPolicyView"/> names them. Such a register has no HLC, at every site alike, in a seeded
+/// and in a restored site too. Its view shows the default it reads as, and <c>default(Hlc)</c>, which no write
+/// ever has; what the row's <c>UpdatedHlc</c> says is not shown for it.
+/// </summary>
+public static class UnwrittenRegisters
+{
+    public const string IsDisabled = "IsDisabled";
+    public const string SignInName = "SignInName";
+    public const string PasswordHash = "PasswordHash";
+    public const string IsEnabled = "IsEnabled";
+    public const string IsBreakGlass = "IsBreakGlass";
+    public const string MustChangePassword = "MustChangePassword";
+    public const string IsRestricted = "IsRestricted";
+    public const string DefaultProfileId = "DefaultProfileId";
+}
+
+/// <summary>
 /// The replicated state of one site: what P-1 says is equal at every site with the same inputs
 /// and rule version. <see cref="Registers"/> holds what was written and merged, and is equal
 /// across sites even while their rule versions differ (P-9); <see cref="Projections"/> holds what
@@ -287,7 +306,11 @@ public sealed record PrincipalView(
     PrincipalKind Kind,
     Coordinates Origin,
     Register<string> DisplayName,
-    Register<bool> IsDisabled);
+    Register<bool> IsDisabled)
+{
+    /// <summary>The registers nobody has written: <see cref="UnwrittenRegisters.IsDisabled"/>, or none.</summary>
+    public ValueSet<string> Unwritten { get; init; } = ValueSet<string>.Empty;
+}
 
 /// <summary>A local credential's registers (R-2). The hash is shown so that two sites can be compared.</summary>
 public sealed record CredentialView(
@@ -297,8 +320,14 @@ public sealed record CredentialView(
     Register<bool> IsBreakGlass,
     Register<bool> MustChangePassword)
 {
-    /// <summary>The sign-in name's register (P-10; decision 108); null where the host has no such register yet.</summary>
+    /// <summary>
+    /// The sign-in name's register (P-10; decision 108); null where the host has no such register yet. A name that
+    /// nobody has written is a register with the value null, named in <see cref="Unwritten"/>.
+    /// </summary>
     public Register<string?>? SignInName { get; init; }
+
+    /// <summary>The registers nobody has written, by the names of <see cref="UnwrittenRegisters"/>: any of the five.</summary>
+    public ValueSet<string> Unwritten { get; init; } = ValueSet<string>.Empty;
 }
 
 public sealed record ModelProfileView(
@@ -320,6 +349,12 @@ public sealed record ProjectModelPolicyView(EntityRef Project, Register<bool> Is
 {
     /// <summary>The coordinates the row records as its origin (N-3); the adapter of a product fills it in.</summary>
     public Coordinates Origin { get; init; }
+
+    /// <summary>
+    /// The registers nobody has written: <see cref="UnwrittenRegisters.IsRestricted"/>,
+    /// <see cref="UnwrittenRegisters.DefaultProfileId"/>, or none.
+    /// </summary>
+    public ValueSet<string> Unwritten { get; init; } = ValueSet<string>.Empty;
 }
 
 public sealed record ModelProfileAccessView(EntityRef Profile, Register<bool> IsRestricted);

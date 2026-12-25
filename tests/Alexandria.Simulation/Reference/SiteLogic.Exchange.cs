@@ -100,6 +100,24 @@ internal sealed record SeedPayload(
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
+    /// <summary>The seed with other chunks for a generation whose chunks it carries, and another hash for its row where one is given (ForgeSeed). The vectors stay as they are.</summary>
+    public SeedPayload WithChunks(EntityRef generation, IReadOnlyList<HeldChunk> chunks, ContentHash? recordedHash)
+    {
+        if (!Chunks.TryGetValue(generation.Id, out var carried) || carried.Chunks.Count != chunks.Count)
+        {
+            throw new ArgumentException("A seed is forged where it carries as many chunks of the generation.", nameof(generation));
+        }
+
+        var row = Rows.Generations[generation.Id];
+        return this with
+        {
+            Rows = recordedHash is { } hash
+                ? Rows with { Generations = new ValueMap<EntityId, GenerationView>(Rows.Generations.Select(g => g.Key == generation.Id ? KeyValuePair.Create(g.Key, row with { OutputHash = hash }) : g)) }
+                : Rows,
+            Chunks = Chunks.ToDictionary(c => c.Key, c => c.Key == generation.Id ? new HeldChunks(recordedHash ?? carried.Hash, chunks) : c.Value),
+        };
+    }
+
     /// <summary>
     /// The bytes of a seed name its rows; the rows themselves, immutable values of the contract, are kept
     /// in a vault of this process. This is the one place the model does not write rows out as bytes: it is
@@ -138,15 +156,7 @@ internal sealed partial class SiteLogic
             EntityKind.LocalCredential,
             administrator.Id,
             OperationKind.Create,
-            new JsonObject
-            {
-                ["Principal"] = Payload.Ref(administrator),
-                ["SignInName"] = null,
-                ["PasswordHash"] = RowIds.PasswordHash("bootstrap"),
-                ["IsEnabled"] = true,
-                ["IsBreakGlass"] = false,
-                ["MustChangePassword"] = false,
-            },
+            new JsonObject { ["Principal"] = Payload.Ref(administrator), ["PasswordHash"] = RowIds.PasswordHash("bootstrap") }, // R-2: what it is given, and no default beside it.
             [administrator]);
         tx.Add(
             EntityKind.RoleAssignment,
@@ -224,10 +234,11 @@ internal sealed partial class SiteLogic
     public static List<IncarnationEntry> Known(IEnumerable<IncarnationEntry> report) => [.. report.Where(e => !SaysNothingOfItsIncarnation(e))];
 
     /// <summary>
-    /// G-3, I-7: a change that its own rule rejected "is kept in the log", and is served from there as any change of the stream is, or the site whose stream it is could never
-    /// replay past it. A forged change that was rejected is no part of the stream: it moved no cursor, and its coordinates are none its origin reaches (I-10).
+    /// D-5, I-7 (decision 126): a change that was admitted and then rejected, for whatever reason, is a change of its stream as any other and is served; what was turned away at
+    /// admission is in no log. "A row above the received cursor of its stream, or above the last sequence written where the stream is the site's own, is no part of the stream:
+    /// it is not served, and does not count as where the stream is served from."
     /// </summary>
-    private static bool IsServed(ChangeRecord record) => !(record.Forged && record.Disposition is { Kind: DispositionKind.Rejected });
+    private bool IsServed(ChangeRecord record) => record.Envelope.Coordinates.Sequence <= Received(record.Stream);
 
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
     private Sequence ServedFrom(OriginStream stream)
@@ -333,9 +344,11 @@ internal sealed partial class SiteLogic
     private static RuleVersions ReadRules(JsonNode node) =>
         new(new RuleVersion((int)node["Cur"]!), new RuleVersion((int)node["Min"]!));
 
-    /// <summary>P-9: one side's version is below the other's minimum compatible version.</summary>
-    private bool RulesRefused(RuleVersions theirs) =>
-        theirs.Current < Build.Rules.MinimumCompatible || Build.Rules.Current < theirs.MinimumCompatible;
+    /// <summary>
+    /// P-9: "a site refuses to replicate with a peer below its minimum": it judges the peer's version by its own minimum, and leaves it to the peer to judge its own version by the
+    /// peer's. So a responder below its caller's minimum answers, and the caller refuses the answer, which names its sender.
+    /// </summary>
+    private bool RulesRefused(RuleVersions theirs) => theirs.Current < Build.Rules.MinimumCompatible;
 
     /// <summary>
     /// I-10, the contract on Respond: the answer of an instance that has gone back, which says nothing but that it takes part in no exchange. The caller treats it as no
@@ -395,15 +408,9 @@ internal sealed partial class SiteLogic
             peer.LastRules = theirs;
             if (RulesRefused(theirs))
             {
-                // P-9: a request refused for the rule version records the peer's rule versions "and nothing else of what it reports", so whether it comes from the peer's
-                // current incarnation is judged as this site knows it now: what the request says of incarnations is not read. A request that is not refused is judged below,
-                // once that is merged (K-1).
-                var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
-                if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
-                {
-                    peer.ReportedRules = theirs;
-                }
-
+                // P-9: a request refused for the rule version records the peer's rule versions "and nothing else of what it reports". A request that is not refused is judged
+                // below, once what it says of incarnations is merged (K-1).
+                RecordRefusedVersions(peer, ReadBy(request), theirs);
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
                 var refused = Refusal("RuleVersion");
                 refused["Rules"] = RulesJson(); // the refusing site tells its version, so the refused one knows at once whether the peer is below its own minimum.
@@ -489,7 +496,7 @@ internal sealed partial class SiteLogic
             .Where(r => r.Envelope.Coordinates.Sequence.Value > after && r.Envelope.Coordinates.Sequence.Value <= through)
             .OrderBy(r => r.Envelope.Coordinates.Sequence)
             .Take(limit)
-            .Select(r => (JsonNode?)Wire.Write(r.Envelope));
+            .Select(r => (JsonNode?)Wire.Write(r.LogRow));
         return new JsonObject
         {
             ["Result"] = "Ok",
@@ -511,16 +518,42 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>
+    /// P-9, K-2 (decision 137): a message refused for its rule version records the versions it carries unless this site knows its sender, <paramref name="by"/>, to be an old
+    /// instance of the peer: one it holds as retired (I-5). A sender this site has not heard of, or that names no incarnation, counts as any other, since a refused message is
+    /// merged into nothing and so tells of none. It is judged as this site knows the peer now.
+    /// </summary>
+    private void RecordRefusedVersions(PeerRecord peer, IncarnationId? by, RuleVersions theirs)
+    {
+        if (by is not { } sender || !Store.Retired.ContainsKey(sender))
+        {
+            peer.ReportedRules = theirs;
+        }
+    }
+
     /// <summary>K-4 (decision 82, M84): a read-only call refused as deregistered by an instance of <paramref name="site"/> ends the alert of a refusal as not registered.</summary>
     public void EndNotRegisteredFor(SiteId site) => EndNotRegistered(Store.Peers.TryGetValue(site, out var record) ? record : null);
 
     /// <summary>
-    /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
-    /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence.
+    /// K-4: "a site that receives that refusal fences itself read-only as under I-8 and raises an alert, since anything it wrote from then on would reach nobody". So does an
+    /// instance opened isolated at the call its enabling makes: it is open.
     /// </summary>
-    public PullHandshake EvaluateHandshake(SiteId peerSite, JsonObject answer, List<DeliveredChange> fromBuffer)
+    public void RefusedAsDeregisteredBy(SiteId site)
+    {
+        Store.DeregisteredByPeer = true;
+        Store.LastAnswerDeregistered = true;
+        EndNotRegisteredFor(site);
+    }
+
+    /// <summary>
+    /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
+    /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence. It runs the first part of the judging of the buffer (T-4, X-4), and
+    /// leaves in <paramref name="judging"/> where that stands.
+    /// </summary>
+    public PullHandshake EvaluateHandshake(SiteId peerSite, JsonObject answer, JudgingProgress judging)
     {
         var result = (string)answer["Result"]!;
+        var fromBuffer = new List<DeliveredChange>();
 
         // I-10: the answer reports how far the responder has received every stream it knows, with the identifier of the change there. The puller compares what it says of
         // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back. Of a stream of
@@ -557,13 +590,19 @@ internal sealed partial class SiteLogic
 
         if (result == "Deregistered")
         {
-            Store.DeregisteredByPeer = true; // K-4: it fences itself read-only and raises an alert; anything it wrote would reach nobody.
-            EndNotRegistered(peer);
+            RefusedAsDeregisteredBy(peerSite);
             return new PullHandshake(ExchangeResult.RefusedDeregistered);
         }
 
         if (result == "RuleVersion" || RulesRefused(ReadRules(answer["Rules"]!)))
         {
+            if (peer is not null && result != "RuleVersion")
+            {
+                // P-9 (decision 137): an answer that this site refuses names its sender. "A refusal received from the peer names no sender, and the versions in it are not
+                // recorded; the peer's own request brings them."
+                RecordRefusedVersions(peer, ReadBy(answer), ReadRules(answer["Rules"]!));
+            }
+
             // K-4 (decision 82, M84): an exchange refused for a rule version ends the alert of a refusal as not registered, whichever instance of the peer answers it and
             // whichever side finds the rule version.
             EndNotRegistered(peer);
@@ -651,14 +690,16 @@ internal sealed partial class SiteLogic
             LowerMarkTo(peerSite, entries);
         }
 
-        // T-4: the buffer is judged again in every exchange, under the build as it is now.
-        foreach (var record in Store.Records)
+        // T-4: the buffer is judged again in every exchange, under the build as it is now, each change at its turn (D-5). X-4 (decision 139): this is the first part, in the
+        // transaction that records the handshake; where a purge bounds it, the host runs the parts that follow, each a transaction of its own.
+        foreach (var record in Store.Records.Where(r => r.Own || r.Disposition is not null))
         {
             record.Judged(Build); // D-9 (decision 74): judged, so its form is next derived from the whole purge set, where the build reads it.
         }
 
-        var released = ReleaseDeferred(fromBuffer);
-        Rejudge(null, fromBuffer, released);
+        var released = new HashSet<ChangeRecord>();
+        JudgePart(judging, fromBuffer, released, began: true);
+        JudgeWhatWaited(fromBuffer, released);
 
         var streams = new List<StreamExtent>();
         // K-1, I-7, X-3 (M73): what this site holds of its peer's pruned history is the peer's own report, taken from its current incarnation: an answer from any other
@@ -709,8 +750,10 @@ internal sealed partial class SiteLogic
         // I-7, decision 58 (n119): a restore whose peer has pruned what its replay still needs stops at that check, and the check is made at every handshake: the step moves
         // when the handshake shows it, not when the restore is next completed. I-7 (e10, e77): only what the replay still needs counts, a stream below its mark, or any while
         // the mark is pending; what was pruned above a mark already reached is not needed.
+        // X-4 (decision 139): "needed" is read from what the site has received: the gap lies above that, so where the mark does not, what was pruned is above the mark, which "stops
+        // nothing", whatever still waits in the buffer or for the parts of the judging that follow this one.
         // Decision 80 (M81): no rule asks for a peer row before a restore stops (I-6 takes the mark "whether or not the restore holds a row for it").
-        if (shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
+        if (shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Received(s) < needed))
             && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;

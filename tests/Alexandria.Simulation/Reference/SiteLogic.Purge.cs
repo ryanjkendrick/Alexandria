@@ -162,6 +162,9 @@ internal sealed partial class SiteLogic
             case PublishGeneration w:
                 concerned.AddRange([w.Source, w.Root]);
                 break;
+            case PublishChunks w:
+                concerned.AddRange([w.Source, w.Root]);
+                break;
             case PublishEmbeddings w:
                 concerned.AddRange([w.Source, w.Root]);
                 break;
@@ -273,6 +276,11 @@ internal sealed partial class SiteLogic
 
         foreach (var record in Store.Records)
         {
+            if (record.ForgedRow is { IsStub: false } forged && forged.PurgeScope.Entities.Any(purged.Contains))
+            {
+                record.ForgedRow = StubOf(forged); // X-5 finds the rows of the log by the scope they name.
+            }
+
             var change = record.Envelope;
             if (change.Operation == OperationKind.Purge || change.IsStub)
             {
@@ -805,7 +813,7 @@ internal sealed partial class SiteLogic
         Scan(Recomputation.Registers(Recomputation.Counted(store.Records, store.BaseRows, build), store.BaseRows), "Row", marker, found);
         foreach (var record in store.Records)
         {
-            if (record.Envelope.Payload is { } payload && payload.Contains(marker, StringComparison.Ordinal))
+            if (record.LogRow.Payload is { } payload && payload.Contains(marker, StringComparison.Ordinal))
             {
                 var change = record.Envelope;
                 found.Add(new TextOccurrence("Change.Payload") { Change = new ChangeRef(change.Id, change.Coordinates, change.Hlc) });
@@ -832,7 +840,7 @@ internal sealed partial class SiteLogic
                     found.Add(new TextOccurrence("Chunk.Text") { Row = row });
                 }
 
-                if (held.Chunks[ordinal].Heading.Any(h => h.Contains(marker, StringComparison.Ordinal)))
+                if (held.Chunks[ordinal].Heading?.Any(h => h?.Contains(marker, StringComparison.Ordinal) ?? false) ?? false)
                 {
                     found.Add(new TextOccurrence("Chunk.Heading") { Row = row });
                 }

@@ -13,6 +13,9 @@ internal sealed partial class SiteLogic
     /// </summary>
     public sealed class BatchProgress
     {
+        /// <summary>T-4: the judging of the stream's deferred changes before the batch, which may take transactions of its own; it holds back what the batch must (D-5).</summary>
+        public JudgingProgress? Judging { get; set; }
+
         /// <summary>The position in the served changes the next transaction starts from.</summary>
         public int Position { get; set; }
 
@@ -50,22 +53,35 @@ internal sealed partial class SiteLogic
             return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
-        // T-4: the deferred changes of a stream are judged again before each batch of it, each as it is released. D-5 (round fourteen, M11: n61): one that then waits, and
-        // what waited for what they bring, is judged at the end of the transaction with the batch's own, not before the batch.
-        var released = progress.Position == 0 ? ReleaseDeferred(fromBuffer, fetch.Stream) : null;
+        var released = new HashSet<ChangeRecord>();
+        var judging = progress.Judging ??= new JudgingProgress { OfStream = fetch.Stream };
+        _batchHolds = judging;
 
         // D-5, decision 59 (n107, c60): the batch's own changes join in their order as they arrive; a change that was waiting, or that waits on one released here, is
         // judged again at the end of the transaction, after every change of the batch or of the part a purge bounds (X-4), in the buffer's order.
         BatchOutcome Committed()
         {
-            BatchJudging = false;
-            Rejudge(null, fromBuffer, released);
+            JudgeWhatWaited(fromBuffer, released);
             return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
         }
 
-        BatchJudging = true;
         var changes = (JsonArray)answer["Changes"]!;
         var inThis = 0;
+        if (!judging.Done)
+        {
+            // T-4: the deferred changes of a stream are judged again before each batch of it, each at its turn. D-5 (round fourteen, M11: n61): one that then waits, and what
+            // waited for what they bring, is judged at the end of the transaction with the batch's own. X-4 (decision 139): a purge among them bounds the judging as one
+            // bounds a batch, and what they release is never in the transaction of a purge that the batch brings.
+            var (began, ofAPurge) = JudgePart(judging, fromBuffer, released, began: false);
+            if (!judging.Done || ofAPurge)
+            {
+                progress.Done = judging.Done && changes.Count == 0;
+                return Committed();
+            }
+
+            inThis = began ? 1 : 0;
+        }
+
         while (progress.Position < changes.Count)
         {
             var change = Wire.ReadChange(changes[progress.Position]!);
@@ -136,69 +152,6 @@ internal sealed partial class SiteLogic
         }
 
         return Committed();
-    }
-
-    /// <summary>A forged change: built from an original, admitted and judged like any received change, moving no cursor.</summary>
-    private static readonly HashSet<string> s_hasUpdate =
-    [
-        "Project", "Page", "Document", "Principal", "LocalCredential", "ModelProfile", "PageRevision", "DocumentVersion", "Message", "AuditEvent",
-    ];
-
-    public BatchOutcome ReceiveForged(ChangeEnvelope original, Forgery forgery)
-    {
-        const long Beyond = 1_000_000_000;
-
-        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose (the contract on Forgery). The sequence is drawn from a count of the
-        // forgeries this instance was ever given, beyond any sequence an origin reaches, and not from the original's sequence, so that forgeries of two changes of one
-        // stream never meet. The count is part of the store, so an instance restored from a backup goes on from the count its backup holds; a sequence the log already
-        // holds in that stream is passed over all the same.
-        var coordinates = original.Coordinates;
-        if (forgery is not Forgery.ReusedCoordinates)
-        {
-            do
-            {
-                coordinates = original.Coordinates with { Sequence = new Sequence(Beyond + ++Store.Forgeries) };
-            }
-            while (Store.Records.Any(r => r.Envelope.Coordinates == coordinates));
-        }
-        // A second write is an update of a row that has one, a stub included (decision 55, finding 127: it forges an operation that is not a creation); a kind with no update stays what it was.
-        var operation = forgery is Forgery.SecondWrite && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
-        var sameOperation = operation == original.Operation;
-        var payload = forgery is Forgery.SecondWrite && !original.IsStub && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
-            ? ForgedBody(body)
-            : original.Payload;
-        var dependencies = forgery is Forgery.ExtraDependency extra && !original.IsStub ? original.Dependencies.Add(extra.Dependency) : original.Dependencies; // a stub carries no dependency.
-        // A forged counter at its largest value (ruling of P0-17, round ten): the HLC a faulty or hostile peer may send.
-        var hlc = forgery is Forgery.MaximalCounter
-            ? new Hlc(original.Hlc.PhysicalMilliseconds, uint.MaxValue, original.Hlc.Site, original.Hlc.Incarnation)
-            : original.Hlc;
-        var envelope = new ChangeEnvelope(
-            new ChangeId(Context.Sources.Identifiers.NewVersion7()),
-            coordinates,
-            hlc,
-            original.CreatedAt,
-            original.EntityType,
-            original.EntityId,
-            original.PurgeScope,
-            operation,
-            payload,
-            dependencies,
-            original.ActorId,
-            original.BlobHashes,
-            original.IsStub,
-            original.RevisionGraph,
-            sameOperation ? original.RemovalVersion : null,
-            sameOperation ? original.PurgeRoot : null,
-            sameOperation ? original.PurgedRevision : null);
-        var fromBuffer = new List<DeliveredChange>();
-        var delivered = Admit(envelope, false, fromBuffer);
-        return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>([delivered])) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
-    }
-
-    private static string ForgedBody(JsonObject body)
-    {
-        body["Content"] = "forged";
-        return body.ToJsonString();
     }
 
     // ---- Observations -----------------------------------------------------------------------------------------
@@ -299,7 +252,7 @@ internal sealed partial class SiteLogic
         Store.Records
             .OrderBy(r => r.Stream)
             .ThenBy(r => r.Envelope.Coordinates.Sequence)
-            .Select(r => new StoredChange(r.Envelope, r.Form, r.StoredAt, r.StoredRunTime) { Disposition = r.Disposition })));
+            .Select(r => new StoredChange(r.LogRow, r.LogForm, r.StoredAt, r.StoredRunTime) { Disposition = r.Disposition })));
 
     public ReplicationState Replication(bool running)
     {

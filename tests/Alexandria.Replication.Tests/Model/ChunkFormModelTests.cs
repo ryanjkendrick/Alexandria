@@ -15,9 +15,8 @@ using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
 
 namespace Alexandria.Replication.Tests.Model;
 
-// What a site does with a chunk that another site should not have sent, in the model (decision 125, with 109 and 123; D-7, D-9, G-3, G-8). The contract gives a chunk as a
-// text and has no forgery of a chunk, so no action can send one of these: here the answer of the responding site is altered on its way, in the model's own form of a
-// message. These run on the model alone, whichever implementation the run selects.
+// What a site does with a chunk that another site should not have sent, in the model (decision 125, with 109 and 123; D-7, D-9, G-3, G-8). Here the
+// answer of the responding site is altered on its way, in the model's own form of a message, which can give every fault, one that the contract's forgeries cannot name included. These run on the model alone, whichever implementation the run selects.
 public sealed class ChunkFormModelTests
 {
     private const int UnknownScheme = 4711;
@@ -50,7 +49,7 @@ public sealed class ChunkFormModelTests
 
         Assert.Equal(1, answers.Altered);
         var delivered = Assert.Single(report.Delivered, c => c.Change == change);
-        delivered.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault), "a publication with a malformed chunk (D-7, G-3)");
+        delivered.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.MalformedChunk), "a publication with a malformed chunk (D-7, G-3)");
         delivered.AssertMovedClock(true); // T-3: it has passed step 2 of D-7.
         await AssertRejectedAndPassed(w, change, published.Value.Generation);
         Assert.Null((await w.Projections(w.B)).Sources[d.Revision.Id].LexicallyActiveGeneration); // G-3: "the source is then not found by search at this site".
@@ -170,8 +169,8 @@ public sealed class ChunkFormModelTests
         Assert.Equal(1, answers.Altered);
         if (covered)
         {
-            (await w.Disposition(w.B, change)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault), "a publication whose chunks do not give its hash (D-7, G-3)");
-            await AssertRejectedAndPassed(w, change, published.Value.Generation);
+            (await w.Disposition(w.B, change)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.WrongOutputHash), "a publication whose chunks do not give its hash (D-7, G-3)");
+            await AssertRejectedAndPassed(w, change, published.Value.Generation, RejectionReason.WrongOutputHash);
         }
         else
         {
@@ -289,7 +288,7 @@ public sealed class ChunkFormModelTests
         await w.SetBuild(w.B, SiteBuild.Current);
         report = await w.Pull(w.B, w.A);
 
-        Assert.Single(report.FromBuffer, c => c.Change == change).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault));
+        Assert.Single(report.FromBuffer, c => c.Change == change).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.MalformedChunk));
         await AssertRejectedAndPassed(w, change, published.Value.Generation);
     }
 
@@ -332,7 +331,7 @@ public sealed class ChunkFormModelTests
         await w.Pull(w.B, w.A);
 
         var change = Assert.Single(published.Changes);
-        (await w.Disposition(w.B, change)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault));
+        (await w.Disposition(w.B, change)).AssertDisposition(ChangeDisposition.Rejected(malformation == "wrong hash" ? RejectionReason.WrongOutputHash : RejectionReason.MalformedChunk));
         await AssertReportedOnce(w, change, own.Generation);
         Assert.Equal(row, (await w.Registers(w.B)).Generations[own.Generation.Id]);
         await AssertChunksHeld(w, w.B, own.Generation, own.OutputHash);
@@ -401,7 +400,7 @@ public sealed class ChunkFormModelTests
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
 
         Assert.Equal(RestoreStep.Open, restored.Step);
-        (await w.Disposition(restored.Instance, change)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault));
+        (await w.Disposition(restored.Instance, change)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.MalformedChunk));
         Assert.Equal(change.Coordinates.Sequence, (await w.Replication(restored.Instance)).Cursors[change.Coordinates.Stream].Received);
         (await w.Report(restored.Instance)).AssertNoActiveAlert(AlertKind.PrunedHistory);
     }
@@ -527,12 +526,12 @@ public sealed class ChunkFormModelTests
     }
 
     /// <summary>The change is rejected and reported at B, kept whole in its log, waits for nothing, and has left no row; the cursor and the watermark have passed it.</summary>
-    private static async Task AssertRejectedAndPassed(SpecWorld w, ChangeRef change, EntityRef generation)
+    private static async Task AssertRejectedAndPassed(SpecWorld w, ChangeRef change, EntityRef generation, RejectionReason reason = RejectionReason.MalformedChunk)
     {
         var stored = await w.StoredChange(w.B, change);
         Assert.NotNull(stored);
         Assert.Equal(StoredForm.Whole, stored.Form);
-        stored.Disposition.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault));
+        stored.Disposition.AssertDisposition(ChangeDisposition.Rejected(reason));
         await AssertReportedOnce(w, change, generation);
 
         Assert.False((await w.Registers(w.B)).Generations.ContainsKey(generation.Id), "G-3: a rejected publication stores no generation.");

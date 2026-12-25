@@ -115,6 +115,7 @@ internal sealed partial class SiteLogic
             SetPolicy w => SetPolicy(w),
             SetEmbeddingRole w => SetEmbeddingRole(w),
             PublishGeneration w => PublishGeneration(w),
+            PublishChunks w => PublishGeneration(w, HeldChunk.Of(w.Chunks)),
             PublishEmbeddings w => PublishEmbeddings(w),
             DeleteConversation w => DeleteConversation(w),
             DismissConversationFlag w => DismissFlag(w),
@@ -268,7 +269,7 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// Decision 115: what a file's row holds of it: its name; the SHA-256 of its bytes, which are the write's content as UTF-8; their number; and the media type it was given,
-    /// or that of bytes nothing is known of, whatever the file's name.
+    /// or that of bytes nothing is known of, whatever the file's name. One that is empty or blank is not given (decision 134).
     /// </summary>
     private static JsonObject FileBody(string content, string fileName, string? mediaType)
     {
@@ -278,7 +279,7 @@ internal sealed partial class SiteLogic
             ["FileName"] = fileName,
             ["BlobHash"] = ContentHash.FromBytes(SHA256.HashData(bytes)).ToString(),
             ["SizeBytes"] = (long)bytes.Length,
-            ["MediaType"] = mediaType ?? "application/octet-stream",
+            ["MediaType"] = string.IsNullOrWhiteSpace(mediaType) ? "application/octet-stream" : mediaType,
         };
     }
 
@@ -636,17 +637,35 @@ internal sealed partial class SiteLogic
             _ => throw new ArgumentOutOfRangeException(nameof(write)),
         };
         var principal = new EntityRef(EntityKind.Principal, id);
+        var disabled = write.Principal switch
+        {
+            PrincipalSpec.DirectoryUser d => d.IsDisabled,
+            PrincipalSpec.DirectoryGroup d => d.IsDisabled,
+            _ => default,
+        };
         if (directory is not null && Rows().Principals.TryGetValue(id, out var held))
         {
             // N-2: a local creation of a derived row the site holds writes what differs and nothing else:
             // nothing where nothing differs, an update of the registers that differ where something does.
-            if (held.DisplayName.Value == displayName)
+            var differs = new JsonObject();
+            if (held.DisplayName.Value != displayName)
+            {
+                differs["DisplayName"] = displayName;
+            }
+
+            // C-173: what the entry says of a principal is written "where it differs from the stored value", and an entry that was not asked says nothing.
+            if (disabled.IsSet && held.IsDisabled.Value != disabled.Value)
+            {
+                differs["IsDisabled"] = disabled.Value;
+            }
+
+            if (differs.Count == 0)
             {
                 return new WriteOutcome<EntityRef>(principal, null, ValueList<ChangeRef>.Empty);
             }
 
             var update = Begin(write.Actor);
-            update.Add(EntityKind.Principal, id, OperationKind.Update, new JsonObject { ["DisplayName"] = displayName });
+            update.Add(EntityKind.Principal, id, OperationKind.Update, differs);
             return update.Done(principal);
         }
 
@@ -656,6 +675,13 @@ internal sealed partial class SiteLogic
             body["Provider"] = directory[0];
             body["Realm"] = directory[1];
             body["ExternalId"] = directory[2];
+        }
+
+        // R-2 (decision 130): the creation writes the register "only where the directory has it disabled", so an entry that is not leaves it without an HLC, and does not enable at the
+        // other site a principal disabled there.
+        if (disabled is { IsSet: true, Value: true })
+        {
+            body["IsDisabled"] = true;
         }
 
         var tx = Begin(write.Actor);
@@ -712,7 +738,8 @@ internal sealed partial class SiteLogic
         name = name?.ToLowerInvariant();
 
         // P-10: "A local write of the name a credential already holds writes nothing", also where another holds it too (C-149); another field written beside it is written, and
-        // the name's register keeps its HLC. Decision 123: nor does a write of no name over no name write anything, since its HLC could take away the name given at the other site.
+        // the name's register keeps its HLC. Decision 123: nor does a write of no name over no name write anything, since its HLC could take away the name given at the other site;
+        // decision 130: nor does a creation that gives no name, which is no value, in so many words or by saying nothing.
         var held = rows.Credentials.GetValueOrDefault(write.Principal.Id);
         var writesName = write.SignInName.IsSet && held?.SignInName?.Value != name;
 
@@ -723,16 +750,7 @@ internal sealed partial class SiteLogic
         }
 
         var exists = held is not null;
-        var body = new JsonObject { ["Principal"] = Payload.Ref(write.Principal) };
-        if (!exists)
-        {
-            body["SignInName"] = null;
-            body["PasswordHash"] = string.Empty;
-            body["IsEnabled"] = true;
-            body["IsBreakGlass"] = false;
-            body["MustChangePassword"] = false;
-        }
-
+        var body = new JsonObject { ["Principal"] = Payload.Ref(write.Principal) }; // R-2 (decision 130): the creation holds what it was given, and no default beside it.
         if (writesName)
         {
             body["SignInName"] = name;
@@ -758,9 +776,9 @@ internal sealed partial class SiteLogic
             body["MustChangePassword"] = write.MustChangePassword.Value;
         }
 
-        if (exists && !writesName && !write.Password.IsSet && !write.IsEnabled.IsSet && !write.IsBreakGlass.IsSet && !write.MustChangePassword.IsSet)
+        if (!writesName && !write.Password.IsSet && !write.IsEnabled.IsSet && !write.IsBreakGlass.IsSet && !write.MustChangePassword.IsSet)
         {
-            return NothingWritten(); // the creation of the credential with its defaults is not an empty update; an update that sets no field is.
+            return NothingWritten(); // R-1: an update that sets no field, and a creation that gives no value (decision 130).
         }
 
         var tx = Begin(write.Actor);

@@ -1,3 +1,5 @@
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
+
 namespace Alexandria.Simulation;
 
 // ---- Derived data ----------------------------------------------------------------------------
@@ -67,6 +69,25 @@ public sealed record PublishGeneration(
     ValueList<string> Chunks) : SiteWrite<GenerationPublished>(Site, Actor);
 
 /// <summary>
+/// <see cref="PublishGeneration"/> with everything a chunk holds (decision 109): its text, its heading trail,
+/// its location (the scheme's version, and at each end a page, a block and an offset) and its count of tokens.
+/// In all else it is that action, and publishing the chunks that its texts stand for
+/// (<see cref="ChunkContent.OfText"/>) is the same write. A chunk that has not the form of G-3 (a page below 1, or
+/// a negative offset, token count or scheme version), whatever its scheme, is refused as invalid, and so is one
+/// with a text, a heading or a block that R-9 refuses; nothing is stored then.
+/// Logs: as <see cref="PublishGeneration"/>.
+/// </summary>
+public sealed record PublishChunks(
+    SiteRef Site,
+    EntityRef Actor,
+    EntityRef Source,
+    EntityRef Root,
+    int ExtractorVersion,
+    int ChunkerVersion,
+    EntityRef Configuration,
+    ValueList<ChunkContent> Chunks) : SiteWrite<GenerationPublished>(Site, Actor);
+
+/// <summary>
 /// Publishes an embedding set of one generation in one space as this site's embedding job would
 /// (<c>PublishEmbeddings</c>). It names the generation's source and the source's page or document,
 /// so that it can be refused as purged once the rows are gone (X-2, X-9; finding N-H1). It carries
@@ -81,7 +102,9 @@ public sealed record PublishGeneration(
 /// space and output hash, held vectors that this set would not replace under G-4: the origin's own set over
 /// a received one replaces it and is committed; decision 58, finding n33), the source is not embeddable in the space (not current, not live, orphaned, its
 /// project's policy forbids the space: G-5), or D-4's judgement would discard the set (D-4; findings 85
-/// and 104). It is refused as invalid where the site may not compute the vectors, though the source is
+/// and 104). So is a set that every receiver would reject, or that would wait here: one that names another page or
+/// document than its source has, a generation of another source, or a generation whose row this site does not
+/// hold (D-7, D-1, decision 140). It is refused as invalid where the site may not compute the vectors, though the source is
 /// embeddable in the space through another profile: the profile the site runs for the space is retired,
 /// or the project's policy does not allow it (for a restricted project, an unverified identity or no
 /// entry allowing it) (G-5, decision 77).

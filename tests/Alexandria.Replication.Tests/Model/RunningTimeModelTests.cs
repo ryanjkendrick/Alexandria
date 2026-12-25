@@ -63,10 +63,10 @@ public sealed class RunningTimeModelTests
         Assert.Equal(before, await w.Registers(w.A));
     }
 
-    // "Nor an instance that has adopted no incarnation, at the interval as at any other time" (K-2): the counter is stored when a service stops, but not there. The adoption
-    // of the seed is refused, since nothing corroborates the clock (T-5).
+    // "What it does commit stores the counter as any transaction does ...; and so does its service when it stops" (K-2, decision 132), of an instance that has adopted no
+    // incarnation. The adoption of the seed is refused, since nothing corroborates the clock (T-5).
     [RuleFact("K-2", "T-5")]
-    public async Task An_instance_that_has_adopted_no_incarnation_stores_nothing_when_it_stops()
+    public async Task An_instance_that_has_adopted_no_incarnation_stores_the_counter_when_it_stops()
     {
         await using var w = await ModelWorld(WorldSpec.TwoSites with
         {
@@ -83,7 +83,7 @@ public sealed class RunningTimeModelTests
         await w.Act(new StopInstance(seeded.Instance));
         await w.Act(new StartInstance(seeded.Instance));
 
-        Assert.Equal(stored, await Reading(w, seeded.Instance));
+        Assert.Equal(stored + TimeSpan.FromHours(1), await Reading(w, seeded.Instance));
     }
 
     private static async Task<TimeSpan> Reading(SpecWorld w, SiteRef instance) => (await w.Replication(instance)).Clocks.RunningTime.Elapsed;

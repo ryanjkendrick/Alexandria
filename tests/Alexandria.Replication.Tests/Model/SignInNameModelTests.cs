@@ -113,16 +113,16 @@ public sealed class SignInNameModelTests
         }
     }
 
-    // The write that creates the credential is no such write: it creates it, with the empty register every creation without a name has.
+    // Nor does the write that would create the credential write anything where it gives no name and nothing else: no sign-in name is no value (decision 130).
     [RuleFact("P-10", "N-2")]
-    public async Task A_creation_with_no_name_given_creates_the_credential()
+    public async Task A_creation_that_gives_no_name_and_nothing_else_creates_nothing()
     {
         await using var w = await ModelWorld();
         var principal = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("One")))).Value;
 
-        var created = Assert.Single((await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, principal) { SignInName = Edit<string?>.To(null) })).Changes);
+        Assert.Empty((await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, principal) { SignInName = Edit<string?>.To(null) })).Changes);
 
-        Assert.Equal(new Register<string?>(null, created.Hlc), (await w.Registers(w.A)).Credentials[principal.Id].SignInName);
+        Assert.False((await w.Registers(w.A)).Credentials.ContainsKey(principal.Id));
     }
 
     // "Replayed when it is an update whose HLC a field it writes already holds, the same write arriving again (R-1, D-7)" (the contract on DeliveredChange): the name's

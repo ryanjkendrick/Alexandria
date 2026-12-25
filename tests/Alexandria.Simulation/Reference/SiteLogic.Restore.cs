@@ -302,9 +302,21 @@ internal sealed partial class SiteLogic
             Store.Retired[incarnation] = (site, fence);
         }
 
+        // G-8 (decision 129): "The load of a seed judges the chunk set of each generation it carries in the same way: where a chunk has not the form of G-3, a text in it holds what
+        // R-9 refuses, a null stands where a value must be, or the chunks do not give the hash the row records, the row is loaded, neither the chunks nor the vectors on them are
+        // stored, the load names the generation, and the site holds it as one whose chunks it lacks".
+        var atFault = new HashSet<EntityId>();
         foreach (var held in seed.Chunks)
         {
-            Store.Chunks[held.Key] = held.Value;
+            if (HeldChunk.Readable(held.Value.Chunks) is { } chunks && chunks.All(c => c.HasForm && !c.HoldsARefusedText)
+                && HeldChunk.OutputHashOf(chunks) == seed.Rows.Generations[held.Key].OutputHash)
+            {
+                Store.Chunks[held.Key] = held.Value;
+            }
+            else
+            {
+                atFault.Add(held.Key);
+            }
         }
 
         // G-6 (decision 71, M37): a seeded site holds the empty chunk set of every generation its seed gives it whose output is empty, lexically active or not: a seed has no
@@ -314,7 +326,7 @@ internal sealed partial class SiteLogic
             Store.Chunks.TryAdd(generation.Generation.Id, new HeldChunks(generation.OutputHash, []));
         }
 
-        foreach (var (key, (view, generation)) in seed.Vectors)
+        foreach (var (key, (view, generation)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation)))
         {
             Store.Vectors[key] = view;
             Store.VectorGeneration[key] = generation;
@@ -365,7 +377,10 @@ internal sealed partial class SiteLogic
 
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || (refused is null && refusedAsDeregistered);
-        return refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
+        return (refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation }) with
+        {
+            ChunkSetsAtFault = new ValueSet<EntityRef>(atFault.Select(g => seed.Rows.Generations[g].Generation)),
+        };
     }
 
     /// <summary>
@@ -635,6 +650,8 @@ internal sealed partial class SiteLogic
             return StopGoneBackAfterAdoption(peer.Peer);
         }
 
+        Store.LastAnswerDeregistered = false; // K-4: "a later answer of another kind ends the alert and lifts nothing".
+
         // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
         if (PrunedBeyond(peer))
         {
@@ -708,6 +725,9 @@ internal sealed partial class SiteLogic
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
 
+    /// <summary>I-7: the restore has stopped at pruned history, before its adoption or after it.</summary>
+    public bool StoppedAtPrunedHistory => Store.Mode == SiteMode.Maintenance && Store.RestoreStep == RestoreStep.PrunedHistory;
+
     /// <summary>
     /// Step 5: open once the high-water mark is reached and nothing below it is buffered. An instance that
     /// learned during its replay that its incarnation is retired does not open: it stays at the replay,
@@ -733,6 +753,13 @@ internal sealed partial class SiteLogic
         if (Store.Mode != SiteMode.Maintenance)
         {
             return Report(Store.RestoreStep ?? RestoreStep.Open);
+        }
+
+        if (StoppedAtPrunedHistory)
+        {
+            // I-7: the restore has stopped for good, "it does not replay". The completion answers so, asks nothing and records nothing (K-2). Decision 58 (n129): of the two ends,
+            // pruned history is shown as the step, since its remedy, a seed, also answers a retirement, which shows as its own alert.
+            return Report(RestoreStep.PrunedHistory);
         }
 
         if (Store.AdoptionRefused)
@@ -859,12 +886,6 @@ internal sealed partial class SiteLogic
             Store.HwmUnknown = false;
         }
 
-        if (Store.RestoreStep == RestoreStep.PrunedHistory)
-        {
-            // I-7, decision 58 (n129): of the two ends, pruned history is shown as the step, since its remedy, a seed, also answers the other; a retirement shows as its own alert.
-            return Report(RestoreStep.PrunedHistory);
-        }
-
         if (IsFenced)
         {
             Store.RestoreStep = RestoreStep.Replaying;
@@ -895,11 +916,6 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
-        if (Store.RestoreStep == RestoreStep.PrunedHistory)
-        {
-            return Report(RestoreStep.PrunedHistory); // I-7: it does not replay for good.
-        }
-
         if (AwaitsThePeersCurrentIncarnation && Store.LastReportByOlder && Store.AcknowledgedDegraded)
         {
             // I-6, I-10 (decision 98): while only an instance it knows to be an older one of the peer answers, the peer is out of reach: the restore opens degraded on
@@ -913,8 +929,9 @@ internal sealed partial class SiteLogic
         var buffered = Buffered();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
-            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check.
-            if (Store.HighWaterMark.Any(mark => Applied(mark.Key, buffered) < mark.Value
+            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
+            // holds when it is asked", and it holds what waits in its buffer: what is asked here is what was received. Whether the mark is reached (D-5) is the question above.
+            if (Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value
                 && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;

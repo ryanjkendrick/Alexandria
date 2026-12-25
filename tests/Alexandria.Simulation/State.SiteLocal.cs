@@ -1,3 +1,5 @@
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
+
 namespace Alexandria.Simulation;
 
 /// <summary>
@@ -98,7 +100,9 @@ public enum SiteMode
 /// 76); each stores the counter. A change of build that leaves the rule version of the stored
 /// projections as it is commits nothing. A write that is refused stores nothing, nor does an
 /// instance that has adopted no incarnation, a responder serving batches, chunk sets or the incarnation
-/// call, a restore's refusal steps, or a start's re-projection and its acceptance of a clock (decision 58).
+/// call, or a start's re-projection and its acceptance of a clock (decision 58). Which completion of a restore
+/// and which enabling store it is said at <see cref="CompleteRestore"/> and <see cref="EnableReplication"/>
+/// (decision 140).
 /// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,
@@ -223,6 +227,13 @@ public sealed record HeldGeneration(EntityRef Generation, bool ChunksPresent, bo
 {
     /// <summary>The hash of the chunks held, when they are.</summary>
     public ContentHash? ChunksHash { get; init; }
+
+    /// <summary>
+    /// The chunks this site holds, each with every field as its row has it, in ordinal order; empty where the output
+    /// is empty and the site holds that empty set (G-6); null where it holds no chunks of the generation, and where
+    /// the host does not show them yet.
+    /// </summary>
+    public ValueList<ChunkContent>? Chunks { get; init; }
 }
 
 /// <summary>One stored vector (an <c>Embedding</c> row), with the coordinates recorded for its set (ruling M9).</summary>

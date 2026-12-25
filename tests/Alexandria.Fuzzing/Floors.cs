@@ -15,6 +15,13 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["E11 current incarnation compared"] = 1,  // round eighteen: held by the fixed history m46-pruned
+        // The model ahead of the product: while the product has not followed, the fixed set meets each of these. They go with ModelAhead.
+        [ModelAhead.StampedDefault.Key] = 100,
+        [ModelAhead.NothingGiven.Key] = 1,
+        [ModelAhead.StillDeferredNotSaid.Key] = 1,
+        [ModelAhead.JudgedInOneTransaction.Key] = 1,
+        [ModelAhead.ChunksNotShown.Key] = 10,
+        [ModelAhead.BelowTheCallersMinimum.Key] = 1,
         ["Field comment blank"] = 1,  // P1A-1: every "Field" counter is held by the fixed histories p10-one-name-at-two-sites and fields-of-files-and-texts
         ["Field comment given"] = 1,
         ["Field file of no bytes"] = 1,
@@ -46,11 +53,11 @@ public static class Floors
         ["Alert StubWithoutPurge"] = 2,
         ["Alert WaitingForUnknownPurge"] = 1,
         ["Alert WallClockParted"] = 5,
-        ["Buffer entered AwaitingGeneration"] = 2,
+        ["Buffer entered AwaitingGeneration"] = 8,
         ["Buffer entered ClockSkew"] = 23,
         ["Buffer entered MissingDependencies"] = 2,
         ["Buffer entered UnknownOperation"] = 4,
-        ["Buffer left AwaitingGeneration"] = 2,
+        ["Buffer left AwaitingGeneration"] = 8,
         ["Buffer left ClockSkew"] = 15,
         ["Buffer left MissingDependencies"] = 1,
         ["Buffer left UnknownOperation"] = 4,
@@ -85,11 +92,11 @@ public static class Floors
         ["D-7 Rejected(CoordinatesReused)"] = 2,
         ["D-7 Rejected(Fault)"] = 1,
         ["D-7 Rejected(Fault) (from the buffer)"] = 1,
-        ["D-7 Rejected(SecondWrite)"] = 1,
+        ["D-7 Rejected(SecondWrite)"] = 6,
         ["D-7 Replayed"] = 2,
         ["D-7 Superseded"] = 8,
         ["D-7 Superseded (from the buffer)"] = 1,
-        ["D-7 buffered AwaitingGeneration"] = 3,
+        ["D-7 buffered AwaitingGeneration"] = 8,
         ["D-7 buffered ClockSkew"] = 20,
         ["D-7 buffered MissingDependencies"] = 9,
         ["D-7 buffered UnknownOperation"] = 4,
