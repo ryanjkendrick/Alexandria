@@ -138,15 +138,7 @@ internal sealed partial class SiteLogic
             EntityKind.LocalCredential,
             administrator.Id,
             OperationKind.Create,
-            new JsonObject
-            {
-                ["Principal"] = Payload.Ref(administrator),
-                ["SignInName"] = null,
-                ["PasswordHash"] = RowIds.PasswordHash("bootstrap"),
-                ["IsEnabled"] = true,
-                ["IsBreakGlass"] = false,
-                ["MustChangePassword"] = false,
-            },
+            new JsonObject { ["Principal"] = Payload.Ref(administrator), ["PasswordHash"] = RowIds.PasswordHash("bootstrap") }, // R-2: what it is given, and no default beside it.
             [administrator]);
         tx.Add(
             EntityKind.RoleAssignment,

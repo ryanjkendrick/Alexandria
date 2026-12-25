@@ -481,12 +481,14 @@ internal static class Recomputation
                     relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc, provisional);
                     break;
                 case ("Principal", "Create"):
+                    // R-2 (decision 130): the creation writes the registers it gives a value for, and the display name is the one it always gives. A register nobody has
+                    // written holds its default and has no HLC, so any write to it stands: a creation at the other site does not enable a disabled principal again.
                     var created = new PrincipalView(
                         change.Entity,
                         Enum.Parse<PrincipalKind>(Payload.Str(body, "Kind")),
                         change.Coordinates,
                         new(Payload.Str(body, "DisplayName"), hlc),
-                        new(false, hlc));
+                        Payload.Has(body, "IsDisabled") ? new(Payload.Flag(body, "IsDisabled"), hlc) : new(false, default));
                     var hadPrincipal = principals.TryGetValue(id, out var oldPrincipal);
                     if (!hadPrincipal && earlyPrincipals.Remove(id, out var early))
                     {
@@ -494,7 +496,7 @@ internal static class Recomputation
                         principals[id] = created with
                         {
                             DisplayName = Put(early.DisplayName, created.DisplayName.Value, hlc),
-                            IsDisabled = Put(early.IsDisabled, false, hlc),
+                            IsDisabled = Put(early.IsDisabled, created.IsDisabled.Value, created.IsDisabled.Hlc),
                         };
                     }
                     else if (hadPrincipal)
@@ -507,7 +509,7 @@ internal static class Recomputation
                             Origin = origin,
                             Kind = origin == change.Coordinates ? created.Kind : oldPrincipal.Kind,
                             DisplayName = Put(oldPrincipal.DisplayName, created.DisplayName.Value, hlc),
-                            IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
+                            IsDisabled = Put(oldPrincipal.IsDisabled, created.IsDisabled.Value, created.IsDisabled.Hlc),
                         };
                     }
                     else
@@ -557,8 +559,9 @@ internal static class Recomputation
                     }
                 case ("LocalCredential", "Create"):
                 case ("LocalCredential", "Update"):
-                    // R-2, N-2: one row per principal, however many sites created it; each field its own register.
-                    var blank = new CredentialView(Payload.Reference(body, "Principal"), new(string.Empty, default), new(false, default), new(false, default), new(false, default))
+                    // R-2, N-2: one row per principal, however many sites created it; each field its own register. A register nobody has written holds its default and has
+                    // no HLC (decision 130): no name, no password, enabled, not a break-glass account and no change of password asked for (the data model).
+                    var blank = new CredentialView(Payload.Reference(body, "Principal"), new(string.Empty, default), new(true, default), new(false, default), new(false, default))
                     {
                         SignInName = new(null, default),
                     };
@@ -702,7 +705,8 @@ internal static class Recomputation
                 case ("ProjectModelPolicy", "Create"):
                 case ("ProjectModelPolicy", "Update"):
                     {
-                        // R-1, N-2: every register of a new row is stamped by the write that creates it, written or not.
+                        // R-2, N-2 (decision 130): the creation writes the registers it gives a value for, and no other. One that says nothing of the restriction does not lift
+                        // the one set at the other site; a register nobody has written holds its default and has no HLC.
                         var isNew = !policies.TryGetValue(id, out var heldPolicy);
                         var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) { Origin = change.Coordinates } : heldPolicy!;
                         if (isNew && change.Operation == OperationKind.Create)
@@ -730,8 +734,8 @@ internal static class Recomputation
 
                         policies[id] = policy with
                         {
-                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : change.Operation == OperationKind.Create ? Put(policy.IsRestricted, false, hlc) : policy.IsRestricted,
-                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : change.Operation == OperationKind.Create ? Put<EntityRef?>(policy.DefaultProfile, null, hlc) : policy.DefaultProfile,
+                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : policy.IsRestricted,
+                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : policy.DefaultProfile,
                         };
                         break;
                     }

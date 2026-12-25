@@ -26,7 +26,7 @@ public sealed class FuzzRoundFiveModelTests
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
         await w.Settle();
         var fromA = (await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }))).Changes[0];
-        var fromB = (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project)))).Changes[0];
+        var fromB = (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }))).Changes[0];
 
         await w.Settle();
 

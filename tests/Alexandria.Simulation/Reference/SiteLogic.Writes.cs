@@ -712,7 +712,8 @@ internal sealed partial class SiteLogic
         name = name?.ToLowerInvariant();
 
         // P-10: "A local write of the name a credential already holds writes nothing", also where another holds it too (C-149); another field written beside it is written, and
-        // the name's register keeps its HLC. Decision 123: nor does a write of no name over no name write anything, since its HLC could take away the name given at the other site.
+        // the name's register keeps its HLC. Decision 123: nor does a write of no name over no name write anything, since its HLC could take away the name given at the other site;
+        // decision 130: nor does a creation that gives no name, which is no value, in so many words or by saying nothing.
         var held = rows.Credentials.GetValueOrDefault(write.Principal.Id);
         var writesName = write.SignInName.IsSet && held?.SignInName?.Value != name;
 
@@ -723,16 +724,7 @@ internal sealed partial class SiteLogic
         }
 
         var exists = held is not null;
-        var body = new JsonObject { ["Principal"] = Payload.Ref(write.Principal) };
-        if (!exists)
-        {
-            body["SignInName"] = null;
-            body["PasswordHash"] = string.Empty;
-            body["IsEnabled"] = true;
-            body["IsBreakGlass"] = false;
-            body["MustChangePassword"] = false;
-        }
-
+        var body = new JsonObject { ["Principal"] = Payload.Ref(write.Principal) }; // R-2 (decision 130): the creation holds what it was given, and no default beside it.
         if (writesName)
         {
             body["SignInName"] = name;
@@ -758,9 +750,9 @@ internal sealed partial class SiteLogic
             body["MustChangePassword"] = write.MustChangePassword.Value;
         }
 
-        if (exists && !writesName && !write.Password.IsSet && !write.IsEnabled.IsSet && !write.IsBreakGlass.IsSet && !write.MustChangePassword.IsSet)
+        if (!writesName && !write.Password.IsSet && !write.IsEnabled.IsSet && !write.IsBreakGlass.IsSet && !write.MustChangePassword.IsSet)
         {
-            return NothingWritten(); // the creation of the credential with its defaults is not an empty update; an update that sets no field is.
+            return NothingWritten(); // R-1: an update that sets no field, and a creation that gives no value (decision 130).
         }
 
         var tx = Begin(write.Actor);

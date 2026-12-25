@@ -119,7 +119,7 @@ public sealed class FuzzRoundThreeModelTests
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p", "P"))).Value;
         await w.Settle();
         await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }));
-        var creation = (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project)))).Last();
+        var creation = (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }))).Last();
 
         var pulled = await w.Pull(w.A, w.B);
 

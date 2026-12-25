@@ -189,9 +189,9 @@ internal sealed partial class SiteLogic
                 body["DefaultProfile"] = Payload.RefOrNull(project.DefaultProfile.Value);
             }
 
-            if (rows.ProjectModelPolicies.ContainsKey(project.Project.Id) && !project.IsRestricted.IsSet && !project.DefaultProfile.IsSet)
+            if (!project.IsRestricted.IsSet && !project.DefaultProfile.IsSet)
             {
-                return NothingWritten(); // an update that sets no field; a policy write with no field on a project with no policy row creates the row with its defaults.
+                return NothingWritten(); // R-1: an update that sets no field, and a creation that gives no value (decision 130).
             }
 
             // D-1 (round seventeen, M30): the project is the row's own key, listed by the creation alone; a default profile the write names is listed by either.

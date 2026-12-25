@@ -265,8 +265,9 @@ public sealed class FuzzFindingsModelTests
 
     // ---- 14: R-1, N-2 ----------------------------------------------------------------------------
 
-    [RuleFact("R-1", "N-2")]
-    public async Task F14_every_register_of_a_policy_row_is_stamped_by_the_write_that_creates_it_and_its_audit_event_targets_the_policy_row()
+    // Decision 130 (R-2): the creation writes the register it gives a value for, and no other.
+    [RuleFact("R-2", "N-2")]
+    public async Task F14_only_the_register_a_policy_rows_creation_gives_is_stamped_by_it_and_its_audit_event_targets_the_policy_row()
     {
         await using var w = await SpecWorld.TwoSites();
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p", "P"))).Value;
@@ -275,7 +276,7 @@ public sealed class FuzzFindingsModelTests
         var policy = (await w.Registers(w.A)).ProjectModelPolicies[project.Id];
 
         Assert.Equal(write.Hlc, policy.IsRestricted.Hlc);
-        Assert.Equal(write.Hlc, policy.DefaultProfile.Hlc);
+        Assert.Equal(default, policy.DefaultProfile);
         var audit = (await w.Registers(w.A)).AuditEvents.Values.Single(e => e.Action == AuditActions.PermissionChanged && e.Hlc == write.Hlc);
         Assert.Equal(new EntityRef(EntityKind.ProjectModelPolicy, project.Id), audit.Target);
     }

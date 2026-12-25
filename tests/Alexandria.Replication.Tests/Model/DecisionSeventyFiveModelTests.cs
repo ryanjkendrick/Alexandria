@@ -387,7 +387,7 @@ public sealed class DecisionSeventyFiveModelTests
         var (entityKind, created) = kind switch
         {
             "Principal" => (EntityKind.Principal, (await w.ActAssertCommitted(new CreatePrincipal(w.B, w.Admin, directory))).Changes),
-            "LocalCredential" => (EntityKind.LocalCredential, (await w.ActAssertCommitted(new SetCredential(w.B, w.Admin, user))).Changes),
+            "LocalCredential" => (EntityKind.LocalCredential, (await w.ActAssertCommitted(new SetCredential(w.B, w.Admin, user) { IsEnabled = true })).Changes),
             "ModelProfileAccess" => (EntityKind.ModelProfileAccess, (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ModelProfileAccess(profile, true)))).Changes),
             "Setting" => (EntityKind.Setting, (await w.ActAssertCommitted(new SetGlobalSetting(w.B, w.Admin, key, Text(first)))).Changes),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
@@ -409,7 +409,7 @@ public sealed class DecisionSeventyFiveModelTests
         var createdAtA = kind switch
         {
             "Principal" => (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, directory with { DisplayName = "at A" }))).Changes,
-            "LocalCredential" => (await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, user))).Changes,
+            "LocalCredential" => (await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, user) { IsEnabled = true })).Changes,
             "ModelProfileAccess" => (await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ModelProfileAccess(profile, true)))).Changes,
             _ => (await w.ActAssertCommitted(new SetGlobalSetting(w.A, w.Admin, key, Text(first)))).Changes,
         };
