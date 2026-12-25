@@ -537,8 +537,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             // empties.
             var held = RowOrigin(before, change.Entity)
                 ?? (kind is "Setting" or "ModelProfileAccess" or "LocalCredential" or "Site" or "ModelProfile"
-                    && Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var hiddenOrigin) ? hiddenOrigin.Origin
-                    : kind == "ModelProfile" && before.ModelProfiles.ContainsKey(change.EntityId) ? change.Coordinates : null);
+                    && Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var hiddenOrigin) ? hiddenOrigin.Origin : null);
             var derived = IsDerived(change, record.Body);
             // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
             var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted;
@@ -672,7 +671,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "Message" => rows.Messages.TryGetValue(id, out var m) ? m.Origin : null,
             "ProjectModelPolicy" => rows.ProjectModelPolicies.TryGetValue(id, out var policy) ? policy.Origin : null,
             "AuditEvent" => rows.AuditEvents.TryGetValue(id, out var e) ? e.Origin : null,
-            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>
+            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" =>
                 rows.Relations.TryGetValue(id, out var x) ? x.Origin : null,
             _ => null,
         };

@@ -16,7 +16,7 @@ public sealed class SecondCreationModelTests
 {
     private static readonly string[] s_kinds =
     [
-        "Label", "DirectoryUser", "ChunkingConfiguration", "EmbeddingSpace", "DerivationGeneration", "ProjectMembership", "LocalGroupMembership", "LabelAssignment",
+        "Label", "DirectoryPrincipal", "ChunkingConfiguration", "EmbeddingSpace", "DerivationGeneration", "ProjectMembership", "LocalGroupMembership", "LabelAssignment",
         "RoleAssignment", "ProjectModelPolicyEntry", "ModelProfileAccessEntry", "ProjectModelPolicy", "Setting", "ModelProfileAccess", "LocalCredential",
     ];
 
@@ -168,6 +168,38 @@ public sealed class SecondCreationModelTests
         }
     }
 
+    // D-7: "A replay. The row is present with the same origin coordinates: skipped. Only the coordinates are compared. A seed taken while an earlier change in a stream was
+    // buffered holds rows that catch-up then replays, and a seeded site has no log to recognise them by." A creates a relation row and then writes its register again; B holds an
+    // earlier label of A's in its buffer. A is seeded from B, and the catch-up brings the creation again, of which the row's register holds nothing any more.
+    [RuleTheory("D-7", "N-3")]
+    [InlineData("ProjectMembership")]
+    [InlineData("LocalGroupMembership")]
+    [InlineData("LabelAssignment")]
+    [InlineData("RoleAssignment")]
+    [InlineData("ProjectModelPolicyEntry")]
+    [InlineData("ModelProfileAccessEntry")]
+    public async Task D7_a_seeded_site_skips_as_a_replay_the_creation_of_a_relation_row_whose_register_was_written_since(string kind)
+    {
+        await using var w = await ModelWorld();
+        var row = await DerivedRow.Create(w, kind);
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Label, OperationKind.Create));
+        var label = await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "waits"));
+        var creation = await row.Write(w.A, first: true);
+        var update = await row.Write(w.A, first: false);
+        AssertSetup(creation.Id == update.Id && creation.Change.Hlc < update.Change.Hlc, "a creation and then an update of the row");
+        await w.Settle();
+        (await w.Replication(w.B)).AssertBufferHolds(label.Changes[0], BufferReason.UnknownOperation);
+        var seed = await w.ExportSeed(w.B);
+        var before = (await w.Registers(w.B)).Relations[creation.Id];
+
+        var a2 = (await w.SeedFrom(seed, w.A)).Instance;
+        await w.Pull(a2, w.B);
+
+        Assert.Equal(DispositionKind.Replayed, (await w.Disposition(a2, creation.Change))?.Kind);
+        Assert.Equal(DispositionKind.Replayed, (await w.Disposition(a2, update.Change))?.Kind);
+        Assert.Equal(before, (await w.Registers(a2)).Relations[creation.Id]);
+    }
+
     /// <summary>
     /// A creates a row; it reaches B. A is restored from a backup taken before, out of reach, and creates the row again. Then, unless asked not to, the two exchange, so that each
     /// holds both creations. A seed was taken of A after each creation, when A held that one alone.
@@ -226,7 +258,7 @@ public sealed class SecondCreationModelTests
             Coordinates? origin = Kind switch
             {
                 "Label" => rows.Labels[Row].Origin,
-                "DirectoryUser" => rows.Principals[Row].Origin,
+                "DirectoryPrincipal" => rows.Principals[Row].Origin,
                 "ChunkingConfiguration" => rows.ChunkingConfigurations[Row].Origin,
                 "EmbeddingSpace" => rows.EmbeddingSpaces[Row].Origin,
                 "DerivationGeneration" => rows.Generations[Row].Origin,
@@ -237,6 +269,11 @@ public sealed class SecondCreationModelTests
             if (origin is { } recorded)
             {
                 Assert.Equal(winner.Coordinates, recorded);
+            }
+
+            if (Kind == "DirectoryPrincipal")
+            {
+                Assert.Equal(Lower == "first" ? PrincipalKind.User : PrincipalKind.Group, rows.Principals[Row].Kind); // N-2: a field that is no register follows the creation that wins.
             }
 
             if (Kind == "DerivationGeneration")
@@ -264,29 +301,29 @@ public sealed class SecondCreationModelTests
             return new DerivedRow(w, kind, user, group, profile, project, page, revision, label, configuration);
         }
 
-        /// <summary>Creates the row at <paramref name="site"/>, which does not hold it: its identifier and the change that created it.</summary>
+        /// <summary>Creates the row at <paramref name="site"/>, or writes its register again where the site holds it: its identifier and the change of it.</summary>
         public async Task<(EntityId Id, ChangeRef Change)> Write(SiteRef site, bool first)
         {
             var changes = Kind switch
             {
                 "Label" => await Of(new CreateLabel(site, World.Admin, "x")),
-                "DirectoryUser" => await Of(new CreatePrincipal(site, World.Admin, new PrincipalSpec.DirectoryUser("ad", "example", "u-1", first ? "one name" : "another"))),
+                "DirectoryPrincipal" => await Of(new CreatePrincipal(site, World.Admin, first ? new PrincipalSpec.DirectoryUser("ad", "example", "x-1", "one name") : new PrincipalSpec.DirectoryGroup("ad", "example", "x-1", "another"))),
                 "ChunkingConfiguration" => await Of(new CreateChunkingConfiguration(site, World.Admin, new ChunkingSettings("words", 300, 500, 30))),
                 "EmbeddingSpace" => await Of(new CreateEmbeddingSpace(site, World.Admin, SpaceSpec)),
                 "DerivationGeneration" => await Of(new PublishGeneration(site, World.Jobs, Revision, Page, 1, 1, Configuration, first ? Chunks("one", "two") : Chunks("three"))),
-                "ProjectMembership" => await Of(Member(new Relation.ProjectMembership(Project, User, ProjectRole.Viewer))),
-                "LocalGroupMembership" => await Of(Member(new Relation.LocalGroupMembership(Group, User, true))),
-                "LabelAssignment" => await Of(Member(new Relation.LabelAssignment(Label, Page, true))),
-                "RoleAssignment" => await Of(Member(new Relation.RoleAssignment(User, SystemRole.ProjectCreator, false))),
-                "ProjectModelPolicyEntry" => await Of(Member(new Relation.ProjectModelPolicyEntry(Project, Profile, true))),
-                "ModelProfileAccessEntry" => await Of(Member(new Relation.ModelProfileAccessEntry(Profile, User, true))),
+                "ProjectMembership" => await Of(Member(new Relation.ProjectMembership(Project, User, first ? ProjectRole.Viewer : ProjectRole.Editor))),
+                "LocalGroupMembership" => await Of(Member(new Relation.LocalGroupMembership(Group, User, first))),
+                "LabelAssignment" => await Of(Member(new Relation.LabelAssignment(Label, Page, first))),
+                "RoleAssignment" => await Of(Member(new Relation.RoleAssignment(User, SystemRole.ProjectCreator, !first))),
+                "ProjectModelPolicyEntry" => await Of(Member(new Relation.ProjectModelPolicyEntry(Project, Profile, first))),
+                "ModelProfileAccessEntry" => await Of(Member(new Relation.ModelProfileAccessEntry(Profile, User, first))),
                 "ProjectModelPolicy" => await Of(new SetPolicy(site, World.Admin, new Policy.ProjectModelPolicy(Project) { IsRestricted = true })),
                 "Setting" => await Of(new SetGlobalSetting(site, World.Admin, SettingKeys.ActiveChunkingConfigurationId, Configuration.Id.ToString())),
                 "ModelProfileAccess" => await Of(new SetPolicy(site, World.Admin, new Policy.ModelProfileAccess(Profile, true))),
                 "LocalCredential" => await Of(new SetCredential(site, World.Admin, User) { Password = "a-test-value" }),
                 _ => throw new InvalidOperationException(Kind),
             };
-            var type = Kind == "DirectoryUser" ? "Principal" : Kind;
+            var type = Kind == "DirectoryPrincipal" ? "Principal" : Kind;
             var envelope = (await World.Log(site)).Changes.Single(c => c.Envelope.EntityType.Name == type && changes.Any(o => o.Id == c.Envelope.Id)).Envelope;
             return (envelope.EntityId, new ChangeRef(envelope.Id, envelope.Coordinates, envelope.Hlc));
 
