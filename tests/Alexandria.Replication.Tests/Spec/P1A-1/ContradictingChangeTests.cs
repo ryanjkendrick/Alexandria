@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Storage;
 using Alexandria.Replication.Tests.Spec.P0_15;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
@@ -34,6 +35,8 @@ public sealed class ContradictingChangeTests
         PublicationWithoutSourceRoot,
         PublicationWithoutOutputHash,
         PublicationWithoutAChunksText,
+        PublicationWithANullChunk,
+        PublicationWithANullHeading,
         PublicationWithAnUnknownMember,
         SetWithoutSource,
         SetWithoutSourceRoot,
@@ -113,6 +116,8 @@ public sealed class ContradictingChangeTests
     [InlineData(Unreadable.PublicationWithoutSourceRoot)]
     [InlineData(Unreadable.PublicationWithoutOutputHash)]
     [InlineData(Unreadable.PublicationWithoutAChunksText)]
+    [InlineData(Unreadable.PublicationWithANullChunk)]
+    [InlineData(Unreadable.PublicationWithANullHeading)]
     [InlineData(Unreadable.PublicationWithAnUnknownMember)]
     [InlineData(Unreadable.SetWithoutSource)]
     [InlineData(Unreadable.SetWithoutSourceRoot)]
@@ -129,6 +134,8 @@ public sealed class ContradictingChangeTests
             Unreadable.PublicationWithoutSourceRoot or Unreadable.SetWithoutSourceRoot => new Forgery.NullValue("SourceRoot"),
             Unreadable.PublicationWithoutOutputHash or Unreadable.SetWithoutOutputHash => new Forgery.NullValue("OutputHash"),
             Unreadable.PublicationWithoutAChunksText => PublicationWith(ChunksOf("first"), ChunkFault.NullText),
+            Unreadable.PublicationWithANullChunk => PublicationWith(ChunksOf("first"), ChunkFault.NullChunk),
+            Unreadable.PublicationWithANullHeading => new Forgery.Publication(WithANullHeading(ChunksOf("first")), s.First.OutputHash),
             _ => new Forgery.UnknownMember("AddedByALaterBuild"),
         }));
 
@@ -176,6 +183,9 @@ public sealed class ContradictingChangeTests
         Assert.Empty((await w.FindText(w.B, text)).Found);
         Assert.Empty((await w.Registers(w.B)).Generations);
     }
+
+    private static ValueList<ChunkContent> WithANullHeading(ValueList<ChunkContent> chunks) =>
+        new([chunks[0] with { Heading = new ValueList<string>([null!, "Start"]) }, .. chunks.Skip(1)]);
 
     private static bool OnAPublication(Faulty faulty) => faulty < Faulty.SetWithoutItsSourceInScope;
 

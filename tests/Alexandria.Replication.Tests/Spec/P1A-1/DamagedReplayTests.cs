@@ -152,12 +152,9 @@ public sealed class DamagedReplayTests
         await AssertPassed(w, w.B, after);
     }
 
-    // The rules name no reason for a text that R-9 refuses, so of that one only the rejection is asked.
     private static async Task AssertRejected(SpecWorld w, SiteRef site, DeliveryReport pulled, ChangeRef publication, ChunkFault fault)
     {
-        var expected = fault == ChunkFault.RefusedText && pulled.Got(publication)?.Disposition is { Kind: DispositionKind.Rejected } some
-            ? some
-            : RejectionOf(fault);
+        var expected = RejectionOf(fault);
         pulled.Got(publication).AssertDisposition(expected, $"a publication with {fault}");
         await AssertRejectedAndReported(w, site, publication, expected, $"a publication with {fault}");
     }

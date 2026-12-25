@@ -44,6 +44,24 @@ internal static class Subjects
     /// </summary>
     public const string RefusedVersions = "P1A-1/refused-versions";
 
+    /// <summary>As <see cref="RefusedVersions"/> (decision 140): what K-4 says of such a message, which the product did already.</summary>
+    public const string RefusedVersionsHeld = "P1A-1/refused-versions-held";
+
+    /// <summary>
+    /// Of the follow-up (decision 140): the reason recorded where more than one ground of D-7 holds, and what is not
+    /// rejected because the build cannot read it, which no case says.
+    /// </summary>
+    public const string RejectionReasons = "P1A-1/rejection-reasons";
+
+    /// <summary>
+    /// Of the follow-up (decision 140): which publications and embedding sets a site refuses to write itself, which no case
+    /// says and the product did already.
+    /// </summary>
+    public const string OwnPublicationsHeld = "P1A-1/own-publications-held";
+
+    /// <summary>Of the follow-up (decision 140): what of a directory's entry is compared and written, where C-173 does not say.</summary>
+    public const string DirectoryEntry = "P1A-1/directory-entry";
+
     /// <summary>
     /// Of the follow-up (decisions 140 and 141): what is judged after the last round at the end of a transaction, and what
     /// never is there, which no case says.
