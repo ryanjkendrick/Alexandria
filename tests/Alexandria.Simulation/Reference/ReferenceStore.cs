@@ -284,8 +284,21 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// </summary>
     public bool Forged { get; init; }
 
+    /// <summary>
+    /// The contract on ForgeInLog: what the row of the log says of this change where a test made it say something else, as a faulty build of this instance would have logged it.
+    /// Nothing the site computes reads it: it is what the log shows and what is served. Null where the row is as the change was stored.
+    /// </summary>
+    public ChangeEnvelope? ForgedRow { get; set; }
+
+    /// <summary>The row of the log: what is shown of it, served to a peer and searched for a text.</summary>
+    public ChangeEnvelope LogRow => ForgedRow ?? Envelope;
+
+    /// <summary>The form of <see cref="LogRow"/>; one that is forged was whole, and is a stub once a purge of an entity its scope names has reached it (X-5).</summary>
+    public StoredForm LogForm => ForgedRow is not { } forged ? Form : forged.IsStub ? StoredForm.Stub : StoredForm.Whole;
+
     public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime)
     {
+        ForgedRow = ForgedRow,
         Forged = Forged,
         Disposition = Disposition,
         Form = Form,
@@ -583,6 +596,9 @@ internal sealed class ReferenceStore
     /// <summary>Site-local (G-6): the chunks this site holds, by generation. Which it holds is its own predicate, not a function of the set.</summary>
     public Dictionary<EntityId, HeldChunks> Chunks { get; private set; } = [];
 
+    /// <summary>The contract on ForgeServedChunks: the chunk sets a test makes this instance serve, whatever it holds.</summary>
+    public Dictionary<EntityId, IReadOnlyList<HeldChunk>> ForgedServed { get; private set; } = [];
+
     /// <summary>Site-local (G-4, G-6): the vectors this site holds, and the generation each was computed for.</summary>
     public Dictionary<ChunkInSpace, EmbeddingView> Vectors { get; private set; } = [];
 
@@ -755,6 +771,7 @@ internal sealed class ReferenceStore
         ClockAheadOrigin = ClockAheadOrigin,
         HwmUnknown = HwmUnknown,
         Chunks = new(Chunks),
+        ForgedServed = new(ForgedServed),
         Vectors = new(Vectors),
         VectorGeneration = new(VectorGeneration),
         Spaces = new(Spaces),
@@ -854,6 +871,7 @@ internal sealed class ReferenceStore
         ClockAheadOrigin = other.ClockAheadOrigin;
         HwmUnknown = other.HwmUnknown;
         Chunks = other.Chunks;
+        ForgedServed = other.ForgedServed;
         Vectors = other.Vectors;
         VectorGeneration = other.VectorGeneration;
         Spaces = other.Spaces;

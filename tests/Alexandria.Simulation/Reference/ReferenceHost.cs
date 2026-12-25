@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
 
 namespace Alexandria.Simulation.Reference;
 
@@ -24,6 +25,17 @@ public sealed class ReferenceProduct : ISiteProduct
         ArgumentNullException.ThrowIfNull(seed);
         var payload = SeedPayload.FromFile(seed);
         return Task.FromResult(new SeedContents(payload.Rows, payload.Cursors));
+    }
+
+    /// <summary>
+    /// The contract on ForgeSeed: a copy of the seed with the chunks of one generation replaced, and the hash its row records where one is given: "the vectors on the chunks and all
+    /// else are the seed's, and the seed it is made from stays as it is".
+    /// </summary>
+    public Task<SeedFile> ForgeSeed(SeedFile seed, EntityRef generation, ValueList<ChunkContent> chunks, ContentHash? recordedHash)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        ArgumentNullException.ThrowIfNull(chunks);
+        return Task.FromResult(SeedPayload.FromFile(seed).WithChunks(generation, HeldChunk.Of(chunks), recordedHash).ToFile());
     }
 
     public Task<TextOccurrences> FindText(SiteDatabase database, string marker) =>
@@ -520,6 +532,21 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         Observe(OutOfExchange)
             ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118), M18: an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
             : Transact(l => l.ReceiveForged(original, forgery));
+
+    /// <summary>
+    /// The three faults a test puts into this instance. None is a transaction of the site: no counter is stored, no clock is looked at, and nothing interleaves with it.
+    /// </summary>
+    public Task ForgeInLog(ChangeRef change, ChangeEnvelope original, Forgery forgery) => Put(l => l.ForgeInLog(change, original, forgery));
+
+    public Task ForgeHeldChunks(EntityRef generation, ValueList<ChunkContent> chunks) => Put(l => l.ForgeHeldChunks(generation, chunks));
+
+    public Task ForgeServedChunks(EntityRef generation, ValueList<ChunkContent> chunks) => Put(l => l.ForgeServedChunks(generation, chunks));
+
+    private Task Put(Action<SiteLogic> fault)
+    {
+        fault(new SiteLogic(context, _store));
+        return Task.CompletedTask;
+    }
 
     // ---- Restore and seed -----------------------------------------------------------------------------------------
 

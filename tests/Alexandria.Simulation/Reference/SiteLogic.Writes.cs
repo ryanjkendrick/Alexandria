@@ -115,6 +115,7 @@ internal sealed partial class SiteLogic
             SetPolicy w => SetPolicy(w),
             SetEmbeddingRole w => SetEmbeddingRole(w),
             PublishGeneration w => PublishGeneration(w),
+            PublishChunks w => PublishGeneration(w, HeldChunk.Of(w.Chunks)),
             PublishEmbeddings w => PublishEmbeddings(w),
             DeleteConversation w => DeleteConversation(w),
             DismissConversationFlag w => DismissFlag(w),

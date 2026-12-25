@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
 
 namespace Alexandria.Simulation.Reference;
 
@@ -19,7 +20,7 @@ internal sealed partial class SiteLogic
     private static string Text(EntityId id) => id.Value.ToString("D", CultureInfo.InvariantCulture);
 
     /// <summary>G-1: a generation's identifier is derived from everything that determines its output.</summary>
-    private static EntityId GenerationId(EntityRef source, int extractor, int chunker, EntityRef configuration) =>
+    internal static EntityId GenerationId(EntityRef source, int extractor, int chunker, EntityRef configuration) =>
         RowIds.Derived(
             "DerivationGeneration",
             source.Kind.Name,
@@ -27,6 +28,9 @@ internal sealed partial class SiteLogic
             extractor.ToString(CultureInfo.InvariantCulture),
             chunker.ToString(CultureInfo.InvariantCulture),
             Text(configuration.Id));
+
+    /// <summary>N-2: an embedding set's identifier is derived from its generation and its space.</summary>
+    internal static EntityId EmbeddingSetId(EntityRef generation, EntityRef space) => RowIds.Derived("EmbeddingSet", Text(generation.Id), Text(space.Id));
 
     /// <summary>G-1: a chunk's identifier is derived from its generation and ordinal.</summary>
     private static EntityId ChunkId(EntityId generation, int ordinal) =>
@@ -264,6 +268,12 @@ internal sealed partial class SiteLogic
         return tx.Done(default(Done));
     }
 
+    /// <summary>The page or document a source belongs to, as its row gives it; null where the site holds no row of the source.</summary>
+    private static EntityRef? OwnerOf(RegisterState rows, EntityRef source) =>
+        rows.Revisions.TryGetValue(source.Id, out var revision) ? revision.Owner
+        : rows.Attachments.TryGetValue(source.Id, out var attachment) ? attachment.Page
+        : null;
+
     private SiteId? OriginSiteOf(RegisterState rows, EntityRef source) =>
         rows.Revisions.TryGetValue(source.Id, out var revision) ? revision.Origin.Origin
         : rows.Attachments.TryGetValue(source.Id, out var attachment) ? attachment.Origin.Origin
@@ -274,8 +284,22 @@ internal sealed partial class SiteLogic
     /// publishes and replaces a row another site published; elsewhere it is a re-derivation, which stores its chunks
     /// only under the recorded hash, and otherwise asks the peer for the recorded chunk set.
     /// </summary>
-    private WriteOutcome<GenerationPublished> PublishGeneration(PublishGeneration write)
+    private WriteOutcome<GenerationPublished> PublishGeneration(PublishGeneration write) =>
+        PublishGeneration(
+            new PublishChunks(write.Site, write.Actor, write.Source, write.Root, write.ExtractorVersion, write.ChunkerVersion, write.Configuration, ValueList<ChunkContent>.Empty),
+            [.. write.Chunks.Select(HeldChunk.OfText)]);
+
+    /// <summary>
+    /// G-3: "A local publication in which a chunk has not this form, or in which a chunk's text, a heading or a block identifier holds what R-9 refuses, is refused as invalid and
+    /// stores nothing."
+    /// </summary>
+    private WriteOutcome<GenerationPublished> PublishGeneration(PublishChunks write, IReadOnlyList<HeldChunk> chunks)
     {
+        if (chunks.Any(c => c.HoldsARefusedText || !c.HasForm))
+        {
+            return Refused<GenerationPublished>(RefusalKind.Invalid);
+        }
+
         var rows = Rows();
         if ((!rows.Revisions.ContainsKey(write.Source.Id) && !rows.Attachments.ContainsKey(write.Source.Id))
             || !rows.ChunkingConfigurations.ContainsKey(write.Configuration.Id))
@@ -285,15 +309,13 @@ internal sealed partial class SiteLogic
 
         // The contract on PublishGeneration, decision 84 (M91): the root named is the page or document the source belongs to, as the source's row gives it; a call that
         // names another is refused as invalid. The refusal as purged (X-2), of the source or of the root named, comes before this, as for any local write.
-        var owner = rows.Revisions.TryGetValue(write.Source.Id, out var ofRevision) ? ofRevision.Owner : rows.Attachments[write.Source.Id].Page;
-        if (write.Root != owner)
+        if (write.Root != OwnerOf(rows, write.Source))
         {
             return Refused<GenerationPublished>(RefusalKind.Invalid);
         }
 
         var id = GenerationId(write.Source, write.ExtractorVersion, write.ChunkerVersion, write.Configuration);
         var generation = new EntityRef(EntityKind.DerivationGeneration, id);
-        var chunks = write.Chunks.Select(HeldChunk.OfText).ToList();
         var hash = HeldChunk.OutputHashOf(chunks);
         var isOrigin = OriginSiteOf(rows, write.Source) == Site;
         rows.Generations.TryGetValue(id, out var held);
@@ -334,6 +356,7 @@ internal sealed partial class SiteLogic
             new JsonObject
             {
                 ["Source"] = Payload.Ref(write.Source),
+                ["Root"] = Payload.Ref(write.Root), // the data model, X-9 (decision 136): what a publication and an embedding set give of themselves.
                 ["Extractor"] = write.ExtractorVersion,
                 ["Chunker"] = write.ChunkerVersion,
                 ["Configuration"] = Payload.Ref(write.Configuration),
@@ -360,7 +383,9 @@ internal sealed partial class SiteLogic
         if ((!rows.Revisions.ContainsKey(write.Source.Id) && !rows.Attachments.ContainsKey(write.Source.Id))
             || !rows.EmbeddingSpaces.ContainsKey(write.Space.Id)
             || !(Store.Spaces.TryGetValue(write.Space.Id, out var served) && Serves(served)) // G-6: the job embeds only in a space the site serves, active or warming.
-            || !Store.Chunks.TryGetValue(write.Generation.Id, out var chunks))
+            || !Store.Chunks.TryGetValue(write.Generation.Id, out var chunks)
+            || !rows.Generations.TryGetValue(write.Generation.Id, out var generationRow)
+            || generationRow.Source != write.Source || OwnerOf(rows, write.Source) != write.Root) // D-7 (decision 136): a site writes no set that every other site would reject.
         {
             return Refused<Done>(RefusalKind.Invalid);
         }
@@ -393,36 +418,28 @@ internal sealed partial class SiteLogic
             return Refused<Done>(RefusalKind.Invalid);
         }
 
-        if (rows.Generations.TryGetValue(write.Generation.Id, out var generationRow))
+        // D-4 steps 6, 7 and 9, decision 53 (119), finding 140: a set of another text than the row holds writes no vector here, whoever published the row: step 6 applies only a set
+        // of the row's hash, and this site holds chunks only under that hash (G-8). Discarded at step 7 or buffered at step 9, it is refused as invalid.
+        if (generationRow.OutputHash != hash || HigherRankedIsEmbedded(rows, write.Source, RankOf(generationRow), write.Space))
         {
-            var ranked = RankedGenerations(rows, write.Source).ToList();
-            var position = ranked.FindIndex(g => g.Generation == generationRow.Generation);
-            if (ranked.Skip(position + 1).Any(g => FullyEmbedded(g.Generation.Id, write.Space)))
-            {
-                return Refused<Done>(RefusalKind.Invalid);
-            }
-
-            // D-4 steps 6, 7 and 9, decision 53 (119), finding 140: a set of another text than the row holds writes no vector here, whoever published the row: step 6 applies only a
-            // set of the row's hash, and this site holds chunks only under that hash (G-8). Discarded at step 7 or buffered at step 9, it is refused as invalid.
-            if (generationRow.OutputHash != hash)
-            {
-                return Refused<Done>(RefusalKind.Invalid);
-            }
+            return Refused<Done>(RefusalKind.Invalid);
         }
 
         var vectors = Enumerable.Range(0, chunks.Chunks.Count)
             .Select(i => (Chunk: ChunkId(write.Generation.Id, i), Vector: HashOf("vector", write.VectorSeed.ToString(CultureInfo.InvariantCulture), Text(ChunkId(write.Generation.Id, i)), Text(write.Space.Id), Site.Value.ToString("D", CultureInfo.InvariantCulture))))
             .ToList();
         var tx = Begin(write.Actor);
-        var set = RowIds.Derived("EmbeddingSet", Text(write.Generation.Id), Text(write.Space.Id));
         var change = tx.Add(
             EntityKind.EmbeddingSet,
-            set,
+            EmbeddingSetId(write.Generation, write.Space),
             OperationKind.PublishEmbeddings,
             new JsonObject
             {
                 ["Source"] = Payload.Ref(write.Source),
                 ["Root"] = Payload.Ref(write.Root),
+                ["Extractor"] = generationRow.ExtractorVersion, // the data model (decision 136): the versions and the configuration of the generation it embedded.
+                ["Chunker"] = generationRow.ChunkerVersion,
+                ["Configuration"] = Payload.Ref(generationRow.Configuration),
                 ["Generation"] = Payload.Ref(write.Generation),
                 ["Space"] = Payload.Ref(write.Space),
                 ["OutputHash"] = hash.ToString(),
@@ -514,6 +531,23 @@ internal sealed partial class SiteLogic
             .ThenBy(g => g.Configuration.Id, IdentifierOrder.Entities);
     }
 
+    /// <summary>What P-8 ranks a generation of a source by: whether its configuration is the active one is asked of the rows.</summary>
+    private sealed record GenerationRank(EntityId Configuration, int Extractor, int Chunker);
+
+    private static GenerationRank RankOf(GenerationView row) => new(row.Configuration.Id, row.ExtractorVersion, row.ChunkerVersion);
+
+    /// <summary>D-4 step 5: whether a generation of the source that ranks above this one (P-8) is fully embedded in the space here. The site need not hold the row of the one ranked.</summary>
+    private bool HigherRankedIsEmbedded(RegisterState rows, EntityRef source, GenerationRank rank, EntityRef space)
+    {
+        var active = Projections.ActiveConfiguration(rows);
+        int Compare(GenerationRank a, GenerationRank b) =>
+            (a.Configuration == active).CompareTo(b.Configuration == active) is var byActive && byActive != 0 ? byActive
+            : a.Extractor.CompareTo(b.Extractor) is var byExtractor && byExtractor != 0 ? byExtractor
+            : a.Chunker.CompareTo(b.Chunker) is var byChunker && byChunker != 0 ? byChunker
+            : IdentifierOrder.Entities.Compare(a.Configuration, b.Configuration);
+        return rows.Generations.Values.Any(g => g.Source == source && Compare(RankOf(g), rank) > 0 && FullyEmbedded(g.Generation.Id, space));
+    }
+
     private bool FullyEmbedded(EntityId generation, EntityRef space) =>
         Store.Chunks.TryGetValue(generation, out var held)
         && held.Chunks.Count != 0
@@ -575,13 +609,44 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
-    /// G-3, D-7 (decisions 123 and 125): what a received publication is rejected for by its own rule: a chunk in it has not the form a local one must have, or its chunks do not
-    /// give the output hash it carries. A text that R-9 refuses, the third reason of D-7, is not judged: the model has no R-9 yet.
+    /// D-7: what a received publication or embedding set is rejected for, or null. A contradiction (decisions 131 and 135) comes before the dependencies
+    /// (<see cref="Recomputation.MissingDependencies"/>) and is asked first; the rest once the source's row is held. G-3 (decisions 123 and 125): of a publication, a text that R-9
+    /// refuses, a chunk without the form a local one must have, and chunks that do not give the hash it carries. Decision 136: of either, "where the page or document it gives is not
+    /// the one its source has", which for a set is before step 3 of D-4. None of it asks whether the site holds the row (decision 127).
     /// </summary>
-    private static bool IsAtFault(JsonObject publication)
+    private static RejectionReason? FaultOf(ChangeRecord record, RegisterState rows)
     {
-        var chunks = HeldChunk.ReadAll(publication["Chunks"])!; // D-9: one that cannot be read has not come this far.
-        return !chunks.All(c => c.HasForm) || HeldChunk.OutputHashOf(chunks) != ContentHash.Parse(Payload.Str(publication, "OutputHash"));
+        var change = record.Envelope;
+        if (change.Operation != OperationKind.PublishGeneration && change.Operation != OperationKind.PublishEmbeddings)
+        {
+            return null;
+        }
+
+        if (PayloadForms.Contradicts(change))
+        {
+            return RejectionReason.Fault;
+        }
+
+        if (change.Operation == OperationKind.PublishGeneration)
+        {
+            var chunks = HeldChunk.ReadAll(record.Body["Chunks"])!; // D-9: one that cannot be read has not come this far.
+            if (!chunks.All(c => c.HasForm))
+            {
+                return RejectionReason.MalformedChunk;
+            }
+
+            if (chunks.Any(c => c.HoldsARefusedText))
+            {
+                return RejectionReason.Fault; // R-9 names no reason of its own.
+            }
+
+            if (HeldChunk.OutputHashOf(chunks) != ContentHash.Parse(Payload.Str(record.Body, "OutputHash")))
+            {
+                return RejectionReason.WrongOutputHash;
+            }
+        }
+
+        return OwnerOf(rows, Payload.Reference(record.Body, "Source")) is { } owner && owner != Payload.Reference(record.Body, "Root") ? RejectionReason.Fault : null;
     }
 
     /// <summary>G-3, G-6, G-8: after a generation joined, the chunks held follow the row: a loser's go, the winner's payload is stored if the generation is lexically active here.</summary>
@@ -647,14 +712,12 @@ internal sealed partial class SiteLogic
         }
 
         rows.Generations.TryGetValue(generation.Id, out var row);
-        if (row is not null)
+
+        // The data model (decision 136): the set gives the versions and the configuration of its generation, "so that step 5 of D-4 can rank the set before the generation's row is
+        // here".
+        if (HigherRankedIsEmbedded(rows, source, new GenerationRank(Payload.Reference(body, "Configuration").Id, (int)body["Extractor"]!, (int)body["Chunker"]!), space))
         {
-            var ranked = RankedGenerations(rows, source).ToList();
-            var position = ranked.FindIndex(g => g.Generation == row.Generation);
-            if (ranked.Skip(position + 1).Any(g => FullyEmbedded(g.Generation.Id, space)))
-            {
-                return ChangeDisposition.Discarded(5);
-            }
+            return ChangeDisposition.Discarded(5);
         }
 
         if (row is not null && row.OutputHash == hash && Store.Chunks.TryGetValue(generation.Id, out var held) && held.Hash == hash)
@@ -1048,6 +1111,7 @@ internal sealed partial class SiteLogic
                 Store.Chunks.ContainsKey(g.Generation.Id) && projections.Sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent && s.IsLive)
             {
                 ChunksHash = Store.Chunks.TryGetValue(g.Generation.Id, out var held) ? held.Hash : null,
+                Chunks = held is null ? null : new ValueList<ChunkContent>(held.Chunks.Select(c => c.ToContent())),
             });
         var active = new Dictionary<SourceInSpace, EntityRef>();
         foreach (var space in Store.Spaces.Values.Where(Serves))
@@ -1133,6 +1197,12 @@ internal sealed partial class SiteLogic
         foreach (var node in (JsonArray)request["Want"]!)
         {
             var id = new EntityId(Guid.Parse((string)node!));
+            if (Store.ForgedServed.TryGetValue(id, out var forged))
+            {
+                sets.Add(new JsonObject { ["Generation"] = Text(id), ["Chunks"] = HeldChunk.WriteAll(forged) }); // the contract on ForgeServedChunks.
+                continue;
+            }
+
             if (rows.Generations.TryGetValue(id, out var row) && Store.Chunks.TryGetValue(id, out var held) && held.Hash == row.OutputHash)
             {
                 sets.Add(new JsonObject { ["Generation"] = Text(id), ["Chunks"] = HeldChunk.WriteAll(held.Chunks) });
@@ -1145,7 +1215,7 @@ internal sealed partial class SiteLogic
     /// <summary>
     /// G-8: stores the chunk sets obtained (verified against the recorded hash), and notes those no site could supply. Decision 125: "A served set that has a null in it, or a
     /// chunk without the form of G-3, is not stored and counts as one the peer has not supplied." The hash alone would not tell: it writes 0 for no page, and leaves the token
-    /// count out.
+    /// count out. R-9: nor is a set stored in which a text holds what that rule refuses.
     /// </summary>
     public ChunkSetOutcome ObtainChunks(JsonObject answer, IReadOnlyCollection<EntityId> wanted)
     {
@@ -1153,7 +1223,7 @@ internal sealed partial class SiteLogic
         var obtained = new List<EntityRef>();
         foreach (var set in ((JsonArray?)answer["Sets"]) ?? [])
         {
-            if (set is not JsonObject served || Reading.Text(served["Generation"]) is not { } named || HeldChunk.ReadAll(served["Chunks"]) is not { } chunks || !chunks.All(c => c.HasForm))
+            if (set is not JsonObject served || Reading.Text(served["Generation"]) is not { } named || HeldChunk.ReadAll(served["Chunks"]) is not { } chunks || !chunks.All(c => c.HasForm && !c.HoldsARefusedText))
             {
                 continue;
             }

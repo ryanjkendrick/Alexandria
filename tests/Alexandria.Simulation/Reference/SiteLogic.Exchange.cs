@@ -100,6 +100,24 @@ internal sealed record SeedPayload(
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
+    /// <summary>The seed with other chunks for a generation whose chunks it carries, and another hash for its row where one is given (ForgeSeed). The vectors stay as they are.</summary>
+    public SeedPayload WithChunks(EntityRef generation, IReadOnlyList<HeldChunk> chunks, ContentHash? recordedHash)
+    {
+        if (!Chunks.TryGetValue(generation.Id, out var carried) || carried.Chunks.Count != chunks.Count)
+        {
+            throw new ArgumentException("A seed is forged where it carries as many chunks of the generation.", nameof(generation));
+        }
+
+        var row = Rows.Generations[generation.Id];
+        return this with
+        {
+            Rows = recordedHash is { } hash
+                ? Rows with { Generations = new ValueMap<EntityId, GenerationView>(Rows.Generations.Select(g => g.Key == generation.Id ? KeyValuePair.Create(g.Key, row with { OutputHash = hash }) : g)) }
+                : Rows,
+            Chunks = Chunks.ToDictionary(c => c.Key, c => c.Key == generation.Id ? new HeldChunks(recordedHash ?? carried.Hash, chunks) : c.Value),
+        };
+    }
+
     /// <summary>
     /// The bytes of a seed name its rows; the rows themselves, immutable values of the contract, are kept
     /// in a vault of this process. This is the one place the model does not write rows out as bytes: it is
@@ -478,7 +496,7 @@ internal sealed partial class SiteLogic
             .Where(r => r.Envelope.Coordinates.Sequence.Value > after && r.Envelope.Coordinates.Sequence.Value <= through)
             .OrderBy(r => r.Envelope.Coordinates.Sequence)
             .Take(limit)
-            .Select(r => (JsonNode?)Wire.Write(r.Envelope));
+            .Select(r => (JsonNode?)Wire.Write(r.LogRow));
         return new JsonObject
         {
             ["Result"] = "Ok",

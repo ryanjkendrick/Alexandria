@@ -50,6 +50,49 @@ public sealed class FollowUpP1A1ModelTests
         Assert.Equal(cursor.Value + 1, (long)entry["Low"]!);
     }
 
+    // ---- 136 (D-9): a null where a value must be, whatever the change ------------------------------------------------------------------------------
+
+    // D-9 speaks of "a change of a known type whose payload the receiver's build cannot read", not of a publication alone. A name is a value that must be there; the sign-in name of a
+    // credential is one that may be missing.
+    [RuleTheory("D-9")]
+    [InlineData("Label", "Name", true)]
+    [InlineData("LocalCredential", "SignInName", false)]
+    [InlineData("LocalCredential", "PasswordHash", true)]
+    public async Task D9_a_null_where_a_value_must_be_waits_as_unknown_and_one_where_there_may_be_none_does_not(string kind, string member, bool waits)
+    {
+        var (w, exchange) = await ModelWorld();
+        await using var _ = w;
+        var account = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("One")))).Value;
+        await w.Settle();
+        var change = kind == "Label"
+            ? (await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "tag"))).Changes[0]
+            : (await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, account) { SignInName = "reader", Password = "a-test-value-only" })).Changes[0];
+        exchange.AlterAnswer = answer =>
+        {
+            foreach (var served in ((answer["Changes"] as JsonArray) ?? []).Select(c => (JsonObject)c!).Where(c => c["Body"] is not null))
+            {
+                var body = (JsonObject)JsonNode.Parse((string)served["Body"]!)!;
+                if (body.ContainsKey(member))
+                {
+                    body[member] = null;
+                    served["Body"] = body.ToJsonString();
+                }
+            }
+        };
+
+        await w.Pull(w.B, w.A);
+
+        if (waits)
+        {
+            (await w.Replication(w.B)).AssertBufferHolds(change, BufferReason.UnknownOperation);
+        }
+        else
+        {
+            (await w.Disposition(w.B, change)).AssertDisposition(ChangeDisposition.Applied);
+            Assert.Null((await w.Registers(w.B)).Credentials[account.Id].SignInName!.Value.Value);
+        }
+    }
+
     // ---- 128: after a publication was rejected (G-3, G-8, G-6, N-3) ---------------------------------------------------------------------------------
 
     // C-169. B rejects A's publication for its hash and publishes the generation itself, after it or before it: "its row stands and the source is found by it. The origin's row

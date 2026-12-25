@@ -244,6 +244,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             purge?.RemovalVersion,
             purge?.Root,
             purge?.Stub);
+        if (!PayloadForms.Reads(envelope) || PayloadForms.Contradicts(envelope))
+        {
+            throw new InvalidOperationException($"The model writes a change {envelope.Type} that it cannot itself read (D-9), or that contradicts itself (D-7): {envelope.Payload}");
+        }
+
         Store.Records.Add(new ChangeRecord(envelope, true, Store.NextArrival++, Now, RunTime));
         Store.OwnHeadId = envelope.Id; // I-10: kept with the head, as a cursor keeps the change received there.
         if (operation == OperationKind.Delete)
@@ -496,6 +501,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         var kind = change.EntityType.Name;
         var operation = change.Operation.Name;
 
+        // D-7, G-3 (decisions 123, 125, 127, 131, 135 and 136): "none of its rows is stored: no generation and no chunk. The change itself is kept in the log, as any change is that
+        // its own rule rejects." It comes before what the site holds of the generation is asked, and before step 3 of D-4.
+        if (FaultOf(record, before) is { } fault)
+        {
+            return (ChangeDisposition.Rejected(fault), before);
+        }
+
         // D-4: an embedding set is judged against rows, in a fixed order; it may wait for its generation.
         if (change.EntityType == EntityKind.EmbeddingSet)
         {
@@ -515,13 +527,6 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         if (isHistory && !isCreation)
         {
             return (ChangeDisposition.Rejected(RejectionReason.SecondWrite), before);
-        }
-
-        // D-7, G-3 (decisions 123 and 125): "none of its rows is stored: no generation and no chunk. The change itself is kept in the log, as any change is that its own rule
-        // rejects." G-3 says it of every received publication, so it comes before what the site holds of the generation is asked.
-        if (change.Operation == OperationKind.PublishGeneration && IsAtFault(record.Body))
-        {
-            return (ChangeDisposition.Rejected(RejectionReason.Fault), before);
         }
 
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.

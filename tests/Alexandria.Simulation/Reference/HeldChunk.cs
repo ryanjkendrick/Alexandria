@@ -2,6 +2,9 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
+using ChunkLocation = Alexandria.Core.Storage.ChunkLocation;
+using ChunkPoint = Alexandria.Core.Storage.ChunkPoint;
 
 namespace Alexandria.Simulation.Reference;
 
@@ -39,17 +42,66 @@ internal sealed record HeldChunk(string Text, IReadOnlyList<string> Heading, int
     /// </summary>
     public bool HasForm => Scheme >= 0 && TokenCount >= 0 && Start.HasForm && End.HasForm;
 
+    /// <summary>
+    /// R-9: whether a text of the chunk, its heading trail and its blocks included, "holds U+0000 or half a surrogate pair". The model has R-9 for the texts of a publication and of
+    /// a chunk set alone, where the text is bound to a hash (G-3, G-8).
+    /// </summary>
+    public bool HoldsARefusedText => new[] { Text, Start.Block, End.Block }.Concat(Heading).Any(Refuses);
+
+    private static bool Refuses(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (text[i] == '\0' || char.IsSurrogate(text[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The chunk of the contract with every field. It may hold a null anywhere, a whole chunk included, where a test forges one: what is made of it is then asked only of its JSON
+    /// (<see cref="ReadAll"/>), as of any payload or answer another build wrote.
+    /// </summary>
+    public static HeldChunk Of(ChunkContent content)
+    {
+        var (text, heading, location, tokens) = content;
+        var (scheme, start, end) = location is null ? new ChunkLocation(0, null!, null!) : location;
+        return new HeldChunk(text, heading is null ? null! : [.. heading], scheme, Place(start), Place(end), tokens) { HasNoLocation = location is null };
+
+        static ChunkPlace Place(ChunkPoint point) => point is null ? null! : new ChunkPlace(point.Page, point.Block, point.Offset);
+    }
+
+    public static IReadOnlyList<HeldChunk> Of(ValueList<ChunkContent> chunks) => [.. chunks.Select(c => c is null ? null! : Of(c))];
+
+    /// <summary>The chunk was forged without a location, which holds its scheme and both its ends.</summary>
+    private bool HasNoLocation { get; init; }
+
+    /// <summary>The chunk as the contract shows it.</summary>
+    public ChunkContent ToContent()
+    {
+        return new ChunkContent(Text, new ValueList<string>(Heading), HasNoLocation ? null! : new ChunkLocation(Scheme, Point(Start), Point(End)), TokenCount);
+
+        static ChunkPoint Point(ChunkPlace place) => place is null ? null! : new ChunkPoint(place.Page, place.Block, place.Offset);
+    }
+
     public JsonObject Write() => new()
     {
         ["Text"] = Text,
-        ["Heading"] = new JsonArray([.. Heading.Select(h => (JsonNode?)h)]),
-        ["Scheme"] = Scheme,
-        ["Start"] = Start.Write(),
-        ["End"] = End.Write(),
+        ["Heading"] = Heading is null ? null : new JsonArray([.. Heading.Select(h => (JsonNode?)h)]),
+        ["Scheme"] = HasNoLocation ? null : Scheme,
+        ["Start"] = Start?.Write(),
+        ["End"] = End?.Write(),
         ["TokenCount"] = TokenCount,
     };
 
-    public static JsonArray WriteAll(IEnumerable<HeldChunk> chunks) => [.. chunks.Select(c => (JsonNode?)c.Write())];
+    public static JsonArray WriteAll(IEnumerable<HeldChunk> chunks) => [.. chunks.Select(c => (JsonNode?)c?.Write())];
 
     /// <summary>
     /// The chunk <paramref name="node"/> holds, or null where this build cannot read one: a null or nothing where a value must be, a value of another kind, or a member the
@@ -69,6 +121,9 @@ internal sealed record HeldChunk(string Text, IReadOnlyList<string> Heading, int
             : null;
     }
 
+    /// <summary>The set as a build reads it: what it would find in the JSON of it, or null where a null stands where a value must be.</summary>
+    public static IReadOnlyList<HeldChunk>? Readable(IReadOnlyList<HeldChunk> chunks) => ReadAll(WriteAll(chunks));
+
     /// <summary>The chunks of a list, or null where the list or one chunk of it cannot be read.</summary>
     public static IReadOnlyList<HeldChunk>? ReadAll(JsonNode? node)
     {
@@ -80,16 +135,6 @@ internal sealed record HeldChunk(string Text, IReadOnlyList<string> Heading, int
         var chunks = list.Select(Read).ToList();
         return chunks.Contains(null) ? null : [.. chunks.Select(c => c!)];
     }
-
-    /// <summary>
-    /// D-9 (decision 125): whether a build can read the payload of a publication: a null where a value must be, in the payload or in a chunk of it, is a payload the build
-    /// cannot read, and so is one with a member the build does not know.
-    /// </summary>
-    public static bool ReadsPublication(string? payload) =>
-        payload is not null && JsonNode.Parse(payload) is JsonObject body
-        && Reading.HasExactly(body, "Source", "Extractor", "Chunker", "Configuration", "OutputHash", "Chunks")
-        && Reading.Text(body["Source"]) is not null && Reading.Number(body["Extractor"]) is not null && Reading.Number(body["Chunker"]) is not null
-        && Reading.Text(body["Configuration"]) is not null && Reading.Text(body["OutputHash"]) is not null && ReadAll(body["Chunks"]) is not null;
 
     /// <summary>
     /// G-3, data-model.md at DerivationGeneration (decision 109): the hash of an output is the SHA-256 of these bytes, for each chunk in ordinal order: "the ordinal; the text;

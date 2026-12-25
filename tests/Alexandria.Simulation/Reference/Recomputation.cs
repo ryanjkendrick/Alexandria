@@ -11,11 +11,11 @@ internal static class Recomputation
 {
     // ---- Which changes count (D-1, D-2, D-3, D-9) -----------------------------------------------
 
-    /// <summary>D-9: a change of a type this build does not know, or a publication whose payload it cannot read (decision 125), is not applied; it waits.</summary>
+    /// <summary>D-9: a change of a type this build does not know, or one whose payload it cannot read (decisions 125 and 136), is not applied; it waits.</summary>
     public static bool IsUnknown(ChangeEnvelope change, SiteBuild build) =>
         !change.EntityType.IsKnown || !change.Operation.IsKnown || build.UnknownChangeTypes.Contains(change.Type)
         || (change.RemovalVersion is { } removal && removal > RemovalVersionOf(build, change.EntityType))
-        || (change.Operation == OperationKind.PublishGeneration && !change.IsStub && !HeldChunk.ReadsPublication(change.Payload));
+        || !PayloadForms.Reads(change);
 
     /// <summary>D-9: the removal version a build implements for an entity type; 1 when the map does not name it.</summary>
     public static RemovalVersion RemovalVersionOf(SiteBuild build, EntityKind kind) =>
@@ -168,9 +168,17 @@ internal static class Recomputation
         }));
     }
 
-    /// <summary>D-1: the entities a change requires that do not exist.</summary>
+    /// <summary>
+    /// D-1: the entities a change requires that do not exist. D-7 (decision 135): a publication or an embedding set that contradicts itself is judged before its dependencies are
+    /// asked for: it waits for none of them, also where a purge of the page its scope leaves out took the source.
+    /// </summary>
     public static ValueSet<EntityRef> MissingDependencies(ChangeEnvelope change, HashSet<EntityRef> existing)
     {
+        if (PayloadForms.Contradicts(change))
+        {
+            return ValueSet<EntityRef>.Empty;
+        }
+
         // D-1: a change lists the entities it names and no others; the row an update, a delete or a restore writes is required without being listed.
         var required = change.Dependencies.AsEnumerable();
         if (!CreatesRow(change.Operation) && change.Operation != OperationKind.Purge && s_requiredWhenWritten.Contains(change.EntityType.Name))

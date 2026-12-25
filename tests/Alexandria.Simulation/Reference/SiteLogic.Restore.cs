@@ -302,9 +302,21 @@ internal sealed partial class SiteLogic
             Store.Retired[incarnation] = (site, fence);
         }
 
+        // G-8 (decision 129): "The load of a seed judges the chunk set of each generation it carries in the same way: where a chunk has not the form of G-3, a text in it holds what
+        // R-9 refuses, a null stands where a value must be, or the chunks do not give the hash the row records, the row is loaded, neither the chunks nor the vectors on them are
+        // stored, the load names the generation, and the site holds it as one whose chunks it lacks".
+        var atFault = new HashSet<EntityId>();
         foreach (var held in seed.Chunks)
         {
-            Store.Chunks[held.Key] = held.Value;
+            if (HeldChunk.Readable(held.Value.Chunks) is { } chunks && chunks.All(c => c.HasForm && !c.HoldsARefusedText)
+                && HeldChunk.OutputHashOf(chunks) == seed.Rows.Generations[held.Key].OutputHash)
+            {
+                Store.Chunks[held.Key] = held.Value;
+            }
+            else
+            {
+                atFault.Add(held.Key);
+            }
         }
 
         // G-6 (decision 71, M37): a seeded site holds the empty chunk set of every generation its seed gives it whose output is empty, lexically active or not: a seed has no
@@ -314,7 +326,7 @@ internal sealed partial class SiteLogic
             Store.Chunks.TryAdd(generation.Generation.Id, new HeldChunks(generation.OutputHash, []));
         }
 
-        foreach (var (key, (view, generation)) in seed.Vectors)
+        foreach (var (key, (view, generation)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation)))
         {
             Store.Vectors[key] = view;
             Store.VectorGeneration[key] = generation;
@@ -365,7 +377,10 @@ internal sealed partial class SiteLogic
 
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || (refused is null && refusedAsDeregistered);
-        return refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
+        return (refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation }) with
+        {
+            ChunkSetsAtFault = new ValueSet<EntityRef>(atFault.Select(g => seed.Rows.Generations[g].Generation)),
+        };
     }
 
     /// <summary>

@@ -154,70 +154,6 @@ internal sealed partial class SiteLogic
         return Committed();
     }
 
-    /// <summary>A forged change: built from an original, admitted and judged like any received change, moving no cursor.</summary>
-    private static readonly HashSet<string> s_hasUpdate =
-    [
-        "Project", "Page", "Document", "Principal", "LocalCredential", "ModelProfile", "PageRevision", "DocumentVersion", "Message", "AuditEvent",
-    ];
-
-    public BatchOutcome ReceiveForged(ChangeEnvelope original, Forgery forgery)
-    {
-        const long Beyond = 1_000_000_000;
-
-        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose (the contract on Forgery). The sequence is drawn from a count of the
-        // forgeries this instance was ever given, beyond any sequence an origin reaches, and not from the original's sequence, so that forgeries of two changes of one
-        // stream never meet. The count is part of the store, so an instance restored from a backup goes on from the count its backup holds; a sequence the log already
-        // holds in that stream is passed over all the same.
-        var coordinates = original.Coordinates;
-        if (forgery is not Forgery.ReusedCoordinates)
-        {
-            do
-            {
-                coordinates = original.Coordinates with { Sequence = new Sequence(Beyond + ++Store.Forgeries) };
-            }
-            while (Store.Records.Any(r => r.Envelope.Coordinates == coordinates));
-        }
-        // A second write is an update of a row that has one, a stub included (decision 55, finding 127: it forges an operation that is not a creation); a kind with no update stays what it was.
-        var operation = forgery is Forgery.SecondWrite && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
-        var sameOperation = operation == original.Operation;
-        var payload = forgery is Forgery.SecondWrite && !original.IsStub && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
-            ? ForgedBody(body)
-            : original.Payload;
-        var dependencies = forgery is Forgery.ExtraDependency extra && !original.IsStub ? original.Dependencies.Add(extra.Dependency) : original.Dependencies; // a stub carries no dependency.
-        // A forged counter at its largest value (ruling of P0-17, round ten): the HLC a faulty or hostile peer may send.
-        var hlc = forgery is Forgery.MaximalCounter
-            ? new Hlc(original.Hlc.PhysicalMilliseconds, uint.MaxValue, original.Hlc.Site, original.Hlc.Incarnation)
-            : original.Hlc;
-        var envelope = new ChangeEnvelope(
-            new ChangeId(Context.Sources.Identifiers.NewVersion7()),
-            coordinates,
-            hlc,
-            original.CreatedAt,
-            original.EntityType,
-            original.EntityId,
-            original.PurgeScope,
-            operation,
-            payload,
-            dependencies,
-            original.ActorId,
-            original.BlobHashes,
-            original.IsStub,
-            original.RevisionGraph,
-            sameOperation ? original.RemovalVersion : null,
-            sameOperation ? original.PurgeRoot : null,
-            sameOperation ? original.PurgedRevision : null);
-        var fromBuffer = new List<DeliveredChange>();
-        var delivered = Admit(envelope, false, fromBuffer);
-        JudgeWhatWaited(fromBuffer); // D-5: what waited for it is judged at the end of the transaction that brings it.
-        return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>([delivered])) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
-    }
-
-    private static string ForgedBody(JsonObject body)
-    {
-        body["Content"] = "forged";
-        return body.ToJsonString();
-    }
-
     // ---- Observations -----------------------------------------------------------------------------------------
 
     private static EntityRef OwnerRef(RegisterState rows, EntityId id) =>
@@ -316,7 +252,7 @@ internal sealed partial class SiteLogic
         Store.Records
             .OrderBy(r => r.Stream)
             .ThenBy(r => r.Envelope.Coordinates.Sequence)
-            .Select(r => new StoredChange(r.Envelope, r.Form, r.StoredAt, r.StoredRunTime) { Disposition = r.Disposition })));
+            .Select(r => new StoredChange(r.LogRow, r.LogForm, r.StoredAt, r.StoredRunTime) { Disposition = r.Disposition })));
 
     public ReplicationState Replication(bool running)
     {
