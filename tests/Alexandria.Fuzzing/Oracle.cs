@@ -3051,7 +3051,7 @@ public static partial class Oracle
                 {
                     var productLog = await product.Observe.Log(site);
                     var modelLog = await model.Observe.Log(site);
-                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product, product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model, model)), preRendered: true);
+                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                     CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies, site, Implementation.Product), WithoutTies(await DerivedView(model, site), modelState, modelTies, site, Implementation.Model));
                     CompareLines(step.Id, site, "Removals",
                         Removals(WithoutTiedCollections(Implementation.Product, site, await product.Observe.Removals(site))),
@@ -3440,13 +3440,11 @@ public static partial class Oracle
         /// <summary>
         /// The log as compared: every row with its form, envelope and disposition. Since round fifteen (ruling F5) an
         /// exchange of several streams is compared like any other: R5's exception for streams whose order differed
-        /// between the worlds by construction is gone, the worlds' incarnations ordering as they were adopted. Since round
-        /// eighteen, part nine (seed 1213), the held form of a change a forged second write delivered prints as
-        /// "form-of-a-forgery": each world's adapter builds that change's payload its own way (the product's a payload of
-        /// its own, the model's the original's body with other content), and the form follows the payload; everything
-        /// else of its line is compared. Since P1A-1 the files a change names (K-5) are compared too.
+        /// between the worlds by construction is gone, the worlds' incarnations ordering as they were adopted. The held form of
+        /// a change that a forged second write delivered, left out from round eighteen on (seed 1213), is compared again: both
+        /// worlds forge it with the payload of its kind. Since P1A-1 the files a change names (K-5) are compared too.
         /// </summary>
-        private static List<string> LogView(ChangeLogState log, Names names, WorldRun world) =>
+        private static List<string> LogView(ChangeLogState log, Names names) =>
             [.. log.Changes.Select(c =>
             {
                 var id = Canon.Render(c.Envelope.Id, names);
@@ -3464,8 +3462,7 @@ public static partial class Oracle
                     "actor " + Canon.Render(e.ActorId, names), "graph " + Canon.Render(e.RevisionGraph, names), "removal " + Canon.Render(e.RemovalVersion, names),
                     "root " + Canon.Render(e.PurgeRoot, names), "purged " + Canon.Render(e.PurgedRevision, names), "payload " + (e.Payload is null ? "none" : "held"),
                     "blobs " + Canon.Render(e.BlobHashes, names)]);
-                var form = world.IsForgedSecondWrite(e.Id) ? "form-of-a-forgery" : c.Form.ToString();
-                return $"{envelope} {form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
+                return $"{envelope} {c.Form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
             })];
 
         private void CompareOutcome(int step, string what, object? p, object? m)

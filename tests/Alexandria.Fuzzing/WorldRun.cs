@@ -4,6 +4,7 @@ using Alexandria.Simulation.Engine;
 using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Product;
 using Alexandria.Simulation.Reference;
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
 
 namespace Alexandria.Fuzzing;
 
@@ -412,16 +413,6 @@ public sealed class WorldRun : IAsyncDisposable
             await NoteAdoptionsAtAStart();
         }
 
-        // Round eighteen, part nine (seed 1213): the changes a forged second write delivered, whose held form is each
-        // adapter's (the product's forges a payload of its own, the model's the original's body with other content).
-        if (action is DeliverForged { Forgery: Forgery.SecondWrite } && result is DeliveryReport forgedReport)
-        {
-            foreach (var delivered in forgedReport.Delivered)
-            {
-                _forgedSecondWrites.Add(delivered.Change.Id);
-            }
-        }
-
         NoteLineage(action, result);
 
         // K-4 (P1A-0): the number of purges an instance gave in refusing, the last time it was asked, to register a peer
@@ -482,6 +473,9 @@ public sealed class WorldRun : IAsyncDisposable
             case ExportSeed export when result is SeedRef seed:
                 _seedOf[seed] = export.Exporter;
                 break;
+            case ForgeSeed forged when result is SeedRef altered && _seedOf.TryGetValue(forged.Seed, out var gave):
+                _seedOf[altered] = gave;
+                break;
             case RestoreBackup restore when result is RestoreReport report && report.Instance != restore.Backup.Site:
                 _from.TryAdd(report.Instance, restore.Backup.Site);
                 _restoredBy[report.Instance] = restore;
@@ -539,11 +533,6 @@ public sealed class WorldRun : IAsyncDisposable
     public int AdoptionsAtAStart { get; private set; }
 
     private readonly Dictionary<SiteRef, DateTimeOffset> _skewRefusedForCounterAt = [];
-
-    private readonly HashSet<ChangeId> _forgedSecondWrites = [];
-
-    /// <summary>Whether a change was delivered by a forged second write (<see cref="Forgery.SecondWrite"/>) in this world.</summary>
-    public bool IsForgedSecondWrite(ChangeId change) => _forgedSecondWrites.Contains(change);
 
     /// <summary>
     /// The wall clock at which this instance last had an acceptance of the skew refused because the logical counter
@@ -734,6 +723,9 @@ public sealed class WorldRun : IAsyncDisposable
                 break;
             case SeedRef seed when step is ExportSeedStep export:
                 _seeds[export.Sym] = seed;
+                break;
+            case SeedRef forged when step is ForgeSeedStep altered:
+                _seeds[altered.Seed] = forged;
                 break;
             default:
                 if (outcome?.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>))
@@ -939,6 +931,8 @@ public sealed class WorldRun : IAsyncDisposable
                     "Other" => new Forgery.OtherCoordinates(),
                     "Second" => new Forgery.SecondWrite(),
                     "MaximalCounter" => new Forgery.MaximalCounter(),
+                    "Scope" => new Forgery.OtherScope(PurgeScope.Empty),
+                    "Identifier" => new Forgery.OtherIdentifier(NeverArrives.Id),
                     _ => new Forgery.ExtraDependency(NeverArrives),
                 })
                 : null,
@@ -957,6 +951,7 @@ public sealed class WorldRun : IAsyncDisposable
             EnableReplicationStep s => new EnableReplication(At(s.Site)) { StopBeforeReplay = s.Stop },
             CompleteRestoreStep s => new CompleteRestore(At(s.Site)),
             ExportSeedStep s => new ExportSeed(At(s.Site)),
+            ForgeSeedStep s => _seeds.TryGetValue(s.Seed, out var carried) ? new ForgeSeed(carried, E(s.Generation), new ValueList<ChunkContent>(s.Chunks.Select(ChunkContent.OfText))) : null,
             SeedSiteStep s => _seeds.TryGetValue(s.Seed, out var seed)
                 ? new SeedSite(seed, At(s.Rebuild)) { StopBeforeReplay = s.Stop, WallClockOffset = s.OffsetSeconds is { } o ? TimeSpan.FromSeconds(o) : null }
                 : null,

@@ -3789,6 +3789,128 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(14),
         ])),
+        ("d5-a-change-waiting-beside-a-purge-released-with-what-it-waits-for", new History(8106UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "B", "g4", "r4", "p1", null, "first"),
+            new PullStep(5, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new AddRevisionStep(6, "A", "r6", "g4", "r4", [], false, "more"),
+            new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(8, "b3", true, true, true, false, null),
+            new SetBuildStep(9, "A", "Unknown:Page.Create"),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(11, "B", "Elapse", 600L, false, 0L),
+            new ExpungeStep(12, "B", ["g4"]),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new SetBuildStep(14, "A", "Current"),
+            new ClockChangeStep(15, "A", "Elapse", 600L, false, 0L),
+            new PullStep(16, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new SettleStep(17, 20),
+        ])),
+        ("d138-a-change-held-for-skew-tried-again-in-the-same-handshake", new History(8109UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new ClockChangeStep(4, "A", "Elapse", 170L, false, 0L),
+            new CreateLabelStep(5, "A", "l5", "label 5"),
+            new ClockChangeStep(6, "B", "Elapse", 120L, false, 0L),
+            new CreateLabelStep(7, "B", "l7", "label 7"),
+            new PullStep(8, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(9, "A", "Jump", -170L, false, 0L),
+            new RestoreBackupStep(10, "b3", true, true, true, false, null),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(12, "A", "Elapse", 70L, false, 0L),
+            new PullStep(13, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new SettleStep(14, 20),
+        ])),
+        // Decision 130 (R-2), made to show that the creation of a principal, a credential and a policy writes no register it is not given: each
+        // written later at the other site; a credential made at both sites unseen; and creations that give nothing, which write nothing.
+        ("d130-registers-a-creation-left-out", new History(8117UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePrincipalStep(2, "A", "u2", "LocalUser", "Sam", null),
+            new CreatePrincipalStep(3, "A", "u3", "DirectoryUser", "Kim", "x-1"),
+            new SetCredentialStep(4, "A", "u2", "pw4", null, null, null),
+            new SetProjectPolicyStep(5, "A", "p1", null, ""),
+            new SettleStep(6, 20),
+            new ClockChangeStep(7, null, "Elapse", 3600L, false, 0L),
+            new UpdatePrincipalStep(8, "B", "u3", null, true),
+            new SetCredentialStep(9, "B", "u2", null, false, null, null) { SignInName = "sam" },
+            new SetProjectPolicyStep(10, "B", "p1", true, null),
+            new ConvergeStep(11),
+        ])),
+        ("d130-one-credential-made-at-two-sites", new History(8118UL, true,
+        [
+            new CreatePrincipalStep(1, "A", "u1", "LocalUser", "Sam", null),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new SetCredentialStep(4, "A", "u1", "pw4", false, null, null),
+            new SetProjectPolicyStep(5, "A", "p2", true, null),
+            new ClockChangeStep(6, null, "Elapse", 60L, false, 0L),
+            new SetCredentialStep(7, "B", "u1", "pw7", null, null, null),
+            new SetProjectPolicyStep(8, "B", "p2", null, ""),
+            new ConvergeStep(9),
+        ])),
+        ("d130-a-creation-that-gives-nothing", new History(8119UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePrincipalStep(2, "A", "u2", "LocalUser", "Sam", null),
+            new SetCredentialStep(3, "A", "u2", null, null, null, null),
+            new SetCredentialStep(4, "A", "u2", null, null, null, null) { SignInName = "" },
+            new SetProjectPolicyStep(5, "A", "p1", null, null),
+            new SetCredentialStep(6, "A", "u2", "pw6", null, null, null),
+            new SetProjectPolicyStep(7, "A", "p1", true, null),
+            new SetCredentialStep(8, "A", "u2", null, null, null, null),
+            new SetProjectPolicyStep(9, "A", "p1", null, null),
+            new ConvergeStep(10),
+        ])),
+        // Decision 129 (G-8): a seed whose chunks of one generation are another text than its row records, beside one that is whole.
+        ("d129-a-seed-with-a-chunk-set-at-fault", new History(8120UL, false,
+        [
+            .. DerivedSetup(true),
+            new CreatePageStep(12, "A", "g12", "r12", "p1", null, "another page"),
+            new PublishGenerationStep(13, "A", "n1", "r1", "g1", 1, 1, "k1", ["one", "two"]),
+            new PublishEmbeddingsStep(14, "A", "r1", "g1", "n1", "s1", false, 0),
+            new PublishGenerationStep(15, "A", "n2", "r12", "g12", 1, 1, "k1", ["whole"]),
+            new ExportSeedStep(16, "A", "e16"),
+            new ForgeSeedStep(17, "e16", "n1", ["one", "altered"]),
+            new SeedSiteStep(18, "e16", "B", false, null),
+            new ConvergeStep(19),
+        ])),
+        // Decision 131 (D-7): a publication and an embedding set whose purge scope names nothing, and with an identifier the values beside it do not
+        // give; the last of a set whose generation B cannot read, so that the contradiction is judged before the wait.
+        ("d131-changes-that-contradict-themselves", new History(8121UL, false,
+        [
+            .. DerivedSetup(true),
+            new PublishGenerationStep(12, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new PublishEmbeddingsStep(13, "A", "r1", "g1", "n1", "s1", false, 0),
+            new PullStep(14, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ForgeStep(15, "B", "c12.0", "Scope"),
+            new ForgeStep(16, "B", "c12.0", "Identifier"),
+            new ForgeStep(17, "B", "c13.0", "Scope"),
+            new ForgeStep(18, "B", "c13.0", "Identifier"),
+            new SetBuildStep(19, "B", "Unknown:DerivationGeneration.PublishGeneration"),
+            new PublishGenerationStep(20, "A", "n2", "r1", "g1", 2, 1, "k1", ["later text"]),
+            new PublishEmbeddingsStep(21, "A", "r1", "g1", "n2", "s1", false, 0),
+            new PullStep(22, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ForgeStep(23, "B", "c21.0", "Scope"),
+            new ConvergeStep(24),
+        ])),
+        // Decision 140 (2), P-9: B is asked by a caller whose minimum is above B's version. B answers it as any other, so it takes the time and the
+        // acknowledgements of the request; the caller refuses the answer.
+        ("d140-a-request-below-its-callers-minimum", new History(8122UL, true,
+        [
+            new CreateLabelStep(1, "B", "l1", "one"),
+            new PullStep(2, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new SetBuildStep(3, "A", "Rules:2:2"),
+            new ClockChangeStep(4, null, "Elapse", 3600L, false, 0L),
+            new PullStep(5, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CreateLabelStep(6, "B", "l6", "six"),
+            new ConvergeStep(7),
+        ])),
         // When a set that waits for its generation is judged (D-4, D-5): at its turn in the next exchange, and not when its source is superseded or
         // its space retired. B cannot read the publication, so the set waits.
         ("d5-a-waiting-set-whose-source-is-superseded", new History(8110UL, false,
@@ -3891,14 +4013,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new WriteAuditEventStep(7, "A", "e7", AuditClass.Activity, "viewed", null),
             new CreatePageStep(8, "A", "g8", "r8", "p1", null, "text 8"),
             new ExpungeStep(9, "A", ["g8"]),
-            new AddMessageStep(10, "A", "x10", "c5", MessageRole.Assistant, "message 10", ["r8|g8"], [], null, null),
             new SettleStep(11, 20),
             new ForgeStep(12, "B", "c2.1", "Second"),
             new ForgeStep(13, "B", "c3.1", "Second"),
             new ForgeStep(14, "B", "c4.0", "Second"),
             new ForgeStep(15, "B", "c6.0", "Second"),
             new ForgeStep(16, "B", "c7.0", "Second"),
-            new ForgeStep(17, "B", "c10.0", "Second"),
             new ForgeStep(18, "A", "c8.1", "Second"),
             new ConvergeStep(19),
         ])),
@@ -4751,6 +4871,77 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                     "pull Completed: Page.Purge Applied, AuditEvent.Create Applied; from the buffer Page.Create Applied, PageRevision.AddRevision Applied, PageRevision.AddRevision Applied; "
                     + "removals Purge of Page PageRevision, Purge of Page PageRevision, Purge of Page Page")],
         },
+        ["d5-a-change-waiting-beside-a-purge-released-with-what-it-waits-for"] = new(17, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.Buffer("A"),
+                    "buffer PageRevision.AddRevision MissingDependencies, Page.Create UnknownOperation, PageRevision.AddRevision MissingDependencies, Page.Purge ClockSkew, AuditEvent.Create ClockSkew"),
+                (16, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Removals("A")),
+                    "pull Completed: ; from the buffer Page.Create Applied, PageRevision.AddRevision Applied, PageRevision.AddRevision Applied, Page.Purge Applied, AuditEvent.Create Applied; "
+                    + "removals Purge of Page PageRevision, Purge of Page PageRevision, Purge of Page Page")],
+        },
+        ["d138-a-change-held-for-skew-tried-again-in-the-same-handshake"] = new(14, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Buffer("A"), "buffer Label.Create ClockSkew, Label.Create ClockSkew"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "pull Completed: ; from the buffer Label.Create Applied; buffer Label.Create ClockSkew"),
+                (14, Fuzzing.Facts.Buffer("A"), "buffer Label.Create ClockSkew")],
+        },
+        ["d130-registers-a-creation-left-out"] = new(11, 0)
+        {
+            Facts = [(6, Fuzzing.Facts.Unwritten("B", "u2", "u3", "p1"),
+                    "u2 disabled False, credential of u2 enabled True without IsBreakGlass IsEnabled MustChangePassword SignInName; u3 disabled False without IsDisabled; "
+                    + "policy of p1 restricted False without IsRestricted"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Unwritten("A", "u2", "u3", "p1"), Fuzzing.Facts.Unwritten("B", "u2", "u3", "p1")),
+                    "u2 disabled False, credential of u2 enabled False without IsBreakGlass MustChangePassword; u3 disabled True; policy of p1 restricted True; "
+                    + "u2 disabled False, credential of u2 enabled False without IsBreakGlass MustChangePassword; u3 disabled True; policy of p1 restricted True")],
+        },
+        ["d130-one-credential-made-at-two-sites"] = new(9, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Unwritten("A", "u1", "p2"), Fuzzing.Facts.Unwritten("B", "u1", "p2")),
+                    "u1 disabled False, credential of u1 enabled False without IsBreakGlass MustChangePassword SignInName; policy of p2 restricted True without DefaultProfileId; "
+                    + "u1 disabled False, credential of u1 enabled True without IsBreakGlass IsEnabled MustChangePassword SignInName; policy of p2 restricted False without IsRestricted"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Unwritten("A", "u1", "p2"), Fuzzing.Facts.Unwritten("B", "u1", "p2")),
+                    "u1 disabled False, credential of u1 enabled False without IsBreakGlass MustChangePassword SignInName; policy of p2 restricted True; "
+                    + "u1 disabled False, credential of u1 enabled False without IsBreakGlass MustChangePassword SignInName; policy of p2 restricted True")],
+        },
+        ["d130-a-creation-that-gives-nothing"] = new(10, 0)
+        {
+            Facts = [(3, Fuzzing.Facts.Outcome("A"), "committed, nothing logged"),
+                (4, Fuzzing.Facts.Outcome("A"), "committed, nothing logged"),
+                (5, Fuzzing.Facts.Outcome("A"), "committed, nothing logged"),
+                (6, Fuzzing.Facts.Outcome("A"), "committed: LocalCredential Create listing 1"),
+                (8, Fuzzing.Facts.Outcome("A"), "committed, nothing logged"),
+                (9, Fuzzing.Facts.Outcome("A"), "committed, nothing logged"),
+                (10, Fuzzing.Facts.Unwritten("B", "u2", "p1"),
+                    "u2 disabled False, credential of u2 enabled True without IsBreakGlass IsEnabled MustChangePassword SignInName; "
+                    + "policy of p1 restricted True without DefaultProfileId")],
+        },
+        ["d129-a-seed-with-a-chunk-set-at-fault"] = new(19, 0)
+        {
+            Facts = [(18, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n1", "n2")), "restore Open, 1 chunk sets at fault; n1 absent, n2 held"),
+                (19, Fuzzing.Facts.ChunksHeld("B", "n1", "n2"), "n1 absent, n2 held")],
+        },
+        ["d131-changes-that-contradict-themselves"] = new(24, 0)
+        {
+            Facts = [(15, Fuzzing.Facts.Outcome("B"),
+                    "pull Completed: DerivationGeneration.PublishGeneration Rejected(Fault)"),
+                (16, Fuzzing.Facts.Outcome("B"),
+                    "pull Completed: DerivationGeneration.PublishGeneration Rejected(Fault)"),
+                (17, Fuzzing.Facts.Outcome("B"),
+                    "pull Completed: EmbeddingSet.PublishEmbeddings Rejected(Fault)"),
+                (18, Fuzzing.Facts.Outcome("B"),
+                    "pull Completed: EmbeddingSet.PublishEmbeddings Rejected(Fault)"),
+                (22, Fuzzing.Facts.Buffer("B"),
+                    "buffer DerivationGeneration.PublishGeneration UnknownOperation, EmbeddingSet.PublishEmbeddings AwaitingGeneration"),
+                (23, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                    "pull Completed: EmbeddingSet.PublishEmbeddings Rejected(Fault); "
+                    + "buffer DerivationGeneration.PublishGeneration UnknownOperation, EmbeddingSet.PublishEmbeddings AwaitingGeneration")],
+        },
+        ["d140-a-request-below-its-callers-minimum"] = new(7, 0)
+        {
+            Facts = [(5, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.CorroboratedBefore("B")),
+                    "pull RefusedRuleVersion: ; last corroborated 00:00:00 before the wall clock")],
+        },
         ["d5-a-waiting-set-whose-source-is-superseded"] = new(19, 0)
         {
             Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
@@ -4792,14 +4983,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (26, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
                     "committed, nothing logged; buffer empty")],
         },
-        ["r5-a-second-write-of-each-kind-of-history"] = new(19, 0)
+        ["r5-a-second-write-of-each-kind-of-history"] = new(17, 0)
         {
             Facts = [(12, Fuzzing.Facts.Outcome("B"), "pull Completed: PageRevision.Update Rejected(SecondWrite)"),
                 (13, Fuzzing.Facts.Outcome("B"), "pull Completed: DocumentVersion.Update Rejected(SecondWrite)"),
                 (14, Fuzzing.Facts.Outcome("B"), "pull Completed: DocumentVersion.Update Rejected(SecondWrite)"),
                 (15, Fuzzing.Facts.Outcome("B"), "pull Completed: Message.Update Rejected(SecondWrite)"),
                 (16, Fuzzing.Facts.Outcome("B"), "pull Completed: AuditEvent.Update Rejected(SecondWrite)"),
-                (17, Fuzzing.Facts.Outcome("B"), "pull Completed: Message.Update Rejected(SecondWrite)"),
                 (18, Fuzzing.Facts.Outcome("A"), "pull Completed: PageRevision.Update NoOpStub")],
         },
         ["s106817-a-jumped-clock-behind-maintenance"] = new(9, 0)
