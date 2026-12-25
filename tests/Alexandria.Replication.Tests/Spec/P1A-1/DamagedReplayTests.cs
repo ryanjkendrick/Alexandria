@@ -121,8 +121,9 @@ public sealed class DamagedReplayTests
     // The same damaged copy of A's publication, arriving at B as any change does: where B holds nothing of the
     // generation, and where it has published the generation itself. A is the origin of the source, so its publication
     // would win over B's; one that would lose is the test above.
-    // Catches: an answer that depends on what the site holds, as "a replay" for the one that has a row; a row or a chunk stored of a rejected publication; B's own row replaced by the
-    // publication of the source's origin although that is at fault; the changes after it held up.
+    // Catches: an answer that depends on what the site holds, as "a replay" for the one that has a row; a row or a chunk
+    // stored of a rejected publication; B's own row replaced by the publication of the source's origin although that is
+    // at fault; the changes after it held up.
     private static async Task ReceivedInTheOrdinaryCourse(ChunkFault fault, bool ownRow)
     {
         await using var w = await SpecWorld.TwoSites();
