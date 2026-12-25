@@ -324,10 +324,10 @@ internal sealed partial class SiteLogic
         {
             if (held!.OutputHash == hash)
             {
+                NoteChunksObtained(held);
                 Store.Chunks[id] = new HeldChunks(hash, chunks);
                 Store.Want.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
-                _sourcesOfGenerations.Add(write.Source.Id);
                 RetryAwaiting();
                 return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, true), null, ValueList<ChangeRef>.Empty);
             }
@@ -759,6 +759,18 @@ internal sealed partial class SiteLogic
 
     /// <summary>D-4: the sources of which this transaction published, embedded or collected a generation, or came to hold the chunks of one, since the waiting sets were last judged.</summary>
     private readonly HashSet<EntityId> _sourcesOfGenerations = [];
+
+    /// <summary>
+    /// D-4 (decision 142): the waiting sets of a source are judged again where "the site comes to hold chunks of one that it did not hold, fetched from the peer or derived by the site
+    /// (G-8)", and not where it derives once more, or is sent, what it holds. Called before the chunks of <paramref name="row"/> are stored.
+    /// </summary>
+    private void NoteChunksObtained(GenerationView row)
+    {
+        if (!(Store.Chunks.TryGetValue(row.Generation.Id, out var held) && held.Hash == row.OutputHash))
+        {
+            _sourcesOfGenerations.Add(row.Source.Id);
+        }
+    }
 
     /// <summary>
     /// D-4 step 9: judges again the sets that wait for a generation and have had their turn in this part of a judging, and "every set buffered for a source ... whenever a generation of
@@ -1261,11 +1273,11 @@ internal sealed partial class SiteLogic
             var id = new EntityId(Guid.Parse(named));
             if (rows.Generations.TryGetValue(id, out var row) && HeldChunk.OutputHashOf(chunks) == row.OutputHash)
             {
+                NoteChunksObtained(row);
                 Store.Chunks[id] = new HeldChunks(row.OutputHash, chunks);
                 Store.Want.Remove(id);
                 Store.Unsupplied.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
-                _sourcesOfGenerations.Add(row.Source.Id); // D-4 step 9: the set waits for "the chunks of the lexically active generation not yet held here ... until that changes".
                 obtained.Add(row.Generation);
             }
         }

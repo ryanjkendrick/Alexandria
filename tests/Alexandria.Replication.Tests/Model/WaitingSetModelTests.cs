@@ -258,6 +258,27 @@ public sealed class WaitingSetModelTests
         pulled.FromBufferOf(set).AssertDisposition(ChangeDisposition.Applied, "the set, whose chunks are here");
     }
 
+    // D-4: "... or that the site derived once more a generation whose chunks it holds judges it only when its turn comes". B retires the set's space, which would discard the set, and
+    // derives again a generation of the set's source that it published itself. At a build that no longer reads the set, it is not judged as unknown by it either.
+    [RuleTheory("D-4", "D-5", "G-8", "D-9")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task D4_a_derivation_of_a_generation_whose_chunks_are_held_judges_no_set(bool reads)
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var set = await SetThatWaits(w, d, d.Revision, d.Page);
+        await Forging.PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Forging.ChunksOf("text"));
+        await AssertWaits(w, set);
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.B, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Retired));
+        await w.SetBuild(w.B, reads ? SiteBuild.Current : Unknown(s_set));
+
+        var again = await Forging.PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Forging.ChunksOf("text"));
+
+        Assert.Equal((0, true), (again.Changes.Count, again.Value.ChunksStored));
+        await AssertWaits(w, set);
+    }
+
     // R-5, and the contract on SecondWrite: it writes "other content to the row the original created". What it gives keeps the form of the creation, and differs in one text that the
     // row shows, so that a site that rejected the change and wrote it all the same would be seen to.
     [RuleTheory("R-5", "D-7")]

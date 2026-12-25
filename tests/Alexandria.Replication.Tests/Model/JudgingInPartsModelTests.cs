@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Simulation.Engine;
@@ -6,6 +7,7 @@ using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
 
 namespace Alexandria.Replication.Tests.Model;
 
@@ -92,6 +94,44 @@ public sealed class JudgingInPartsModelTests
         Assert.Equal(transactions, watch.Transactions); // the handshake, the first purge, the set where its turn counts, and the second purge.
         (await w.Replication(w.B)).AssertBufferHolds(waiting, set is "read" or "read again" ? BufferReason.AwaitingGeneration : BufferReason.UnknownOperation);
         Assert.DoesNotContain((await w.Registers(w.B)).Pages.Keys, p => p == first.Id || p == second.Id);
+    }
+
+    // D-4: a set is judged again where the site comes to hold chunks "that it did not hold, fetched from the peer or derived by the site". B#2 asks A for the chunks of a generation, derives
+    // them itself before the answer is there, and retires the space of a set that waits for another generation of the source. The answer gives it nothing it lacked, and judges no set.
+    [RuleTheory("D-4", "D-5", "G-8")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task D4_chunks_fetched_that_the_site_has_derived_meanwhile_judge_no_set(bool derivedMeanwhile)
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts);
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var chunks = Forging.ChunksOf("text");
+        var generation = (await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, chunks)).Value.Generation;
+        var set = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, generation, d.Space)).Changes[0];
+        var seed = await w.Act(new ForgeSeed(await w.ExportSeed(w.A), generation, chunks.With(ChunkFault.AnotherText)));
+        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+        await w.ActAssertCommitted(new SetEmbeddingRole(b2, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Active));
+        var higher = (await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, chunks, extractor: 9)).Value.Generation;
+        var other = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, higher, d.Space)).Changes[0];
+        await w.DeliverForged(b2, set, new Forgery.OtherCoordinates()); // it waits for the chunks, which makes the site ask for them.
+        var waiting = Assert.Single((await w.DeliverForged(b2, other, new Forgery.OtherCoordinates())).Delivered).AssertBuffered(BufferReason.AwaitingGeneration, "the set of the higher").Change;
+
+        var obtained = await hosts.HostOf(b2).PullChunkSets(new Channel(hosts.HostOf(w.A), (await w.Replication(b2)).Site, w.A)
+        {
+            Meanwhile = async () =>
+            {
+                if (derivedMeanwhile)
+                {
+                    await Forging.PublishAssertCommitted(w, b2, d.Revision, d.Page, d.Configuration, chunks);
+                }
+
+                await w.ActAssertCommitted(new SetEmbeddingRole(b2, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Retired));
+            },
+        });
+
+        Assert.Equal([generation], obtained.Obtained);
+        Assert.Equal(derivedMeanwhile ? null : ChangeDisposition.Discarded(3), await w.Disposition(b2, waiting));
     }
 
     // C-176: "A second purge, of another page, that this build still does not know bounds nothing and goes on waiting." The page and its revision wait as above and nothing
@@ -948,7 +988,15 @@ public sealed class JudgingInPartsModelTests
     {
         public SiteRef Peer => peer;
 
-        public async Task<ExchangeMessage?> Send(ExchangeMessage request) => await responder.Respond(caller, request);
+        /// <summary>What happens between the request and its answer.</summary>
+        public Func<Task>? Meanwhile { get; init; }
+
+        public async Task<ExchangeMessage?> Send(ExchangeMessage request)
+        {
+            var answer = await responder.Respond(caller, request);
+            await (Meanwhile?.Invoke() ?? Task.CompletedTask);
+            return answer;
+        }
     }
 
     /// <summary>The model, with a watch on each instance.</summary>
@@ -971,6 +1019,8 @@ public sealed class JudgingInPartsModelTests
         public Task<ReplicatedModelDescription> Model() => _model.Model();
 
         public Task<SeedContents> DescribeSeed(SeedFile seed) => _model.DescribeSeed(seed);
+
+        public Task<SeedFile> ForgeSeed(SeedFile seed, EntityRef generation, ValueList<ChunkContent> chunks, ContentHash? recordedHash) => _model.ForgeSeed(seed, generation, chunks, recordedHash);
 
         public Task<TextOccurrences> FindText(SiteDatabase database, string marker) => _model.FindText(database, marker);
 
