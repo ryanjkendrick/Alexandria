@@ -3809,6 +3809,72 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(11, "b10", true, true, true, false, null),
             new ConvergeStep(12),
         ])),
+        ("s107463-a-seed-beside-its-exporter-gone-back", new History(107463UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new SettleStep(5, 20),
+            new CreateLabelStep(6, "A", "l6", "label 6"),
+            new PullStep(7, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(8, "B", "b8"),
+            new CreateLabelStep(9, "B", "l9", "label 9"),
+            new LinkStep(10, "A", "B", false),
+            new ExportSeedStep(11, "B", "e11"),
+            new SeedSiteStep(12, "e11", "A", false, null),
+            new PutBackStep(13, "b8"),
+            new ConvergeStep(14),
+        ])),
+        ("s107497-an-isolated-restore-behind-a-retired-newest", new History(107497UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", false, false, false, false, null),
+            new CreateLabelStep(5, "A", "l5", "label 5"),
+            new PullStep(6, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(7, "B#1", "b7"),
+            new RestoreBackupStep(8, "b7", true, false, false, false, null),
+            new TakeBackupStep(9, "B#2", "b9"),
+            new EnableReplicationStep(10, "B#2", false),
+            new PullStep(11, "A", "B#2", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(12, "b9"),
+            new TakeBackupStep(13, "A", "a13"),
+            new CreateLabelStep(14, "A", "l14", "label 14"),
+            new PullStep(15, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(16, "a13", true, false, true, false, null),
+            new ConvergeStep(17),
+        ])),
+        ("s107598-each-site-to-be-seeded-from-the-other", new History(107598UL, true,
+        [
+            new TakeBackupStep(1, "A", "b1"),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(3, "B", "b3"),
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(5, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(6, "A", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(9, "A"),
+            new CreatePageStep(10, "A", "g10", "r10", "p2", null, "its project is lost"),
+            new PullStep(11, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(12, "b1", true, false, true, false, null),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(14, "A"),
+            new RestoreBackupStep(15, "b3", true, true, false, false, null),
+            new ExportSeedStep(16, "A", "e16"),
+            new SeedSiteStep(17, "e16", "B", false, null),
+            new TakeBackupStep(18, "B", "b18"),
+            new CreateLabelStep(19, "B", "l19", "after the backup"),
+            new RestoreBackupStep(20, "b18", true, true, false, true, null),
+            new CompleteRestoreStep(21, "B"),
+            new ConvergeStep(22),
+            new ExportSeedStep(23, "B", "e23"),
+            new SeedSiteStep(24, "e23", "A", false, null),
+            new ConvergeStep(25),
+            new ClockChangeStep(26, null, "Elapse", 90000L, false, 0L),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4556,6 +4622,39 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A#2"), Fuzzing.Facts.Buffer("A#2"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Instances()),
                 "mode Maintenance, restore Replaying, high-water mark of 2 streams; buffer Page.Purge UnknownOperation; mode Maintenance, restore Replaying, high-water mark of 2 streams; "
                 + "mode Maintenance, restore Replaying, high-water mark of 0 streams; A Stopped, A#2 Maintenance, A#3 Maintenance, B Stopped, B#2 Maintenance")],
+        },
+        ["s107463-a-seed-beside-its-exporter-gone-back"] = new(14, 0)
+        {
+            Counters = [Oracle.GoneBackRestoredForASeedKey],
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Marks("A")),
+                "mode Maintenance, restore Replaying, high-water mark of 3 streams; "
+                + "A Stopped, A#2 Maintenance, B Open, read-only IncarnationRetired, B#2 Open; marks A 9, B 3, B 3"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Marks("A")),
+                "mode Open, restore Open, high-water mark of 3 streams; mode Open, restore Open, high-water mark of 5 streams; "
+                + "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Stopped, B#3 Stopped, B#4 Open; marks A 8, B 3, B 3")],
+        },
+        ["s107497-an-isolated-restore-behind-a-retired-newest"] = new(17, 0)
+        {
+            Counters = [Oracle.F63BehindARetiredNewestKey],
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Marks("A")),
+                "mode Maintenance, restore Replaying, high-water mark of 5 streams; "
+                + "A Stopped, A#2 Maintenance, B Open, B#2 OpenIsolated, B#3 Open, read-only IncarnationRetired; "
+                + "own incarnations 1 current, 1 retired, writes under the current one; marks A 10, B 2, B 2, B 2, B 3")],
+        },
+        ["s107598-each-site-to-be-seeded-from-the-other"] = new(26, 0)
+        {
+            Counters = [Ledger.PeerInReplayByLostHistory, Oracle.ReplayHeldForLostDependencyKey],
+            Facts = [(22, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Buffer("B#1"), Fuzzing.Facts.Buffer("B")),
+                "A Stopped, A#2 Stopped, A#3 Maintenance, B Open, read-only IncarnationRetired, B#2 Stopped, B#3 Open, B#4 OpenDegraded; "
+                + "mode Maintenance, restore Replaying, high-water mark of 3 streams; "
+                + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; "
+                + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; buffer empty"),
+                (26, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Buffer("A"), Fuzzing.Facts.Buffer("B"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                "A Stopped, A#2 Stopped, A#3 Stopped, A#4 Open, B Open, read-only IncarnationRetired, B#2 Stopped, B#3 Open, read-only IncarnationRetired, B#4 OpenDegraded; "
+                + "mode Open, restore Open, high-water mark of 6 streams; "
+                + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; "
+                + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; alerts LostHistory naming A; "
+                + "alerts LostHistory naming A")],
         },
         ["fields-of-files-and-texts"] = new(17, 0)
         {

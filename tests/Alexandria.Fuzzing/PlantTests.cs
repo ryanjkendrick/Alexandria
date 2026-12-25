@@ -2244,4 +2244,58 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.True(report.Coverage[Oracle.PutRightInMaintenanceKey] > 0, "the clock was not put right");
         Assert.Equal(0, report.Coverage[Oracle.RebootedOnceOpenKey] + report.Coverage[Oracle.RebootedAtTheTrueTimeKey]);
     }
+
+    /// <summary>Seed 107,463 (I-10): the exporter of a seed, gone back, is restored from the backup it was put back to, and the seed opens.</summary>
+    [Fact]
+    public async Task A_seed_beside_its_exporter_gone_back_opens_once_that_is_restored()
+    {
+        var report = await Run(Fixed("s107463-a-seed-beside-its-exporter-gone-back"), null);
+        Assert.False(report.Failed, report.Summary());
+        Assert.True(report.Coverage[Oracle.GoneBackRestoredForASeedKey] > 0, "the exporter was not restored");
+        Assert.Equal(0, report.Coverage[Oracle.SeedLeftKey]);
+    }
+
+    /// <summary>No wider: the restore excuses nothing. The model's seed shown replaying still, once its exporter was restored, is reported.</summary>
+    [Fact]
+    public Task A_seed_left_replaying_after_its_exporter_was_restored_is_still_reported() =>
+        AssertReported(Fixed("s107463-a-seed-beside-its-exporter-gone-back"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("A", 2) && state.Mode is SiteMode.Open or SiteMode.OpenDegraded
+                ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>Seed 107,497 (finding 63's shape): the isolated restore stands behind the peer's retired newest instance; excused and counted in both worlds.</summary>
+    [Fact]
+    public async Task A_restore_left_replaying_beside_an_isolated_restore_behind_a_retired_newest_is_excused()
+    {
+        var report = await Run(Fixed("s107497-an-isolated-restore-behind-a-retired-newest"), null);
+        Assert.False(report.Failed, report.Summary());
+        Assert.True(report.Coverage[Oracle.F63BehindARetiredNewestKey] > 0, "the excuse was not counted");
+        Assert.True(report.ModelCoverage[Oracle.F63BehindARetiredNewestKey] > 0, "the model's excuse was not counted");
+    }
+
+    /// <summary>
+    /// Seed 107,497, no wider: reported still with the model's isolated restore shown open, with the peer's newest shown not retired, and with the
+    /// restore shown to know no current incarnation of its peer, so that what answers it is no older instance to it.
+    /// </summary>
+    [Theory]
+    [InlineData("the isolated restore open")]
+    [InlineData("the newest not retired")]
+    [InlineData("no instance known as older")]
+    public Task A_restore_left_replaying_is_reported_where_the_shape_of_seed_107497_does_not_hold(string shown) =>
+        AssertReported(Fixed("s107497-an-isolated-restore-behind-a-retired-newest"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => shown switch
+            {
+                "the isolated restore open" when site == new SiteRef("B", 2) && state.Mode == SiteMode.OpenIsolated => state with { Mode = SiteMode.Open },
+                "the newest not retired" when site == new SiteRef("B", 3) && state.ReadOnly == ReadOnlyReason.IncarnationRetired => state with { ReadOnly = null },
+                "no instance known as older" when site == new SiteRef("A", 2) =>
+                    state with { Incarnations = new ValueList<KnownIncarnation>(state.Incarnations.Select(i => i.Site == state.Site ? i : i with { IsCurrent = false })) },
+                _ => state,
+            },
+        },
+            "invariant", "Model a restore left replaying");
 }

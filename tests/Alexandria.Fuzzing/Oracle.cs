@@ -354,6 +354,18 @@ public static partial class Oracle
     /// </summary>
     public const string RestoredAgainIsolatedKey = "Convergence I-6: an isolated restore beside a peer gone back, restored again degraded";
 
+    /// <summary>
+    /// Seed 107,463 (I-10): at a convergence point, a site gone back restored, rejoining and opening degraded, from the backup it was
+    /// put back to, where the only instance of the other site that could seed it is itself a seed that waits for its report.
+    /// </summary>
+    public const string GoneBackRestoredForASeedKey = "Convergence I-10: a site gone back restored from the backup it was put back to, beside a seed that waits for it";
+
+    /// <summary>
+    /// Seed 107,497 (I-6, I-10, decision 98): finding 63's shape where the peer's isolated restore, whose enabling at the convergence
+    /// point was not answered, is not its newest instance: the newest is retired, and every instance that answers is an older one.
+    /// </summary>
+    public const string F63BehindARetiredNewestKey = "Excluded F63: a restore left replaying beside its peer's isolated restore behind a retired newest instance";
+
     public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
 
     /// <summary>
@@ -1043,6 +1055,8 @@ public static partial class Oracle
             coverage.Count(RestoredAgainIsolatedKey, world.RestoredAgainIsolatedBesideGoneBack);
             world.RestoredAgainIsolatedBesideGoneBack = 0;
             coverage.Count(SeedLeftKey, world.SeedLeftBesideGoneBack);
+            coverage.Count(GoneBackRestoredForASeedKey, world.GoneBackRestoredForASeed);
+            world.GoneBackRestoredForASeed = 0;
             world.RestoredAgainBesideGoneBack = 0;
             world.SeedLeftBesideGoneBack = 0;
             world.GoneBackReplaced = 0;
@@ -1968,7 +1982,9 @@ public static partial class Oracle
             // P1A-0 (ruling on seed 100023): a peer gone back takes part in no exchange, so to a restore it is out of reach, and
             // I-6 gives the answer: the operator restores the same backup again, rejoining, replacing, opening degraded,
             // registers the peer by hand if K-4's wait needs it, and then seeds the peer's site from it (ReplaceGoneBack). A
-            // seed has no such answer, and is left and counted.
+            // seed has no such answer. Seed 107,463 (I-10): the peer has. An instance gone back is replaced by "the restore or seed
+            // that replaces it", and a seed of it can come only from the site that waits; so it is restored from the backup it was put
+            // back to, and the seed then has the peer's current incarnation to replay from. Failing such a backup the seed is left and counted.
             async Task<bool> RestoreAgainBesideGoneBack()
             {
                 var restored = false;
@@ -2028,6 +2044,16 @@ public static partial class Oracle
 
                     if (world.RestoredBy(newest) is not { } restore)
                     {
+                        if (!isolated && world.Site(name == "A" ? "B" : "A") is { } gone
+                            && (await world.Observe.Replication(gone)).Mode == SiteMode.GoneBack && world.PutBackTo(gone) is { } backup)
+                        {
+                            await Do(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true });
+                            await RegisterPeers(world, Do);
+                            world.GoneBackRestoredForASeed++;
+                            restored = true;
+                            continue;
+                        }
+
                         world.SeedLeftBesideGoneBack++;
                         continue;
                     }
@@ -3957,6 +3983,14 @@ public static partial class Oracle
                         coverage.Count(F63AtRest);
                     }
 
+                    // Seed 107,497: the same shape where the isolated restore stands behind a retired newest instance; no wider.
+                    if (!waitingOnIsolated && !retired && !pruned && !waitingOnEachOther && !counterRefused
+                        && await WaitingOnIsolatedBehindRetired(world, site, state))
+                    {
+                        waitingOnIsolated = true;
+                        coverage.Count(F63BehindARetiredNewestKey);
+                    }
+
                     // Ruling F-8 (round eighteen, part twelve, seed 1970): the peer's newest instance is retired and the
                     // peer's current incarnation, as this instance holds it, is no running instance's; no wider.
                     var holderGone = !retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated
@@ -4035,6 +4069,45 @@ public static partial class Oracle
             var peer = world.Site(site.Name == "A" ? "B" : "A");
             return peer is not null && world.ConvergenceEnableLeftIsolated(peer) && await world.IsRunning(peer)
                 && (await world.Observe.Replication(peer)).Mode == SiteMode.OpenIsolated;
+        }
+
+        /// <summary>
+        /// Seed 107,497 (I-6, I-10, decision 98): <see cref="WaitingOnIsolatedPeer"/> where the peer's newest instance is retired and its
+        /// isolated restore is an instance behind it. The restore "does not open before the peer's current incarnation has reported to
+        /// it", and "while only an instance answers that the site knows to be an older one of its peer, the peer is out of reach": it
+        /// waits; and the isolated restore's enabling waits for the restore, which answers nobody. An instance is excused when it is the
+        /// newest of its site, made by a restore that rejoins, in maintenance, replaying (not retired nor stopped at pruned history,
+        /// which the caller checks); the peer's newest instance runs and is retired; another instance of the peer is opened isolated,
+        /// left so with no refusal by the convergence point's enable; and every instance of the peer that answers is one the restore
+        /// knows as older.
+        /// </summary>
+        private static async Task<bool> WaitingOnIsolatedBehindRetired(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site
+                || world.RestoredBy(site) is not { Rejoin: true })
+            {
+                return false;
+            }
+
+            var peer = world.Site(site.Name == "A" ? "B" : "A");
+            if (peer is null || !await world.IsRunning(peer) || (await world.Observe.Replication(peer)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+            {
+                return false;
+            }
+
+            var isolated = false;
+            foreach (var instance in world.Sim.Sites.Where(s => s.Name == peer.Name))
+            {
+                var held = await world.Observe.Replication(instance);
+                if (await Answers(world, instance) && !KnownAsOlder(state, held))
+                {
+                    return false;
+                }
+
+                isolated |= held.Mode == SiteMode.OpenIsolated && world.ConvergenceEnableLeftIsolated(instance);
+            }
+
+            return isolated;
         }
 
         /// <summary>

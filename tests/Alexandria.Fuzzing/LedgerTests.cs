@@ -709,6 +709,40 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Seed 107,598 (I-7, D-10; the state recorded with seed 103,109): what only instances of its own site answer with is not owed to a newest
+    /// instance only while the peer has nothing open and lost history keeps its newest in replay. With the peer's newest shown open, shown
+    /// not replaying, or shown waiting for skew and not for a dependency, it is owed, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_change_held_at_its_own_site_is_not_owed_only_where_lost_history_keeps_the_peer_in_replay()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s107598-each-site-to-be-seeded-from-the-other").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.PeerInReplayByLostHistory] > 0, "the change was not named");
+
+        var peer = new SiteRef("A", 3);
+        foreach (var (plant, what) in new (Func<ISimulation, PlantedWorld>, string)[]
+        {
+            (inner => new PlantedWorld(inner) { Replication = (site, state) => site == peer && state.Mode == SiteMode.Maintenance ? state with { Mode = SiteMode.Open } : state }, "A's newest shown open"),
+            (inner => new PlantedWorld(inner) { Replication = (site, state) => site == peer && state.RestoreStep == RestoreStep.Replaying ? state with { RestoreStep = RestoreStep.Adopted } : state }, "A's newest shown not replaying"),
+            (inner => new PlantedWorld(inner)
+            {
+                Replication = (site, state) => site != peer ? state
+                    : state with { Buffer = new ValueList<BufferEntry>(state.Buffer.Select(b => b with { Reason = BufferReason.ClockSkew })) },
+            }, "A's newest shown waiting for skew"),
+        })
+        {
+            var planted = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger, MaxFindings = 50, Plant = (_, inner) => plant(inner) });
+            output.WriteLine($"{what}: {planted.Summary()}");
+            Assert.Contains(planted.Findings, f => f.Step == 22 && f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)
+                && f.Detail.Contains("at B#4", StringComparison.Ordinal));
+            Assert.Equal(0, planted.Coverage[Ledger.PeerInReplayByLostHistory]);
+        }
+    }
+
+    /// <summary>
     /// I-10 (decision 98; seeds 100,382, 101,200, 101,468): a change written by an instance that went back, held only by an older
     /// instance of the other site that the newest instance of the writer's site may not ask for that stream, is named reported by
     /// the writer's GoneBack. With that alert hidden it is owed, a finding; and so it is where the newest instance of the writer's

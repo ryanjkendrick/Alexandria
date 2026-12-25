@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 184 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 187 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 184 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 187 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -2133,6 +2133,62 @@ The entry pins every line of the four, on both sides, and leaves out only the nu
 
 *Runs.* The project's 566 tests pass, 386 of them `FixedSeedTests`, in 1,121 s, with the model as it was before any change for decisions 138 and
 139. Seeds 106,661, 106,817 and 107,156 are clean with it and compared to the end, with every comparison. The seeded faults were not run.
+
+## Seeds 107,201 to 107,800: three with findings, traced
+
+The hosted survey found 597 clean. In all three seeds product and model do what the rules require, and the fuzzer was wrong: in its convergence
+point, in an excuse and in the ledger. They are three causes, though two show the same finding. Each has a history made by hand in the fixed set,
+which gave the seed's finding on both sides before the correction.
+
+*107,463, the convergence point* (`s107463-a-seed-beside-its-exporter-gone-back`, 14 steps). A is seeded from B#2 with the link to it down.
+The older B#1 answers the seed's call, so by I-6 ("whoever answers is a holder in reach") the seed takes its mark from it, which asks for a change of A's
+former stream that B#1 alone received. By I-10 it may not ask an older instance for that until the peer's current incarnation has
+reported. B#2 is put back to before the seed, and stops for good at the first exchange. So the seed waits, as it must, for a report nobody can
+give. I-10 names what ends it: "the restore or seed that replaces" the instance gone back. The convergence point knew only the seed, which
+the waiting site cannot give. It now restores B#2 from the backup it was put back to, rejoining and opening degraded, and the
+seed replays from that and opens. (B#3 then asks A for rows a seed does not carry, reports pruned history, and is seeded from A, as the
+convergence point did before: I-7.) Counted as `Convergence I-10: a site gone back restored from the backup it was put back to, beside a seed that
+waits for it`, floor 1.
+
+What it lets through that it did not: a seed that cannot leave its replay only because its exporter has gone back is no longer a
+finding, once the exporter is replaced and the seed then opens. Nothing is excused: a seed that still does not open is found. A seed
+beside an instance gone back without such a backup is left as before, and found.
+
+*107,497, an excuse* (`s107497-an-isolated-restore-behind-a-retired-newest`, 17 steps). B#2, an isolated restore, is enabled and takes a fresh
+incarnation, which retires the newest instance B#3; it is then put back to before that and stands isolated again. A is
+restored from a backup that lacks its last change. I-6: "A restore that rejoins does not open before the peer's current incarnation has reported to
+it", and "while only an instance answers that the site knows to be an older one of its peer, the peer is out of reach, and the restore
+opens degraded or waits". No instance writes under that incarnation now, and A was not allowed to open degraded, so it waits; B#2's
+enabling waits for A, which answers nobody. That is finding 63's limit, excused where the isolated restore is the peer's
+newest instance. Here it stands behind a retired one. A second excuse covers it, `Excluded F63: a restore left replaying beside its peer's
+isolated restore behind a retired newest instance`, ceiling 1. All of these must hold: the instance is the newest of its site,
+made by a restore that rejoins, and replaying; the peer's newest is retired; an instance of the peer is isolated, left so by
+the convergence point's own enabling with no refusal; and every instance of the peer that answers is one the restore knows as older.
+Ruling F-8 does not cover it, since B#3 holds what the mark asks for; F-8 is unchanged. The way out is the limit's: with A restored again,
+opening degraded, the history is clean.
+
+What it lets through that it did not: such a restore left replaying. What can be hidden: a side that keeps it there for another reason while all of
+that holds, on both sides alike.
+
+*107,598, the ledger* (`s107598-each-site-to-be-seeded-from-the-other`, 26 steps). The state recorded with seed 103,109, "two sites that can each
+only be seeded from the other". A's restore holds a page of a former stream whose project is lost, so it stays in replay (D-10: it "does not open: it is
+reported as any other site is, and is seeded"). B is seeded from it. A seed starts at what its exporter has applied, so B#3 lacks the page and what
+follows it in the stream; it can have them only from A, whose one instance answers nobody. It opens, which is right (I-6). The older B#1
+holds the page and answers, but never to an instance of its own site. B#3 then writes a label and is restored beside itself from a
+backup of before it, so B#4 lacks the label in the same way. The ledger took B#1 and B#3 for holders in reach. For 103,109 it was told of the case where
+the other site's instances answer and turn the instance away; here none answers. Such a change is now left out, as `Excluded ledger: a change held at
+its own site by an instance that answers, where the peer has no open instance and its newest is kept in replay by lost history`, ceiling 3,
+where all of this holds: only instances of the judged instance's own site answer with the change; no instance of the other site is
+open; and the other site's newest is replaying and has in its buffer, at or below the mark of its stream, a change that waits for a missing
+dependency. Whether the other site's newest holds the change does not matter: the seed itself shows both, at its two convergence points.
+
+It is no loss. The history goes on with D-10's remedy, a seed of A from B#4: the page and the label reach both sites, and a day later both hold
+the page in the buffer and report the lost project.
+
+What it lets through that it did not: a change that an open instance lacks while the only site that could pass it on is in that
+state. What can be hidden: a loss that shows only once that instance is replaced; the ledger judges it then. A replay kept for a wrong
+reason is still found, by the invariant. `LedgerTests` shows that the change is owed where the other site's newest is shown open, not replaying,
+or waiting for skew instead.
 
 ## Phase 1A: the fields of P1A-1
 

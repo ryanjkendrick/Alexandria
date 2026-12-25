@@ -104,6 +104,13 @@ public sealed class Ledger
     /// </summary>
     public const string RetiredWhereNoPeerAnswers = "Excluded ledger: a change held only at its own site, by an instance that answers, where the instance judged is retired and no instance of its peer is open";
 
+    /// <summary>
+    /// Seed 107,598 (I-7, D-10, the state recorded with seed 103,109): a change that only instances of the site of the instance judged answer
+    /// with, while no instance of the other site is open and its newest is kept in replay by lost history. Instances of one site never
+    /// exchange, so only that newest instance could pass the change on, whether or not it holds it yet.
+    /// </summary>
+    public const string PeerInReplayByLostHistory = "Excluded ledger: a change held at its own site by an instance that answers, where the peer has no open instance and its newest is kept in replay by lost history";
+
     public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
 
     /// <summary>
@@ -546,6 +553,9 @@ public sealed class Ledger
                 case Gone.Waiting:
                     coverage.Count(HeldWhereNothingAnswers);
                     break;
+                case Gone.PeerInReplay:
+                    coverage.Count(PeerInReplayByLostHistory);
+                    break;
                 case Gone.CannotServe:
                     coverage.Count(HeldWhereNoneCanServe);
                     break;
@@ -611,6 +621,9 @@ public sealed class Ledger
 
         /// <summary>Held only at a newest instance in maintenance or isolated, which no exchange reaches at rest: left out.</summary>
         Waiting,
+
+        /// <summary>Of the instances that answer only those of the judged instance's own site hold it, and the other site has nothing open and its newest in replay for lost history: left out.</summary>
+        PeerInReplay,
 
         /// <summary>Held only by instances that answer but hold its stream above what the instance judged needs next.</summary>
         CannotServe,
@@ -761,6 +774,12 @@ public sealed class Ledger
             }
         }
 
+        // Seed 107,598 (103,109's state, I-7, D-10): nobody can pass on what only instances of the judged instance's own site answer with.
+        if (answering.Count > 0 && answering.All(h => h.Name == site.Name) && PeerKeptInReplayByLostHistory(site, newest))
+        {
+            return new Missed(Gone.PeerInReplay, answering);
+        }
+
         if (answering.Count > 0)
         {
             return new Missed(pruned.Count == 0 && NobodyServes(site, seen, newest, prunedNamed) ? Gone.TurnedAwayReported : Gone.Answering, answering);
@@ -823,6 +842,18 @@ public sealed class Ledger
 
         return new Missed(Gone.Lost, []);
     }
+
+    /// <summary>
+    /// Seed 107,598 (I-7, D-10; the state recorded with seed 103,109): whether no instance of the other site is open and its newest is kept in
+    /// replay by lost history: it holds in the buffer, at or below the mark of its stream, a change that waits for a missing dependency.
+    /// Whether that replay is right is the invariant's to judge ("a restore left replaying"), not the ledger's.
+    /// </summary>
+    private bool PeerKeptInReplayByLostHistory(SiteRef site, HashSet<SiteRef> newest) =>
+        !_seen.Any(kv => kv.Key.Name != site.Name && kv.Value.Replication.Mode is SiteMode.Open or SiteMode.OpenDegraded)
+        && newest.FirstOrDefault(s => s.Name != site.Name) is { } peer && _seen.TryGetValue(peer, out var held)
+        && held.Replication is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } state
+        && state.Buffer.Any(b => b.Reason is BufferReason.MissingDependencies
+            && state.HighWaterMark.TryGetValue(b.Change.Coordinates.Stream, out var mark) && b.Change.Coordinates.Sequence.Value <= mark.Value);
 
     /// <summary>
     /// Seed 103,109 under decision 106 (the lead's ruling; I-7, K-1): whether no holder that answers would serve the instance judged. At

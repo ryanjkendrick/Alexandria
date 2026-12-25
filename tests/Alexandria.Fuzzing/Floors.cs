@@ -149,6 +149,8 @@ public static class Floors
         [Oracle.RebootedAtTheTrueTimeKey] = 1,
         // Seed 106,817 (T-5): held by s106817-a-jumped-clock-behind-maintenance.
         [Oracle.RebootedOnceOpenKey] = 1,
+        // Seed 107,463 (I-10): held by s107463-a-seed-beside-its-exporter-gone-back.
+        [Oracle.GoneBackRestoredForASeedKey] = 1,
         // Seeds 100,246 and 101,245 (ruling F-8): a site with no current instance not restored again beside a restore F-8 leaves
         // replaying; held by s100246-no-current-instance-left-to-f8 and s101245-no-current-instance-left-to-f8-skew.
         [Oracle.LeftToRetiredPeerHolderGoneKey] = 1,
@@ -267,9 +269,11 @@ public static class Floors
         // while D-10 leaves it replaying (ceiling 0 before it), the two of s102143-restore-held-by-a-project-only-a-seed-held, and
         // the two of s103109-restore-held-by-a-dependency-past-a-gap (three before decision 106, when a seed was held there); and
         // the seven that s100246-no-current-instance-left-to-f8 and its -skew sibling leave, under ruling F-8, at instances no
-        // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state.
-        [Ledger.HeldWhereNothingAnswers] = 16,
-        [Oracle.ReplayHeldForLostDependencyKey] = 3,
+        // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state; and the two that the
+        // restore of s107497-an-isolated-restore-behind-a-retired-newest writes as it adopts, held only by it while it replays.
+        [Ledger.HeldWhereNothingAnswers] = 18,
+        // The fourth is A's restore in s107598-each-site-to-be-seeded-from-the-other, before D-10's remedy.
+        [Oracle.ReplayHeldForLostDependencyKey] = 4,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
         // Seed 100,290: s100290-isolated-beside-an-older-peer-instance leaves B gone back beside A's isolated newest, which an older
@@ -296,6 +300,13 @@ public static class Floors
         // fixed set does not reach it.
         [Oracle.F63AtRest] = 0,
 
+        // Seed 107,497: that shape where the isolated restore stands behind a retired newest instance; held by
+        // s107497-an-isolated-restore-behind-a-retired-newest.
+        [Oracle.F63BehindARetiredNewestKey] = 1,
+
+        // Seed 107,598: the page, its revision and the label of s107598-each-site-to-be-seeded-from-the-other.
+        [Ledger.PeerInReplayByLostHistory] = 3,
+
         // Round eighteen, part ten (ruling F-1, seed 1300): skew held at rest by an instance that adopted no incarnation,
         // its acceptance at the convergence point refused as not adopted; the fixed set does not reach it.
         [Oracle.SkewHeldNotAdopted] = 0,
@@ -309,8 +320,9 @@ public static class Floors
         [Oracle.UnknownAtOlderReplayingKey] = 1,
 
         // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
-        // instance of the other site answers; met once by s105038-the-newest-fenced-beside-a-restore-left-to-f8.
-        [Oracle.OlderWithNoPeerAnswering] = 1,
+        // instance of the other site answers; met once each by s105038-the-newest-fenced-beside-a-restore-left-to-f8,
+        // s107497-an-isolated-restore-behind-a-retired-newest and s107598-each-site-to-be-seeded-from-the-other.
+        [Oracle.OlderWithNoPeerAnswering] = 3,
 
         // Seed 105,038: a change held only at the site of the instance judged, which is retired while no instance of its peer is open; the
         // same history, one change.
