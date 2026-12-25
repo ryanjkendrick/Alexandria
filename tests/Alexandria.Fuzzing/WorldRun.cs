@@ -191,6 +191,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int RebootedAtTheTrueTime { get; set; }
 
+    /// <summary>Seed 106,817: the same after the first settle, where the instance was in maintenance until then; counted and cleared alike.</summary>
+    public int RebootedOnceOpen { get; set; }
+
     /// <summary>
     /// Seed 104,295: how many times a convergence point seeded again such a site that no restore ever made; and seed 104,311: how
     /// many times it replaced a site's current instance, gone back behind a newest-numbered instance fenced as retired. The oracle

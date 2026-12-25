@@ -147,6 +147,8 @@ public static class Floors
         [Oracle.GoneBackBeforeTheCurrentReplacedKey] = 1,
         [Ledger.RetiredWhereNoPeerAnswers] = 1,
         [Oracle.RebootedAtTheTrueTimeKey] = 1,
+        // Seed 106,817 (T-5): held by s106817-a-jumped-clock-behind-maintenance.
+        [Oracle.RebootedOnceOpenKey] = 1,
         // Seeds 100,246 and 101,245 (ruling F-8): a site with no current instance not restored again beside a restore F-8 leaves
         // replaying; held by s100246-no-current-instance-left-to-f8 and s101245-no-current-instance-left-to-f8-skew.
         [Oracle.LeftToRetiredPeerHolderGoneKey] = 1,
@@ -285,7 +287,8 @@ public static class Floors
         // other with no open instance of either site in reach to hold what the other's mark needs; the fixed set does
         // not reach it. P1A-0 (decision 98, seed 100,091): s100091-two-restores-beside-an-older-peer-instance reaches it beside an
         // older instance of the peer, which is no way out since decision 98; it counts 2, and 1 of them beside that instance.
-        ["Excluded: a restore left replaying under decision 57's limit"] = 2,
+        // s107156-an-older-restore-left-replaying is that limit too, and counts 2: the newest instance of each site.
+        ["Excluded: a restore left replaying under decision 57's limit"] = 4,
         [Oracle.Decision57BesideOlderKey] = 1,
 
         // Round eighteen, part nine (seed 1085): finding 63's shape reached past the executor's check, a rejoining restore
@@ -300,6 +303,10 @@ public static class Floors
         // P1A-0 (seed 100,142): an unknown operation held at rest by an older instance opened isolated, its enabling at the
         // convergence point leaving it isolated; the fixed set does not reach it.
         [Oracle.UnknownAtOlderIsolatedKey] = 0,
+
+        // Seed 107,156 (decision 57's limit): an unknown operation held at rest by an older instance left replaying;
+        // s107156-an-older-restore-left-replaying counts 1.
+        [Oracle.UnknownAtOlderReplayingKey] = 1,
 
         // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
         // instance of the other site answers; met once by s105038-the-newest-fenced-beside-a-restore-left-to-f8.

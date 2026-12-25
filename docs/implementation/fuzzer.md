@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 181 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 183 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 181 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 183 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -205,7 +205,8 @@ never learn it is retired); every restore or seed in maintenance that has adopte
 pulled from its peer and completed (twice), every isolated
 one enabled; settled; a site the pruned-history check refused seeded again from its peer; then, until
 nothing changes and at most three times, peers registered again (a restore that opened may hold its
-peer deregistered), the skew deferred anywhere accepted (T-6, also at an instance still replaying),
+peer deregistered), a machine rebooted whose site, open since its restore, refuses writes for the true time (T-5, seed 106,817),
+the skew deferred anywhere accepted (T-6, also at an instance still replaying),
 every instance still in maintenance replayed and completed, and settled. The newest instance of a site
 is replayed from the newest instance of the other site that answers (runs, neither in maintenance nor open
 isolated) and holds what its mark still needs; failing one, from the newest that answers; failing any, from
@@ -2063,11 +2064,48 @@ clean, 598 compared to the end, three with findings. Run again with both correct
 | 106,817 | found as before, at step 181 | the convergence point. A#3 is in maintenance when the clocks are looked at, which hides that it takes the true time for a jumped clock, so its machine is not rebooted. Once open it refuses every write for the jump (T-5), the acceptance of the skew among them (T-6), and the five changes that B#4 wrote two hours ahead stay deferred, rightly (T-4). The site rows differ for that reason alone |
 | 107,156 | found as before, at steps 110, 196 and 225 | the invariant. A#4 and B#2 are both replaying and wait on each other (decision 57's limit), so nobody answers and no buffer is judged. A#4, the newest, is excused for the purge it holds as unknown; A#3, an older instance left replaying beside it, holds the same purge for the same reason and is not |
 
-The last two are not corrected here, and neither is one of the four of the range before.
+Neither of the last two is one of the four of the range before. Both have been corrected since ("Seeds 106,817 and 107,156", below).
 
 *Runs.* The project's 550 tests pass, 380 of them `FixedSeedTests`, in 1,422 s beside another engineer's runs. Seeds 106,001 to 106,020 were run with
 the default weights on the model's tree, before the guard of the forgery was changed: 20 clean, all compared to the end, in 1,343 s with traces
 written. The seeded faults were not run.
+
+## Seeds 106,817 and 107,156: the convergence point and the invariant, corrected
+
+Both were the fuzzer's own (the table above). Each has a history of its own in the fixed set, made by hand from what the trace showed, which
+gave the seed's findings on both sides before the correction and is clean after it; so is each seed, with every comparison.
+
+*106,817, the convergence point* (`s106817-a-jumped-clock-behind-maintenance`, 9 steps). A is restored on a machine 100 seconds slow and left
+before its replay; its clock is put right, which its guard takes for a jump (T-5); B writes two hours ahead. The clocks are looked at
+once, near the start, where a machine is rebooted if its site refuses writes for the jump at the true time (seed 104,509). A site in
+maintenance shows that as its reason instead. The look is now taken again in each of the last rounds, before the skew is accepted, and
+counted apart: `Convergence T-5: a machine rebooted whose site, open since its restore, calls the true time a jumped clock`, floor 1.
+
+What it lets through that it did not: a site that has opened, refuses its writes with `ClockJumped`, and has its wall clock at or behind the
+true time is given the reboot that T-5 names as the remedy. The condition is the one of 104,509, unchanged; only when it is asked is new. An
+instance still in maintenance is left, a clock ahead of the true time is put right and not rebooted, and no refusal for another reason is
+touched. What can be hidden: a side that refuses writes for a jump only after a restore opens, and wrongly, would now be rebooted out of it on
+both sides alike. The counter shows how often it is done, and a side that alone refuses is still found by the comparison of the two.
+
+*107,156, the invariant* (`s107156-an-older-restore-left-replaying`, 12 steps). Decision 57's limit: two restores wait on each other, nobody
+answers, and no buffer is judged. The excuse for what is held as unknown at rest covered the newest instance of a site only. It now covers an
+older one too (`OlderReplayingUnanswered`), counted as `Excluded: an unknown operation held at rest by an older instance left replaying under
+decision 57's limit`, ceiling 1. All of these must hold: the instance is itself in maintenance and replaying, and no isolated restore; its
+peer's newest instance is the same; and no instance of the peer answers, however old. The last is stricter than for the newest, which passes over a holder
+known as an older one: any exchange judges a buffer, a handshake too (T-4).
+
+What it lets through that it did not: a change held as unknown at such an instance and nothing else. What it holds for skew is reported,
+and so is a restore that is left. What can be hidden: a side that fails to release such a change when an exchange does come would not be seen at
+this instance while the limit lasts; it is seen at any instance that is answered. `PlantTests` shows that it refuses the same buffer at an
+instance shown open, at one shown not replaying, at one whose peer's newest answers, at one whose peer's older instance answers, and for skew.
+
+One shape near it is reported still, on purpose: an older instance that is open, never replaced, beside a newer one, with a purge it could not read when
+its peer was restored and stopped answering. The reducer met it on the way from 107,156.
+
+*Runs.* Seeds 106,661, 106,817 and 107,156 are clean and compared to the end with every comparison; the first takes neither correction, the
+second the reboot once, the third the excuse at each of its three convergence points. In the fixed set each correction acts in its own history alone, and the
+ceiling of the excuse of decision 57 itself is 4, from 2, since the history of 107,156 is that limit at both newest instances. The eight
+tests of `PlantTests` for the two take under a minute.
 
 ## Phase 1A: the fields of P1A-1
 

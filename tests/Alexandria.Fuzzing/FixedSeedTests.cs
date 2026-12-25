@@ -3765,6 +3765,33 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(16, "A", "B", "Handshake", [], 0, 0L, null, false, null),
             new ConvergeStep(17),
         ])),
+        ("s106817-a-jumped-clock-behind-maintenance", new History(106817UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ClockChangeStep(3, null, "Elapse", 3600L, false, 0L),
+            new TakeBackupStep(4, "A", "b4"),
+            new RestoreBackupStep(5, "b4", true, true, true, false, -100L),
+            new ClockChangeStep(6, "A", "Jump", 100L, false, 0L),
+            new ClockChangeStep(7, "B", "Elapse", 7200L, false, 0L),
+            new CreateLabelStep(8, "B", "l8", "two hours ahead"),
+            new ConvergeStep(9),
+        ])),
+        ("s107156-an-older-restore-left-replaying", new History(107156UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new CreatePageStep(3, "B", "g3", "r3", "p1", null, "purged"),
+            new SetBuildStep(4, "A", "Unknown:Page.Purge"),
+            new ExpungeStep(5, "B", ["g3"]),
+            new SettleStep(6, 20),
+            new TakeBackupStep(7, "A", "b7"),
+            new RestoreBackupStep(8, "b7", true, true, true, false, null),
+            new RestoreBackupStep(9, "b7", true, true, false, false, null),
+            new TakeBackupStep(10, "B", "b10"),
+            new RestoreBackupStep(11, "b10", true, true, true, false, null),
+            new ConvergeStep(12),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4492,6 +4519,19 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(11, Fuzzing.Facts.Outcome("A"), "pull Completed: PageRevision.AddRevision buffered ClockSkew"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: Page.Purge buffered UnknownOperation, AuditEvent.Create Applied"),
                 (16, Fuzzing.Facts.Outcome("A"), "pull Completed: ; from the buffer Page.Purge Applied, PageRevision.AddRevision NoOpPurged")],
+        },
+        ["s106817-a-jumped-clock-behind-maintenance"] = new(9, 0)
+        {
+            Counters = [Oracle.RebootedOnceOpenKey],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "A Stopped, A#2 Maintenance, B Open; alerts ClockJumped naming none, WallClockParted naming none"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Buffer("A")), "A Stopped, A#2 Open, B Open; buffer empty")],
+        },
+        ["s107156-an-older-restore-left-replaying"] = new(12, 0)
+        {
+            Counters = [Oracle.UnknownAtOlderReplayingKey],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A#2"), Fuzzing.Facts.Buffer("A#2"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Instances()),
+                "mode Maintenance, restore Replaying, high-water mark of 2 streams; buffer Page.Purge UnknownOperation; mode Maintenance, restore Replaying, high-water mark of 2 streams; "
+                + "mode Maintenance, restore Replaying, high-water mark of 0 streams; A Stopped, A#2 Maintenance, A#3 Maintenance, B Stopped, B#2 Maintenance")],
         },
         ["fields-of-files-and-texts"] = new(17, 0)
         {
