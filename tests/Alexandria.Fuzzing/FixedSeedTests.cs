@@ -3765,6 +3765,23 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(16, "A", "B", "Handshake", [], 0, 0L, null, false, null),
             new ConvergeStep(17),
         ])),
+        ("d139-a-purge-in-the-batch-behind-what-the-handshake-released", new History(8108UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(4, "B", "g4", "r4", "p1", null, "first"),
+            new PullStep(5, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new AddRevisionStep(6, "A", "r6", "g4", "r4", [], false, "more"),
+            new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new RestoreBackupStep(8, "b3", true, true, true, false, null),
+            new SetBuildStep(9, "A", "Unknown:Page.Create"),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ExpungeStep(11, "B", ["g4"]),
+            new SetBuildStep(12, "A", "Current"),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(14),
+        ])),
         ("s106817-a-jumped-clock-behind-maintenance", new History(106817UL, true,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -4519,6 +4536,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(11, Fuzzing.Facts.Outcome("A"), "pull Completed: PageRevision.AddRevision buffered ClockSkew"), (13, Fuzzing.Facts.Outcome("A"), "pull Completed: Page.Purge buffered UnknownOperation, AuditEvent.Create Applied"),
                 (16, Fuzzing.Facts.Outcome("A"), "pull Completed: ; from the buffer Page.Purge Applied, PageRevision.AddRevision NoOpPurged")],
+        },
+        ["d139-a-purge-in-the-batch-behind-what-the-handshake-released"] = new(14, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.Buffer("A"), "buffer PageRevision.AddRevision MissingDependencies, Page.Create UnknownOperation, PageRevision.AddRevision MissingDependencies"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Removals("A")),
+                    "pull Completed: Page.Purge Applied, AuditEvent.Create Applied; from the buffer Page.Create Applied, PageRevision.AddRevision Applied, PageRevision.AddRevision Applied; "
+                    + "removals Purge of Page PageRevision, Purge of Page PageRevision, Purge of Page Page")],
         },
         ["s106817-a-jumped-clock-behind-maintenance"] = new(9, 0)
         {
