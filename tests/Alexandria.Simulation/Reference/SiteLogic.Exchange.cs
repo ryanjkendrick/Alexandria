@@ -216,10 +216,11 @@ internal sealed partial class SiteLogic
     public static List<IncarnationEntry> Known(IEnumerable<IncarnationEntry> report) => [.. report.Where(e => !SaysNothingOfItsIncarnation(e))];
 
     /// <summary>
-    /// G-3, I-7: a change that its own rule rejected "is kept in the log", and is served from there as any change of the stream is, or the site whose stream it is could never
-    /// replay past it. A forged change that was rejected is no part of the stream: it moved no cursor, and its coordinates are none its origin reaches (I-10).
+    /// D-5, I-7 (decision 126): a change that was admitted and then rejected, for whatever reason, is a change of its stream as any other and is served; what was turned away at
+    /// admission is in no log. "A row above the received cursor of its stream, or above the last sequence written where the stream is the site's own, is no part of the stream:
+    /// it is not served, and does not count as where the stream is served from."
     /// </summary>
-    private static bool IsServed(ChangeRecord record) => !(record.Forged && record.Disposition is { Kind: DispositionKind.Rejected });
+    private bool IsServed(ChangeRecord record) => record.Envelope.Coordinates.Sequence <= Received(record.Stream);
 
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
     private Sequence ServedFrom(OriginStream stream)
