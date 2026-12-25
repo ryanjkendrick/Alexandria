@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.P0_15;
 using Alexandria.Replication.Tests.Spec.P1A_1;
@@ -205,6 +206,60 @@ public sealed class WaitingSetModelTests
 
         Assert.Single(report.Delivered).AssertDisposition(ChangeDisposition.Applied, "the set of the higher generation");
         report.FromBufferOf(set).AssertDisposition(ChangeDisposition.Discarded(5), "the set of the lower one");
+    }
+
+    // R-5, and the contract on SecondWrite: it writes "other content to the row the original created". What it gives keeps the form of the creation, and differs in one text that the
+    // row shows, so that a site that rejected the change and wrote it all the same would be seen to.
+    [RuleTheory("R-5", "D-7")]
+    [InlineData("revision", "Content")]
+    [InlineData("message", "Content")]
+    [InlineData("redacted message", "Role")]
+    [InlineData("audit event", "Action")]
+    [InlineData("document version", "FileName")]
+    public async Task R5_a_forged_second_write_says_something_else_in_the_form_of_the_creation(string history, string member)
+    {
+        await using var w = await ModelWorld();
+        var (project, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.Documents))).Value;
+        var document = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Doc", "doc.txt", "v0"))).Value;
+        var creation = (history switch
+        {
+            "revision" => (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, first, "second"))).Changes,
+            "audit event" => (await w.ActAssertCommitted(new WriteAuditEvent(w.A, w.Admin, AuditClass.Activity, "viewed") { Target = page })).Changes,
+            "document version" => (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, document.Document, document.Version, "v1") { FileName = "doc.txt" })).Changes,
+            _ => (await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.User, "question")
+            {
+                PromptSources = new ValueList<PromptSource>([new PromptSource(first, page)]),
+            })).Changes,
+        })[0];
+        if (history == "redacted message")
+        {
+            await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        }
+
+        await w.Settle();
+        var original = Body((await w.StoredChange(w.A, creation))!);
+        AssertSetup(original.ContainsKey("Redacted") == (history == "redacted message"), "the creation in the form asked for");
+
+        var forged = Assert.Single((await w.DeliverForged(w.B, creation, new Forgery.SecondWrite())).Delivered);
+
+        forged.Disposition.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.SecondWrite), "a second write");
+        var second = Body((await w.StoredChange(w.B, forged.Change))!);
+        Assert.Equal(original.Select(m => m.Key), second.Select(m => m.Key));
+        Assert.Equal([member], original.Where(m => !JsonNode.DeepEquals(m.Value, second[m.Key])).Select(m => m.Key));
+
+        static JsonObject Body(StoredChange change) => (JsonObject)JsonNode.Parse(change.Envelope.Payload!)!;
+    }
+
+    // The contract: "defined for a creation of a row of user history ... tests and generators forge it from nothing else". One that cannot say something else is thrown, and no
+    // delivery of what the row says already passes for it.
+    [RuleFact("R-5")]
+    public async Task R5_a_second_write_that_would_say_nothing_else_is_a_fault_of_the_test()
+    {
+        await using var w = await ModelWorld();
+        var label = await Forging.LabelAssertCommitted(w, w.A, "tag");
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => w.DeliverForged(w.B, label, new Forgery.SecondWrite()));
     }
 
     /// <summary>A copy at B of the set of a generation that A published and B has not received, under coordinates above all that A's stream reaches.</summary>
