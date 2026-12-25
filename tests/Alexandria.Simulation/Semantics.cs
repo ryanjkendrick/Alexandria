@@ -121,8 +121,8 @@
 //   Within an exchange a change waiting for a dependency is judged again at the end of the
 //   transaction that brings what it waits for, not at the moment that arrives: after every change
 //   of the batch, or of the part of a batch that a purge bounds (X-4). A batch's own changes are
-//   applied in their order first, and what waited does not go ahead of them; an embedding set
-//   waiting for a generation is judged again at the same point (D-5, decision 59). The changes of
+//   applied in their order first, and what waited does not go ahead of them (D-5, decision 59); an
+//   embedding set waiting for a generation comes after all else there (decision 141). The changes of
 //   a stream deferred for skew are judged again before each batch of that stream, never in the
 //   middle of one (T-4). Otherwise only `AcceptSkew` judges anything again (see "The turns and the
 //   parts of a judging", below). D-4 adds one case of its
@@ -136,14 +136,18 @@
 //   75): where the site
 //   itself creates the row a buffered change waits for, the change goes on waiting, and shows as it
 //   did, until the next exchange judges the buffer, or until something it waits for arrives.
-// - **The turns and the parts of a judging** (D-5, X-4; decisions 138 and 139). Whenever a site judges
+// - **The turns and the parts of a judging** (D-5, X-4; decisions 138 to 141). Whenever a site judges
 //   its buffer again, it takes the buffered changes in the order a pull takes them: ascending site
 //   identifier, then incarnation identifier, then sequence, not in the order they arrived, and
 //   whatever each waits for, clock skew included. Each has one turn.
 //   - One whose dependency was released before its turn is judged at its turn. One that at its turn
 //     depends on a change still in the buffer is judged at the end of the transaction that releases
-//     that, after every change that had its turn there; those so judged take the same order among
-//     themselves, and what waits for one of them comes after them all.
+//     that, after every change that had its turn there. Those so judged are taken in rounds. A round
+//     takes, in the same order, every one of them that waits for nothing more as the round begins; what
+//     waits for one of these, whatever else it waited for, is of a later round, until nothing more is
+//     released. An embedding set that waits for a generation is judged after the last round. A purge is
+//     never judged there: one that is released bounds the judging, as below, and one whose turn went by
+//     while it waited for a dependency, which no origin writes, is judged at its turn at the next exchange.
 //   - One that the skew check holds has had its turn. It stays held until the buffer is next judged for
 //     skew, though the clock has moved meanwhile, and so does every later change of its stream whose HLC
 //     is no lower, in the buffer or in the batch.
@@ -162,10 +166,10 @@
 // - **Between two transactions.** `Interrupted` performs an action and, once, at the first place between two
 //   transactions of one instance at which what it has committed shows a named moment, stops the instance,
 //   lets the transaction it is about to begin fail, or steps its clocks. The moment is of the change log (a
-//   change settled, a change held, a change of the instance's own) or of the instance's HLC, so that a test says where without
-//   knowing how a side divides its work: a side that commits everything at once reaches the moment only at
-//   the end of the action, and the outcome says so. The engine does it at `IInterleaving.Yield`, which
-//   every host awaits before each transaction.
+//   change settled, a change held, a change of the instance's own) or of the instance's HLC, so that a test
+//   says where without knowing how a side divides its work: a side that commits everything at once
+//   reaches the moment only at the end of the action, and the outcome says so. The engine does it at
+//   `IInterleaving.Yield`, which every host awaits before each transaction.
 // - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
 //   origin will never reach. It is admitted and judged like any received change and moves no
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is
@@ -236,10 +240,11 @@
 //    case 2), `Discarded` with the step of D-4, or `Rejected` with its reason: `SecondWrite` for R-5;
 //    `Fault` for D-7 case 3, and for a publication or an embedding set that gives another page or
 //    document than its source has, which the source's row, held by now, shows (for a set after step 2
-//    of D-4 and before its step 3; decision 136); `MalformedChunk` for a
-//    publication with a chunk that has not the form of G-3; `WrongOutputHash` for one whose chunks do
-//    not give the hash it carries; and a publication with a text R-9 refuses is rejected too. The last
-//    three and a contradiction depend on the change alone. All of them are judged before D-7's three
+//    of D-4 and before its step 3; decision 136); `MalformedChunk` for a publication with a chunk that
+//    has not the form of G-3; `Fault` for one with a text that R-9 refuses; and `WrongOutputHash` for one
+//    whose chunks do not give the hash it carries. Where more than one of these holds, the reason is the
+//    first in this order: a contradiction, the form, a refused text, the hash, another page or document
+//    (decision 140). All but the last depend on the change alone. All of them are judged before D-7's three
 //    cases are told apart, so a replay whose copy is at fault is rejected, not replayed, and the row it
 //    finds stays as it is (decision 127). Where the page the source has was purged first, the source's
 //    row is gone, nothing shows that the page given is another, and the change waits for its source

@@ -65,9 +65,6 @@ internal static class PayloadForms
     /// </summary>
     public static bool Contradicts(ChangeEnvelope change) => s_judged.GetValue(change, Judge).Contradicts;
 
-    /// <summary>Whether the payload of a change of this entity type can hold the member.</summary>
-    public static bool Knows(EntityKind kind, string member) => s_members.TryGetValue(kind.Name, out var members) && members.ContainsKey(member);
-
     private static Judged Judge(ChangeEnvelope change)
     {
         if (change.IsStub)

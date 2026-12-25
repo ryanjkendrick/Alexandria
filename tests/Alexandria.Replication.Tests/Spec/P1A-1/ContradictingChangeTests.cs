@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Storage;
 using Alexandria.Replication.Tests.Spec.P0_15;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
@@ -34,6 +35,8 @@ public sealed class ContradictingChangeTests
         PublicationWithoutSourceRoot,
         PublicationWithoutOutputHash,
         PublicationWithoutAChunksText,
+        PublicationWithANullChunk,
+        PublicationWithANullHeading,
         PublicationWithAnUnknownMember,
         SetWithoutSource,
         SetWithoutSourceRoot,
@@ -113,6 +116,8 @@ public sealed class ContradictingChangeTests
     [InlineData(Unreadable.PublicationWithoutSourceRoot)]
     [InlineData(Unreadable.PublicationWithoutOutputHash)]
     [InlineData(Unreadable.PublicationWithoutAChunksText)]
+    [InlineData(Unreadable.PublicationWithANullChunk)]
+    [InlineData(Unreadable.PublicationWithANullHeading)]
     [InlineData(Unreadable.PublicationWithAnUnknownMember)]
     [InlineData(Unreadable.SetWithoutSource)]
     [InlineData(Unreadable.SetWithoutSourceRoot)]
@@ -129,6 +134,8 @@ public sealed class ContradictingChangeTests
             Unreadable.PublicationWithoutSourceRoot or Unreadable.SetWithoutSourceRoot => new Forgery.NullValue("SourceRoot"),
             Unreadable.PublicationWithoutOutputHash or Unreadable.SetWithoutOutputHash => new Forgery.NullValue("OutputHash"),
             Unreadable.PublicationWithoutAChunksText => PublicationWith(ChunksOf("first"), ChunkFault.NullText),
+            Unreadable.PublicationWithANullChunk => PublicationWith(ChunksOf("first"), ChunkFault.NullChunk),
+            Unreadable.PublicationWithANullHeading => new Forgery.Publication(WithANullHeading(ChunksOf("first")), s.First.OutputHash),
             _ => new Forgery.UnknownMember("AddedByALaterBuild"),
         }));
 
@@ -146,10 +153,10 @@ public sealed class ContradictingChangeTests
     }
 
     // The page the source has was purged at B before the change came, so the source's row is gone and nothing shows
-    // that the page given is another (D-7). B expunges the source (D-10, X-2, X-7: rules the case does not list).
+    // that the page given is another (D-7, D-10). B expunges the source, which ends the wait (X-5) and takes the text (X-7).
     // Catches: the change applied, under a page that lives; the change rejected or a no-op by a guess; the wait that an
     // expunge of the source does not end, or that ends with the text still in the log.
-    [CaseFact("C-174", "D-7", "X-9", Phase = "1A")]
+    [CaseFact("C-174", "D-7", "D-10", "X-5", "X-7", "X-9", Phase = "1A")]
     public async Task C174_a_change_of_another_page_whose_own_page_was_purged_first_waits_until_its_source_is_expunged()
     {
         await using var w = await SpecWorld.TwoSites();
@@ -176,6 +183,9 @@ public sealed class ContradictingChangeTests
         Assert.Empty((await w.FindText(w.B, text)).Found);
         Assert.Empty((await w.Registers(w.B)).Generations);
     }
+
+    private static ValueList<ChunkContent> WithANullHeading(ValueList<ChunkContent> chunks) =>
+        new([chunks[0] with { Heading = new ValueList<string>([null!, "Start"]) }, .. chunks.Skip(1)]);
 
     private static bool OnAPublication(Faulty faulty) => faulty < Faulty.SetWithoutItsSourceInScope;
 

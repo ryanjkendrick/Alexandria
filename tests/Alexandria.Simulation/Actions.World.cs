@@ -399,7 +399,9 @@ public abstract record Forgery
 
     /// <summary>
     /// A publication that carries these chunks and this output hash, whether or not the one is the hash of the
-    /// other: a wrong hash (G-3), or a chunk without its form under the hash its chunks do give. A chunk's text,
+    /// other: a wrong hash (G-3; <see cref="RejectionReason.WrongOutputHash"/>), or, under the hash its chunks do
+    /// give, a chunk without its form (<see cref="RejectionReason.MalformedChunk"/>) or a text that R-9 refuses
+    /// (<see cref="RejectionReason.Fault"/>, decision 140). A chunk's text,
     /// heading trail, location, end or block may be null, and so may a whole chunk: a null where a value must be
     /// (D-9). Defined for a publication.
     /// </summary>
@@ -529,8 +531,11 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// <c>replication enable</c> after an isolated restore: the read-only incarnation call, a fresh
 /// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
 /// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
-/// enable changes nothing: refused for pruned history, the instance stays opened isolated and the alert says
-/// why (dispute 3; ruling of P0-17, finding 69). An enable refused at its fresh adoption reports the
+/// enable changes nothing but for the record of a stop: refused for pruned history, the instance stays opened
+/// isolated and the alert says why (dispute 3; ruling of P0-17, finding 69), and refused because it has gone
+/// back, it stops, as below. That record stores the running-time counter, each time an enabling is refused so;
+/// one refused for anything else, or that cannot reach its peer, records and stores nothing (T-5, K-2, decision
+/// 140), but for a refusal as deregistered (K-4). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
 /// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
 /// (K-4, decision 95). An instance that has gone back, isolated or not, answers an enabling for that,
@@ -548,7 +553,9 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// Ends a restore or seed stopped before its replay: checks that the cursors reached the high-water
 /// mark and nothing below it is buffered (or, at a seed, only what its exporter holds waiting for a
 /// missing dependency too: I-7, decision 106), and opens the instance; otherwise reports
-/// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance. An instance that learned
+/// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance. A restore that has received everything up
+/// to its mark, some of it waiting in the buffer, is replaying: what its peer has pruned does not stop it
+/// (I-7, decision 140). An instance that learned
 /// during its replay that its incarnation is retired does not open: it reports
 /// <see cref="RestoreStep.Replaying"/> with the refusal read-only, incarnation retired, and
 /// completing it again answers the same (I-8). Completing a restore or seed that is loaded and not
@@ -561,10 +568,13 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// unreachable, a refusal included; where none has answered since, it reaches the one its restore,
 /// its seed or its enabling was given. The link lasts for the life of the instance, across a stop and
 /// a start. Completing an instance that is already open answers <see cref="RestoreStep.Open"/> and
-/// changes nothing: it records nothing and stores nothing (K-2, decision 79). Completing one that
-/// stopped because it has gone back answers <see cref="RestoreStep.GoneBack"/> and asks nothing of
-/// the peer (I-10). A restore that rejoins, or an enabling, whose mark is reached but to which the
-/// peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>,
+/// changes nothing: it records nothing and stores nothing (K-2, decision 79). Completing one that had
+/// stopped before, because it has gone back (I-10) or at pruned history (I-7), answers
+/// <see cref="RestoreStep.GoneBack"/> or <see cref="RestoreStep.PrunedHistory"/> and nothing more: it asks
+/// nothing of the peer, takes no mark that is pending, clears no stop though the peer could serve again, and
+/// stores nothing. Any other completion of a restore that has adopted stores the running-time counter, the one
+/// at which the restore stops included (K-2, decision 140). A restore that rejoins, or an enabling, whose
+/// mark is reached but to which the peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>,
 /// or opens degraded where the operator acknowledged that at the load (I-6, I-10, decision 98).
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;

@@ -8,9 +8,15 @@ namespace Alexandria.Replication.Tests.Spec.Support;
 /// <summary>
 /// Assertions that compare the snapshots the contract says are comparable (Semantics.cs, "Where to
 /// assert a fact"), printing the paths at which they differ, and the "no content left" assertions.
+/// Of a generation whose publication one of the compared instances rejected nothing is claimed (N-3), nor of
+/// what is selected for its source while it is the lexically active one at either (G-6; decision 128): the
+/// comparison leaves out the generation's row and that selection, and nothing else. The rejections are read in
+/// the instances' logs, so one that was pruned is not known.
 /// </summary>
 public static class ConvergenceAssertions
 {
+    private static readonly ChangeType Publication = new(EntityKind.DerivationGeneration, OperationKind.PublishGeneration);
+
     /// <summary>
     /// <c>S(A) == S(B)</c>: the replicated state of the named instances is equal, registers and
     /// projections (P-1). There is no default: after a restore or seed the first instance of a site
@@ -25,7 +31,8 @@ public static class ConvergenceAssertions
         var state = await world.State(sites[0]);
         foreach (var other in sites.Skip(1))
         {
-            AssertSame(state, await world.State(other), $"S({sites[0]})", $"S({other})", "the replicated state (P-1)");
+            var (left, right) = await world.Comparable(sites[0], state, other, await world.State(other));
+            AssertSame(left, right, $"S({sites[0]})", $"S({other})", "the replicated state (P-1)");
         }
     }
 
@@ -33,7 +40,41 @@ public static class ConvergenceAssertions
     public static async Task AssertRegistersEqual(this SpecWorld world, SiteRef a, SiteRef b)
     {
         ArgumentNullException.ThrowIfNull(world);
-        AssertSame(await world.Registers(a), await world.Registers(b), $"S({a}).R", $"S({b}).R", "the registers (P-9 keeps them equal)");
+        var (left, right) = await world.Comparable(a, await world.State(a), b, await world.State(b));
+        AssertSame(left.Registers, right.Registers, $"S({a}).R", $"S({b}).R", "the registers (P-9 keeps them equal)");
+    }
+
+    /// <summary>The two states without what decision 128 claims nothing of; as they are where they agree, or where neither instance rejected a publication.</summary>
+    private static async Task<(ReplicatedState Left, ReplicatedState Right)> Comparable(
+        this SpecWorld world, SiteRef a, ReplicatedState left, SiteRef b, ReplicatedState right)
+    {
+        if (left == right)
+        {
+            return (left, right);
+        }
+
+        var rejected = (await world.Log(a)).Changes.Concat((await world.Log(b)).Changes)
+            .Where(c => c.Disposition is { Kind: DispositionKind.Rejected } && c.Envelope.Type == Publication)
+            .Select(c => c.Envelope.EntityId)
+            .ToHashSet();
+        if (rejected.Count == 0)
+        {
+            return (left, right);
+        }
+
+        var unclaimed = Selecting(left).Concat(Selecting(right)).ToHashSet();
+        return (Without(left), Without(right));
+
+        IEnumerable<EntityId> Selecting(ReplicatedState state) =>
+            state.Projections.Sources.Where(s => s.Value.LexicallyActiveGeneration is { } g && rejected.Contains(g.Id)).Select(s => s.Key);
+
+        ReplicatedState Without(ReplicatedState state) => new(
+            state.Registers with { Generations = new(state.Registers.Generations.Where(g => !rejected.Contains(g.Key))) },
+            state.Projections with
+            {
+                Sources = new(state.Projections.Sources.Select(s =>
+                    unclaimed.Contains(s.Key) ? KeyValuePair.Create(s.Key, s.Value with { LexicallyActiveGeneration = null }) : s)),
+            });
     }
 
     /// <summary>

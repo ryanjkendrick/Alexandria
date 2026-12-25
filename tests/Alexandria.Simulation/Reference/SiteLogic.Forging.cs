@@ -9,11 +9,24 @@ namespace Alexandria.Simulation.Reference;
 
 internal sealed partial class SiteLogic
 {
-    /// <summary>The kinds of row that have an update, a stub of one included (decision 55, finding 127): a second write forges an operation that is not a creation.</summary>
-    private static readonly HashSet<string> s_hasUpdate =
-    [
-        "Project", "Page", "Document", "Principal", "LocalCredential", "ModelProfile", "PageRevision", "DocumentVersion", "Message", "AuditEvent",
-    ];
+    /// <summary>
+    /// The kinds of row that have an update, a stub of one included (decision 55, finding 127), which a second write forges, and for each the texts of its creation that its row shows:
+    /// the first of them that the creation gives says something else in the second write. The row of a document version shows no content, which belongs to the blob store and gives the
+    /// hash and the size beside it; its file's name is a text of its own.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> s_textsOfTheRow = new()
+    {
+        ["PageRevision"] = ["Content"],
+        ["DocumentVersion"] = ["FileName"],
+        ["Message"] = ["Content"],
+        ["AuditEvent"] = ["Action"],
+        ["Project"] = ["Name"],
+        ["Page"] = ["Title"],
+        ["Document"] = ["Title"],
+        ["Principal"] = ["DisplayName"],
+        ["LocalCredential"] = ["PasswordHash", "SignInName"],
+        ["ModelProfile"] = ["Name"],
+    };
 
     /// <summary>A forged change: built from an original, admitted and judged like any received change, moving no cursor.</summary>
     public BatchOutcome ReceiveForged(ChangeEnvelope original, Forgery forgery)
@@ -80,12 +93,12 @@ internal sealed partial class SiteLogic
             case Forgery.OtherCoordinates or Forgery.ReusedCoordinates or Forgery.MaximalCounter:
                 return original;
             case Forgery.SecondWrite:
-                // A kind with no update stays what it was.
-                var operation = s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
-                var isTheSame = operation == original.Operation;
-                return With(original, operation: operation, payload: original is { IsStub: false, Payload: not null } && PayloadForms.Knows(original.EntityType, "Content")
-                    ? Altered(original, body => body["Content"] = "forged")
-                    : original.Payload, keepsPurge: isTheSame);
+                if (original.Operation == OperationKind.Purge || !s_textsOfTheRow.TryGetValue(original.EntityType.Name, out var texts))
+                {
+                    throw NotKnown();
+                }
+
+                return With(original, operation: OperationKind.Update, payload: original.IsStub ? original.Payload : Altered(original, body => SayOtherwise(body, texts)), keepsPurge: false);
             case Forgery.ExtraDependency extra:
                 return original.IsStub ? original : With(original, dependencies: original.Dependencies.Add(extra.Dependency)); // a stub carries no dependency.
             case Forgery.Publication publication:
@@ -124,6 +137,24 @@ internal sealed partial class SiteLogic
                 return With(original, id: other.SetIdentifier, payload: Altered(original, body => body["Generation"] = Payload.Ref(other.Generation)));
             default:
                 throw NotKnown();
+        }
+
+        // "Writing other content to the row the original created": the payload keeps its members, and one text says something else.
+        void SayOtherwise(JsonObject body, string[] texts)
+        {
+            if (texts.FirstOrDefault(t => Reading.Text(body[t]) is not null) is { } text)
+            {
+                body[text] = $"forged {Payload.Str(body, text)}";
+            }
+            else if (body["Redacted"] is not null)
+            {
+                // X-7: a message in its redacted form has no content to say otherwise, and stays redacted; whose it was is what its row still says of it.
+                body["Role"] = Payload.Str(body, "Role") == nameof(MessageRole.User) ? nameof(MessageRole.Assistant) : nameof(MessageRole.User);
+            }
+            else
+            {
+                throw NotKnown();
+            }
         }
 
         bool IsDerived() => !original.IsStub && (original.Operation == OperationKind.PublishGeneration || original.Operation == OperationKind.PublishEmbeddings);

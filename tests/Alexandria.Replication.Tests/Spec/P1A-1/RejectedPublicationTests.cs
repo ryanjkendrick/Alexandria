@@ -11,7 +11,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // C-169 (G-3, decision 128): a site that rejected the origin's publication has of the source what it had before,
 // and may publish that generation itself. Its row then stands beside the origin's, and nothing is claimed of the
 // two until the origin publishes a newer generation. No test here compares the two rows, or what the two sites
-// select while the rejected generation is the active one, but with what each site published itself.
+// select while the rejected generation is the active one, but with what each site published itself; the shared
+// assertion of convergence leaves both out, and nothing else.
 public sealed class RejectedPublicationTests
 {
     // A is the origin of two sources. Both sites hold an older generation of the first and none of the second. A
@@ -86,6 +87,8 @@ public sealed class RejectedPublicationTests
         Assert.Equal(rowOfA, (await w.Registers(w.A)).Generations[generation.Id]);
         await AssertAnswers(w, w.A, d.Revision, generation, ChunksOf("right"));
         await AssertAlertNames(w, atA);
+        Assert.NotEqual(await w.State(w.A), await w.State(w.B));
+        await w.AssertConverged(w.A, w.B);
         if (sameChunks)
         {
             // Step 6 of D-4: B's row holds the hash that A's has, and B holds the chunks.
@@ -95,7 +98,9 @@ public sealed class RejectedPublicationTests
         }
 
         var newer = await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, ChunksOf("newer"), extractor: 2);
+        await Assert.ThrowsAnyAsync<Exception>(() => w.AssertConverged(w.A, w.B)); // B has not received the newer one.
         await w.Settle();
+        await w.AssertConverged(w.A, w.B);
 
         foreach (var site in new[] { w.A, w.B })
         {

@@ -95,8 +95,12 @@ internal static class Forging
     }
 
     /// <summary>The rejection that a publication with this fault meets (D-7).</summary>
-    public static ChangeDisposition RejectionOf(ChunkFault fault) => ChangeDisposition.Rejected(
-        fault == ChunkFault.AnotherText ? RejectionReason.WrongOutputHash : RejectionReason.MalformedChunk);
+    public static ChangeDisposition RejectionOf(ChunkFault fault) => ChangeDisposition.Rejected(fault switch
+    {
+        ChunkFault.AnotherText => RejectionReason.WrongOutputHash,
+        ChunkFault.RefusedText => RejectionReason.Fault,
+        _ => RejectionReason.MalformedChunk,
+    });
 
     /// <summary>A chunking configuration, a project and a page with its first revision, all created at one site.</summary>
     public static async Task<Paged> PageAssertCommitted(SpecWorld w, SiteRef site)

@@ -166,7 +166,9 @@ public abstract record PrincipalSpec
         /// asked. A creation writes the register only where the directory has it disabled (R-2, decision 130), so
         /// one from an entry that is not disabled leaves it without an HLC
         /// (<see cref="PrincipalView.Unwritten"/>). At a site that holds the row, what the entry says is written
-        /// where it differs from the stored value, and otherwise nothing is (N-2).
+        /// where it differs from the stored value, the name and this in one update, and otherwise nothing is
+        /// (N-2). An entry that was not asked says nothing of it, so it is neither compared nor written (R-2,
+        /// decision 140).
         /// </summary>
         public Edit<bool> IsDisabled { get; init; }
     }
