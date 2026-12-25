@@ -2190,6 +2190,9 @@ state. What can be hidden: a loss that shows only once that instance is replaced
 reason is still found, by the invariant. `LedgerTests` shows that the change is owed where the other site's newest is shown open, not replaying,
 or waiting for skew instead.
 
+*Runs, on SQLite.* The three seeds, every comparison: clean and compared to the end; 107,598 now goes past step 185, where its findings ended it
+before. The whole fuzzing project: 579 passed in 989 s. The seeded faults and the rest of the range were not run again after the corrections.
+
 ## Phase 1A: the fields of P1A-1
 
 **No excuse stands.** While the model was ahead of the product, four known disagreements excused what P1A-1 (the schema) added: the
