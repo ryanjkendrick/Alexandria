@@ -205,9 +205,11 @@ production code is given offers both monotonic readings, so the harness controls
 explains the consequence: both sites then carry the same future physical component, which is safe
 for convergence, and the receiver's own clock is effectively ahead by that amount until wall time
 catches up. It is run at the deferring site, and once is enough when the origin's clock has been
-corrected. It is not a standing exemption: while the origin's clock still runs ahead, a later
-change of that origin more than the bound past the receiver's reference time is deferred again,
-and the remedy is to correct the origin's clock (T-6).
+corrected. It is not a standing exemption: while the origin's clock still runs ahead, a later change
+of that origin more than the bound past the receiver's reference time is deferred again, and the
+remedy is to correct the origin's clock (T-6). The clock is raised and the audit event written
+first, in one transaction; the changes are judged after it, each purge in a transaction of its own
+(X-4).
 
 HLC is required from the first release, even on a single site, so that history written before a
 second site exists is orderable when replication is enabled.
@@ -293,10 +295,12 @@ has caught up on B's stream. Rules D-1 to D-10 in
 
 - Each change is judged in a **fixed order** (D-7): the purge check, then clock skew, then an
   unknown type or removal version, then dependencies, and only then is it applied by its own rule. A
-  text that no site may store is replaced as the payload is read, and reported (R-9). Before it is
-  judged a change is admitted or turned away: one above a fence is rejected, and one already held is
-  skipped. A change moves the site's clock only once it has passed the skew check (T-3), so a no-op
-  stamped far ahead cannot carry the receiver past the skew bound.
+  publication or an embedding set that contradicts itself is rejected before its dependencies are
+  asked for. A text that no site may store is replaced as the payload is read, and reported (R-9).
+  Before it is judged a change is admitted or turned away: one above a fence is rejected, and one
+  already held is skipped. A change moves the site's clock only once it has passed the skew check
+  (T-3), or once the override has accepted it (T-6), so a no-op stamped far ahead cannot carry the
+  receiver past the skew bound.
 - A change is **buffered** until what it names exists, live, tombstoned or purged (D-1, D-2).
   Graph edges are dependencies, so a projection is never computed over a partial graph (D-3).
 - An embedding set is judged against the state of rows, never against a change identifier
@@ -323,12 +327,13 @@ has caught up on B's stream. Rules D-1 to D-10 in
 
   The order is fixed: **advisory locks first, in key order, then the site counter**. A purge does
   its removals, redactions and stubs under its advisory lock and takes the counter only for the
-  purge row, its change and the index events, so it neither waits for the counter while holding
-  rows nor holds the counter across a bulk removal. The applier commits its batch before a
-  `Purge` and starts another after it, so each purge is a transaction of its own (X-4) and
-  purging a project of ten thousand pages never holds ten thousand locks. A project's own purge
-  is written under the project's exclusive lock only once the project holds nothing more at the
-  issuing site; until then the site purges what it finds and looks again.
+  purge row, its change and the index events, so it neither waits for the counter while holding rows
+  nor holds the counter across a bulk removal. The applier commits its batch before a `Purge` and
+  starts another after it, and does the same where a judging of the buffer releases one, so each
+  purge is a transaction of its own (X-4) and purging a project of ten thousand pages never holds
+  ten thousand locks. A project's own purge is written under the project's exclusive lock only once
+  the project holds nothing more at the issuing site; until then the site purges what it finds and
+  looks again.
 
   These transactions run at **read committed**: under a snapshot taken before the wait, a writer
   would miss a purge that committed meanwhile. The backup's snapshot is a reader and takes no
@@ -408,12 +413,12 @@ only needs outbound access), resumable, and works across firewalls that allow on
    cannot remove a blob between the presence check and the apply (see the blob store rules in
    [backup-and-disaster-recovery.md](backup-and-disaster-recovery.md#garbage-collection-barrier)).
 4. It applies the changes in `Sequence` order per origin inside a transaction, judging each in the
-   fixed order of D-7, buffering those with unmet dependencies or excessive clock skew, and
-   advances the received cursor. A `Purge` is applied in a transaction of its own: the applier
-   commits the batch before it and starts another after it (X-4). Application is idempotent (a
-   change already seen by `Id`, and the creation of an immutable row a seed already delivered,
-   are skipped; D-7), so a crash mid-batch is safe. The buffer is judged again in every
-   exchange, one that is only a handshake included (T-4).
+   fixed order of D-7, buffering those with unmet dependencies or excessive clock skew, and advances
+   the received cursor. A `Purge` is applied in a transaction of its own: the applier commits the
+   batch before it and starts another after it, and does the same where a judging of the buffer
+   releases one (X-4). Application is idempotent (a change already seen by `Id`, and the creation of
+   an immutable row a seed already delivered, are skipped; D-7), so a crash mid-batch is safe. The
+   buffer is judged again in every exchange, one that is only a handshake included (T-4).
 5. It records lag per origin for the dashboard: zero when the applied watermark has reached the
    head the peer reported, and otherwise its own wall clock less the `CreatedAt` of the change at
    the applied watermark, which the cursor keeps because the log is pruned and a seed carries
