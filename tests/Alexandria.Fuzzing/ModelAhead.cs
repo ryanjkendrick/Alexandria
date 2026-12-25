@@ -41,6 +41,13 @@ public static partial class ModelAhead
     public static ProductBehind StillDeferredNotSaid { get; } = new(139, "Awaits the product, decision 139: the override does not say that no change is still deferred",
         "an answer of null where the model answers 0; any other number is compared");
 
+    /// <summary>
+    /// A purge released from the buffer has a transaction of its own, so what passes the skew check before it and is released after it leaves the buffer in a later
+    /// transaction than the one it moved the clock in, and says so. The product judges the buffer in one transaction. Taken only in an outcome in which a purge left the buffer.
+    /// </summary>
+    public static ProductBehind JudgedInOneTransaction { get; } = new(139, "Awaits the product, decision 139: a change released in the transaction in which it moved the clock, beside a released purge",
+        "MovedClock of a change released from the buffer, true in the product and false in the model, everything else of the entry being equal");
+
     /// <summary>The view of a held generation shows its chunks, field by field. The product's shows none yet; that chunks are held, and their hash, is compared.</summary>
     public static ProductBehind ChunksNotShown { get; } = new(129, "Awaits the product, the contract's words for decision 129: the chunks of a held generation not shown",
         "the fields of the chunks held, which the product's adapter does not show; the hash of them is compared");
@@ -54,7 +61,7 @@ public static partial class ModelAhead
         "the reading of the last corroboration at the site that was asked, where the model's is that of the refused exchange");
 
     public static IReadOnlyList<ProductBehind> All { get; } =
-        [StampedDefault, StampedDefaultWon, NothingGiven, StillDeferredNotSaid, ChunksNotShown, BelowTheCallersMinimum];
+        [StampedDefault, StampedDefaultWon, NothingGiven, StillDeferredNotSaid, JudgedInOneTransaction, ChunksNotShown, BelowTheCallersMinimum];
 
     /// <summary>Those that are taken line by line (<see cref="KnownDisagreement"/>); <see cref="KnownDisagreements.All"/> is this list and nothing else.</summary>
     public static IReadOnlyList<KnownDisagreement> Lines { get; } =
@@ -62,10 +69,21 @@ public static partial class ModelAhead
         new(StillDeferredNotSaid.Key,
             line => line.EndsWith("outcome.StillDeferred = null", StringComparison.Ordinal) ? line[..^4] + "none" : null,
             line => line.EndsWith("outcome.StillDeferred = 0", StringComparison.Ordinal) ? line[..^1] + "none" : null),
+        new(JudgedInOneTransaction.Key,
+            line => Released().IsMatch(line) && line.Contains(", MovedClock=true, ", StringComparison.Ordinal) ? line : null,
+            line => Released().IsMatch(line) ? line.Replace(", MovedClock=false, ", ", MovedClock=true, ", StringComparison.Ordinal) : null),
         new(ChunksNotShown.Key,
             line => HeldChunks().IsMatch(line) && line.Contains("= HeldGeneration{Chunks=null, ChunksHash=", StringComparison.Ordinal) ? line : null,
             line => HeldChunks().IsMatch(line) ? HeldChunks().Replace(line, "$1null$2") : null),
     ];
+
+    /// <summary>The line excuses that hold for an outcome of these lines: that of <see cref="JudgedInOneTransaction"/> only where a purge left the buffer.</summary>
+    public static IReadOnlyList<KnownDisagreement> Applying(IReadOnlyList<KnownDisagreement> excuses, IReadOnlyList<string> outcome) =>
+        outcome.Any(l => Released().IsMatch(l) && l.Contains(".Purge}", StringComparison.Ordinal)) ? excuses : [.. excuses.Where(e => e.Name != JudgedInOneTransaction.Key)];
+
+    /// <summary>A change that left the buffer with a disposition, in an exchange's outcome, also in one of a race.</summary>
+    [GeneratedRegex(@"^(first |second )?released DeliveredChange\{Buffered=null, ")]
+    private static partial Regex Released();
 
     [GeneratedRegex(@"^(Derived\.Generations\[[^\]]*\] = HeldGeneration\{Chunks=).*(, ChunksHash=[^,]*, ChunksPresent=true, FullTextIndexed=\w+, Generation=[^,]*\})$", RegexOptions.Singleline)]
     private static partial Regex HeldChunks();

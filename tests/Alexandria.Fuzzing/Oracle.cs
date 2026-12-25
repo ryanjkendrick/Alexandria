@@ -1066,14 +1066,14 @@ public static partial class Oracle
 
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
-        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model, IReadOnlyList<string> compared)
         {
             if (product.Count == 0 && model.Count == 0)
             {
                 return (product, model);
             }
 
-            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
+            var (p, m, excused) = KnownDisagreement.Apply(ModelAhead.Applying(options.Excuses, compared), product, model);
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
@@ -3429,7 +3429,7 @@ public static partial class Oracle
         {
             var po = Marked(_pairing.Product, () => OutcomeLines(p, _pairing.Product)).Where(l => !IsBuildDetail(l)).ToList();
             var mo = Marked(_pairing.Model, () => OutcomeLines(m, _pairing.Model)).Where(l => !IsBuildDetail(l)).ToList();
-            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
+            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight, mo);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
@@ -3478,7 +3478,7 @@ public static partial class Oracle
             var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
             var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
-            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight, []);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 // R8 of the review: the finding keeps every differing line, which the reducer matches; the text

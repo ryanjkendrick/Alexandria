@@ -60,8 +60,9 @@ public sealed class ModelAheadTests(ITestOutputHelper output)
     {
         var report = await Run(LeftOutThenWritten);
         Assert.False(report.Failed, report.Summary());
-        // The principal's IsDisabled; the credential's name, IsEnabled, IsBreakGlass and MustChangePassword; the policy's IsRestricted.
-        Assert.Equal(6, report.Coverage[ModelAhead.StampedDefault.Key]);
+        // The principal's IsDisabled; the credential's name, IsEnabled, IsBreakGlass and MustChangePassword; the policy's IsRestricted. The
+        // administrator, whose creation and credential the build makes so, has the first five too.
+        Assert.Equal(11, report.Coverage[ModelAhead.StampedDefault.Key]);
         Assert.Equal(0, report.Coverage[ModelAhead.StampedDefaultWon.Key]);
     }
 
@@ -156,11 +157,11 @@ public sealed class ModelAheadTests(ITestOutputHelper output)
     /// <summary>The same with the later write shown lost: B's default stands over a value written after it.</summary>
     [Fact]
     public Task A_stamped_default_over_a_later_value_is_reported() =>
-        AssertReported(MadeAtBothSites, "State differs at State.Registers.Credentials", 9, inner => new PlantedWorld(inner)
+        AssertReported(MadeAtBothSites, "State differs at State.Registers.Credentials", 8, inner => new PlantedWorld(inner)
         {
             State = (_, state) => state with
             {
-                Registers = EachCredential(state.Registers, c => c.IsEnabled.Value || c.IsEnabled.Hlc < c.PasswordHash.Hlc ? c : c with { IsEnabled = new(true, c.PasswordHash.Hlc) }),
+                Registers = EachCredential(state.Registers, c => c.IsEnabled.Value || c.IsEnabled.Hlc <= c.PasswordHash.Hlc ? c : c with { IsEnabled = new(true, c.PasswordHash.Hlc) }),
             },
         });
 
@@ -189,7 +190,7 @@ public sealed class ModelAheadTests(ITestOutputHelper output)
     /// <summary>A label at B, two hours ahead, held for skew at A and accepted there.</summary>
     private static History Accepted { get; } = new(139UL, true,
     [
-        new ClockChangeStep(1, "B", "Jump", 7200L, false, 0L),
+        new ClockChangeStep(1, "B", "Reboot", 0L, true, 7200L),
         new CreateLabelStep(2, "B", "l2", "ahead"),
         new PullStep(3, "A", "B", "Everything", [], 0, 0L, null, false, null),
         new AcceptSkewStep(4, "A", "B"),
@@ -209,12 +210,34 @@ public sealed class ModelAheadTests(ITestOutputHelper output)
         Assert.Equal(said is null ? 1 : 0, report.Coverage[ModelAhead.StillDeferredNotSaid.Key]);
     }
 
+    /// <summary>The flag of a released change is left out only in the product's direction, for the same entry, in an outcome in which a purge left the buffer.</summary>
+    [Fact]
+    public void Only_the_flag_of_a_change_released_beside_a_released_purge_is_left_out()
+    {
+        const string Purge = "released DeliveredChange{Buffered=null, Change=ch(#2 b), Disposition=ChangeDisposition{Kind=Applied}, MovedClock=true, Type=Page.Purge}";
+        static string Entry(bool moved, string kind = "Applied", string of = "released") =>
+            $"{of} DeliveredChange{{Buffered=null, Change=ch(#1 a), Disposition=ChangeDisposition{{Kind={kind}}}, MovedClock={(moved ? "true" : "false")}, Type=Page.Create}}";
+        static int Left(string product, string model, params string[] outcome)
+        {
+            var (p, m, _) = KnownDisagreement.Apply(ModelAhead.Applying(KnownDisagreements.All, outcome), [product], [model]);
+            return p.Count + m.Count;
+        }
+
+        Assert.Equal(0, Left(Entry(true), Entry(false), Purge));
+        Assert.Equal(2, Left(Entry(true), Entry(false), Entry(false)));
+        Assert.Equal(2, Left(Entry(false), Entry(true), Purge));
+        Assert.Equal(2, Left(Entry(true), Entry(false, "Superseded"), Purge));
+        Assert.Equal(2, Left(Entry(true, of: "delivered"), Entry(false, of: "delivered"), Purge));
+    }
+
     private static History Published { get; } = new(129UL, true,
     [
         new CreateProjectStep(1, "A", "p1", "ops"),
-        new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text"),
-        new PublishGenerationStep(3, "A", "n3", "r2", "g2", 1, 1, "k1", ["chunk one", "chunk two"]),
-        new ConvergeStep(4),
+        new CreateChunkingConfigurationStep(2, "A", "k2", 0),
+        new SetActiveConfigurationStep(3, "A", "k2"),
+        new CreatePageStep(4, "A", "g4", "r4", "p1", null, "text"),
+        new PublishGenerationStep(5, "A", "n5", "r4", "g4", 1, 1, "k2", ["chunk one", "chunk two"]),
+        new ConvergeStep(6),
     ]);
 
     [Theory]
