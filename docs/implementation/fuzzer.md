@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 175 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 176 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 175 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 176 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -1931,6 +1931,69 @@ or set a clock none of the three steps is taken, and all 66 are clean.
 *Runs.* The whole of `FixedSeedTests` passes, 358 tests in 571 s, over the budget of 300 s as before; `InstrumentTests`, `LedgerTests`
 and `PlantTests` pass, 131. 104,136 is clean and compared to the end. The seeded faults were not run for this change.
 
+## Seeds 106,001 to 106,600: four with findings, traced
+
+The hosted survey drew the first range whose steps carry the fields of P1A-1 (see "Phase 1A: the fields of P1A-1"), over the tree of
+P1A-1 as merged: 596 clean, 597 compared to the end. Its seeded faults were all found, and each of the twelve baselines ran 192 histories, in
+439 s to 864 s. The four are three faults of the model, which are recorded and not corrected here (`KnownFindingTests`), and one of the
+fuzzer's own, corrected here. None needs the new fields, none is a point of decisions 126 to 134, and the product keeps the rules in all four.
+
+| Seed | What was found | Side | Steps |
+|---|---|---|---|
+| 106,221 | the convergence point never asks the instance that a restore knows as its peer's current one, so the restore waits for ever | the fuzzer; corrected | 19 |
+| 106,242 | the rule version of a request from an older instance of the peer is kept | the model (K-1, X-3, P-9) | 6 |
+| 106,393 | a creation replayed onto its own row is recorded as superseded | the model (D-7) | 9 |
+| 106,516 | a change released from the buffer is a no-op because of a purge that is released after it | the model (D-5, X-2) | 9 |
+
+*106,221.* B#2's incarnation is B's current one. B#2 is put back, writes another change where A holds the lost one, and does not know
+that it has gone back. B#3, restored from it, opens degraded while A is stopped, and has gone back by A's next pull; A learns nothing of
+it. A writes a change that the older B#1 alone receives, and is restored from before it. The restore knows B#2's incarnation as B's
+current one and may not open before that has reported to it, "whatever its mark says" (I-6, I-10). Both sides leave it in replay, and
+rightly. An operator would point it at B#2. The convergence point asked B#3, the newest, and B#1, which holds what the mark needs, and
+never B#2; and since B#2 still answered, it did not restore A again either. The invariant is right to ask that a restore ends, given a convergence
+point that does what an operator can.
+
+*The correction.* Where a rejoining restore would be replayed from an instance it knows as an older one, and the peer's newest does not answer,
+the instance that answers and writes under the incarnation the restore knows as current is pulled first (`CurrentBehindANewer`). It is
+counted as `Convergence I-10: a replay pulled the peer's current instance, behind a newest that answers nobody, before an older one`,
+with a floor of 1. Here B#2 is shown that it has gone back, A is restored again, degraded, and B is replaced by a seed: the steps the
+point has for that already. The reduced history is in the fixed set, 176 in all, as
+`s106221-the-current-instance-behind-a-newest-gone-back`. It and the whole seed are clean and compared to the end, with every comparison.
+
+*106,242.* B is backed up; A is restored beside itself; the older A#1 pulls from B, which fences it and tells it of A#2. B is put back to
+the backup, so it knows A#1 as current again. A#1 pulls once more, and its request names A#2's incarnation. K-1 keeps "the last report made
+by the incarnation it knows as that peer's current one, once it has merged what the request says of incarnations", and X-3 holds the rule
+version of a request to the same. The product decides after the merge and keeps nothing. The model writes the version a first time by what
+it knew before the merge, which is right only for a request refused for its version (P-9), and never takes it back. It is seen only where the
+site holds no version of the peer, or another one.
+
+*106,393.* B cannot read one change of A's and buffers it. A then creates a row and writes it again, and is seeded from B. The seed
+holds the row, and A pulls the stream again from before the buffered change, the creation in it. D-7: "The row is present with the same
+origin coordinates: skipped. Only the coordinates are compared." The product records it as replayed. The model compares coordinates only
+for the kinds whose view shows an origin; for the others it asks whether a register still holds the creation's HLC, and where later
+writes took them all it says superseded. The seed shows it for a credential, whose registers were all taken by a creation at the other site.
+One site and nine steps show it for a credential, a profile's access restriction, a setting and a project's model policy, and the
+recorded history (19 steps) holds all four. Only the record of the change differs, no row. Decision 130 does not cause it and will make it more
+common: a credential's creation will write fewer registers, so fewer later writes take them all.
+
+*106,516.* A cannot read `PageRevision.AddRevision`, and its peer implements a higher removal version for a page. A buffers a page's
+revision and then the page's purge, and both are released when its build is changed. D-5 has a buffer judged "by site, then incarnation, then
+sequence", so the revision comes first, and X-2 makes a change a no-op when what it names "is in the purge set", which it is not yet. The
+product applies the revision, then the purge, which removes its row and records the removal. The model takes every purge that is ready into
+the purge set before it judges anything, so the revision is a no-op and no removal is recorded. The rows end the same; the disposition and
+the record of removals do not.
+
+*How they are recorded.* Each entry of `KnownFindingTests` takes its finding only where the model's lines, the one value read as the rule
+has it, are the product's lines: the disposition of a creation of those four kinds; the version of a peer of which nothing else is held;
+the disposition of a revision, and the one removal of its row. A test shows that each refuses other differences. No other run knows of them, so a
+survey that draws the same shapes reports them.
+
+*What the seeds mean.* `GeneratorBoundaryTests` now holds the histories of 106,001 to 106,600 by their hash, as it does the range before.
+
+*Runs.* The project's 542 tests pass, 370 of them `FixedSeedTests`, in 859 s. `FixedSeedTests` alone took 350 s, beside another
+engineer's run for a part of it. The correction acts in one fixed history, the new one. The seeded faults were not run again, and of the
+range only 106,221 was run with the correction.
+
 ## Phase 1A: the fields of P1A-1
 
 **No excuse stands.** While the model was ahead of the product, four known disagreements excused what P1A-1 (the schema) added: the
@@ -2092,7 +2155,7 @@ Of the range, 56 seeds (105,057 to 105,112) are clean and compared to the end, w
 any of them, so they show only that nothing else moved. The whole seeds 105,038 and 105,382, where they act, and 100,246 and 101,245,
 which are in ruling F-8's state too, are clean and compared to the end with the last form.
 
-*Known findings.* `KnownFindingTests` holds 105,422 (and, since, the blank media type of decision 134). It fails only where a history finds something else than recorded, and
+*Known findings.* `KnownFindingTests` holds 105,422 (and, since, the blank media type of decision 134 and three of the seeds 106,001 to 106,600). It fails only where a history finds something else than recorded, and
 says so when one is clean, which then belongs in the fixed set. The histories of A, B and D of the seeds 104,001 to 104,600 could go there too; they were not added.
 
 ## Round twenty-one

@@ -329,6 +329,12 @@ public static partial class Oracle
     public const string CurrentPulledBeforeAnOlderKey = "Convergence I-10: a replay pulled the peer's newest instance before an older one";
 
     /// <summary>
+    /// Seed 106,221 (I-10): the same where the peer's newest instance answers nobody, and the one that writes under the incarnation
+    /// the restore knows as the peer's current one is another.
+    /// </summary>
+    public const string CurrentBehindANewerPulledKey = "Convergence I-10: a replay pulled the peer's current instance, behind a newest that answers nobody, before an older one";
+
+    /// <summary>
     /// Decision 98 (seeds 100,086 and 101,234): a replay at the convergence point from an instance of the peer the restore does not
     /// know as older, passing over a later-numbered instance that holds what the mark needs but that it knows as older.
     /// </summary>
@@ -959,6 +965,8 @@ public static partial class Oracle
             }
 
             world.CurrentPulledBeforeAnOlder = 0;
+            coverage.Count(CurrentBehindANewerPulledKey, world.CurrentBehindANewerPulled);
+            world.CurrentBehindANewerPulled = 0;
 
             // Ruling F-10: each seed the convergence point exported from an instance of the other site other than its newest.
             for (var i = 0; i < world.SeedsFromOtherThanNewest; i++)
@@ -2278,7 +2286,39 @@ public static partial class Oracle
                 await perform(Pull.Everything(site, newest));
             }
 
+            else if (await CurrentBehindANewer(world, site, peer) is { } current)
+            {
+                // Seed 106,221: the peer's current incarnation, as the restore knows it, may be written under by an instance that is not
+                // the peer's newest: it is the one whose report the restore waits for, and is asked as well.
+                world.CurrentBehindANewerPulled++;
+                await perform(Pull.Everything(site, current));
+            }
+
             await perform(Pull.Everything(site, peer));
+        }
+
+        /// <summary>
+        /// Seed 106,221 (I-6, I-10): for a rejoining restore, the newest of its site, that would be replayed from an instance it knows as
+        /// an older one of its peer while the peer's newest answers nobody: the instance that answers and writes under the incarnation
+        /// the restore knows as the peer's current one. Null where there is none.
+        /// </summary>
+        private static async Task<SiteRef?> CurrentBehindANewer(WorldRun world, SiteRef site, SiteRef peer)
+        {
+            var state = await world.Observe.Replication(site);
+            if (world.Site(site.Name) != site || world.IsIsolatedRestore(site) || !KnownAsOlder(state, await world.Observe.Replication(peer)))
+            {
+                return null;
+            }
+
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name == peer.Name && s != peer).OrderByDescending(s => s.Instance))
+            {
+                if (await Answers(world, candidate) && !KnownAsOlder(state, await world.Observe.Replication(candidate)))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
         }
 
         private static async Task<SiteRef> ReplayPeer(WorldRun world, SiteRef site)

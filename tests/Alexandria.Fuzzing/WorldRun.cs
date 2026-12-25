@@ -306,6 +306,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>Decision 98: replays at the convergence point that pulled the peer's newest instance before an older one.</summary>
     public int CurrentPulledBeforeAnOlder { get; set; }
 
+    /// <summary>Seed 106,221: the same for the peer's current instance where its newest answers nobody; counted and cleared alike.</summary>
+    public int CurrentBehindANewerPulled { get; set; }
+
     /// <summary>P1A-0 (I-10): seeds left replaying at a convergence point because every instance of the peer had gone back.</summary>
     public int SeedLeftBesideGoneBack { get; set; }
 
