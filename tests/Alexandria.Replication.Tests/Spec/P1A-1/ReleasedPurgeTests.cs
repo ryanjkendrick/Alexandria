@@ -165,6 +165,51 @@ public sealed class ReleasedPurgeTests
         Assert.Equal([waiting.Trashed], (await w.RunJob(observer, SiteJob.Retention)).PurgesIssued);
     }
 
+    // B is backed up while the creation and the purge wait, and restored on the build that knows them. A prunes what B
+    // needs next before it has heard of the restored instance, so the first handshake, which releases the two, stops the
+    // restore at pruned history (X-4, I-7).
+    // Catches: the parts after the first left out, because the first committed the stop; the page then stays at a site
+    // that takes part in nothing more until it is seeded.
+    [CaseFact("C-176", "X-4", "D-5", Phase = "1A")]
+    public async Task C176_a_restore_that_stops_at_pruned_history_applies_the_released_purge_all_the_same()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.CreateProjectWithPageAssertCommitted(w.A)).Project;
+        await w.Settle();
+        await w.SetBuild(w.B, SiteBuild.Current with
+        {
+            UnknownChangeTypes = new ValueSet<ChangeType>([new(EntityKind.Page, OperationKind.Create), new(EntityKind.Page, OperationKind.Purge)]),
+        });
+        var created = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "Text"));
+        var page = created.Value.Page;
+        await w.Pull(w.B, w.A);
+        var purged = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        await w.Pull(w.B, w.A);
+        ChangeRef[] both = [await ChangeAbout(w, w.A, created.Changes, page), await ChangeAbout(w, w.A, purged.Changes, page)];
+        var waiting = await w.Replication(w.B);
+        Assert.All(both, c => waiting.AssertBufferHolds(c, BufferReason.UnknownOperation));
+        var backup = await w.TakeBackup(w.B);
+        await w.SetBuild(w.B, SiteBuild.Current);
+        var needed = await LabelAssertCommitted(w, w.A, "needed");
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var restored = await RestoreAssertStoppedBeforeReplay(w, backup);
+        AssertSetup((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == needed.Id), "A to prune what the restored B needs");
+
+        await w.Handshake(restored, w.A);
+
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Replication(restored)).RestoreStep);
+        foreach (var change in both)
+        {
+            (await w.Disposition(restored, change)).AssertDisposition(ChangeDisposition.Applied, "a change the handshake released");
+        }
+
+        (await w.Replication(restored)).AssertBufferEmpty();
+        Assert.False((await w.Registers(restored)).Pages.ContainsKey(page.Id));
+        (await w.Report(restored)).AssertAlertActive(AlertKind.PrunedHistory);
+    }
+
     private static async Task StopAt(SpecWorld w, Waiting waiting, Moment at)
     {
         var stop = await w.Act(new Interrupted<DeliveryReport>(
