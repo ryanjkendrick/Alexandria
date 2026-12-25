@@ -1012,6 +1012,10 @@ public sealed class WorldRun : IAsyncDisposable
                 // the forged coordinates, and the genuine creation is then the fault: the two sites
                 // differ by design of the attack. The fuzzer forges only changes the receiver holds.
                 return "the receiver does not hold the original";
+            case DeliverForged { Forgery: Forgery.ReusedCoordinates } reused when !HasAdopted(reused.Receiver)
+                || (await Observe.Replication(reused.Receiver)).RestoreStep == RestoreStep.PrunedHistory:
+                // E11: the cursors of an instance that has adopted no incarnation are not defined, so the guard below may not read them.
+                return "not adopted " + reused.Receiver;
             case DeliverForged { Forgery: Forgery.ReusedCoordinates } reused when !await ReceivedThrough(reused.Receiver, reused.Original):
                 // Decision 95: a forgery that reuses coordinates is defined only where the receiver has received the stream
                 // through the original. Holding the row says so, but for a put back: checked against the cursor as well.
