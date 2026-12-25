@@ -55,13 +55,15 @@ public sealed class JudgingInPartsModelTests
     // C-176: "A second purge, of another page, that this build still does not know bounds nothing and goes on waiting." The page and its revision wait as above and nothing
     // purges the page; the purge of another page stands between them in the order. The judging has one transaction.
     [RuleTheory("X-4", "D-5", "D-9")]
-    [InlineData("A")]
-    [InlineData("B")]
-    public async Task X4_a_purge_that_goes_on_waiting_bounds_nothing(string lowerSite)
+    [InlineData("A", false)]
+    [InlineData("B", false)]
+    [InlineData("A", true)]
+    [InlineData("B", true)]
+    public async Task X4_a_purge_that_goes_on_waiting_bounds_nothing(string lowerSite, bool passesTheSkewCheckFirst)
     {
         var hosts = new WatchedHosts();
         await using var w = await World(hosts, lowerSite);
-        var h = await PageRevisionAndPurge(w, purgeWaitsForSkew: false, ofAnotherPage: true);
+        var h = await PageRevisionAndPurge(w, purgeWaitsForSkew: passesTheSkewCheckFirst, ofAnotherPage: true, ofANewVersion: true);
         await w.SetBuild(h.At, SiteBuild.Current);
         var watch = hosts.Of(h.At);
         watch.Transactions = 0;
@@ -73,6 +75,49 @@ public sealed class JudgingInPartsModelTests
         var waits = await w.Replication(h.At);
         waits.AssertBufferHolds(h.Purge, BufferReason.UnknownOperation);
         Assert.Single(waits.Buffer);
+    }
+
+    // D-5: "One that waits for skew or as unknown keeps its turn", though what it depends on is released before a purge that comes first. Here A's second instance reads neither
+    // the creation of a page nor a revision. Where A is the higher site its revision has its turn after the purge, and is a no-op; where it is the lower, the page is not there
+    // at its turn, and it is judged with what waited, before the purge.
+    [RuleTheory("D-5", "X-4", "D-9", "X-2")]
+    [InlineData("A")]
+    [InlineData("B")]
+    public async Task D5_a_revision_that_waits_as_unknown_keeps_its_turn_though_its_page_is_released_before_the_purge(string lowerSite)
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts, lowerSite);
+        var h = await PageRevisionAndPurge(w, purgeWaitsForSkew: false, readsNoRevision: true);
+
+        await w.Handshake(h.At, w.B);
+
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(h.At, h.First))?.Kind);
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(h.At, h.Purge))?.Kind);
+        Assert.Equal(lowerSite == "A" ? DispositionKind.Applied : DispositionKind.NoOpPurged, (await w.Disposition(h.At, h.Second))?.Kind);
+        Assert.Empty((await w.Replication(h.At)).Buffer);
+    }
+
+    // X-4: "then the purge alone". Where nothing is released before the purge, it does not share the transaction that records the handshake.
+    [RuleFact("X-4", "T-4")]
+    public async Task X4_a_purge_released_with_nothing_before_it_has_a_transaction_of_its_own()
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts);
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        await w.SetBuild(w.A, Builds.Removal(EntityKind.Page, 2));
+        var purge = (await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason))).Changes[0];
+        await w.PullThrough(w.B, w.A, purge);
+        await w.SetBuild(w.B, Builds.Removal(EntityKind.Page, 2));
+        var watch = hosts.Of(w.B);
+        watch.StopsAt(2);
+
+        await Assert.ThrowsAsync<StoppedHereException>(() => w.Handshake(w.B, w.A));
+
+        (await w.Replication(w.B)).AssertBufferHolds(purge, BufferReason.UnknownOperation);
+        watch.StopsNowhere();
+        await w.Handshake(w.B, w.A);
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.B, purge))?.Kind);
     }
 
     // C-177. "The page and its revision are there, the purge still waits, the applied watermark stands below it ... The next exchange applies the purge, and nothing released before
@@ -337,6 +382,31 @@ public sealed class JudgingInPartsModelTests
         Assert.Equal(released ? DispositionKind.Applied : null, (await w.Disposition(b2, expunged.Changes[0]))?.Kind);
     }
 
+    // The purge that ends the judging before a batch is committed alone as well: the site stops in the first of the batch's own changes, which is lost, and the purge stands.
+    [RuleFact("X-4", "T-4")]
+    public async Task X4_the_purge_that_ends_the_judging_before_a_batch_does_not_share_the_batchs_transaction()
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts);
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        await w.Skew(w.A, TimeSpan.FromHours(1));
+        var expunged = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        var purge = expunged.Changes[0];
+        await w.PullThrough(w.B, w.A, purge);
+        (await w.Replication(w.B)).AssertBufferHolds(purge, BufferReason.ClockSkew);
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "follows"));
+        var watch = hosts.Of(w.B);
+        watch.At(2, () => watch.WallClockShift = TimeSpan.FromHours(1));
+
+        var pulled = await w.Pull(w.B, w.A, new PullSelection.Batch(purge.Coordinates.Stream, 100), p => p with { StopAfterApplying = 1 });
+
+        Assert.Equal(ExchangeResult.PullerStopped, pulled.Result);
+        await w.Act(new StartInstance(w.B));
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.B, purge))?.Kind);
+        Assert.Equal(purge.Coordinates.Sequence, (await w.Replication(w.B)).Cursors[purge.Coordinates.Stream].Received);
+    }
+
     // ---- D-5: one turn for each change --------------------------------------------------------------------------------------------------------
 
     // "One whose dependency was released before its turn is judged at its turn", also where that dependency was released from skew. A is the lower site: its page waits for
@@ -538,6 +608,29 @@ public sealed class JudgingInPartsModelTests
         Assert.Empty((await w.Replication(w.B)).Buffer);
     }
 
+    // D-5: "and so is every later change of its stream whose HLC is no lower"; and T-4: "a change that claims a later sequence and an earlier time than one held for skew, which
+    // no origin writes, passes it and goes on to the checks that follow". Both wait for skew here; the clock comes near the later one's time alone.
+    [RuleFact("D-5", "T-4")]
+    public async Task D5_a_later_change_of_the_stream_with_a_lower_hlc_than_the_one_held_passes_on_its_own_time()
+    {
+        await using var w = await World(new WatchedHosts());
+        await w.Settle();
+        await w.Skew(w.B, TimeSpan.FromHours(1));
+        var near = (await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "near"))).Changes[0];
+        await w.Skew(w.B, TimeSpan.FromHours(3));
+        var far = (await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "far"))).Changes[0];
+        var first = Assert.Single((await w.DeliverForged(w.A, far, new Forgery.OtherCoordinates())).Delivered);
+        var second = Assert.Single((await w.DeliverForged(w.A, near, new Forgery.OtherCoordinates())).Delivered);
+        AssertSetup(first.Change.Coordinates.Sequence < second.Change.Coordinates.Sequence && first.Buffered == BufferReason.ClockSkew && second.Buffered == BufferReason.ClockSkew,
+            "both copies to wait for skew, the earlier time at the later sequence");
+        await w.Elapse(w.A, TimeSpan.FromHours(1));
+
+        await w.Handshake(w.A, w.B);
+
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.A, second.Change))?.Kind);
+        Assert.Equal([first.Change], (await w.Replication(w.A)).Buffer.Select(b => b.Change));
+    }
+
     // ---- T-6: the override --------------------------------------------------------------------------------------------------------------------
 
     // C-179. "The event stands, stamped above all three, with the alert that the override was run; nothing was refused; and the next exchange passes all three without a second
@@ -641,7 +734,7 @@ public sealed class JudgingInPartsModelTests
     /// The page's creation waits as unknown at A's second instance, its first revision and A's own revision of it for the page, and its purge for skew or for its removal version.
     /// The instance then runs a build that reads all of them, with the clock past them all.
     /// </summary>
-    private static async Task<History> PageRevisionAndPurge(SpecWorld w, bool purgeWaitsForSkew, bool ofAnotherPage = false)
+    private static async Task<History> PageRevisionAndPurge(SpecWorld w, bool purgeWaitsForSkew, bool ofAnotherPage = false, bool readsNoRevision = false, bool ofANewVersion = false)
     {
         var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p", "Project"))).Value;
         await w.Settle();
@@ -659,7 +752,8 @@ public sealed class JudgingInPartsModelTests
 
         // A's second instance does not read the creation of a page, and receives the three whole before the page is purged.
         var a2 = (await w.Restore(new RestoreBackup(beforeThePage) { Rejoin = true, StopBeforeReplay = true })).Instance;
-        await w.SetBuild(a2, Builds.Unknown(EntityKind.Page, OperationKind.Create));
+        var reads = Builds.Unknown(EntityKind.Page, OperationKind.Create);
+        await w.SetBuild(a2, readsNoRevision ? reads with { UnknownChangeTypes = reads.UnknownChangeTypes.Add(new ChangeType(EntityKind.PageRevision, OperationKind.AddRevision)) } : reads);
         await w.Pull(a2, w.B);
         if (purgeWaitsForSkew)
         {
@@ -667,7 +761,8 @@ public sealed class JudgingInPartsModelTests
             await w.Skew(w.B, TimeSpan.FromHours(1));
             await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "between", "Between"));
         }
-        else
+
+        if (!purgeWaitsForSkew || ofANewVersion)
         {
             await w.SetBuild(w.B, Builds.Removal(EntityKind.Page, 2));
         }
@@ -676,8 +771,9 @@ public sealed class JudgingInPartsModelTests
         await w.PullThrough(a2, w.B, purge);
         var waiting = await w.Replication(a2);
         waiting.AssertBufferHolds(creation, BufferReason.UnknownOperation);
-        waiting.AssertBufferHolds(first, BufferReason.MissingDependencies);
-        waiting.AssertBufferHolds(second, BufferReason.MissingDependencies);
+        var reason = readsNoRevision ? BufferReason.UnknownOperation : BufferReason.MissingDependencies;
+        waiting.AssertBufferHolds(first, reason);
+        waiting.AssertBufferHolds(second, reason);
         waiting.AssertBufferHolds(purge, purgeWaitsForSkew ? BufferReason.ClockSkew : BufferReason.UnknownOperation);
         await w.Elapse(TimeSpan.FromHours(1));
         await w.SetBuild(a2, Builds.Removal(EntityKind.Page, 2));

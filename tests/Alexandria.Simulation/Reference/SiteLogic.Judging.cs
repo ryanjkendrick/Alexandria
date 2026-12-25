@@ -144,6 +144,7 @@ internal sealed partial class SiteLogic
         while (true)
         {
             var existing = JoinedEntities(Joined());
+            // X-4: a purge has a transaction of its own, at its turn. No origin gives one a dependency; a forged one that waited for something is taken at the next exchange.
             var ready = Pending(Counted())
                 .Where(r => r.Envelope.Operation != OperationKind.Purge && Recomputation.MissingDependencies(r.Envelope, existing).Count == 0).ToList();
             if (ready.Count == 0)
@@ -155,7 +156,6 @@ internal sealed partial class SiteLogic
         }
 
         RetryAwaiting(fromBuffer, released);
-        fromBuffer.AddRange(Scrub(released));
         NoteWaitedFor();
     }
 
