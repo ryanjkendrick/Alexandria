@@ -129,6 +129,16 @@ public sealed class ModelAheadTests(ITestOutputHelper output)
                 },
             });
 
+    /// <summary>A register the model names as unwritten and shows with another value than the default, or with an HLC, is compared as it is shown.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task A_register_the_model_names_as_unwritten_and_shows_as_written_is_reported(bool value) =>
+        AssertReported(LeftOutThenWritten, "State differs at State.Registers.Principals", 2, model: inner => new PlantedWorld(inner)
+        {
+            State = (_, state) => state with { Registers = EachUser(state.Registers, p => p with { IsDisabled = new(value, value ? default : p.DisplayName.Hlc) }) },
+        });
+
     /// <summary>
     /// The credential of one user made at both sites unseen: A gives that it is not enabled, B, later, a password alone. The product's default
     /// of B beats what A was given; the model keeps it. A later write of the same register is compared again.

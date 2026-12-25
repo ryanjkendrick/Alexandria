@@ -289,6 +289,11 @@ public static partial class Oracle
             public async Task<Register<T>> Of<T>(string register, Register<T> p, Register<T> m, T whenUnwritten)
             {
                 var free = unwritten.Contains(register);
+                if (free && (m.Hlc != default || !EqualityComparer<T>.Default.Equals(m.Value, whenUnwritten)))
+                {
+                    return m; // named as unwritten and shown as written: no view the contract allows, so it is compared as it is.
+                }
+
                 if (p.Hlc == default || !EqualityComparer<T>.Default.Equals(p.Value, whenUnwritten)
                     || (!free && Canon.Render(p.Hlc, run._pairing.Product) == Canon.Render(m.Hlc, run._pairing.Model))
                     || (!free && (p.Hlc.PhysicalMilliseconds, p.Hlc.Logical).CompareTo((m.Hlc.PhysicalMilliseconds, m.Hlc.Logical)) < 0)

@@ -2148,7 +2148,7 @@ then come out clean and move to the fixed set. Nothing may be left that differs.
 **The design.** Decision 130 differs from the first creation of a principal, so in nearly every history, and a history stops being compared at its
 first difference. The comparison therefore reads the model's registers as the product shows them, one register at a time and only where all of this
 holds: the product shows the register's default; it shows it under the HLC of a change of that very row; the same change in the model's
-log does not name the register; and the model has it unwritten, or has a value with a lower HLC. The model's log says what a creation was given, so
+log does not name the register; and the model has it unwritten (named so, its default shown and no HLC), or has a value with a lower HLC. The model's log says what a creation was given, so
 the oracle need not know the rule. Any later write is compared again as before, value and HLC, because its change names the register.
 The other way, to have the generator and the set-up give every value at a creation, was not taken: the two sides would agree because the case
 was gone, and nothing would try what the model now does with a register nobody has written. Where a difference changes what the worlds hold afterwards
@@ -2167,8 +2167,8 @@ was gone, and nothing would try what the model now does with a register nobody h
 Known findings, one history each: `d5-...` (139) and `d138-...` (138). `d134-blank-media-type` is none any more: there the product was right, the model has
 followed, and the history is in the fixed set. `ModelAheadTests` plants a fault beside each allowance and has it reported:
 after a real write to a register left out, the write lost, the value under the creation's HLC, and the default under the write's HLC, for
-each of the three rows; before one, another value, and an HLC no change has; a default that was written in so many words; a stamped default over a
-later value; another number still deferred; the flag the other way, with another disposition, or with no purge released; another hash, no
+each of the three rows; before one, another value, and an HLC no change has; a default that was written in so many words; a register the model
+names as unwritten and shows as written; a stamped default over a later value; another number still deferred; the flag the other way, with another disposition, or with no purge released; another hash, no
 chunks, another index; a corroboration a second off, and a watermark one off.
 
 ## Seeds 107,201 to 107,800: three with findings, traced
