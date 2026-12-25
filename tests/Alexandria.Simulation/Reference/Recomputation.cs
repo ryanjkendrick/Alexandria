@@ -771,8 +771,16 @@ internal static class Recomputation
             Attachments = new(attachments),
             Labels = new(labels),
             Relations = new(relations),
-            Principals = new(principals),
-            Credentials = new(credentials),
+            Principals = new(principals.Select(p => KeyValuePair.Create(p.Key, p.Value with { Unwritten = Unwritten((UnwrittenRegisters.IsDisabled, p.Value.IsDisabled.Hlc)) }))),
+            Credentials = new(credentials.Select(c => KeyValuePair.Create(c.Key, c.Value with
+            {
+                Unwritten = Unwritten(
+                    (UnwrittenRegisters.SignInName, c.Value.SignInName!.Value.Hlc),
+                    (UnwrittenRegisters.PasswordHash, c.Value.PasswordHash.Hlc),
+                    (UnwrittenRegisters.IsEnabled, c.Value.IsEnabled.Hlc),
+                    (UnwrittenRegisters.IsBreakGlass, c.Value.IsBreakGlass.Hlc),
+                    (UnwrittenRegisters.MustChangePassword, c.Value.MustChangePassword.Hlc)),
+            }))),
             Conversations = new(conversations),
             Messages = new(messages),
             AuditEvents = new(auditEvents),
@@ -781,12 +789,18 @@ internal static class Recomputation
             ChunkingConfigurations = new(configurations),
             EmbeddingSpaces = new(spaces),
             ModelProfiles = new(profiles),
-            ProjectModelPolicies = new(policies),
+            ProjectModelPolicies = new(policies.Select(p => KeyValuePair.Create(p.Key, p.Value with
+            {
+                Unwritten = Unwritten((UnwrittenRegisters.IsRestricted, p.Value.IsRestricted.Hlc), (UnwrittenRegisters.DefaultProfileId, p.Value.DefaultProfile.Hlc)),
+            }))),
             ModelProfileAccess = new(access),
             Generations = ResolveGenerations(baseRows?.Generations, publications, revisions, attachments),
         };
         return RemovePurged(state, removals, gone);
     }
+
+    /// <summary>R-2 (decision 130): the registers of a row that nobody has written, which have no HLC. No write has the HLC that stands for none.</summary>
+    private static ValueSet<string> Unwritten(params (string Register, Hlc Hlc)[] registers) => new(registers.Where(r => r.Hlc == default).Select(r => r.Register));
 
     /// <summary>
     /// G-1, G-3: the generation rows. A generation's identity holds everything that determines its output, so

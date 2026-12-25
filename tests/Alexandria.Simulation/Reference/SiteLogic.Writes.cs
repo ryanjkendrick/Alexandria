@@ -636,17 +636,35 @@ internal sealed partial class SiteLogic
             _ => throw new ArgumentOutOfRangeException(nameof(write)),
         };
         var principal = new EntityRef(EntityKind.Principal, id);
+        var disabled = write.Principal switch
+        {
+            PrincipalSpec.DirectoryUser d => d.IsDisabled,
+            PrincipalSpec.DirectoryGroup d => d.IsDisabled,
+            _ => default,
+        };
         if (directory is not null && Rows().Principals.TryGetValue(id, out var held))
         {
             // N-2: a local creation of a derived row the site holds writes what differs and nothing else:
             // nothing where nothing differs, an update of the registers that differ where something does.
-            if (held.DisplayName.Value == displayName)
+            var differs = new JsonObject();
+            if (held.DisplayName.Value != displayName)
+            {
+                differs["DisplayName"] = displayName;
+            }
+
+            // C-173: what the entry says of a principal is written "where it differs from the stored value", and an entry that was not asked says nothing.
+            if (disabled.IsSet && held.IsDisabled.Value != disabled.Value)
+            {
+                differs["IsDisabled"] = disabled.Value;
+            }
+
+            if (differs.Count == 0)
             {
                 return new WriteOutcome<EntityRef>(principal, null, ValueList<ChangeRef>.Empty);
             }
 
             var update = Begin(write.Actor);
-            update.Add(EntityKind.Principal, id, OperationKind.Update, new JsonObject { ["DisplayName"] = displayName });
+            update.Add(EntityKind.Principal, id, OperationKind.Update, differs);
             return update.Done(principal);
         }
 
@@ -656,6 +674,13 @@ internal sealed partial class SiteLogic
             body["Provider"] = directory[0];
             body["Realm"] = directory[1];
             body["ExternalId"] = directory[2];
+        }
+
+        // R-2 (decision 130): the creation writes the register "only where the directory has it disabled", so an entry that is not leaves it without an HLC, and does not enable at the
+        // other site a principal disabled there.
+        if (disabled is { IsSet: true, Value: true })
+        {
+            body["IsDisabled"] = true;
         }
 
         var tx = Begin(write.Actor);
