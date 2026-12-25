@@ -358,7 +358,7 @@ public enum AlertKind
 
     /// <summary>
     /// A change rejected, whichever rule turned it away: above a fence (I-2), a second write to
-    /// history (R-5), or a fault of D-7. Every rejection is reported; its disposition says why. One
+    /// history (R-5), a publication for its text, its form or its hash (R-9, G-3), or a fault of D-7. Every rejection is reported; its disposition says why. One
     /// alert stands for each rejected change: <see cref="Alert.Origin"/> names its origin,
     /// <see cref="Alert.Subjects"/> the entity it concerned and <see cref="Alert.Changes"/> the change
     /// (ruling of P0-17, finding 17). It is read from what the site recorded at the rejection, not

@@ -83,9 +83,22 @@ public sealed partial class SimulatedWorld
     {
         var instance = RequireRunning(export.Exporter, nameof(ExportSeed));
         var file = await instance.RequireHost.ExportSeed();
+        return Hold(instance.Ref, file);
+    }
+
+    /// <summary>The product, which knows its own seed's form, makes the copy; the world holds it as another seed of the same exporter.</summary>
+    private async Task<SeedRef> ForgeSeed(ForgeSeed forge)
+    {
+        ArgumentNullException.ThrowIfNull(forge.Chunks);
+        var held = GetSeed(forge.Seed);
+        return Hold(held.Ref.Exporter, await _product.ForgeSeed(held.File, forge.Generation, forge.Chunks, forge.RecordedHash));
+    }
+
+    private SeedRef Hold(SiteRef exporter, SeedFile file)
+    {
         lock (_gate)
         {
-            var taken = new SeedRef(instance.Ref, _seeds.Count + 1);
+            var taken = new SeedRef(exporter, _seeds.Count + 1);
             _seeds.Add(new HeldSeed(taken, file));
             return taken;
         }
@@ -115,7 +128,8 @@ public sealed partial class SimulatedWorld
 
     /// <summary>
     /// Steps 4 and 5 when the action does not stop before the replay: one pull of everything from the
-    /// peer, then the open check. The same as a test's own pull followed by CompleteRestore.
+    /// peer, then the open check. The same as a test's own pull followed by CompleteRestore, but that
+    /// the report goes on naming what the load of a seed found at fault.
     /// </summary>
     private async Task<RestoreReport> Replay(Instance instance, RestoreReport report, bool stopBeforeReplay)
     {
@@ -127,7 +141,7 @@ public sealed partial class SimulatedWorld
         var peer = PeerOf(instance);
         var replay = await Exchange(instance, peer, EverythingFrom(instance, peer));
         Record($"replay {instance}<-{peer}: {replay.Result}, {replay.Delivered.Count} delivered");
-        return await instance.RequireHost.CompleteRestore();
+        return await instance.RequireHost.CompleteRestore() with { ChunkSetsAtFault = report.ChunkSetsAtFault };
     }
 
     private Instance LatestOf(string site) => OrderedInstances().Last(i => i.Ref.Name == site);

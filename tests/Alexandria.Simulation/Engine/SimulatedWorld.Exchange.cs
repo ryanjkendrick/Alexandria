@@ -161,6 +161,29 @@ public sealed partial class SimulatedWorld
         return new DeliveryReport(receiver.Ref, source, outcome.Result, outcome.Delivered) { FromBuffer = outcome.FromBuffer };
     }
 
+    /// <summary>The original is found as <see cref="DeliverForged"/> finds it; the host of the instance whose log it is puts the forgery there.</summary>
+    private async Task<Done> ForgeInLog(ForgeInLog forge)
+    {
+        ArgumentNullException.ThrowIfNull(forge.Forgery);
+        var (_, original) = await FindChange(forge.Original);
+        await RequireRunning(forge.Site, nameof(ForgeInLog)).RequireHost.ForgeInLog(forge.Change, original, forge.Forgery);
+        return default;
+    }
+
+    private async Task<Done> ForgeHeldChunks(ForgeHeldChunks forge)
+    {
+        ArgumentNullException.ThrowIfNull(forge.Chunks);
+        await RequireRunning(forge.Site, nameof(ForgeHeldChunks)).RequireHost.ForgeHeldChunks(forge.Generation, forge.Chunks);
+        return default;
+    }
+
+    private async Task<Done> ForgeServedChunks(ForgeServedChunks forge)
+    {
+        ArgumentNullException.ThrowIfNull(forge.Chunks);
+        await RequireRunning(forge.Site, nameof(ForgeServedChunks)).RequireHost.ForgeServedChunks(forge.Generation, forge.Chunks);
+        return default;
+    }
+
     private async Task<(SiteRef Source, ChangeEnvelope Envelope)> FindChange(ChangeRef change)
     {
         (SiteRef, ChangeEnvelope)? anyForm = null;

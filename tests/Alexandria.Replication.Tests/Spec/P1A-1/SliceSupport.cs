@@ -35,6 +35,27 @@ internal static class Subjects
     public const string AuditClassOfReceipt = "P1A-1/receipt-audit-class";
     public const string IndexFeed = "P1A-1/index-feed";
 
+    /// <summary>Of the follow-up (decision 134), which no case says.</summary>
+    public const string BlankMediaType = "P1A-1/blank-media-type";
+
+    /// <summary>
+    /// Of the follow-up (decision 137): whose versions a message refused for its rule version records, which no case
+    /// says.
+    /// </summary>
+    public const string RefusedVersions = "P1A-1/refused-versions";
+
+    /// <summary>
+    /// Of the follow-up (decisions 138 and 139): what is judged at the end of a part of a judging, and in which order, which
+    /// no case says.
+    /// </summary>
+    public const string JudgingOrder = "P1A-1/judging-order";
+
+    /// <summary>
+    /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
+    /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
+    /// </summary>
+    public const string RefusedText = "P1A-1/refused-text";
+
     /// <summary>Of P1A-9, the package that writes the rows: see <see cref="IngestionStateTests"/>.</summary>
     public const string IngestionState = "P1A-9/ingestion-state";
 }

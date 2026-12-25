@@ -1,3 +1,5 @@
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
+
 namespace Alexandria.Simulation;
 
 /// <summary>
@@ -223,6 +225,13 @@ public sealed record HeldGeneration(EntityRef Generation, bool ChunksPresent, bo
 {
     /// <summary>The hash of the chunks held, when they are.</summary>
     public ContentHash? ChunksHash { get; init; }
+
+    /// <summary>
+    /// The chunks this site holds, each with every field as its row has it, in ordinal order; empty where the output
+    /// is empty and the site holds that empty set (G-6); null where it holds no chunks of the generation, and where
+    /// the host does not show them yet.
+    /// </summary>
+    public ValueList<ChunkContent>? Chunks { get; init; }
 }
 
 /// <summary>One stored vector (an <c>Embedding</c> row), with the coordinates recorded for its set (ruling M9).</summary>

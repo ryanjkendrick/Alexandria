@@ -15,6 +15,9 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private static readonly MethodInfo s_performWrite =
         typeof(SimulatedWorld).GetMethod(nameof(PerformWrite), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
+    private static readonly MethodInfo s_interrupt =
+        typeof(SimulatedWorld).GetMethod(nameof(Interrupt), BindingFlags.NonPublic | BindingFlags.Instance)!;
+
     private readonly ISiteProduct _product;
     private readonly ISiteDatabaseProvider _databases;
     private readonly TimeSpan _raceWatchdog;
@@ -263,7 +266,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
                 var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
                 var reference = new SiteRef(name, number);
                 var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
-                instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
+                instance = new Instance(reference, _directory.IdOf(reference), clock, database, build, new InstanceInterleaving(_interleaving));
                 _instances.Add(instance);
             }
         }
@@ -293,7 +296,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
                 : new Version7IdentifierSource(instance.Clock.WallClock, random),
             random);
         var context = new SiteHostContext(
-            instance.Ref, instance.Site, _directory, database, sources, build, Spec.Settings, _interleaving);
+            instance.Ref, instance.Site, _directory, database, sources, build, Spec.Settings, instance.Interleaving);
         instance.Host = _product.CreateHost(context);
         Record($"created {instance}: {instance.Clock}, build {Describe(build.Rules)}");
         return instance;
@@ -347,6 +350,11 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             return await (Task<TResult>)s_performWrite.MakeGenericMethod(written).Invoke(this, [action])!;
         }
 
+        if (action.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(Interrupted<>))
+        {
+            return await (Task<TResult>)s_interrupt.MakeGenericMethod(type.GetGenericArguments()).Invoke(this, [action])!;
+        }
+
         object result = action switch
         {
             RunJob a => await RunJob(a),
@@ -356,6 +364,10 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             Pull a => await Pull(a),
             Settle a => await Settle(a),
             DeliverForged a => await DeliverForged(a),
+            ForgeInLog a => await ForgeInLog(a),
+            ForgeHeldChunks a => await ForgeHeldChunks(a),
+            ForgeServedChunks a => await ForgeServedChunks(a),
+            ForgeSeed a => await ForgeSeed(a),
             TakeBackup a => await TakeBackup(a),
             PutBack a => await PutBack(a),
             RestoreBackup a => await RestoreBackup(a),

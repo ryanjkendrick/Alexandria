@@ -8,7 +8,8 @@ namespace Alexandria.Simulation.Engine;
 /// so each is published at once to every thread; a change of whether it runs is made under
 /// <see cref="Lifecycle"/> there (SimulatedWorld.Lifecycle).
 /// </summary>
-internal sealed class Instance(SiteRef reference, SiteId site, MachineClock clock, SiteDatabase database, SiteBuild build)
+internal sealed class Instance(
+    SiteRef reference, SiteId site, MachineClock clock, SiteDatabase database, SiteBuild build, InstanceInterleaving interleaving)
 {
     private volatile SiteBuild _build = build;
     private volatile bool _isRunning;
@@ -20,6 +21,9 @@ internal sealed class Instance(SiteRef reference, SiteId site, MachineClock cloc
     public MachineClock Clock { get; } = clock;
 
     public SiteDatabase Database { get; } = database;
+
+    /// <summary>What the instance's host is given as its interleaving.</summary>
+    public InstanceInterleaving Interleaving { get; } = interleaving;
 
     /// <summary>Set once, right after the instance is registered, so that disposal finds the database even if creating the host fails.</summary>
     public ISiteHost? Host { get; set; }

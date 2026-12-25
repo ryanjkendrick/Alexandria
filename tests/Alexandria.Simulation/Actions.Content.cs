@@ -84,7 +84,7 @@ public sealed record CreateDocument(
     /// <summary>What the person wrote about the first version (<c>DocumentVersion.Comment</c>).</summary>
     public string? Comment { get; init; }
 
-    /// <summary>The file's media type as its uploader's client gave it (decision 115); null gives <c>application/octet-stream</c>, whatever the file's name.</summary>
+    /// <summary>The file's media type as its uploader's client gave it (decision 115). None, or one that is empty or only white space, gives <c>application/octet-stream</c>, whatever the file's name (decision 134); the form of one that is given is not judged.</summary>
     public string? MediaType { get; init; }
 }
 

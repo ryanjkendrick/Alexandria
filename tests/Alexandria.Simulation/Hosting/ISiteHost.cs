@@ -1,3 +1,5 @@
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
+
 namespace Alexandria.Simulation.Hosting;
 
 // The site host: the one seam through which the harness engine reaches the product. The engine
@@ -45,6 +47,13 @@ public interface ISiteProduct
 
     /// <summary><see cref="ISimulationObserver.FindText"/> in a seed export.</summary>
     Task<TextOccurrences> FindText(SeedFile seed, string marker);
+
+    /// <summary>
+    /// <see cref="Simulation.ForgeSeed"/>: the seed with the chunk set of one generation replaced, and the hash its row
+    /// records where one is given. It has a body only until every host implements it.
+    /// </summary>
+    Task<SeedFile> ForgeSeed(SeedFile seed, EntityRef generation, ValueList<ChunkContent> chunks, ContentHash? recordedHash) =>
+        throw new SiteHostNotImplementedException(nameof(ForgeSeed), "P1A-1 follow-up");
 }
 
 /// <summary>
@@ -156,6 +165,21 @@ public interface ISiteHost : IAsyncDisposable
     /// judges it like any received change, moving no cursor.
     /// </summary>
     Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery);
+
+    // The three below are faults put into an instance, not procedures of the product. Each has a body only until every
+    // host implements it.
+
+    /// <summary><see cref="Simulation.ForgeInLog"/>: gives the logged change the original's content as the forgery alters it.</summary>
+    Task ForgeInLog(ChangeRef change, ChangeEnvelope original, Forgery forgery) =>
+        throw new SiteHostNotImplementedException(nameof(ForgeInLog), "P1A-1 follow-up");
+
+    /// <summary><see cref="Simulation.ForgeHeldChunks"/>.</summary>
+    Task ForgeHeldChunks(EntityRef generation, ValueList<ChunkContent> chunks) =>
+        throw new SiteHostNotImplementedException(nameof(ForgeHeldChunks), "P1A-1 follow-up");
+
+    /// <summary><see cref="Simulation.ForgeServedChunks"/>: what <see cref="Respond"/> gives a request for this generation's chunk set from now on.</summary>
+    Task ForgeServedChunks(EntityRef generation, ValueList<ChunkContent> chunks) =>
+        throw new SiteHostNotImplementedException(nameof(ForgeServedChunks), "P1A-1 follow-up");
 
     // ---- Restore and seed (the engine loads the database; these are the product's steps) ----
 
@@ -287,7 +311,10 @@ public interface IInterleaving
     /// action holds no open transaction at any instance and no lock or other resource the other
     /// action could wait for. A synchronous caller may block on it. It fails when one action yields
     /// from two pieces of work at once, and when it is called during a race from work that lost
-    /// the action's asynchronous flow (execution-context flow suppressed).
+    /// the action's asynchronous flow (execution-context flow suppressed). It is also where a test meets the
+    /// instance between two transactions (<see cref="Interrupted{TResult}"/>), and fails with
+    /// <see cref="InstanceStoppedException"/> or <see cref="StoreFailedException"/>: the host does not begin the
+    /// transaction, and lets the product meet the failure as one of its store.
     /// </summary>
     ValueTask Yield();
 

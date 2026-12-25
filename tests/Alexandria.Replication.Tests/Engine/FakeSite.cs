@@ -147,6 +147,11 @@ internal sealed class FakeSiteHost : ISiteHost
     /// <summary>Awaited at the start of every write, before its first yield.</summary>
     public Func<Task>? BeforeWrite { get; set; }
 
+    /// <summary>Called when a write has committed a transaction, with its number from 1.</summary>
+    public Action<int>? AfterTransaction { get; set; }
+
+    public Hlc? LastHlc { get; set; }
+
     /// <summary>Called when a write has committed its last transaction.</summary>
     public Action? AfterWrite { get; set; }
 
@@ -267,6 +272,7 @@ internal sealed class FakeSiteHost : ISiteHost
 
             await dbTransaction.CommitAsync();
             Note($"{Me} {write.GetType().Name} transaction {transaction}: {write}");
+            AfterTransaction?.Invoke(transaction);
         }
 
         AfterWrite?.Invoke();
@@ -489,6 +495,7 @@ internal sealed class FakeSiteHost : ISiteHost
             Context.Site, Me, IsRunning ? Mode : SiteMode.Stopped, _incarnation, clocks, _build.Rules, _build)
         {
             Peers = new ValueList<PeerView>(peers.Select(p => new PeerView(p, PeerStatus.Enabled))),
+            LastHlc = LastHlc,
         });
     }
 
