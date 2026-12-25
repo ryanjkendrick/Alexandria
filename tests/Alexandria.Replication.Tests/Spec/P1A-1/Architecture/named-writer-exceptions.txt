@@ -18,8 +18,8 @@ ISiteWriter.Store <- Reprojection.Store | P-9: the projections stored again
 
 # Makers of an apply context, and those who apply a change's rule on one. Only the receiver and the stamped writer
 # do the second, and each keeps the change beside the rows.
+ApplyContext..ctor <- JudgingPart.UnderExclusion | X-4, T-6, decision 139: a later part of a judging of the buffer, the override's included
 ApplyContext..ctor <- ReceiveTransaction.UnderExclusion | D-1: the receiver applies what was pulled
-ApplyContext..ctor <- SiteService+AcceptSkewWrite.UnderExclusion | T-6: the receiver judges again what waited for the clock
 ApplyContext..ctor <- SiteService+PullerHandshake.UnderExclusion | I-3, D-5: incarnations merged, and the buffer judged again
 ApplyContext..ctor <- SiteService+ResponderHandshake.UnderExclusion | I-3: incarnations merged
 ApplyContext..ctor <- SiteService.AdoptUnderExclusion | I-3, I-5: incarnations merged as a new one is adopted
@@ -77,6 +77,7 @@ ISequenceAllocator.Run <- SiteService.EnableReplication | K-2: a transaction of 
 ISequenceAllocator.Run <- SiteService.Expunge | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.ExpungeConversationsOf | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.Initialise | K-2: a transaction of the site service
+ISequenceAllocator.Run <- SiteService.JudgePart | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.LoadSeed | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.OpenPull | K-2: a transaction of the site service
 ISequenceAllocator.Run <- SiteService.PruneChangeLog | K-2: a transaction of the site service
