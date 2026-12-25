@@ -393,14 +393,17 @@ internal sealed partial class SiteLogic
 
             var theirs = ReadRules(request["Rules"]!);
             peer.LastRules = theirs;
-            var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
-            if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
-            {
-                peer.ReportedRules = theirs; // X-3: the rule version a site holds for a peer is the peer's latest report, the one in its own pull request included.
-            }
-
             if (RulesRefused(theirs))
             {
+                // P-9: a request refused for the rule version records the peer's rule versions "and nothing else of what it reports", so whether it comes from the peer's
+                // current incarnation is judged as this site knows it now: what the request says of incarnations is not read. A request that is not refused is judged below,
+                // once that is merged (K-1).
+                var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
+                if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
+                {
+                    peer.ReportedRules = theirs;
+                }
+
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
                 var refused = Refusal("RuleVersion");
                 refused["Rules"] = RulesJson(); // the refusing site tells its version, so the refused one knows at once whether the peer is below its own minimum.

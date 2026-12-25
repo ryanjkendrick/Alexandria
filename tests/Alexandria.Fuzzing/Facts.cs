@@ -316,6 +316,11 @@ public static class Facts
             : "no record of the peer";
     };
 
+    /// <summary>The rule version the site holds of each peer as the peer last reported it (X-3, K-1). Seed 106,242.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> ReportedRules(string site) => async (world, _) =>
+        "rule version reported " + string.Join(", ", (await world.Observe.Replication(world.Site(site)!)).Peers
+            .Select(p => p.ReportedRules is { } rules ? rules.Current.Value.ToString(CultureInfo.InvariantCulture) : "none"));
+
     /// <summary>
     /// The site's record of removals (K-3), each as its cause, the kind of the entity purged and the kind of the row
     /// removed, in the record's order. Round eighteen, part eight: seed 1148, where a revision that only waited in the
