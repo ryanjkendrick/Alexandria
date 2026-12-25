@@ -257,7 +257,7 @@ public sealed class SecondCreationModelTests
                 await w.Settle();
             }
 
-            return new History(w, kind, lower, restored.Instance, seedOfFirst, seedOfSecond, first.Change, second.Change, offset) 
+            return new History(w, kind, lower, restored.Instance, seedOfFirst, seedOfSecond, first.Change, second.Change, offset)
             {
                 Row = first.Id,
                 OutputOfFirst = outputOfFirst,
