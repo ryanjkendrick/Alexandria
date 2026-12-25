@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 188 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 195 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 188 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 195 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -2174,7 +2174,29 @@ chunks, another index; a corroboration a second off, and a watermark one off.
 *Runs, on SQLite.* The whole fuzzing project: 611 passed in 1,204 s. Long histories: 44 of the seeds 107,201 to 107,230 and 107,301 to 107,314 clean
 and compared to the end, one of them (107,224) after the watermarks of decision 140 were allowed for. Twelve of the seeded faults, chosen for what the
 allowances touch: every one found, within its budget, by the comparison its line names. The baseline before them took 1,683 s of its budget of
-1,800 s on a developer's machine; the new comparison is not why (0.1 s of a history of 46 s). The other faults were not run.
+1,800 s on a developer's machine; the machine was why (below). The other faults were not run.
+
+*The model's mend of waiting sets and of the second write.* The model now judges a set that waits for its generation at its turn in an exchange,
+after the last round of the part the turn came in, and at an event of its own source, as D-4 and D-5 say, and no longer whenever anything changed
+that a judging would read. Nothing in the project differed for it and no allowance came or went: the product judged such a set so already, and
+the fixed set had met no other case. Six histories now hold it, and both sides agree in each: a source superseded by a batch
+(`d5-a-waiting-set-whose-source-is-superseded`, the one of the six that the model before the mend fails, at step 17), a space retired, a later
+revision released after the set in one judging, the set between two released purges and before the purge of its own page (`x4-...`), and
+a generation the site derives again (`d4-...`). `Forgery.SecondWrite` now throws where a change has no text to alter. The guard already
+forges it from nothing but creations of user history, and `r5-a-second-write-of-each-kind-of-history` asks it of each: a page's revision,
+a document's first and later version, a message, a redacted one, an audit event, and a revision's stub, which is delivered as it is (`NoOpStub`).
+The product's adapter still forges `{"Forged":true}` for a payload; so the held form of such a change stays out of the comparison.
+
+*The baseline's time.* The fixed set one history after another, as the faults script runs it, each alone on a quiet machine: the fuzzer and model of
+`0faf5c5`, before decisions 126 to 141, 204 histories in 801 s; the model before the mend 205 in 801 s; the mended model 205 in 817 s; with the
+seven new histories 212 in 822 s, in the script itself. So neither the model nor the comparison was the cause of the 1,683 s, which leaves the
+load on the machine that day. The slowest hosted baseline so far took 1,039 s for 190 histories; in proportion this set takes such a runner about
+1,160 s. `-Budget` 1,800 s and `-Limit` 2,100 s stand.
+
+*Runs with the mend.* The whole fuzzing project: 625 passed in 1,057 s. Seeded faults, chosen for what the mend touches (waiting changes, sets
+and their generations, redaction, what a release records): `D-waiting`, `G6-G6`, `G7-G5`, `D4-D9`, `D5-D5`, `D12-D10`, `D13-D10`, `T8-T3` and `G18`, every
+one found by the comparison its line names, in 35 s to 462 s. Long histories: the 16 seeds 107,315 to 107,330, clean and
+compared to the end. The other faults were not run.
 
 *Not met by any history yet*, since the generator draws none of the new words: the forged publications and sets of decisions 131, 135 and 136, texts R-9
 refuses, a seed's chunk set at fault (129), an override that stops part-way (139), rounds (141), and the refusals of an enabling and of a
