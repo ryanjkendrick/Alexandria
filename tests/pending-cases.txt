@@ -89,7 +89,6 @@ C-178 1A
 C-179 1A
 C-180 1A
 C-181 1A
-P1A-1/refused-versions 1A
 P1A-1/judging-order 1A
 P1A-1/stopped-restore 1A
 P1A-1/rejection-reasons 1A

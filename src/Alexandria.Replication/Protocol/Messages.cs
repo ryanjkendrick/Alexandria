@@ -166,11 +166,15 @@ public sealed record RulesStated(int Current, int MinimumCompatible)
 {
     public static RulesStated Of(RuleVersions rules) => new(rules.Current.Value, rules.MinimumCompatible.Value);
 
-    /// <summary>Whether a peer stating <paramref name="other"/> is below this release's minimum, or this release below its.</summary>
+    /// <summary>
+    /// Whether a peer stating <paramref name="other"/> is below this release's minimum. Each site judges the
+    /// other by its own minimum alone (P-9): one that finds itself below the peer's answers its request, and
+    /// the peer, which asked, refuses the answer.
+    /// </summary>
     public bool Refuses(RulesStated other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        return other.Current < MinimumCompatible || Current < other.MinimumCompatible;
+        return other.Current < MinimumCompatible;
     }
 }
 

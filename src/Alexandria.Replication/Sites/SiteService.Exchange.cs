@@ -589,6 +589,21 @@ public sealed partial class SiteService
     }
 
     /// <summary>
+    /// Whether this site knows the sender of a message that it refuses for its rule version to be an old
+    /// instance of the peer (K-2, P-9; decision 137), by what it knows now, since such a message is merged
+    /// into nothing: only then are the versions in it not recorded. A sender whose incarnation this site has
+    /// not heard of, as of a peer restored onto an older build, counts as any other, and so does a message
+    /// that names none.
+    /// </summary>
+    private static async Task<bool> KnownAsOldInstance(ISiteReader reader, SiteId peer, IncarnationId? reporter, CancellationToken cancellationToken) =>
+        reporter is { } incarnation
+        && await reader.Find<SiteRow>(new EntityId(peer.Value), cancellationToken) is { } site
+        && site.RetiredIncarnations.ContainsKey(incarnation);
+
+    private static ReplicationPeerRow WithVersions(ReplicationPeerRow row, RulesStated rules) =>
+        row with { LastReportedRuleVersion = rules.Current, LastReportedMinimumRuleVersion = rules.MinimumCompatible };
+
+    /// <summary>
     /// K-1 (decision 102, case C-142): the one thing kept of a report from an older instance of the
     /// peer, on either side of an exchange, once what the message says of incarnations is merged:
     /// from where that instance serves the stream it writes under itself, which the message names,
@@ -666,24 +681,18 @@ public sealed partial class SiteService
             var row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
             if (RulesStated.Of(site._build.Rules).Refuses(answer.Rules))
             {
-                // P-9's refusal merges nothing: the answer's versions are kept or not by what this
-                // site knows now, as any report of the peer.
-                if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
+                // P-9's refusal merges nothing, and keeps of the answer only its versions, unless its
+                // sender is known here to be an old instance of the peer (K-2, decision 137). Whichever
+                // instance answered, the refusal takes the place of the one before it, as deregistered or
+                // as not registered, and ends its alert (K-4); the fence of the former stands.
+                if (row is not null)
                 {
-                    if (row is not null)
-                    {
-                        await writer.Put(
-                            row with { LastError = PeerError.RuleVersion, LastReportedRuleVersion = answer.Rules.Current, LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible },
-                            cancellationToken);
-                    }
-                    else
-                    {
-                        await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
-                    }
+                    var refused = await KnownAsOldInstance(writer, peer, answer.Reporter, cancellationToken) ? row : WithVersions(row, answer.Rules);
+                    await writer.Put(refused with { LastError = PeerError.RuleVersion }, cancellationToken);
                 }
                 else
                 {
-                    await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+                    await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
                 }
 
                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
@@ -1256,13 +1265,11 @@ public sealed partial class SiteService
             {
                 // P-9's refusal merges nothing, and keeps of the refused request only the caller's
                 // rule versions, so that the alert can stand: not its acknowledgement, nor what it
-                // says of incarnations (decision 53, the fuzzer's 113). They are kept or not by what
-                // this site knows now, as any report of the peer.
-                if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
+                // says of incarnations (decision 53, the fuzzer's 113). They are kept unless this site
+                // knows the caller to be an old instance of the peer (K-2, decision 137).
+                if (row is not null && !await KnownAsOldInstance(writer, caller, request.Reporter, cancellationToken))
                 {
-                    await writer.Put(
-                        row with { LastReportedRuleVersion = request.Rules.Current, LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible },
-                        cancellationToken);
+                    await writer.Put(WithVersions(row, request.Rules), cancellationToken);
                 }
 
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.RuleVersion) { Rules = rules }, null);
