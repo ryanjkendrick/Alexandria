@@ -321,9 +321,9 @@ internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? St
 /// <summary>
 /// P0-11: an adoption refused (T-5: uncorroborated, or a logical counter that cannot stamp) is attempted again when the restore is completed, with what the load
 /// had and the peer's answer to the call made at that completion (decision 61); the answer of the last attempt is kept for a completion that has no link to ask.
-/// <paramref name="Deregistered"/>: a call of the load or of a refused attempt met the refusal as deregistered; K-4 fences the instance by it from the moment it opens.
+/// What the peer last answered is not kept here but in the store, the fence and the alert of a refusal as deregistered each for itself (K-4, decision 142).
 /// </summary>
-internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore, bool Deregistered = false);
+internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
 
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
 internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);

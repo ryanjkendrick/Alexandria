@@ -1,0 +1,294 @@
+using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.Support;
+using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Reference;
+using Alexandria.Testing;
+using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+using static Alexandria.Replication.Tests.Spec.P1A_1.RefusedCompletionTests;
+
+namespace Alexandria.Replication.Tests.Model;
+
+// What an instance keeps of its peer's last answer to a read-only incarnation call (K-4, decision 142): the fence of a refusal as deregistered, its alert, and the alert of a refusal
+// as not registered. They run on the model alone, whichever implementation the run selects.
+public sealed class LastAnswerModelTests
+{
+    /// <summary>What becomes of one call.</summary>
+    public enum Call
+    {
+        Silent,
+        Answered,
+        Refused,
+    }
+
+    // K-4: "One whose call is answered ends the alert, whatever becomes of the restore, and leaves the fence", and "the last answer its rows hold is the last it has". The adoption of a
+    // restore of A is refused for the clock at the load and at a second attempt, and passes at a third, whose call finds no peer. The loaded rows hold a refusal or none, and
+    // each of the first two calls is refused, answered or neither. The attempt that passes is a completion's or that of a start of the service (T-5). The fence stands where any call was
+    // refused, and the alert where the last that said anything was.
+    [RuleTheory("K-4", "T-5", "I-6")]
+    [InlineData(Call.Silent)]
+    [InlineData(Call.Answered)]
+    [InlineData(Call.Refused)]
+    public async Task K4_a_refused_adoption_keeps_the_fence_of_any_refusal_and_the_alert_of_the_last_answer(Call atTheLoad)
+    {
+        foreach (var held in new[] { false, true })
+        {
+            foreach (var again in Enum.GetValues<Call>())
+            {
+                foreach (var byAStart in new[] { false, true })
+                {
+                    await using var w = await ModelWorld(spec => spec with
+                    {
+                        Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "A" ? s with { OperatingSystemSynchronised = false } : s)),
+                    });
+                    await w.Settle();
+                    var deregistered = false;
+                    if (held)
+                    {
+                        await Prepare(w.A, Call.Refused);
+                        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedDeregistered);
+                    }
+
+                    var backup = await w.TakeBackup(w.A);
+                    await w.Elapse(TimeSpan.FromHours(2));
+                    await Prepare(w.A, atTheLoad);
+                    var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true, WallClockOffset = TimeSpan.FromMinutes(5) });
+                    AssertSetup(restored is { Step: RestoreStep.Replaying, Incarnation: null }, $"the adoption to be refused ({restored.Step})");
+                    var a2 = restored.Instance;
+                    await Prepare(a2, again);
+                    var refusedAgain = await w.Act(new CompleteRestore(a2));
+                    AssertSetup(refusedAgain is { Step: RestoreStep.Replaying, Incarnation: null }, $"the adoption to be refused again ({refusedAgain.Step})");
+                    await Prepare(a2, Call.Silent);
+                    await w.Clock(a2, new ClockStep.SetOperatingSystemSynchronised(true));
+
+                    if (byAStart)
+                    {
+                        await w.StopInstance(a2);
+                        await w.StartInstance(a2);
+                        AssertSetup((await w.Replication(a2)).RestoreStep == RestoreStep.Adopted, "the start to adopt");
+                    }
+
+                    Assert.Equal(RestoreStep.OpenDegraded, (await w.Act(new CompleteRestore(a2))).Step);
+                    var said = new[] { held ? Call.Refused : Call.Silent, atTheLoad, again }.Where(c => c != Call.Silent).ToList();
+                    var alert = (await w.Report(a2)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.DeregisteredByPeer);
+                    Assert.Equal(
+                        (held, again, byAStart, said.Contains(Call.Refused), said.Count != 0 && said[^1] == Call.Refused),
+                        (held, again, byAStart, (await w.Replication(a2)).ReadOnly == ReadOnlyReason.DeregisteredByPeer, alert));
+
+                    async Task Prepare(SiteRef instance, Call call)
+                    {
+                        if (call == Call.Silent)
+                        {
+                            await w.Cut(instance, w.B);
+                            return;
+                        }
+
+                        if (deregistered != (call == Call.Refused))
+                        {
+                            deregistered = !deregistered;
+                            await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, deregistered ? PeerAction.Deregister : PeerAction.Register));
+                        }
+
+                        await w.Heal(instance, w.B);
+                    }
+                }
+            }
+        }
+    }
+
+    // The same of the load of a seed: "a seed load or a restore whose read-only incarnation call meets this refusal ... is fenced by the refusal from the moment it opens", whether the
+    // load adopts or its adoption is refused and a completion that finds no peer adopts.
+    [RuleTheory("K-4", "I-6", "T-5")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task K4_a_seed_whose_load_is_refused_opens_fenced_with_the_alert(bool adoptionRefused)
+    {
+        await using var w = await ModelWorld(spec => spec with
+        {
+            Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "B" ? s with { OperatingSystemSynchronised = false } : s)),
+        });
+        await w.Settle();
+        var seed = await w.ExportSeed(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        var load = await w.Act(new SeedSite(seed, w.B) { StopBeforeReplay = true, WallClockOffset = adoptionRefused ? TimeSpan.FromHours(1) : TimeSpan.Zero });
+        Assert.Equal(adoptionRefused ? (RestoreStep.Replaying, false) : (RestoreStep.Adopted, true), (load.Step, load.Incarnation is not null));
+        await w.Cut(load.Instance, w.A);
+        await w.Clock(load.Instance, new ClockStep.SetOperatingSystemSynchronised(true));
+
+        Assert.Equal((RestoreStep.Open, null), await Completed(w, load.Instance));
+
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(load.Instance)).ReadOnly);
+        (await w.Report(load.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+    }
+
+    // The same where the answer shows a higher incarnation of the site, so that the completion adopts afresh (I-6), and the guard refuses that: the mark stays pending, and the answer
+    // is recorded all the same, since it is a completion's and not an enabling's.
+    [RuleFact("K-4", "I-6", "T-5")]
+    public async Task K4_a_completion_whose_adoption_afresh_is_refused_ends_the_alert_and_keeps_the_fence()
+    {
+        await using var w = await ModelWorld();
+        await w.Settle();
+        var a2 = await PendingWithALaterInstanceAtThePeer(w);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Heal(a2, w.B);
+        Assert.Equal((RestoreStep.Replaying, null), await Completed(w, a2));
+        Assert.Equal((true, true), await HeldOfTheLastAnswer(w, a2, w.B));
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromHours(1)));
+
+        Assert.Equal((RestoreStep.Replaying, ReadOnlyReason.ClockJumped), await Completed(w, a2));
+
+        Assert.Empty((await w.Replication(a2)).HighWaterMark);
+        await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromHours(-1)));
+        Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
+    }
+
+    // K-4: "one of a restore that has learned in its replay that it is retired still asks while its mark is pending, and a refusal is recorded beside the retirement".
+    [RuleFact("K-4", "I-8", "I-6")]
+    public async Task K4_a_completion_of_a_retired_restore_records_the_refusal_beside_the_retirement()
+    {
+        await using var w = await ModelWorld();
+        await w.Settle();
+        var a2 = await PendingWithALaterInstanceAtThePeer(w);
+        await w.Heal(a2, w.B);
+        await w.Pull(a2, w.B);
+        AssertSetup((await w.Replication(a2)).ReadOnly == ReadOnlyReason.IncarnationRetired, "the restore to know that it is retired");
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+
+        Assert.Equal((RestoreStep.Replaying, ReadOnlyReason.IncarnationRetired), await Completed(w, a2));
+
+        Assert.Equal(ReadOnlyReason.IncarnationRetired, (await w.Replication(a2)).ReadOnly);
+        Assert.Equal((true, true), await HeldOfTheLastAnswer(w, a2, w.B));
+    }
+
+    // K-4: the alert of a refusal as not registered ends at "the answer to a read-only incarnation call included", where the peer's current incarnation gives it: at the load of a
+    // restore, and at a completion or an enabling that finds that the instance has gone back.
+    [RuleTheory("K-4", "I-10")]
+    [InlineData("a load")]
+    [InlineData("a completion that finds that it has gone back")]
+    [InlineData("an enabling that finds that it has gone back")]
+    public async Task K4_an_answered_call_ends_the_alert_that_the_peer_has_not_registered_the_site_whatever_it_shows(string call)
+    {
+        await using var w = await ModelWorld(spec => spec with { RegisterPeers = false });
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.NotRegistered);
+        var backup = await w.TakeBackup(w.B);
+        if (call != "a load")
+        {
+            await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "seen"));
+            (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+            await w.PutBack(backup);
+            await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "since"));
+            backup = await w.TakeBackup(w.B);
+        }
+
+        await w.Cut(w.A, w.B);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        if (call == "a load")
+        {
+            await w.Heal(w.A, w.B);
+        }
+
+        var completes = call.StartsWith("a completion", StringComparison.Ordinal);
+        var restored = (await w.Restore(new RestoreBackup(backup) { Rejoin = completes, StopBeforeReplay = completes })).Instance;
+        if (call == "a load")
+        {
+            (await w.Report(restored)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+            return;
+        }
+
+        (await w.Report(restored)).AssertAlertActive(AlertKind.PeerNotRegistered);
+        await w.Heal(restored, w.A);
+
+        Assert.Equal(RestoreStep.GoneBack, (completes ? await w.Act(new CompleteRestore(restored)) : await w.Act(new EnableReplication(restored))).Step);
+
+        (await w.Report(restored)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+    }
+
+    // And an older instance of the peer, answering a completion, "says nothing of whether the current one has registered this site": its answer ends the alert of the refusal as
+    // deregistered, which any answer does, and leaves the other.
+    [RuleFact("K-4", "K-1", "I-10")]
+    public async Task K4_a_completion_that_only_an_older_instance_of_the_peer_answers_leaves_the_alert_that_the_peer_has_not_registered_the_site()
+    {
+        await using var w = await ModelWorld(spec => spec with { RegisterPeers = false });
+        var later = await LaterInstanceThatHasNotRegisteredB(w);
+        (await w.Pull(w.B, later)).AssertExchange(ExchangeResult.NotRegistered);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var backup = await w.TakeBackup(w.B);
+        await w.StopInstance(later);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted, $"the restore to adopt ({restored.Step})");
+        await w.Heal(w.A, restored.Instance);
+        await w.Handshake(restored.Instance, w.A); // from here the instance's link is to this one.
+        AssertSetup((await w.Replication(restored.Instance)).HighWaterMark.Count == 0, "the mark to be pending still");
+
+        await w.Act(new CompleteRestore(restored.Instance));
+
+        AssertSetup((await w.Replication(restored.Instance)).HighWaterMark.Count != 0, "the older instance to have answered");
+        Assert.True((await HeldOfTheLastAnswer(w, restored.Instance, w.A, AlertKind.PeerNotRegistered)).Alert);
+    }
+
+    // K-4: "A restore that takes no answer from its peer keeps what its loaded rows hold of the peer's last answer". The rows are those of an instance whose own adoption was refused, and
+    // whose load was refused as deregistered. The restore of them is another load: it adopts, and opens as any does, with nothing left to attempt again.
+    [RuleFact("K-4", "I-6", "T-5")]
+    public async Task K4_a_restore_of_a_backup_of_an_instance_that_never_adopted_is_a_load_of_its_own_and_keeps_what_its_peer_last_answered()
+    {
+        await using var w = await ModelWorld(spec => spec with
+        {
+            Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "A" ? s with { OperatingSystemSynchronised = false } : s)),
+        });
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        var refused = await w.Restore(new RestoreBackup(backup) { Rejoin = true, WallClockOffset = TimeSpan.FromHours(1) });
+        AssertSetup(refused is { Step: RestoreStep.Replaying, Incarnation: null }, $"the adoption to be refused ({refused.Step})");
+        var ofTheRefused = await w.TakeBackup(refused.Instance);
+        await w.Cut(refused.Instance, w.B);
+
+        var second = await w.Restore(new RestoreBackup(ofTheRefused) { Rejoin = true, StopBeforeReplay = true, OpenDegradedIfUnreachable = true, WallClockOffset = TimeSpan.Zero });
+
+        Assert.Equal(RestoreStep.Adopted, second.Step);
+        Assert.Equal((RestoreStep.OpenDegraded, null), await Completed(w, second.Instance));
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(second.Instance)).ReadOnly);
+        (await w.Report(second.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+    }
+
+    private static async Task<(RestoreStep Step, ReadOnlyReason? Refused)> Completed(SpecWorld w, SiteRef instance)
+    {
+        var report = await w.Act(new CompleteRestore(instance));
+        return (report.Step, report.Refusal?.ReadOnlyReason);
+    }
+
+    /// <summary>A restore of A whose mark is pending, out of reach of B, which holds a later instance of A's as the current one.</summary>
+    private static async Task<SiteRef> PendingWithALaterInstanceAtThePeer(SpecWorld w)
+    {
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var pending = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        AssertSetup(pending.Step == RestoreStep.Adopted, $"the restore to adopt ({pending.Step})");
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var later = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true, ReplaceInstance = false });
+        AssertSetup(later.Step == RestoreStep.OpenDegraded, $"the later instance to open degraded ({later.Step})");
+        await w.Heal(later.Instance, w.B);
+        await w.Pull(w.B, later.Instance);
+        await w.StopInstance(later.Instance);
+        return pending.Instance;
+    }
+
+    /// <summary>An instance of A restored beside the one that runs, which B has heard of, put back to before B's answer had made it register B.</summary>
+    private static async Task<SiteRef> LaterInstanceThatHasNotRegisteredB(SpecWorld w)
+    {
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"the later instance to open degraded ({restored.Step})");
+        var unregistered = await w.TakeBackup(restored.Instance);
+        await w.Heal(restored.Instance, w.B);
+        await w.Pull(restored.Instance, w.B);
+        await w.PutBack(unregistered);
+        return restored.Instance;
+    }
+
+    private static async Task<SpecWorld> ModelWorld(Func<WorldSpec, WorldSpec>? change = null) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync((change ?? (s => s))(WorldSpec.TwoSites), TestContext.Current.CancellationToken));
+}

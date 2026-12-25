@@ -546,6 +546,29 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// K-4 (decision 142): what the read-only call of a load, of a completion or of an enabling tells of where the site stands, recorded before anything else is made of it, and
+    /// whatever becomes of the step that made the call; an enabling that records nothing is rolled back whole. A refusal as deregistered fences the instance, "from the moment it
+    /// opens", with its alert, which takes the place of that of a refusal as not registered. "One whose call is answered ends the alert ... and leaves the fence", whichever instance
+    /// of the peer answers; where that is the peer's current incarnation, as this site knows it once the answer is merged, the answer ends the alert of a refusal as not registered
+    /// too. A peer out of reach, or one that has not registered the site, has said nothing: the last answer the rows hold is the last the site has.
+    /// </summary>
+    public void Hear(PeerAnswer? answer, bool refusedAsDeregistered, SiteId? called)
+    {
+        if (answer is not null)
+        {
+            Store.LastAnswerDeregistered = false;
+            if (answer.By is not null && !KnownAsOlder(answer.Peer, answer.By, answer.Entries))
+            {
+                EndNotRegisteredFor(answer.Peer);
+            }
+        }
+        else if (refusedAsDeregistered && called is { } site)
+        {
+            RefusedAsDeregisteredBy(site);
+        }
+    }
+
+    /// <summary>
     /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
     /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence. It runs the first part of the judging of the buffer (T-4, X-4), and
     /// leaves in <paramref name="judging"/> where that stands.
