@@ -52,12 +52,15 @@ public sealed class JudgingInPartsModelTests
         Assert.Empty((await w.Replication(h.At)).Buffer);
     }
 
-    // D-5: one that waits as unknown "does not wait for that dependency yet": a set that this build cannot read stands between two released purges and has no part of its own, where one
-    // that waits for its generation has (decision 139).
+    // X-4: "An embedding set that waits for a generation counts as released where its turn comes, though it may go on waiting, or though the build can no longer read it and it waits as
+    // unknown from then on (D-9)": it has a part of its own between two released purges. One that was judged as unknown at an earlier exchange goes on waiting, and has none
+    // until a build reads it again.
     [RuleTheory("X-4", "D-5", "D-9")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task X4_a_set_between_two_purges_has_a_part_of_its_own_only_where_the_build_reads_it(bool reads)
+    [InlineData("read", 4)]
+    [InlineData("no longer read", 4)]
+    [InlineData("unknown already", 3)]
+    [InlineData("read again", 4)]
+    public async Task X4_a_set_between_two_purges_has_a_part_of_its_own_unless_it_was_unknown_before_its_turn(string set, int transactions)
     {
         var hosts = new WatchedHosts();
         await using var w = await World(hosts, "A");
@@ -69,20 +72,25 @@ public sealed class JudgingInPartsModelTests
         await w.SetBuild(w.B, SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([publication, new ChangeType(EntityKind.Page, OperationKind.Purge)]) });
         await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(first), Reason));
         var published = await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("text"));
-        var set = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, published.Value.Generation, d.Space)).Changes[0];
+        var waiting = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, published.Value.Generation, d.Space)).Changes[0];
         await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(second), Reason));
         await w.Pull(w.B, w.A);
-        await w.SetBuild(w.B, SiteBuild.Current with
+        var sets = new ChangeType(EntityKind.EmbeddingSet, OperationKind.PublishEmbeddings);
+        if (set is "unknown already" or "read again")
         {
-            UnknownChangeTypes = new ValueSet<ChangeType>(reads ? [publication] : [publication, new ChangeType(EntityKind.EmbeddingSet, OperationKind.PublishEmbeddings)]),
-        });
+            await w.SetBuild(w.B, SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([publication, sets, new ChangeType(EntityKind.Page, OperationKind.Purge)]) });
+            await w.Handshake(w.B, w.A);
+        }
+
+        await w.SetBuild(w.B, SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>(set is "read" or "read again" ? [publication] : [publication, sets]) });
+        (await w.Replication(w.B)).AssertBufferHolds(waiting, set is "unknown already" or "read again" ? BufferReason.UnknownOperation : BufferReason.AwaitingGeneration);
         var watch = hosts.Of(w.B);
         watch.Transactions = 0;
 
         await w.Handshake(w.B, w.A);
 
-        Assert.Equal(reads ? 4 : 3, watch.Transactions); // the handshake, the first purge, the set where it is judged, and the second purge.
-        (await w.Replication(w.B)).AssertBufferHolds(set, reads ? BufferReason.AwaitingGeneration : BufferReason.UnknownOperation);
+        Assert.Equal(transactions, watch.Transactions); // the handshake, the first purge, the set where its turn counts, and the second purge.
+        (await w.Replication(w.B)).AssertBufferHolds(waiting, set is "read" or "read again" ? BufferReason.AwaitingGeneration : BufferReason.UnknownOperation);
         Assert.DoesNotContain((await w.Registers(w.B)).Pages.Keys, p => p == first.Id || p == second.Id);
     }
 

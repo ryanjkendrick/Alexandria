@@ -95,11 +95,12 @@ internal sealed partial class SiteLogic
 
             var change = record.Envelope;
 
-            if (record.Awaiting && !record.Deferred && !Recomputation.IsUnknown(change, Build))
+            if (record.Awaiting && !record.Deferred && !(Recomputation.IsUnknown(record, Build) && Recomputation.IsUnknown(change, Build)))
             {
                 // D-4, D-5: a set that waits for its generation has its turn as any change has, and is judged "after the last round" of the part in which the turn came. X-4: so a purge
                 // released after it is of the next part, and so is a set whose turn comes after a purge: the purge is "alone, with what waited only for the entity it puts in the
-                // purge set".
+                // purge set". Decision 142: the turn counts so "though it may go on waiting, or though the build can no longer read it and it waits as unknown from then on (D-9)"; until
+                // then it waits for its generation, as it was last judged. One already recorded as unknown, which this build cannot read either, goes on waiting and bounds nothing.
                 if (ofAPurge)
                 {
                     return (true, true);
