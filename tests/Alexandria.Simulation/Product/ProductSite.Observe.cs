@@ -35,7 +35,11 @@ public sealed partial class ProductSiteHost
         return new DerivedDataState
         {
             Generations = new ValueMap<EntityId, HeldGeneration>(seen.Generations.Select(g => KeyValuePair.Create(
-                g.Generation.Id, new HeldGeneration(g.Generation, g.ChunksPresent, g.FullTextIndexed) { ChunksHash = g.ChunksHash }))),
+                g.Generation.Id, new HeldGeneration(g.Generation, g.ChunksPresent, g.FullTextIndexed)
+                {
+                    ChunksHash = g.ChunksHash,
+                    Chunks = g.Chunks is { } chunks ? new ValueList<ChunkContent>(chunks) : null,
+                }))),
             Embeddings = new ValueMap<ChunkInSpace, EmbeddingView>(seen.Embeddings.Select(v => KeyValuePair.Create(
                 new ChunkInSpace(v.ChunkId, Ref(EntityKind.EmbeddingSpace, v.EmbeddingSpaceId)),
                 new EmbeddingView(
@@ -277,15 +281,25 @@ public sealed partial class ProductSiteHost
                 To<PrincipalKind>(p.Kind),
                 p.Origin,
                 Reg(p.DisplayName, p.FieldHlcs, nameof(PrincipalRow.DisplayName), p.UpdatedHlc),
-                Reg(p.IsDisabled, p.FieldHlcs, nameof(PrincipalRow.IsDisabled), p.UpdatedHlc))),
+                Written(p.IsDisabled, p.FieldHlcs, nameof(PrincipalRow.IsDisabled)))
+            {
+                Unwritten = Unwritten(p.FieldHlcs, UnwrittenRegisters.IsDisabled),
+            }),
             Credentials = Map(rows.OfType<LocalCredentialRow>(), c => c.PrincipalId, c => new CredentialView(
                 Ref(EntityKind.Principal, c.PrincipalId),
-                Reg(c.PasswordHash, c.FieldHlcs, nameof(LocalCredentialRow.PasswordHash), c.UpdatedHlc),
-                Reg(c.IsEnabled, c.FieldHlcs, nameof(LocalCredentialRow.IsEnabled), c.UpdatedHlc),
-                Reg(c.IsBreakGlass, c.FieldHlcs, nameof(LocalCredentialRow.IsBreakGlass), c.UpdatedHlc),
-                Reg(c.MustChangePassword, c.FieldHlcs, nameof(LocalCredentialRow.MustChangePassword), c.UpdatedHlc))
+                Written(c.PasswordHash, c.FieldHlcs, nameof(LocalCredentialRow.PasswordHash)),
+                Written(c.IsEnabled, c.FieldHlcs, nameof(LocalCredentialRow.IsEnabled)),
+                Written(c.IsBreakGlass, c.FieldHlcs, nameof(LocalCredentialRow.IsBreakGlass)),
+                Written(c.MustChangePassword, c.FieldHlcs, nameof(LocalCredentialRow.MustChangePassword)))
             {
-                SignInName = Reg(c.SignInName, c.FieldHlcs, nameof(LocalCredentialRow.SignInName), c.UpdatedHlc),
+                SignInName = Written(c.SignInName, c.FieldHlcs, nameof(LocalCredentialRow.SignInName)),
+                Unwritten = Unwritten(
+                    c.FieldHlcs,
+                    UnwrittenRegisters.SignInName,
+                    UnwrittenRegisters.PasswordHash,
+                    UnwrittenRegisters.IsEnabled,
+                    UnwrittenRegisters.IsBreakGlass,
+                    UnwrittenRegisters.MustChangePassword),
             }),
             ModelProfiles = Map(rows.OfType<ModelProfileRow>(), p => p.Id, p => new ModelProfileView(
                 p.Entity,
@@ -297,10 +311,11 @@ public sealed partial class ProductSiteHost
                 Reg(p.IdentityVerified, p.FieldHlcs, nameof(ModelProfileRow.IdentityVerified), p.UpdatedHlc))),
             ProjectModelPolicies = Map(rows.OfType<ProjectModelPolicyRow>(), p => p.ProjectId, p => new ProjectModelPolicyView(
                 Ref(EntityKind.Project, p.ProjectId),
-                Reg(p.IsRestricted, p.FieldHlcs, nameof(ProjectModelPolicyRow.IsRestricted), p.UpdatedHlc),
-                Reg(p.DefaultProfileId is { } profile ? Ref(EntityKind.ModelProfile, profile) : (EntityRef?)null, p.FieldHlcs, nameof(ProjectModelPolicyRow.DefaultProfileId), p.UpdatedHlc))
+                Written(p.IsRestricted, p.FieldHlcs, nameof(ProjectModelPolicyRow.IsRestricted)),
+                Written(p.DefaultProfileId is { } profile ? Ref(EntityKind.ModelProfile, profile) : (EntityRef?)null, p.FieldHlcs, nameof(ProjectModelPolicyRow.DefaultProfileId)))
             {
                 Origin = p.Origin,
+                Unwritten = Unwritten(p.FieldHlcs, UnwrittenRegisters.IsRestricted, UnwrittenRegisters.DefaultProfileId),
             }),
             ModelProfileAccess = Map(rows.OfType<ModelProfileAccessRow>(), a => a.ProfileId, a => new ModelProfileAccessView(
                 Ref(EntityKind.ModelProfile, a.ProfileId),
@@ -367,6 +382,13 @@ public sealed partial class ProductSiteHost
     /// <summary>A field as a register: its value with the HLC its row keeps for it (R-2).</summary>
     private static Register<T> Reg<T>(T value, ValueMap<string, Hlc> fieldHlcs, string field, Hlc fallback) =>
         new(value, fieldHlcs.TryGetValue(field, out var hlc) ? hlc : fallback);
+
+    /// <summary>A register that a creation may leave unwritten (R-2, decision 130): with no HLC where the row keeps none for it, whatever the row's own says.</summary>
+    private static Register<T> Written<T>(T value, ValueMap<string, Hlc> fieldHlcs, string field) => Reg(value, fieldHlcs, field, default);
+
+    /// <summary>Those of the registers that the row keeps no HLC for. The contract's names for them are the rows' own, as both are the data model's.</summary>
+    private static ValueSet<string> Unwritten(ValueMap<string, Hlc> fieldHlcs, params string[] registers) =>
+        new(registers.Where(r => !fieldHlcs.ContainsKey(r)));
 
     private static ValueMap<EntityId, TView> Map<TRow, TView>(IEnumerable<TRow> rows, Func<TRow, EntityId> key, Func<TRow, TView> view) =>
         new(rows.Select(r => KeyValuePair.Create(key(r), view(r))));

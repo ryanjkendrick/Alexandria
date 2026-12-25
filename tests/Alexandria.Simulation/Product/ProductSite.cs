@@ -88,7 +88,7 @@ public sealed class ProductSite : ISiteProduct
         ArgumentException.ThrowIfNullOrEmpty(marker);
         var document = SeedDocument.FromBytes(seed.Content.Span);
         var found = new List<TextOccurrence>();
-        foreach (var row in document.Rows.All())
+        foreach (var row in document.Rows.All().Where(r => r is not null))
         {
             var table = row.GetType().Name is var name && name.EndsWith("Row", StringComparison.Ordinal) ? name[..^3] : row.GetType().Name;
             if (JsonNode.Parse(JsonSerializer.Serialize(row, row.GetType(), CoreJson.Options)) is not JsonObject columns)
@@ -106,6 +106,32 @@ public sealed class ProductSite : ISiteProduct
         }
 
         return Task.FromResult(new TextOccurrences(new ValueList<TextOccurrence>(found)));
+    }
+
+    /// <summary>
+    /// The seed with other chunks in the rows of one generation, each at its ordinal: a null chunk is a null in the
+    /// place of its row.
+    /// </summary>
+    public Task<SeedFile> ForgeSeed(SeedFile seed, EntityRef generation, ValueList<ChunkContent> chunks, ContentHash? recordedHash)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        ArgumentNullException.ThrowIfNull(chunks);
+        var document = SeedDocument.FromBytes(seed.Content.Span);
+        var carried = document.Rows.Chunks.Count(c => c?.GenerationId == generation.Id);
+        if (carried == 0 || carried != chunks.Count)
+        {
+            throw new InvalidOperationException($"The seed carries {carried} chunks of {generation}, and the forgery names {chunks.Count}.");
+        }
+
+        var forged = document with
+        {
+            Rows = document.Rows with
+            {
+                Chunks = [.. document.Rows.Chunks.Select(c => c?.GenerationId != generation.Id ? c! : ProductSiteHost.WithContent(c, chunks[c.Ordinal])!)],
+                Generations = [.. document.Rows.Generations.Select(g => g.Id == generation.Id && recordedHash is { } hash ? g with { OutputHash = hash } : g)],
+            },
+        };
+        return Task.FromResult(new SeedFile(forged.ToBytes()));
     }
 
     private static bool Holds(JsonNode? node, string marker) => node switch

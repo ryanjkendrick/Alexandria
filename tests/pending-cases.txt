@@ -83,9 +83,6 @@ C-151 1A
 # and 137, and the other four of decisions 140 and 141. Product and model must first give the shared contract its new
 # words, so a case is pending here also where a decision changes nothing in one of them. The two take each line out in
 # the follow-up. What decision 130 adds to C-149 is under that case, which stays listed above, until P1A-4.
-C-167 1A
-C-168 1A
-C-169 1A
 C-170 1A
 C-171 1A
 C-172 1A
@@ -98,7 +95,6 @@ C-178 1A
 C-179 1A
 C-180 1A
 C-181 1A
-P1A-1/blank-media-type 1A
 P1A-1/refused-versions 1A
 P1A-1/judging-order 1A
 P1A-1/stopped-restore 1A

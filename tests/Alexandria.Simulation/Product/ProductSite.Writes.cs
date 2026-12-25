@@ -94,6 +94,9 @@ public sealed partial class ProductSiteHost
             PublishGeneration p => Map(
                 await _site.PublishGeneration(actor, p.Source, p.Root, p.ExtractorVersion, p.ChunkerVersion, p.Configuration.Id, [.. p.Chunks]),
                 r => new GenerationPublished(r.Generation, r.OutputHash, r.ChunksStored)),
+            PublishChunks p => Map(
+                await _site.PublishGeneration(actor, p.Source, p.Root, p.ExtractorVersion, p.ChunkerVersion, p.Configuration.Id, p.Chunks),
+                r => new GenerationPublished(r.Generation, r.OutputHash, r.ChunksStored)),
             PublishEmbeddings p => Map(
                 await _site.PublishEmbeddings(actor, p.Source, p.Root, p.Generation.Id, p.Space.Id, p.EmbeddedOutputHash, chunk => VectorOf(p.VectorSeed, chunk)),
                 Nothing),

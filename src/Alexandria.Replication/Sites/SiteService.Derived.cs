@@ -26,7 +26,11 @@ public sealed record CollectionResult(IReadOnlyList<EntityRef> Collected, IReadO
 public sealed record ReconcilerResult(IReadOnlyList<SourceSpace> VectorsRemoved, IReadOnlyList<SourceSpace> Queued, IReadOnlyList<ReceivedChange> FromBuffer);
 
 /// <summary>What this site holds of one generation: whether its chunks, under what hash they are, and whether its full-text entries (G-6, G-8).</summary>
-public sealed record HeldGenerationObservation(EntityRef Generation, bool ChunksPresent, bool FullTextIndexed, ContentHash? ChunksHash);
+public sealed record HeldGenerationObservation(EntityRef Generation, bool ChunksPresent, bool FullTextIndexed, ContentHash? ChunksHash)
+{
+    /// <summary>The chunks held, in ordinal order; null where this site holds none of the generation.</summary>
+    public IReadOnlyList<ChunkContent>? Chunks { get; init; }
+}
 
 /// <summary>A source's semantically active generation in a space at this site (P-8, G-6).</summary>
 public sealed record SemanticallyActiveObservation(SourceSpace Key, EntityRef Generation);
@@ -158,8 +162,15 @@ public sealed partial class SiteService
                     foreach (var generation in generations)
                     {
                         var present = await reader.GenerationStore(generation.Id, cancellationToken) is { ChunksPresent: true };
-                        var hash = present ? GenerationOutput.OfChunks((await reader.ChunksOf(generation.Id, cancellationToken)).Select(c => c.Content)) : (ContentHash?)null;
-                        held.Add(new HeldGenerationObservation(generation.Entity, present, present && DerivedFacts.FullTextIndexed(facts, lexical, generation), hash));
+                        var chunks = present ? (await reader.ChunksOf(generation.Id, cancellationToken)).Select(c => c.Content).ToList() : null;
+                        held.Add(new HeldGenerationObservation(
+                            generation.Entity,
+                            present,
+                            present && DerivedFacts.FullTextIndexed(facts, lexical, generation),
+                            chunks is null ? null : GenerationOutput.OfChunks(chunks))
+                        {
+                            Chunks = chunks,
+                        });
                     }
 
                     foreach (var (space, generation) in await DerivedFacts.SemanticallyActive(rows, generations, configuration))
