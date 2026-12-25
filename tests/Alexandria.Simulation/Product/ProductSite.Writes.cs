@@ -106,7 +106,7 @@ public sealed partial class ProductSiteHost
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Deregister } peer =>
                 Map(await _site.DeregisterPeer(actor, Context.Directory.IdOf(peer.Peer)), unreceived => new PeerResult(unreceived)),
-            AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin)), Nothing),
+            AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin))),
             Expunge { Target: ExpungeTarget.Entities e } x =>
                 Map(await _site.Expunge(actor, [.. e.Targets], x.Reason), purged => new ExpungeResult(new ValueList<EntityRef>(purged))),
             Expunge { Target: ExpungeTarget.ConversationsOf c } x =>
@@ -213,6 +213,10 @@ public sealed partial class ProductSiteHost
 
         return new WriteOutcome<TContract>(result(outcome.Result!), null, changes) { Hlc = outcome.Hlc };
     }
+
+    /// <summary>The override's outcome, with how many of the changes it accepted are deferred still (T-6).</summary>
+    private static WriteOutcome<Done> Map(LocalWriteOutcome<SkewAccepted> outcome) =>
+        Map(outcome, Nothing) with { StillDeferred = outcome.IsCommitted ? outcome.Result!.StillDeferred : null };
 
     private static Refusal Map(WriteRefusal refusal) => new(refusal.Kind switch
     {

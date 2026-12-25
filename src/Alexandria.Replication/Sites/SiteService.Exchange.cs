@@ -183,7 +183,8 @@ public sealed partial class SiteService
         switch (await Ask(link, request, cancellationToken))
         {
             case PullAnswer answer:
-                return await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
+                var (handshake, turns) = await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
+                return await JudgeOn(handshake, turns, cancellationToken);
             case RefusedAnswer refused:
                 return new HandshakeResult(await Refused(peer, refused, cancellationToken));
             default:
@@ -192,9 +193,35 @@ public sealed partial class SiteService
     }
 
     /// <summary>
+    /// The parts of a handshake's judging after the one the handshake itself committed (X-4, D-5; decision
+    /// 139), until every change that waited has had its turn. An instance that has gone back meanwhile judges no
+    /// more and takes no further part in the exchange (I-10).
+    /// </summary>
+    private async Task<HandshakeResult> JudgeOn(HandshakeResult handshake, BufferTurns turns, CancellationToken cancellationToken)
+    {
+        while (!turns.AreOver)
+        {
+            var part = await JudgePart(turns, cancellationToken);
+            if (part.TookNoPart)
+            {
+                return handshake with { Outcome = ExchangeOutcome.Unreachable, Streams = [] };
+            }
+
+            handshake = handshake with { FromBuffer = [.. handshake.FromBuffer, .. part.FromBuffer] };
+            turns = part.Next;
+        }
+
+        return handshake;
+    }
+
+    private Task<JudgingPart.Result> JudgePart(BufferTurns turns, CancellationToken cancellationToken) =>
+        _transactions.Run(
+            new JudgingPart(turns, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime), cancellationToken);
+
+    /// <summary>
     /// Asks for the next changes of one stream after what this site has received, none above
-    /// <paramref name="through"/>, at most <paramref name="limit"/>, and applies them as one batch in
-    /// one transaction (D-7). Called again with a link that replays earlier answers, it receives them
+    /// <paramref name="through"/>, at most <paramref name="limit"/>, and applies them as one batch
+    /// (<see cref="ApplyBatch"/>). Called again with a link that replays earlier answers, it receives them
     /// again, and admission skips what it holds. It may be called with no handshake before it, so it
     /// judges for itself whether this site takes part: an instance that has adopted nothing, has gone
     /// back, or otherwise takes part in no exchange asks nothing. The request names the change received at
@@ -270,8 +297,10 @@ public sealed partial class SiteService
     /// Applies the changes of one batch, in order: a purge in a transaction of its own, the applier
     /// committing what came before it and starting again after it (X-4; replication document, step
     /// 4), so that a purge's removals never share a transaction with other changes, and a long run of
-    /// purges holds the exclusion one purge at a time. A change rejected as above a fence ends the
-    /// batch, as it ends a transaction. An observer is told of each change as counted in the whole
+    /// purges holds the exclusion one purge at a time. What the stream has deferred for skew is judged again
+    /// before the batch, once, and in the same way where that releases a purge: in transactions that go
+    /// before the batch's own, and of which only the last, with no purge in it, is shared with changes of the
+    /// batch. A change rejected as above a fence ends the batch, as it ends a transaction. An observer is told of each change as counted in the whole
     /// batch.
     /// </summary>
     private async Task<PullResult> ApplyBatch(
@@ -302,20 +331,32 @@ public sealed partial class SiteService
         }
 
         var offset = 0;
+        BufferTurns? turns = null;
         foreach (var segment in segments)
         {
             var counted = observer is null ? null : new CountedObserver(observer, offset, changes.Count);
-            var applied = await _transactions.Run(
-                new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted) { Admits = admits },
-                cancellationToken);
-            if (applied.TookNoPart)
+            BatchResult applied;
+            do
             {
-                // I-10 (finding 162): the instance stopped while the batch was in flight.
-                return new PullResult(ExchangeOutcome.Unreachable, received, fromBuffer);
+                applied = await _transactions.Run(
+                    new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted)
+                    {
+                        Admits = admits,
+                        Turns = turns,
+                    },
+                    cancellationToken);
+                if (applied.TookNoPart)
+                {
+                    // I-10 (finding 162): the instance stopped while the batch was in flight.
+                    return new PullResult(ExchangeOutcome.Unreachable, received, fromBuffer);
+                }
+
+                turns = applied.Turns;
+                fromBuffer.AddRange(applied.FromBuffer);
             }
+            while (applied.EndedBeforeBatch);
 
             received.AddRange(applied.Received);
-            fromBuffer.AddRange(applied.FromBuffer);
             offset += segment.Count;
             if (applied.Received.Count < segment.Count
                 || applied.Received.LastOrDefault()?.Disposition is { Kind: DispositionKind.Rejected, Rejection: RejectionReason.AboveFence })
@@ -649,16 +690,20 @@ public sealed partial class SiteService
         }
     }
 
-    /// <summary>The handshake's answer evaluated by the puller, all under the exclusion.</summary>
-    private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<HandshakeResult>
+    /// <summary>
+    /// The handshake's answer evaluated by the puller, all under the exclusion, and the first part of the
+    /// judging of its buffer, up to the first purge that is released: the turns after it come in transactions of
+    /// their own (<see cref="JudgeOn"/>). A handshake that releases no purge has this one transaction.
+    /// </summary>
+    private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<(HandshakeResult Result, BufferTurns Turns)>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<HandshakeResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        public async Task<TransactionEnd<(HandshakeResult Result, BufferTurns Turns)>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             if (counter?.Incarnation is null || TakesNoPart(await writer.State(cancellationToken)))
             {
-                return TransactionEnd<HandshakeResult>.RolledBack(new HandshakeResult(ExchangeOutcome.Unreachable));
+                return TransactionEnd<(HandshakeResult, BufferTurns)>.RolledBack((new HandshakeResult(ExchangeOutcome.Unreachable), BufferTurns.None));
             }
 
             var environment = site._environment;
@@ -674,7 +719,7 @@ public sealed partial class SiteService
                 // answer of another kind than the refusal as deregistered, and ends its alert.
                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
                 await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
-                return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.GoneBack), null);
+                return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((new HandshakeResult(ExchangeOutcome.GoneBack), BufferTurns.None), null);
             }
 
             var now = environment.Now();
@@ -695,7 +740,7 @@ public sealed partial class SiteService
                     await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
                 }
 
-                return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
+                return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), BufferTurns.None), null);
             }
 
             // I-10, I-6 (decision 98): a report of the peer's current incarnation, as this site knew it
@@ -781,18 +826,18 @@ public sealed partial class SiteService
             await StopReplayAtPrunedHistory(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
-            var fromBuffer = await receiver.JudgeBufferAgain();
+            var (turns, released) = await receiver.Take(await receiver.TurnsOfAll(), alone: false);
+            var waited = await receiver.JudgeWaitingAgain();
             await receiver.UpdateWatermarks();
             await receiver.RefreshActivity();
-            return TransactionEnd<HandshakeResult>.Committed(
-                new HandshakeResult(ExchangeOutcome.Completed)
-                {
-                    Streams = streams,
-                    FromBuffer = fromBuffer,
-                    ResponderFenced = answer.Fenced,
-                    PullerFenced = pullerFenced,
-                },
-                context.Counter);
+            var result = new HandshakeResult(ExchangeOutcome.Completed)
+            {
+                Streams = streams,
+                FromBuffer = [.. released, .. waited],
+                ResponderFenced = answer.Fenced,
+                PullerFenced = pullerFenced,
+            };
+            return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((result, turns), context.Counter);
         }
 
         /// <summary>

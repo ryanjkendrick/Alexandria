@@ -113,6 +113,28 @@ public sealed partial class ExchangeTests
         }
     }
 
+    // T-3, D-5: the change waits for a creation of a later sequence, which no origin writes, so that one transaction
+    // passes it, has it wait and releases it.
+    [Fact]
+    public async Task A_change_released_from_skew_deferral_that_waits_and_leaves_the_buffer_in_one_transaction_says_that_it_moved_the_clock()
+    {
+        await using var pair = await Pair.Create();
+        var template = await UpdateAtAAndPullToB(pair);
+        var made = await pair.A.Site.CreateProject(pair.Administrator, "later", "Later", Cancel);
+        var creation = made.Changes.Single(c => c.Entity == made.AssertCommitted());
+        var at = pair.B.Clock.GetUtcNow() + Ninety;
+        var waits = Ahead(template, at, 1, creation.Entity);
+        var later = Ahead(creation, at, 2);
+        await pair.B.Site.ReceiveOutOfStream(waits, Cancel);
+        await pair.B.Site.ReceiveOutOfStream(later, Cancel);
+
+        pair.B.Clock.Advance(Ninety);
+        var handshake = await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel);
+
+        Assert.Equal([(later.Id, true), (waits.Id, true)], handshake.FromBuffer.Select(r => (r.Id, r.MovedClock)));
+        Assert.All(handshake.FromBuffer, r => Assert.Equal(ChangeDisposition.Applied, r.Disposition));
+    }
+
     [Fact]
     public async Task A_change_held_for_skew_is_judged_again_before_the_next_batch_of_its_stream_so_no_later_change_overtakes_it()
     {

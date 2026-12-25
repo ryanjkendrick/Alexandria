@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Derived;
@@ -58,11 +59,37 @@ internal sealed class Receiver
     /// The buffered changes that passed the skew check in this transaction, on leaving skew deferral,
     /// and so moved the clock in it (T-3): one that then waits for a dependency, a generation or an
     /// unknown type reports no entry, and its one entry, when it leaves the buffer later in the same
-    /// transaction, by its own judging or stubbed by a purge, says that it moved the clock (the
-    /// fuzzer's e53 and n61). The flag is of the transaction its entry comes from: one that passed
-    /// the check in an earlier transaction leaves the buffer with it false.
+    /// transaction, says that it moved the clock (the fuzzer's e53 and n61). The flag is of the transaction its
+    /// entry comes from: one that passed the check in an earlier transaction, an earlier part of the same judging
+    /// included, leaves the buffer with it false; so does one that a purge stubs, since the purge has a transaction
+    /// of its own (X-4).
     /// </summary>
     private readonly HashSet<ChangeId> _passedSkew = [];
+
+    /// <summary>
+    /// For each stream a change of which the skew check has held in this judging or batch, the lowest HLC so
+    /// held (D-5): carried from one part of it to the next, since the clock can move between them.
+    /// </summary>
+    private ImmutableDictionary<OriginStream, Hlc> _heldForSkew = ImmutableDictionary<OriginStream, Hlc>.Empty;
+
+    /// <summary>The embedding sets waiting for a generation whose turn has come in this transaction, to be judged after its last round (D-5).</summary>
+    private readonly HashSet<ChangeId> _setsHadTheirTurn = [];
+
+    /// <summary>Whether a change left the buffer in this transaction, or changed there.</summary>
+    private bool _altered;
+
+    /// <summary>What <see cref="Take"/> has yet to take, and what the skew check has held since: for the next transaction of the same batch.</summary>
+    public BufferTurns After(BufferTurns turns)
+    {
+        ArgumentNullException.ThrowIfNull(turns);
+        return turns with { HeldForSkew = _heldForSkew };
+    }
+
+    /// <summary>Whether a turn taken in this transaction altered anything: a purge that a batch brings then has another (X-4).</summary>
+    public bool HasAltered => _altered;
+
+    /// <summary>Whether <see cref="Take"/> judged a purge in this transaction, which nothing else may share.</summary>
+    public bool TookPurge { get; private set; }
 
     /// <summary>
     /// The streams a change of which entered the buffer, left it or changed its reason there in this
@@ -122,7 +149,7 @@ internal sealed class Receiver
         // stored as it came and its form is derived when it is judged again (JudgeAgain). A no-op of
         // X-2 is stored as its stub, so that content purged before it arrived is not kept in the log.
         var stored = await PurgeForms.Stored(Data, change, _build, Cancel);
-        var verdict = await Judge(stored);
+        var verdict = await Judge(stored, waitedFor: null);
         var kept = verdict.Disposition?.Kind == DispositionKind.NoOpPurged ? stored.ToStub() : stored;
         Data.AddChange(ChangeRow.From(kept, _now, _runTime, verdict.Disposition));
         await Record(kept, verdict, firstBuffered: true);
@@ -139,119 +166,197 @@ internal sealed class Receiver
     }
 
     /// <summary>
-    /// Judges the whole buffer again, in the order of streams and sequences, until a pass lets no
-    /// change leave: what every exchange does, one that is only a handshake included (T-4).
+    /// The turns of a judging of the whole buffer: what every exchange does, one that is only a handshake
+    /// included (T-4), in the order a pull takes changes, whatever each waits for (D-5).
     /// </summary>
-    public async Task<IReadOnlyList<ReceivedChange>> JudgeBufferAgain()
+    public async Task<BufferTurns> TurnsOfAll() => BufferTurns.Of(await Data.Buffer(Cancel));
+
+    /// <summary>
+    /// The turns of a judging of what a stream has deferred for skew, before a batch of that stream is
+    /// judged (T-4, D-7): a later change of a stream must not pass the skew check while an earlier one is
+    /// held by it, and the reference time may have moved since the earlier one was deferred.
+    /// </summary>
+    public async Task<BufferTurns> TurnsOfDeferred(OriginStream stream) => BufferTurns.Of(await Data.BufferedOf(stream, BufferReason.ClockSkew, Cancel));
+
+    /// <summary>
+    /// Takes the turns of a judging, each once and in their order, as far as one transaction may (D-5,
+    /// X-4): a purge that is released bounds them. Where this transaction has done anything else, by
+    /// <paramref name="alone"/> or by a turn that altered something, it stops before the purge; where it has not, it
+    /// judges the purge and nothing after it. A purge that goes on waiting bounds nothing. The caller ends the
+    /// transaction with <see cref="JudgeWaitingAgain"/>, so that what waited for what was released here is committed
+    /// with it, and goes on from <see cref="BufferTurns.Remaining"/> in the next. An embedding set that waits for a
+    /// generation is kept for after the last round of this transaction (D-4, D-5).
+    /// </summary>
+    /// <param name="turns">What the judging has yet to take.</param>
+    /// <param name="alone">Whether the transaction judges and does nothing besides.</param>
+    public async Task<(BufferTurns Next, IReadOnlyList<ReceivedChange> Left)> Take(BufferTurns turns, bool alone)
     {
+        ArgumentNullException.ThrowIfNull(turns);
+        _heldForSkew = turns.HeldForSkew;
         var left = new List<ReceivedChange>();
-        bool moved;
-        do
+        var taken = 0;
+        var bounded = false;
+        while (!bounded && taken < turns.Remaining.Count)
         {
-            moved = false;
-            foreach (var entry in await Data.Buffer(Cancel))
+            var id = turns.Remaining[taken];
+
+            // It left the buffer before its turn: with what it waited for, at the end of an earlier part, or as
+            // the stub a purge made of it (X-5).
+            if (await Data.BufferedEntry(id, Cancel) is not { } entry)
             {
-                if (await JudgeAgain(entry) is { } outcome)
+                taken++;
+                continue;
+            }
+
+            if (entry.Reason == BufferReason.AwaitingGeneration)
+            {
+                _setsHadTheirTurn.Add(id);
+                taken++;
+                continue;
+            }
+
+            var row = await Logged(id);
+            if (row.Operation == OperationKind.Purge && await IsReleased(row.ToEnvelope(), entry))
+            {
+                if (!alone || _altered)
                 {
-                    left.Add(outcome);
-                    moved = true;
+                    break;
                 }
+
+                bounded = TookPurge = true;
             }
-        }
-        while (moved);
 
-        left.AddRange(TakeReleasedByPurges());
-        _context.Arrived.Clear();
-        _context.GenerationEvents.Clear();
-        return left;
-    }
-
-    /// <summary>
-    /// Judges again, in coordinate order, the changes of one stream held for skew, before a batch of
-    /// that stream is judged (T-4, D-7): a later change of a stream must not pass the skew check while
-    /// an earlier one is held by it, and the reference time may have moved since the earlier one was
-    /// deferred. Once per batch is enough: within a stream HLCs rise with sequences (T-2), and inside
-    /// a batch only a change that passes moves the reference, so once a change of the batch is
-    /// deferred nothing later in it can pass. Returns what left the buffer.
-    /// </summary>
-    public async Task<IReadOnlyList<ReceivedChange>> JudgeSkewAgain(OriginStream stream)
-    {
-        var left = new List<ReceivedChange>();
-        foreach (var entry in await Data.BufferedOf(stream, BufferReason.ClockSkew, Cancel))
-        {
-            if (await JudgeAgain(entry) is { } outcome)
+            if (await JudgeAgain(entry, row) is { } outcome)
             {
                 left.Add(outcome);
             }
+
+            taken++;
         }
 
         left.AddRange(TakeReleasedByPurges());
-        return left;
+        return (new BufferTurns([.. turns.Remaining.Skip(taken)], _heldForSkew), left);
     }
 
     /// <summary>
-    /// The <c>accept-skew</c> override (T-6): passes every change of <paramref name="origin"/> deferred
-    /// for skew through the skew check as it is, in the order of streams and sequences, and does
-    /// nothing else. Each one's judgement continues from the check after it (D-7), so one of an
-    /// unknown type then waits as unknown and one whose dependencies are absent waits for them, and
-    /// the clock takes the HLC of each (T-3). What a change it applied makes exist releases what
-    /// waits for it, as after any batch (D-1). Returns what left the buffer and how many were passed.
-    /// </summary>
-    public async Task<(IReadOnlyList<ReceivedChange> Left, int Passed)> AcceptSkew(SiteId origin)
-    {
-        var left = new List<ReceivedChange>();
-        var passed = 0;
-        foreach (var entry in await Data.BufferedOf(origin, BufferReason.ClockSkew, Cancel))
-        {
-            passed++;
-            if (await JudgeAgain(entry, skewAccepted: true) is { } outcome)
-            {
-                left.Add(outcome);
-            }
-        }
-
-        left.AddRange(await JudgeWaitingAgain());
-        return (left, passed);
-    }
-
-    /// <summary>
-    /// Judges again the buffered changes that wait for an entity that came to exist in this
-    /// transaction, found through the index of what they wait for, and those that wait for what
-    /// they create in turn, until none is left to judge (D-1); and the embedding sets waiting for a
-    /// generation of a source one of whose generations was published, embedded or collected in it,
-    /// found through the same index, by their source (D-4).
+    /// What is judged at the end of a transaction (D-5): the changes that waited for what came to exist in it,
+    /// in rounds, and after the last of them the embedding sets that wait for a generation. A round takes, in the
+    /// order of the buffer, every change that waits for nothing more as the round begins; what waits for one of
+    /// these, whatever else it waited for, is of a later one. Each round is found through the index, by what the
+    /// one before it brought, and whether a change waits for nothing more is asked of the rows: the recorded list
+    /// may name a row that this site has made itself since (N-2). A purge is never judged here, since it has a
+    /// transaction of its own (X-4): it is judged at its turn at the next exchange.
     /// </summary>
     public async Task<IReadOnlyList<ReceivedChange>> JudgeWaitingAgain()
     {
         var left = new List<ReceivedChange>();
-        while (_context.Arrived.Count != 0 || _context.GenerationEvents.Count != 0)
+        var waitsOn = new HashSet<ChangeId>();
+        while (_context.Arrived.Count != 0)
         {
-            var arrived = _context.Arrived.Concat(_context.GenerationEvents).Distinct().ToList();
+            var arrived = _context.Arrived.ToList();
             _context.Arrived.Clear();
-            _context.GenerationEvents.Clear();
-            var waiting = new HashSet<ChangeId>();
-            foreach (var entity in arrived)
+            var round = new List<(BufferedChangeRow Entry, ChangeRow Row)>();
+            foreach (var entry in (await WaitingForAny(arrived)).Where(e => e.Reason == BufferReason.MissingDependencies))
             {
-                waiting.UnionWith(await Data.WaitingFor(entity, Cancel));
+                var row = await Logged(entry.ChangeId);
+                if (row.Operation != OperationKind.Purge && (await StillMissing(row.ToEnvelope()))?.Count is null or 0)
+                {
+                    waitsOn.Remove(entry.ChangeId);
+                    round.Add((entry, row));
+                }
+                else
+                {
+                    waitsOn.Add(entry.ChangeId);
+                }
             }
 
-            if (waiting.Count == 0)
+            foreach (var (entry, row) in round)
             {
-                continue;
-            }
-
-            foreach (var entry in await Data.BufferedEntries(waiting, Cancel))
-            {
-                if (await JudgeAgain(entry) is { } outcome)
+                if (await JudgeAgain(entry, row) is { } outcome)
                 {
                     left.Add(outcome);
                 }
             }
         }
 
+        // The list of what a change waits for is brought up to date once, and only for one that no round took.
+        foreach (var entry in await Data.BufferedEntries(waitsOn, Cancel))
+        {
+            if (await StillMissing((await Logged(entry.ChangeId)).ToEnvelope()) is { Count: > 0 } missing && !missing.Equals(entry.MissingDependencies))
+            {
+                await Data.Put(entry with { MissingDependencies = missing }, Cancel);
+            }
+        }
+
+        await Data.Flush(Cancel);
+        left.AddRange(await JudgeSetsAgain());
         left.AddRange(TakeReleasedByPurges());
         return left;
     }
+
+    /// <summary>
+    /// Judges again the embedding sets that wait for a generation: those whose turn came in this transaction,
+    /// and those of a source one of whose generations was published, embedded or collected in it, found through
+    /// the same index by their source, until none is applied (D-4). It is all that a write of the site's own
+    /// judges in the buffer (D-5).
+    /// </summary>
+    public async Task<IReadOnlyList<ReceivedChange>> JudgeSetsAgain()
+    {
+        var left = new List<ReceivedChange>();
+        while (_context.GenerationEvents.Count != 0 || _setsHadTheirTurn.Count != 0)
+        {
+            var sources = _context.GenerationEvents.ToList();
+            _context.GenerationEvents.Clear();
+            var waiting = (await WaitingForAny(sources)).Select(e => e.ChangeId).ToHashSet();
+            waiting.UnionWith(_setsHadTheirTurn);
+            _setsHadTheirTurn.Clear();
+            foreach (var entry in (await Data.BufferedEntries(waiting, Cancel)).Where(e => e.Reason == BufferReason.AwaitingGeneration))
+            {
+                if (await JudgeAgain(entry, await Logged(entry.ChangeId)) is { } outcome)
+                {
+                    left.Add(outcome);
+                }
+            }
+        }
+
+        return left;
+    }
+
+    /// <summary>The buffered changes indexed by any of the entities, in the order of the buffer.</summary>
+    private async Task<IReadOnlyList<BufferedChangeRow>> WaitingForAny(IReadOnlyCollection<EntityRef> entities)
+    {
+        var waiting = new HashSet<ChangeId>();
+        foreach (var entity in entities)
+        {
+            waiting.UnionWith(await Data.WaitingFor(entity, Cancel));
+        }
+
+        return waiting.Count == 0 ? [] : await Data.BufferedEntries(waiting, Cancel);
+    }
+
+    /// <summary>What a change still waits for, asked of the rows (D-1); null where this build no longer reads it, which its judging then says (D-9).</summary>
+    private async Task<ValueSet<EntityRef>?> StillMissing(ChangeEnvelope change) =>
+        _build.RuleOf(change) is { } rule && rule.CanRead(change) ? await Missing(change, rule) : null;
+
+    /// <summary>
+    /// Whether a buffered purge would be applied if it were judged now, by the order of <see cref="Judge"/>, without
+    /// judging it: a purge has no other check before its rule, and one whose judging would only have it wait on
+    /// bounds nothing (X-4).
+    /// </summary>
+    private async Task<bool> IsReleased(ChangeEnvelope purge, BufferedChangeRow entry) =>
+        !IsHeldForSkew(purge, entry.Reason) && await StillMissing(purge) is { Count: 0 };
+
+    private async Task<ChangeRow> Logged(ChangeId id) =>
+        await Data.ChangeById(id, Cancel) ?? throw new InvalidOperationException($"The buffered change {id} has no row in the log.");
+
+    /// <summary>
+    /// The skew check (T-4), of a change that arrives or of one <paramref name="waitedFor"/> says why it waited:
+    /// beyond the bound ahead of the reference time, or, where it arrives or waits for skew itself, a later change of a
+    /// stream than one that was held at its turn, with an HLC no lower, though the clock has moved since (D-5).
+    /// </summary>
+    private bool IsHeldForSkew(ChangeEnvelope change, BufferReason? waitedFor) =>
+        _context.Counter.IsBeyondSkewBound(change.Hlc, _now, _skewBound)
+        || (waitedFor is null or BufferReason.ClockSkew && _heldForSkew.TryGetValue(change.Coordinates.Stream, out var held) && change.Hlc >= held);
 
     /// <summary>
     /// Moves the received cursor of a stream over the changes of a batch that follow it without a
@@ -309,9 +414,9 @@ internal sealed class Receiver
     /// The order of judgement of an admitted change (D-7): the purge check, the skew check, an
     /// unknown type, dependencies, and then its own rule. The clock takes the HLC of every change
     /// that passed the skew check, whatever becomes of it (T-3); a change deferred for skew leaves it
-    /// where it was. <paramref name="skewAccepted"/> is the override's pass through the check (T-6).
+    /// where it was. <paramref name="waitedFor"/> is why it waited in the buffer; null for one that arrives.
     /// </summary>
-    private async Task<ReceivedChange> Judge(ChangeEnvelope change, bool skewAccepted = false)
+    private async Task<ReceivedChange> Judge(ChangeEnvelope change, BufferReason? waitedFor)
     {
         // 1. The purge check (X-2): a stub is a no-op wherever it is received, even where the purge
         //    that caused it is known already; a whole change with a purged entity in its scope is a
@@ -329,10 +434,13 @@ internal sealed class Receiver
 
         // 2. The skew check (T-4): more than the bound ahead of the reference time, the later of the
         //    wall clock and the physical component of the site's HLC, is deferred, unaltered and
-        //    without moving the clock; exactly the bound is accepted. A change that passes moves the
-        //    clock before anything else is judged, and records the origin that carried it (T-3, T-8).
-        if (!skewAccepted && _context.Counter.IsBeyondSkewBound(change.Hlc, _now, _skewBound))
+        //    without moving the clock; exactly the bound is accepted. With it is held what follows it in
+        //    its stream (D-5). A change that passes moves the clock before anything else is judged, and
+        //    records the origin that carried it (T-3, T-8).
+        if (IsHeldForSkew(change, waitedFor))
         {
+            var stream = change.Coordinates.Stream;
+            _heldForSkew = _heldForSkew.SetItem(stream, _heldForSkew.TryGetValue(stream, out var held) && held < change.Hlc ? held : change.Hlc);
             return Waiting(change, BufferReason.ClockSkew, ValueSet<EntityRef>.Empty, moved: false);
         }
 
@@ -385,10 +493,9 @@ internal sealed class Receiver
         {
             foreach (var left in await PurgeLog.Apply(Data, change, _build, Cancel))
             {
-                // A change stubbed here that left skew deferral earlier in this transaction moved the
-                // clock in it, and this is the one entry the transaction gives it (T-3; the lead's
-                // addenda to round fourteen). Any other stubbed change moved nothing here.
-                _releasedByPurges.Add(left with { MovedClock = _passedSkew.Contains(left.Id) });
+                // A change stubbed here moved no clock here: one that left skew deferral did so before the purge, and so
+                // in an earlier transaction (T-3, X-4).
+                _releasedByPurges.Add(left);
                 _touched.Add(left.Coordinates.Stream);
             }
         }
@@ -425,17 +532,9 @@ internal sealed class Receiver
         return false;
     }
 
-    private async Task<ReceivedChange?> JudgeAgain(BufferedChangeRow entry, bool skewAccepted = false)
+    /// <summary>Judges a buffered change again, by its entry and its row in the log as they stand; returns it where it left the buffer.</summary>
+    private async Task<ReceivedChange?> JudgeAgain(BufferedChangeRow entry, ChangeRow row)
     {
-        // A purge applied earlier in this pass may have turned it into a stub and let it go (X-5).
-        if (await Data.BufferedEntry(entry.ChangeId, Cancel) is null)
-        {
-            return null;
-        }
-
-        var row = await Data.ChangeById(entry.ChangeId, Cancel)
-            ?? throw new InvalidOperationException($"The buffered change {entry.ChangeId} has no row in the log.");
-
         // The form it is stored and applied in, derived again from the purge set as it stands (X-5,
         // X-7): a change this build could not read when it arrived, as one waiting as unknown (D-9),
         // was never judged against the purge set, and a purge applied while it waited could not
@@ -448,7 +547,7 @@ internal sealed class Receiver
             await Data.Flush(Cancel);
         }
 
-        var verdict = await Judge(change, skewAccepted);
+        var verdict = await Judge(change, entry.Reason);
         if (entry.Reason == BufferReason.ClockSkew)
         {
             if (verdict.MovedClock)
@@ -485,6 +584,7 @@ internal sealed class Receiver
 
                 await Data.Put(updated, Cancel);
                 await Data.Flush(Cancel);
+                _altered = true;
             }
 
             // Whether a buffered change holds its stream's applied watermark is its reason's to say
@@ -508,6 +608,7 @@ internal sealed class Receiver
             return null;
         }
 
+        _altered = true;
         await Data.Unbuffer(entry.ChangeId, Cancel);
         var kept = verdict.Disposition?.Kind == DispositionKind.NoOpPurged ? row.AsStub() : row;
         Data.ReplaceChange(kept.WithDisposition(verdict.Disposition));

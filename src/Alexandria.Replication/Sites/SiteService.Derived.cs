@@ -327,7 +327,7 @@ public sealed partial class SiteService
     private async Task<IReadOnlyList<ReceivedChange>> SettleDerived(ApplyContext context, Receiver receiver, CancellationToken cancellationToken)
     {
         await context.Data.Flush(cancellationToken);
-        var fromBuffer = await receiver.JudgeWaitingAgain();
+        var fromBuffer = await receiver.JudgeSetsAgain();
         await receiver.UpdateWatermarks();
         await receiver.RefreshActivity();
         return fromBuffer;

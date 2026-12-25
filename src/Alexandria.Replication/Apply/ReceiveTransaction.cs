@@ -19,15 +19,28 @@ public sealed record BatchResult(IReadOnlyList<ReceivedChange> Received, IReadOn
 
     /// <summary>The instance took no part: it had gone back when the batch came to be applied, and applied nothing (I-10).</summary>
     public bool TookNoPart { get; init; }
+
+    /// <summary>
+    /// The transaction ended before the changes it was given: it committed a part of what the stream had
+    /// deferred for skew, and they come in a later one (X-4).
+    /// </summary>
+    public bool EndedBeforeBatch { get; init; }
+
+    /// <summary>What the next transaction of the batch goes on with.</summary>
+    internal BufferTurns Turns { get; init; } = BufferTurns.None;
 }
 
 /// <summary>
-/// One batch applied as one transaction through the allocator's exclusion (D-7): first the changes of
-/// the batch's stream held for skew, judged again in coordinate order (T-4); then each change
+/// One transaction of a batch through the allocator's exclusion (D-7): first the changes of the batch's
+/// stream held for skew, judged again once for the whole batch, in coordinate order (T-4); then each change
 /// admitted or turned away and judged, in the order given; the received cursor of the batch's
 /// stream moved over what it delivered, unless the changes came from no stream (a forgery); the
 /// buffer judged again for what the batch made exist; the applied watermarks; and the clock, which
-/// took the HLC of every change that passed the skew check (T-3).
+/// took the HLC of every change that passed the skew check (T-3). A purge released from what was held bounds
+/// the transaction, as one of the batch does (X-4): the transaction then ends before the changes it was given,
+/// and the caller runs it again with <see cref="BatchResult.Turns"/> until it does not. What is released before
+/// a purge of the batch never shares its transaction; what is released before other changes does, and what waited for
+/// it is judged after them (D-5).
 /// </summary>
 internal sealed class ReceiveTransaction(
     IReadOnlyList<ChangeEnvelope> changes,
@@ -43,6 +56,9 @@ internal sealed class ReceiveTransaction(
     /// (I-10, decision 98); where not, nothing is applied and nothing is stored.
     /// </summary>
     public Func<ISiteWriter, SiteCounter, CancellationToken, Task<bool>>? Admits { get; init; }
+
+    /// <summary>What the transaction before this one of the same batch left to do; null in the first, which finds it.</summary>
+    public BufferTurns? Turns { get; init; }
 
     public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -72,7 +88,12 @@ internal sealed class ReceiveTransaction(
 
         // The stream's changes held for skew go first, so that no later change of the stream passes
         // the skew check while an earlier one is held by it (T-4, D-7).
-        var released = stream is { } ofStream ? await receiver.JudgeSkewAgain(ofStream) : [];
+        var turns = Turns ?? (stream is { } ofStream ? await receiver.TurnsOfDeferred(ofStream) : BufferTurns.None);
+        var (next, released) = await receiver.Take(turns, alone: true);
+        if (!next.AreOver || (receiver.HasAltered && (receiver.TookPurge || changes.Any(c => c.Operation == OperationKind.Purge))))
+        {
+            return await End([], released, before: true);
+        }
 
         // A change rejected as above a fence ends the batch: the received cursor does not pass it,
         // since a fence can rise later (I-3) and the change must then be admitted (D-5). A change
@@ -97,9 +118,15 @@ internal sealed class ReceiveTransaction(
             await receiver.AdvanceReceived(fetched, passed);
         }
 
-        var fromBuffer = await receiver.JudgeWaitingAgain();
-        await receiver.UpdateWatermarks();
-        await receiver.RefreshActivity();
-        return TransactionEnd<BatchResult>.Committed(new BatchResult(received, [.. released, .. fromBuffer]), context.Counter);
+        return await End(received, released, before: false);
+
+        async Task<TransactionEnd<BatchResult>> End(IReadOnlyList<ReceivedChange> judged, IReadOnlyList<ReceivedChange> left, bool before)
+        {
+            var fromBuffer = await receiver.JudgeWaitingAgain();
+            await receiver.UpdateWatermarks();
+            await receiver.RefreshActivity();
+            var result = new BatchResult(judged, [.. left, .. fromBuffer]) { EndedBeforeBatch = before, Turns = receiver.After(next) };
+            return TransactionEnd<BatchResult>.Committed(result, context.Counter);
+        }
     }
 }

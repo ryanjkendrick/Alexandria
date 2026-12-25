@@ -1,40 +1,99 @@
+using System.Data.Common;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 
 namespace Alexandria.Replication.Sites;
 
-/// <summary>What the <c>accept-skew</c> override did: how many deferred changes it passed, and those that left the buffer.</summary>
-public sealed record SkewAccepted(int Passed, IReadOnlyList<ReceivedChange> FromBuffer);
+/// <summary>
+/// What the <c>accept-skew</c> override did: how many deferred changes it accepted, those that left the buffer,
+/// and how many of the accepted are deferred for skew still, because a part of their judging failed (T-6).
+/// </summary>
+public sealed record SkewAccepted(int Passed, IReadOnlyList<ReceivedChange> FromBuffer, int StillDeferred);
 
 // The override of T-6, run at the deferring site.
 public sealed partial class SiteService
 {
     /// <summary>
-    /// The audited <c>accept-skew</c> override for <paramref name="origin"/> (T-6): every change of that
-    /// site deferred for skew passes the skew check as it is and its judgement continues (D-7); the
-    /// clock advances to each (T-3); the applied watermarks move over what it applied (D-5); and an
-    /// administrative audit event records it, stamped after the changes it passed. Refused as a write
+    /// The audited <c>accept-skew</c> override for <paramref name="origin"/> (T-6), in two stages (decision
+    /// 139). One transaction advances the clock over every change of that site deferred for skew and records an
+    /// administrative audit event, stamped after them; the override is refused there or not at all. Those changes
+    /// are then judged in parts, a purge among them in a transaction of its own (X-4): each passes the skew
+    /// check as it is, since the reference time has reached it (T-4), and its judgement continues (D-7). A failure
+    /// of the store in a part is no refusal: the outcome then says how many are deferred still, which the next exchange
+    /// judges, or the override run again. Refused as a write
     /// is refused (fenced, not adopted, deregistered, the clock guard), but not in maintenance once
     /// the instance has adopted and is replaying, which lifts that refusal and no other; and refused
     /// as invalid for an origin of which nothing is deferred for skew. The origin may be this site,
     /// for the stream of an incarnation of its own that it has retired (T-6, I-7).
     /// </summary>
-    public Task<LocalWriteOutcome<SkewAccepted>> AcceptSkew(EntityRef actor, SiteId origin, CancellationToken cancellationToken = default) =>
-        _transactions.Run(new AcceptSkewWrite(this, actor.Id, origin), cancellationToken);
+    public async Task<LocalWriteOutcome<SkewAccepted>> AcceptSkew(EntityRef actor, SiteId origin, CancellationToken cancellationToken = default)
+    {
+        var (outcome, turns) = await _transactions.Run(new AcceptSkewWrite(this, actor.Id, origin), cancellationToken);
+        if (!outcome.IsCommitted)
+        {
+            return outcome;
+        }
+
+        var accepted = turns;
+        var fromBuffer = new List<ReceivedChange>();
+        try
+        {
+            while (!turns.AreOver)
+            {
+                var part = await JudgePart(turns, cancellationToken);
+                if (part.TookNoPart)
+                {
+                    break;
+                }
+
+                fromBuffer.AddRange(part.FromBuffer);
+                turns = part.Next;
+            }
+        }
+        catch (Exception failure) when (IsOfTheStore(failure))
+        {
+            // What is committed stands, the event among it; the outcome says what is left (T-6).
+        }
+
+        var still = turns.AreOver ? 0 : await StillDeferred(origin, accepted, turns, cancellationToken);
+        return outcome with { Result = new SkewAccepted(accepted.Remaining.Count, fromBuffer, still) };
+    }
 
     /// <summary>
-    /// The override in one transaction under the exclusion. The guard is judged first, from the
-    /// counter as it stands, so that a site that may not write passes nothing (T-5). The changes are
-    /// then passed; the transaction's one HLC is taken after them, from the clock they advanced, so
-    /// that the audit event, like every later write here, is stamped above every change the override
-    /// accepted (T-3, T-6).
+    /// How many of the changes the override accepted are deferred for skew still, as the buffer says; where the store
+    /// fails here too, those whose turn did not come.
     /// </summary>
-    private sealed class AcceptSkewWrite(SiteService site, EntityId actor, SiteId origin) : ISiteTransaction<LocalWriteOutcome<SkewAccepted>>
+    private async Task<int> StillDeferred(SiteId origin, BufferTurns accepted, BufferTurns left, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deferred = await _store.Read(r => r.BufferedOf(origin, BufferReason.ClockSkew, cancellationToken), cancellationToken);
+            return deferred.Select(e => e.ChangeId).Intersect(accepted.Remaining).Count();
+        }
+        catch (Exception failure) when (IsOfTheStore(failure))
+        {
+            return left.Remaining.Count;
+        }
+    }
+
+    /// <summary>Whether the database failed, or what reads and writes it because the database did, or gave up waiting for the counter; a cancellation is none, nor is a fault of this code.</summary>
+    private static bool IsOfTheStore(Exception? failure) =>
+        failure is not OperationCanceledException && (failure is DbException or CounterUnavailableException || (failure?.InnerException is { } inner && IsOfTheStore(inner)));
+
+    /// <summary>
+    /// The override's first transaction, under the exclusion. The guard is judged first, from the
+    /// counter as it stands, so that a site that may not write accepts nothing (T-5). The clock then
+    /// advances over the changes; the transaction's one HLC is taken after them, so that the audit
+    /// event, like every later write here, is stamped above every change the override
+    /// accepted (T-3, T-6). It gives the turns of the judging that follows.
+    /// </summary>
+    private sealed class AcceptSkewWrite(SiteService site, EntityId actor, SiteId origin)
+        : ISiteTransaction<(LocalWriteOutcome<SkewAccepted> Outcome, BufferTurns Turns)>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<LocalWriteOutcome<SkewAccepted>>> UnderExclusion(
+        public async Task<TransactionEnd<(LocalWriteOutcome<SkewAccepted> Outcome, BufferTurns Turns)>> UnderExclusion(
             ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             var environment = site._environment;
@@ -66,17 +125,21 @@ public sealed partial class SiteService
             // current stream is never received, so nothing of it is deferred, and naming the site is
             // invalid exactly when nothing of a retired incarnation of it is deferred either.
             var runTime = site.CurrentRunTime();
-            var context = new ApplyContext(writer, counter!, cancellationToken);
-            var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, runTime);
-            var (left, passed) = await receiver.AcceptSkew(origin);
-            if (passed == 0)
+            var deferred = await writer.BufferedOf(origin, BufferReason.ClockSkew, cancellationToken);
+            if (deferred.Count == 0)
             {
                 return Refuse(WriteRefusal.Invalid);
             }
 
-            await receiver.UpdateWatermarks();
-            await receiver.RefreshActivity();
-            var decision = Stamp.Decide(context.Counter, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
+            var raised = counter!;
+            foreach (var entry in deferred)
+            {
+                var change = await writer.ChangeById(entry.ChangeId, cancellationToken)
+                    ?? throw new InvalidOperationException($"The buffered change {entry.ChangeId} has no row in the log.");
+                raised = raised.Observed(change.Hlc, now.WallClock);
+            }
+
+            var decision = Stamp.Decide(raised, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
             if (decision.Stamp is not { } stamp)
             {
                 return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
@@ -88,12 +151,13 @@ public sealed partial class SiteService
                 AuditActions.SkewAccepted,
                 actor,
                 new EntityRef(EntityKind.Site, new EntityId(origin.Value)),
-                new { Origin = origin, Passed = passed });
-            var outcome = new LocalWriteOutcome<SkewAccepted>(new SkewAccepted(passed, left), null, stamped.Logged, stamp.Hlc);
-            return TransactionEnd<LocalWriteOutcome<SkewAccepted>>.Committed(outcome, stamp.Complete(runTime));
+                new { Origin = origin, Passed = deferred.Count });
+            var turns = BufferTurns.Of(deferred);
+            var outcome = new LocalWriteOutcome<SkewAccepted>(new SkewAccepted(deferred.Count, [], deferred.Count), null, stamped.Logged, stamp.Hlc);
+            return TransactionEnd<(LocalWriteOutcome<SkewAccepted>, BufferTurns)>.Committed((outcome, turns), stamp.Complete(runTime));
         }
 
-        private static TransactionEnd<LocalWriteOutcome<SkewAccepted>> Refuse(WriteRefusal refusal) =>
-            TransactionEnd<LocalWriteOutcome<SkewAccepted>>.RolledBack(LocalWriteOutcome<SkewAccepted>.Refused(refusal));
+        private static TransactionEnd<(LocalWriteOutcome<SkewAccepted> Outcome, BufferTurns Turns)> Refuse(WriteRefusal refusal) =>
+            TransactionEnd<(LocalWriteOutcome<SkewAccepted>, BufferTurns)>.RolledBack((LocalWriteOutcome<SkewAccepted>.Refused(refusal), BufferTurns.None));
     }
 }
