@@ -80,9 +80,10 @@
 //   registered (K-4, `NotRegistered`), and the read-only incarnation call too. That refusal is
 //   distinct: the puller does not fence itself, but treats the responder as unreachable for that
 //   exchange and raises `PeerNotRegistered`. The alert clears at an answer credited to the peer's
-//   current incarnation (K-1), and at an exchange refused in another way, as deregistered or for a
+//   current incarnation (K-1), the answer to a read-only incarnation call included (decision 142),
+//   and at an exchange refused in another way, as deregistered or for a
 //   rule version (whichever side finds it), whichever instance of the peer answers it, and at a
-//   restore's or a seed's read-only call refused as deregistered; a completed exchange answered by
+//   restore's, a completion's, an enabling's or a seed's read-only call refused as deregistered; a completed exchange answered by
 //   an old instance of the peer does not clear it (K-4, decision 82). A site loading a seed or
 //   restoring treats the refusal as not registered as a peer it cannot reach (I-6): it records
 //   nothing, and a seed then opens, not degraded. A rule version is below the other side's
@@ -126,8 +127,12 @@
 //   a stream deferred for skew are judged again before each batch of that stream, never in the
 //   middle of one (T-4). Otherwise only `AcceptSkew` judges anything again (see "The turns and the
 //   parts of a judging", below). D-4 adds one case of its
-//   own: an embedding set buffered at step 9 is judged again whenever a generation of its source is
-//   published, embedded or collected at the site, including by a local write or a job. Never when
+//   own: an embedding set buffered at step 9 is judged again, outside its turn, whenever a generation
+//   of its source is published, embedded or collected at the site, or chunks of one that the site did
+//   not hold come to be held there, fetched or derived, including by a local write or a job, and in
+//   the transaction that does it. Nothing else judges it outside its turn: not that its space is
+//   retired, that a later revision of its source arrives, or that the site derives once more a
+//   generation whose chunks it holds (decision 142). Nothing is judged when
 //   a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to see a
 //   buffered change apply. A buffered change is never judged before one it
 //   depends on. Outside a pulled batch (a forged delivery, the handshake, a local write), a change
@@ -136,7 +141,7 @@
 //   75): where the site
 //   itself creates the row a buffered change waits for, the change goes on waiting, and shows as it
 //   did, until the next exchange judges the buffer, or until something it waits for arrives.
-// - **The turns and the parts of a judging** (D-5, X-4; decisions 138 to 141). Whenever a site judges
+// - **The turns and the parts of a judging** (D-5, X-4; decisions 138 to 142). Whenever a site judges
 //   its buffer again, it takes the buffered changes in the order a pull takes them: ascending site
 //   identifier, then incarnation identifier, then sequence, not in the order they arrived, and
 //   whatever each waits for, clock skew included. Each has one turn.
@@ -145,7 +150,10 @@
 //     that, after every change that had its turn there. Those so judged are taken in rounds. A round
 //     takes, in the same order, every one of them that waits for nothing more as the round begins; what
 //     waits for one of these, whatever else it waited for, is of a later round, until nothing more is
-//     released. An embedding set that waits for a generation is judged after the last round. A purge is
+//     released. An embedding set that waits for a generation has its turn like any other change, and is
+//     judged after the last round of the part in which that turn came; one judged outside its turn (D-4's
+//     own case, above) after the last round of that transaction. Where a set is so applied, the others that
+//     wait for its source are judged again, in the same order, until none is applied (decision 142). A purge is
 //     never judged there: one that is released bounds the judging, as below, and one whose turn went by
 //     while it waited for a dependency, which no origin writes, is judged at its turn at the next exchange.
 //   - One that the skew check holds has had its turn. It stays held until the buffer is next judged for
@@ -155,13 +163,16 @@
 //     committed first, with what waited for that, also where the turn of what waited would come after the
 //     purge; then the purge alone, with what waited only for the entity it puts in the purge set; then the
 //     judging goes on with the next change, and does not start again. A purge that goes on waiting bounds
-//     nothing. This holds of the handshake's judging, of that of a stream's deferred changes before a batch,
+//     nothing. An embedding set that waits for a generation counts as released where its turn comes, though
+//     it goes on waiting, or though the build can no longer read it and it waits as unknown from then on: a
+//     part in which one has had its turn ends before a released purge, and one whose turn comes after a
+//     released purge is of the next part (X-4, decision 142). This holds of the handshake's judging, of that of a stream's deferred changes before a batch,
 //     and of the override's; what a judging before a batch releases is never in the transaction of a purge
 //     that the batch brings. The last two take only changes deferred for skew, so the turns are theirs.
 //   - `AcceptSkew` first raises the site's HLC over the changes of the named origin that are deferred for
 //     skew and writes its audit event, in one transaction, and is refused there or not at all. They are then
 //     judged in parts, and pass the skew check because the reference time has reached them; nothing else is
-//     passed, so their judgement continues (T-6). Where a later part fails, the write is committed all the
+//     passed, so their judgement continues (T-6). Where the store fails in a later part, the write is committed all the
 //     same, with the changes it logged, and `WriteOutcome.StillDeferred` says how many are deferred still.
 // - **Between two transactions.** `Interrupted` performs an action and, once, at the first place between two
 //   transactions of one instance at which what it has committed shows a named moment, stops the instance,

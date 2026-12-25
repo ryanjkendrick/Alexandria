@@ -263,7 +263,8 @@ public enum AlertKind
     /// <summary>
     /// K-4: the peer refused this site as deregistered; it is read-only. The alert stands at an instance that has an incarnation and
     /// is not in maintenance for as long as its peer's last answer was that refusal, whatever else refuses its writes; a later answer
-    /// of any other kind, a refusal included, ends it (decisions 57 and 58, findings 145 and n134). The fence itself lifts only when the
+    /// of any other kind, a refusal included, ends it (decisions 57 and 58, findings 145 and n134), and so does an answer to the
+    /// call of an enabling or of a completion, but for an enabling refused at its fresh adoption (decision 142). The fence itself lifts only when the
     /// peer has registered the site again and an exchange with it completes (K-4).
     /// </summary>
     DeregisteredByPeer,
@@ -271,8 +272,9 @@ public enum AlertKind
     /// <summary>
     /// K-4: raised at a running site when its peer refuses a replication request of it as not
     /// registered (<see cref="ExchangeResult.NotRegistered"/>). It stands while the last exchange
-    /// with that peer was so refused, and clears when an exchange with it succeeds, answered by the
-    /// peer's current incarnation: an old instance's answer says nothing of whether the current one
+    /// with that peer was so refused, and clears when an exchange with it succeeds, or a read-only
+    /// incarnation call is answered (decision 142), by the peer's current incarnation; at an exchange
+    /// refused in another way; and at such a call refused as deregistered, whose alert takes its place: an old instance's answer says nothing of whether the current one
     /// has registered this site (K-1; decision 58, finding c42). The site does
     /// not fence itself: the peer has not registered it yet, which is configuration, not a fault.
     /// </summary>

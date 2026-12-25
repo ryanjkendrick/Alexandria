@@ -20,7 +20,7 @@ public sealed record WriteOutcome<T>(T? Result, Refusal? Refusal, ValueList<Chan
 
     /// <summary>
     /// The answer of the override (<see cref="AcceptSkew"/>): how many of the changes it accepted are deferred for skew
-    /// still, because a part of the judging after its first transaction failed (T-6, decision 139); 0 where none is. Null
+    /// still, because the store failed in a part of the judging after its first transaction (T-6, decisions 139 and 142); 0 where none is. Null
     /// for every other write, for a refused one, and from a host that does not say it yet.
     /// </summary>
     public long? StillDeferred { get; init; }
@@ -269,7 +269,8 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
     /// <summary>
     /// The generations whose chunk sets the load of a seed found at fault (G-8, decision 129): it loaded the row of
     /// each and stored neither its chunks nor the vectors on them. A generation for which the seed carries no chunk is
-    /// not one, whatever the reason. The report of <see cref="SeedSite"/> gives them, whether or not it stops before
+    /// not one, whatever the reason, and neither is one of which every chunk is null as a whole: it is held as a generation
+    /// whose chunks the site lacks, without the vectors on them (decision 142). The report of <see cref="SeedSite"/> gives them, whether or not it stops before
     /// the replay; every other report, that of a restore and of a later completion, gives none.
     /// </summary>
     public ValueSet<EntityRef> ChunkSetsAtFault { get; init; } = ValueSet<EntityRef>.Empty;
