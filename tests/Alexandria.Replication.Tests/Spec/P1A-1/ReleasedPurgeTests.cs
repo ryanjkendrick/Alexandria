@@ -355,4 +355,48 @@ public sealed class ReleasedPurgeTests
         (await w.Replication(w.B)).AssertBufferEmpty();
         await w.AssertFreshOk(w.A, w.B);
     }
+
+    // B's build does not know the creation of a page, so one of A's waits as unknown, and another copy of an update B has
+    // waits for that page. A, ahead, purges the page and writes a label, and both are deferred. Once the time has
+    // passed one handshake releases them, and the site stops when the purge is committed. The creation is never known.
+    // Catches: what waited for the purged page left for a later part, or for good; what is released after the purge in
+    // the purge's transaction, at a handshake.
+    [CaseFact("C-178", "X-4", "D-5", "T-4", Phase = "1A")]
+    public async Task C178_a_released_purge_has_with_it_what_waited_for_its_entity_alone_and_nothing_that_is_released_after_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (project, kept, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var renamed = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, kept) { Title = "Renamed" })).Last();
+        await w.Settle();
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Page, OperationKind.Create));
+        var created = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "Text"));
+        var page = created.Value.Page;
+        var creation = await ChangeAbout(w, w.A, created.Changes, page);
+        await w.Pull(w.B, w.A);
+        var waited = Assert.Single((await w.DeliverForged(w.B, renamed, new Forgery.ExtraDependency(page))).Delivered).Change;
+        await w.Skew(w.A, TenMinutes);
+        var purge = await ChangeAbout(w, w.A, (await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason))).Changes, page);
+        var label = await LabelAssertCommitted(w, w.A, "after the purge");
+        await w.Pull(w.B, w.A);
+        var before = await w.Replication(w.B);
+        before.AssertBufferHolds(creation, BufferReason.UnknownOperation);
+        before.AssertBufferHolds(waited, BufferReason.MissingDependencies);
+        before.AssertBufferHolds(purge, BufferReason.ClockSkew);
+        before.AssertBufferHolds(label, BufferReason.ClockSkew);
+        await w.Elapse(TenMinutes);
+
+        var stopped = await w.Act(new Interrupted<DeliveryReport>(
+            new Pull(w.B, w.A, new PullSelection.HandshakeOnly()), w.B, new Moment.Settled(purge), new Interruption.Stop()));
+
+        Assert.Equal(MomentReached.BetweenTransactions, stopped.Moment);
+        await w.StartInstance(w.B);
+        (await w.Disposition(w.B, purge)).AssertDisposition(ChangeDisposition.Applied, "the purge");
+        (await w.Disposition(w.B, waited)).AssertDisposition(ChangeDisposition.Replayed, "what waited for the page, in the part of its purge");
+        (await w.Disposition(w.B, creation)).AssertDisposition(ChangeDisposition.NoOpPurged, "the page's creation, which this build cannot read");
+        (await w.Replication(w.B)).AssertBufferHolds(label, BufferReason.ClockSkew);
+
+        (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        (await w.Disposition(w.B, label)).AssertDisposition(ChangeDisposition.Applied, "the label, in the next exchange");
+        (await w.Replication(w.B)).AssertBufferEmpty();
+    }
 }

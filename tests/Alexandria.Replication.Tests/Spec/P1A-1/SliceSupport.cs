@@ -45,8 +45,8 @@ internal static class Subjects
     public const string RefusedVersions = "P1A-1/refused-versions";
 
     /// <summary>
-    /// Of the follow-up (decisions 138 and 139): what is judged at the end of a part of a judging, and in which order, which
-    /// no case says.
+    /// Of the follow-up (decisions 140 and 141): what is judged after the last round at the end of a transaction, and what
+    /// never is there, which no case says.
     /// </summary>
     public const string JudgingOrder = "P1A-1/judging-order";
 
