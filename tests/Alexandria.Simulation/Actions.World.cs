@@ -328,7 +328,8 @@ public sealed record ForgeInLog(SiteRef Site, ChangeRef Change, ChangeRef Origin
 /// Puts other chunks into the rows an instance holds of a generation, as a faulty store or an earlier faulty build
 /// would have them: as many as it holds, each at its ordinal, under the same identifiers. The generation's row, its
 /// recorded hash, the vectors on the chunks and everything else stay. A null may stand here where the store can hold one,
-/// inside a chunk's location or its heading trail, which are kept as JSON (C-170), and nowhere else. What the instance goes on to do with such rows is not defined, but for a backup of them and its restore.
+/// inside a chunk's location or its heading trail, which are kept as JSON (C-170), and nowhere else. What the
+/// instance goes on to do with such rows is not defined, but for a backup of them and its restore.
 /// </summary>
 public sealed record ForgeHeldChunks(SiteRef Site, EntityRef Generation, ValueList<ChunkContent> Chunks) : SimulationAction<Done>;
 
