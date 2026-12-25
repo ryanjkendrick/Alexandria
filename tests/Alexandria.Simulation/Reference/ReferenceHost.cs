@@ -592,12 +592,24 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return Observe(l => l.EnableReplication(null)); // I-10 (decision 97): answered for having gone back before any other reason; it asks the peer nothing and stores nothing.
         }
 
-        var (answer, _) = await CallIncarnations(peer);
+        var (answer, deregistered) = await CallIncarnations(peer);
         _pointedAt = peer;
 
-        // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter. One refused for
-        // another reason changes nothing, and stores nothing.
-        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: r => r.Refusal is null || r.Step == RestoreStep.GoneBack);
+        // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter, each time it is
+        // refused so. "An enabling that is refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a refusal as deregistered is recorded as
+        // K-4 says."
+        var recordsTheRefusal = deregistered && Observe(l => l.Store.Mode == SiteMode.OpenIsolated);
+        return await Transact(
+            l =>
+            {
+                if (recordsTheRefusal)
+                {
+                    l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));
+                }
+
+                return l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer);
+            },
+            rollsBackWhen: r => !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
     }
 
     /// <summary>

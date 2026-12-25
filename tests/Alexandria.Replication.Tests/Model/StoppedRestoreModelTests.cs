@@ -72,6 +72,103 @@ public sealed class StoppedRestoreModelTests
         Assert.Equal(stored, (await w.Replication(copy.Instance)).Clocks.RunningTime.Elapsed);
     }
 
+    // K-2 (decision 140): "Nor does the completion of a restore that had stopped before it, gone back (I-10) or at pruned history (I-7), whether or not it had adopted, nor an
+    // enabling at an instance that had gone back before it", and "An enabling that is refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a
+    // refusal as deregistered is recorded as K-4 says". Each is taken twice, an hour before each.
+    [RuleTheory("K-2", "I-7", "I-10", "K-4", "I-9")]
+    [InlineData("a completion", "stopped at pruned history before its adoption", RestoreStep.PrunedHistory, false)]
+    [InlineData("a completion", "stopped as gone back before its adoption", RestoreStep.GoneBack, false)]
+    [InlineData("an enabling", "stopped as gone back before its adoption", RestoreStep.GoneBack, false)]
+    [InlineData("an enabling", "isolated, its peer out of reach", RestoreStep.OpenIsolated, false)]
+    [InlineData("an enabling", "isolated, its site not registered at the peer", RestoreStep.OpenIsolated, false)]
+    [InlineData("an enabling", "isolated, its adoption refused", RestoreStep.OpenIsolated, false)]
+    [InlineData("an enabling", "isolated, its site deregistered at the peer", RestoreStep.OpenIsolated, true)]
+    public async Task K2_a_step_that_records_nothing_stores_nothing(string taken, string of, RestoreStep step, bool stores)
+    {
+        await using var w = await ModelWorld(registerPeers: of != "isolated, its site not registered at the peer");
+        var instance = of switch
+        {
+            "stopped at pruned history before its adoption" => await StoppedAtItsLoad(w, RestoreStep.PrunedHistory),
+            "stopped as gone back before its adoption" => await StoppedAtItsLoad(w, RestoreStep.GoneBack),
+            "isolated, its adoption refused" => await IsolatedWhoseAdoptionAfreshIsRefused(w),
+            _ => (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)))).Instance,
+        };
+        if (of == "isolated, its peer out of reach")
+        {
+            await w.Cut(instance, w.A);
+        }
+        else if (of == "isolated, its site deregistered at the peer")
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        }
+
+        var before = await w.Replication(instance);
+        var expected = before.Clocks.RunningTime.Elapsed;
+        for (var times = 0; times < 2; times++)
+        {
+            await w.Elapse(TimeSpan.FromHours(1));
+            var report = taken == "a completion" ? await w.Act(new CompleteRestore(instance)) : await w.Act(new EnableReplication(instance));
+            Assert.Equal(step, report.Step);
+        }
+
+        var after = await w.Replication(instance);
+        if (stores)
+        {
+            expected = after.Clocks.RunningTime.Elapsed;
+        }
+        else
+        {
+            Assert.Equal(before with { Clocks = after.Clocks }, after);
+        }
+
+        var copy = await w.Act(new RestoreBackup(await w.TakeBackup(instance)) { StopBeforeReplay = true });
+        Assert.Equal(expected, (await w.Replication(copy.Instance)).Clocks.RunningTime.Elapsed);
+    }
+
+    // K-4: "a site that receives that refusal fences itself read-only as under I-8 and raises an alert, since anything it wrote from then on would reach nobody". An instance opened
+    // isolated is open, and receives it at the call its enabling makes. Registered again, it is answered: an answer of another kind ends the alert, and the exchange of the replay
+    // lifts the fence.
+    [RuleFact("K-4", "I-6")]
+    public async Task K4_an_enabling_refused_as_deregistered_fences_the_isolated_instance_until_it_is_registered_again()
+    {
+        await using var w = await ModelWorld();
+        var isolated = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)))).Instance;
+        await w.ActAssertCommitted(new CreateLabel(isolated, w.Admin, "isolated"));
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+
+        var refused = await w.Act(new EnableReplication(isolated));
+
+        Assert.Equal((RestoreStep.OpenIsolated, null), (refused.Step, refused.Refusal));
+        Assert.Equal(SiteMode.OpenIsolated, (await w.Replication(isolated)).Mode);
+        (await w.Act(new CreateLabel(isolated, w.Admin, "fenced"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+        (await w.Report(isolated)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var enabled = await w.Act(new EnableReplication(isolated));
+
+        Assert.Null(enabled.Refusal);
+        await w.CompleteAssertOpen(isolated, w.A);
+        (await w.Report(isolated)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        await w.ActAssertCommitted(new CreateLabel(isolated, w.Admin, "registered again"));
+    }
+
+    // K-4: "a later answer of another kind ends the alert and lifts nothing": here one at which the enabling is refused at pruned history.
+    [RuleFact("K-4", "I-7")]
+    public async Task K4_an_enabling_answered_and_refused_at_pruned_history_ends_the_alert_of_the_refusal_and_keeps_the_fence()
+    {
+        await using var w = await ModelWorld();
+        var isolated = await IsolatedBeforeWhatThePeerPruned(w);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Act(new EnableReplication(isolated));
+        AssertSetup((await w.Report(isolated)).Alerts.Any(a => a.Kind == AlertKind.DeregisteredByPeer && a.IsActive), "the alert of the refusal to stand");
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new EnableReplication(isolated))).Step);
+
+        (await w.Report(isolated)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        (await w.Act(new CreateLabel(isolated, w.Admin, "fenced"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+    }
+
     // An enabling of an instance that was not opened isolated is refused as invalid, for neither of the two: it records nothing and stores nothing.
     [RuleFact("K-2", "I-6")]
     public async Task K2_an_enabling_refused_as_invalid_stores_nothing()
@@ -85,6 +182,19 @@ public sealed class StoppedRestoreModelTests
 
         var copy = await w.Act(new RestoreBackup(await w.TakeBackup(restored)) { StopBeforeReplay = true });
         Assert.Equal(stored, (await w.Replication(copy.Instance)).Clocks.RunningTime.Elapsed);
+    }
+
+    // The same where the peer has deregistered the site: the enabling is refused as invalid before anything of its call is recorded, so it fences nothing.
+    [RuleFact("K-2", "K-4")]
+    public async Task K4_an_enabling_refused_as_invalid_records_no_refusal_as_deregistered()
+    {
+        await using var w = await ModelWorld();
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+
+        Assert.Equal(RefusalKind.Invalid, (await w.Act(new EnableReplication(w.B) { StopBeforeReplay = true })).Refusal?.Kind);
+
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "not fenced"));
     }
 
     // I-7: a restore that stopped at pruned history "does not replay for good"; what completes it later records nothing. Its peer is put back to before it pruned, and could serve
@@ -156,6 +266,45 @@ public sealed class StoppedRestoreModelTests
         return first;
     }
 
+    /// <summary>A rejoining restore of A that B's answer to the call of its load stops, before it adopts an incarnation.</summary>
+    private static async Task<SiteRef> StoppedAtItsLoad(SpecWorld w, RestoreStep step)
+    {
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "after the backup"));
+        await w.Settle();
+        if (step == RestoreStep.GoneBack)
+        {
+            await w.PutBack(backup);
+            await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "since"));
+            backup = await w.TakeBackup(w.A);
+        }
+        else
+        {
+            await w.Elapse(PastTheAge);
+            await w.Settle();
+            AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "B to prune");
+        }
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+        AssertSetup(restored.Step == step && restored.Incarnation is null, "the restore to stop before its adoption");
+        return restored.Instance;
+    }
+
+    /// <summary>B restored isolated, and again rejoining, which A knows; the wall clock of the first jumps, so that the guard refuses the fresh adoption of its enabling (T-5).</summary>
+    private static async Task<SiteRef> IsolatedWhoseAdoptionAfreshIsRefused(SpecWorld w)
+    {
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var isolated = (await w.Restore(new RestoreBackup(backup) { ReplaceInstance = false })).Instance;
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false });
+        await w.Clock(isolated, new ClockStep.JumpWallClock(TimeSpan.FromHours(1)));
+        await w.Elapse(TimeSpan.FromMinutes(10));
+        await w.Act(new StoreRunningTime(isolated)); // the interval stores only where nothing was stored for five minutes: the hours of the test count from here.
+        return isolated;
+    }
+
     /// <summary>A restore whose peer is out of reach.</summary>
     private static async Task<SiteRef> MarkPending(SpecWorld w)
     {
@@ -180,6 +329,6 @@ public sealed class StoppedRestoreModelTests
         return restored.Instance;
     }
 
-    private static async Task<SpecWorld> ModelWorld() =>
-        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+    private static async Task<SpecWorld> ModelWorld(bool registerPeers = true) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites with { RegisterPeers = registerPeers }, TestContext.Current.CancellationToken));
 }

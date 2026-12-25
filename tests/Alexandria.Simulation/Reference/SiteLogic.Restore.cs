@@ -650,6 +650,8 @@ internal sealed partial class SiteLogic
             return StopGoneBackAfterAdoption(peer.Peer);
         }
 
+        Store.LastAnswerDeregistered = false; // K-4: "a later answer of another kind ends the alert and lifts nothing".
+
         // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
         if (PrunedBeyond(peer))
         {

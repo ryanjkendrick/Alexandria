@@ -535,6 +535,17 @@ internal sealed partial class SiteLogic
     public void EndNotRegisteredFor(SiteId site) => EndNotRegistered(Store.Peers.TryGetValue(site, out var record) ? record : null);
 
     /// <summary>
+    /// K-4: "a site that receives that refusal fences itself read-only as under I-8 and raises an alert, since anything it wrote from then on would reach nobody". So does an
+    /// instance opened isolated at the call its enabling makes: it is open.
+    /// </summary>
+    public void RefusedAsDeregisteredBy(SiteId site)
+    {
+        Store.DeregisteredByPeer = true;
+        Store.LastAnswerDeregistered = true;
+        EndNotRegisteredFor(site);
+    }
+
+    /// <summary>
     /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
     /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence. It runs the first part of the judging of the buffer (T-4, X-4), and
     /// leaves in <paramref name="judging"/> where that stands.
@@ -579,8 +590,7 @@ internal sealed partial class SiteLogic
 
         if (result == "Deregistered")
         {
-            Store.DeregisteredByPeer = true; // K-4: it fences itself read-only and raises an alert; anything it wrote would reach nobody.
-            EndNotRegistered(peer);
+            RefusedAsDeregisteredBy(peerSite);
             return new PullHandshake(ExchangeResult.RefusedDeregistered);
         }
 
