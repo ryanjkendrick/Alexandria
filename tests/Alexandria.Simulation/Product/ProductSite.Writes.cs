@@ -164,12 +164,14 @@ public sealed partial class ProductSiteHost
             IdentityProvider = u.IdentityProvider,
             Realm = u.Realm,
             ExternalId = u.ExternalId,
+            IsDisabled = u.IsDisabled.IsSet ? u.IsDisabled.Value : null,
         },
         PrincipalSpec.DirectoryGroup g => new PrincipalRequest(Stored.PrincipalKind.Group, g.DisplayName)
         {
             IdentityProvider = g.IdentityProvider,
             Realm = g.Realm,
             ExternalId = g.ExternalId,
+            IsDisabled = g.IsDisabled.IsSet ? g.IsDisabled.Value : null,
         },
         _ => throw new NotSupportedException($"The host does not know the principal {spec.GetType().Name}."),
     };

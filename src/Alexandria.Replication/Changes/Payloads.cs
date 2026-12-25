@@ -6,8 +6,13 @@ namespace Alexandria.Replication.Changes;
 // The payloads of the changes this build writes: JSON of the new state, in the form of CoreJson.
 // A change carries its coordinates, HLC, creation time, actor, dependencies and, for a revision or
 // version, its graph fields on the envelope; a payload holds only the row's own fields. A creation
-// carries every field of the row it creates. An update carries the fields it writes, each as a
-// FieldValue, and null for a field it leaves; every field it writes takes the change's HLC (T-2).
+// carries every field of the row it creates that is no register, and every register it was given a value
+// for. A register that the creation of a row another site can create too may leave unwritten (R-2,
+// decision 130) is a FieldValue, and null where nobody gave it a value: it has no HLC then. Those are the
+// registers of a project's model policy and of a credential, and a directory principal's IsDisabled.
+// An update carries the fields it writes, each as a FieldValue, and null for a field it leaves; every
+// field a change writes takes its HLC (T-2). No release has written these payloads in another form, so
+// nothing here reads one.
 // A write to a row with a derived identifier, or one keyed by what it belongs to, says whether it
 // created the row at its origin (D-7): by its operation (Create against Update), or for a relation
 // row, whose every write is a SetMember, by its Created flag. A payload with a member the reader
@@ -22,20 +27,29 @@ public sealed record SitePayload(
     ValueMap<IncarnationId, Sequence> RetiredIncarnations,
     ValueSet<EntityId> ServedEmbeddingSpaces);
 
-/// <summary><c>Principal.Create</c>. A directory principal names its provider, realm and external identifier (N-2).</summary>
+/// <summary>
+/// <c>Principal.Create</c>. A directory principal names its provider, realm and external identifier (N-2),
+/// and says that it is disabled only where the directory has it so (R-2); a local one, which no other site
+/// creates, always gives the flag.
+/// </summary>
 public sealed record PrincipalPayload(
     PrincipalKind Kind,
     string DisplayName,
     string? IdentityProvider,
     string? Realm,
     string? ExternalId,
-    bool IsDisabled);
+    FieldValue<bool>? IsDisabled);
 
 /// <summary><c>Principal.Update</c>.</summary>
 public sealed record PrincipalUpdatePayload(FieldValue<string>? DisplayName, FieldValue<bool>? IsDisabled);
 
-/// <summary><c>LocalCredential.Create</c>.</summary>
-public sealed record LocalCredentialPayload(string PasswordHash, bool IsEnabled, bool IsBreakGlass, bool MustChangePassword, string? SignInName);
+/// <summary><c>LocalCredential.Create</c>, with the registers it was given a value for (R-2); no sign-in name is no value (P-10).</summary>
+public sealed record LocalCredentialPayload(
+    FieldValue<string>? PasswordHash,
+    FieldValue<bool>? IsEnabled,
+    FieldValue<bool>? IsBreakGlass,
+    FieldValue<bool>? MustChangePassword,
+    string? SignInName);
 
 /// <summary><c>LocalCredential.Update</c>, each field a register (R-2); a sign-in name written null gives the name up (P-10).</summary>
 public sealed record LocalCredentialUpdatePayload(
@@ -134,8 +148,8 @@ public sealed record ModelProfilePayload(
 /// <summary><c>ModelProfile.Update</c>.</summary>
 public sealed record ModelProfileUpdatePayload(FieldValue<bool>? IsRetired, FieldValue<bool>? IdentityVerified);
 
-/// <summary><c>ProjectModelPolicy.Create</c>.</summary>
-public sealed record ProjectModelPolicyPayload(bool IsRestricted, EntityId? DefaultProfileId);
+/// <summary><c>ProjectModelPolicy.Create</c>, with the registers it was given a value for (R-2); a default profile given as none is a value.</summary>
+public sealed record ProjectModelPolicyPayload(FieldValue<bool>? IsRestricted, FieldValue<EntityId?>? DefaultProfileId);
 
 /// <summary><c>ProjectModelPolicy.Update</c>.</summary>
 public sealed record ProjectModelPolicyUpdatePayload(FieldValue<bool>? IsRestricted, FieldValue<EntityId?>? DefaultProfileId);
