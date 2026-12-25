@@ -983,6 +983,11 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     private async Task<string?> Guard(SimulationAction action)
     {
+        if (await ModelAhead.Skips(this, action) is { } awaited)
+        {
+            return awaited;
+        }
+
         switch (action)
         {
             case RunJob run when !await IsRunning(run.Site):
@@ -1196,7 +1201,7 @@ public sealed class WorldRun : IAsyncDisposable
         {
             "Unknown" => SiteBuild.Current with
             {
-                UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(new EntityKind(parts[1].Split('.')[0]), new OperationKind(parts[1].Split('.')[1]))]),
+                UnknownChangeTypes = new ValueSet<ChangeType>(parts[1].Split('+').Select(t => new ChangeType(new EntityKind(t.Split('.')[0]), new OperationKind(t.Split('.')[1])))),
             },
             "Removal" => SiteBuild.Current with
             {

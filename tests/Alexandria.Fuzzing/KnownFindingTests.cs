@@ -75,19 +75,6 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
             {
                 Unregistered = true,
             }),
-        ["d134-blank-media-type"] = new(
-            "Decision 134: a blank media type is not given, and is stored as application/octet-stream. The product does so; the model stores the blank.",
-            ["State differs at State.Registers.Revisions"],
-            new History(8103UL, true,
-            [
-                new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
-                new CreateProjectStep(2, "A", "p2", "ops"),
-                new CreateDocumentStep(3, "A", "d3", "v3", "p2", "bytes 3") { MediaType = " " },
-                new ConvergeStep(4),
-            ]))
-        {
-            Is = OnlyTheModelsMediaTypeIsBlank,
-        },
         ["d5-a-change-waiting-beside-a-purge-released-with-what-it-waits-for"] = new(
             "X-4 and decision 139: a purge released from the buffer bounds the judging, in a transaction of its own. What waited for something released before it is judged at the end of the part before it, so the revision is applied and then removed, as the model has it. The product judges the whole buffer in one transaction, the purge in it, and finds the page purged when the revision's turn comes.",
             ["outcome differs at released"],
@@ -144,10 +131,6 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
         f.Model.Count > 0 && f.Model.All(l => l.Contains(model, StringComparison.Ordinal))
         && f.Product.SequenceEqual(f.Model.Select(l => l.Replace(model, product, StringComparison.Ordinal)), StringComparer.Ordinal);
 
-    /// <summary>The signature names every register of every revision, so the lines are held to the one field: the model's blank read as decision 134 has it gives the product's lines.</summary>
-    private static bool OnlyTheModelsMediaTypeIsBlank(Finding f) =>
-        OnlyDiffersIn(f, "MediaType=\" \"", "MediaType=\"application/octet-stream\"");
-
     /// <summary>The disposition alone, of the revision that waits.</summary>
     private static bool OnlyTheProductJudgesTheRevisionAfterThePurge(Finding f) =>
         OnlyDiffersIn(f, "Kind=Applied,", "Kind=NoOpPurged,") && f.Model.All(l => l.Contains("PageRevision.AddRevision", StringComparison.Ordinal));
@@ -188,16 +171,6 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
         }
 
         static string OfTheOtherChange(string line) => line.Replace("#1#9", "#1#8", StringComparison.Ordinal).Replace("Applied=9", "Applied=7", StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void The_blank_media_type_covers_no_other_difference_of_a_revision()
-    {
-        static Finding Of(string product, string model) => new("product-model", "State differs at State.Registers.Revisions", 3, "x") { Product = [product], Model = [model] };
-        Assert.True(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"application/octet-stream\", SizeBytes=7}", "R{MediaType=\" \", SizeBytes=7}")));
-        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"application/octet-stream\", SizeBytes=8}", "R{MediaType=\" \", SizeBytes=7}")));
-        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"text/plain\", SizeBytes=7}", "R{MediaType=\" \", SizeBytes=7}")));
-        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\" \", SizeBytes=7}", "R{MediaType=\"application/octet-stream\", SizeBytes=7}")));
     }
 
     public static TheoryData<string> Names => [.. s_known.Keys];
