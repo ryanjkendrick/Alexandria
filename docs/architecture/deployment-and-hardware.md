@@ -286,8 +286,10 @@ they run is found at the next start.
   replication document).
 - Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at start-up
   when enabled. A new site needs one of the two as well: the schema must be there before the site is
-  initialised or its seed is loaded, because neither makes one. A database that has tables and no
-  history of migrations is refused.
+  initialised or its seed is loaded, because neither makes one. A database that has tables other
+  than the framework's own and no migration in its history, whether the history is missing or empty,
+  is refused and left as it was, and so is one whose history holds a migration that this build does
+  not have.
 - Extractor and chunker changes carry version numbers and a chunking-configuration change creates a
   new content-addressed configuration that an administrator makes active; after an upgrade
   the ingestion job re-processes affected content in the background, and the previous generation

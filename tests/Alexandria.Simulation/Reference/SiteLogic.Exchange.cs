@@ -223,10 +223,16 @@ internal sealed partial class SiteLogic
     /// </summary>
     public static List<IncarnationEntry> Known(IEnumerable<IncarnationEntry> report) => [.. report.Where(e => !SaysNothingOfItsIncarnation(e))];
 
+    /// <summary>
+    /// G-3, I-7: a change that its own rule rejected "is kept in the log", and is served from there as any change of the stream is, or the site whose stream it is could never
+    /// replay past it. A forged change that was rejected is no part of the stream: it moved no cursor, and its coordinates are none its origin reaches (I-10).
+    /// </summary>
+    private static bool IsServed(ChangeRecord record) => !(record.Forged && record.Disposition is { Kind: DispositionKind.Rejected });
+
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
     private Sequence ServedFrom(OriginStream stream)
     {
-        var rows = Store.Records.Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected }).Select(r => r.Envelope.Coordinates.Sequence.Value).ToList();
+        var rows = Store.Records.Where(r => r.Stream == stream && IsServed(r)).Select(r => r.Envelope.Coordinates.Sequence.Value).ToList();
         return rows.Count == 0 ? new Sequence(Received(stream).Value + 1) : new Sequence(rows.Min());
     }
 
@@ -387,14 +393,17 @@ internal sealed partial class SiteLogic
 
             var theirs = ReadRules(request["Rules"]!);
             peer.LastRules = theirs;
-            var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
-            if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
-            {
-                peer.ReportedRules = theirs; // X-3: the rule version a site holds for a peer is the peer's latest report, the one in its own pull request included.
-            }
-
             if (RulesRefused(theirs))
             {
+                // P-9: a request refused for the rule version records the peer's rule versions "and nothing else of what it reports", so whether it comes from the peer's
+                // current incarnation is judged as this site knows it now: what the request says of incarnations is not read. A request that is not refused is judged below,
+                // once that is merged (K-1).
+                var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
+                if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
+                {
+                    peer.ReportedRules = theirs;
+                }
+
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
                 var refused = Refusal("RuleVersion");
                 refused["Rules"] = RulesJson(); // the refusing site tells its version, so the refused one knows at once whether the peer is below its own minimum.
@@ -476,7 +485,7 @@ internal sealed partial class SiteLogic
         var gap = after + 1 < ServedFrom(stream).Value;
         var changes = Store.Records
             .Where(r => !gap)
-            .Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected })
+            .Where(r => r.Stream == stream && IsServed(r))
             .Where(r => r.Envelope.Coordinates.Sequence.Value > after && r.Envelope.Coordinates.Sequence.Value <= through)
             .OrderBy(r => r.Envelope.Coordinates.Sequence)
             .Take(limit)

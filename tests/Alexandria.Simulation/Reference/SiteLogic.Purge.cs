@@ -265,7 +265,7 @@ internal sealed partial class SiteLogic
         {
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
-            var joined = Store.Records.Where(r => r.Own || r.Disposition is not null || r.Envelope.Operation == OperationKind.Purge);
+            var joined = Store.Records.Where(r => r.Own || r.Disposition is not null);
             Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
@@ -824,11 +824,17 @@ internal sealed partial class SiteLogic
     {
         foreach (var (generation, held) in chunks.OrderBy(c => c.Key))
         {
-            for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+            for (var ordinal = 0; ordinal < held.Chunks.Count; ordinal++)
             {
-                if (held.Texts[ordinal].Contains(marker, StringComparison.Ordinal))
+                var row = new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal));
+                if (held.Chunks[ordinal].Text.Contains(marker, StringComparison.Ordinal))
                 {
-                    found.Add(new TextOccurrence("Chunk.Text") { Row = new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal)) });
+                    found.Add(new TextOccurrence("Chunk.Text") { Row = row });
+                }
+
+                if (held.Chunks[ordinal].Heading.Any(h => h.Contains(marker, StringComparison.Ordinal)))
+                {
+                    found.Add(new TextOccurrence("Chunk.Heading") { Row = row });
                 }
             }
         }
