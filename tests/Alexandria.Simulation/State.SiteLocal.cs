@@ -100,7 +100,9 @@ public enum SiteMode
 /// 76); each stores the counter. A change of build that leaves the rule version of the stored
 /// projections as it is commits nothing. A write that is refused stores nothing, nor does an
 /// instance that has adopted no incarnation, a responder serving batches, chunk sets or the incarnation
-/// call, a restore's refusal steps, or a start's re-projection and its acceptance of a clock (decision 58).
+/// call, or a start's re-projection and its acceptance of a clock (decision 58). Which completion of a restore
+/// and which enabling store it is said at <see cref="CompleteRestore"/> and <see cref="EnableReplication"/>
+/// (decision 140).
 /// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,
