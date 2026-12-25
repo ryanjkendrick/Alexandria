@@ -162,7 +162,7 @@
 // - **Between two transactions.** `Interrupted` performs an action and, once, at the first place between two
 //   transactions of one instance at which what it has committed shows a named moment, stops the instance,
 //   lets the transaction it is about to begin fail, or steps its clocks. The moment is of the change log (a
-//   change settled, a change held, a change of the instance's own), so that a test says where without
+//   change settled, a change held, a change of the instance's own) or of the instance's HLC, so that a test says where without
 //   knowing how a side divides its work: a side that commits everything at once reaches the moment only at
 //   the end of the action, and the outcome says so. The engine does it at `IInterleaving.Yield`, which
 //   every host awaits before each transaction.

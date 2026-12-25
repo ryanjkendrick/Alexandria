@@ -184,6 +184,23 @@ public class InterruptionTests
         }
     }
 
+    [Theory]
+    [InlineData(-1, MomentReached.Never)]
+    [InlineData(0, MomentReached.BetweenTransactions)]
+    [InlineData(1, MomentReached.BetweenTransactions)]
+    public async Task A_clock_is_reached_where_the_instance_shows_that_hlc_or_a_higher_one(int above, MomentReached expected)
+    {
+        var (world, site, change) = await ThreeTransactions();
+        await using var _ = world;
+        Hlc Later(int by) => new(change.Hlc.PhysicalMilliseconds + by, change.Hlc.Logical, change.Hlc.Site, change.Hlc.Incarnation);
+        site[A].AfterTransaction = transaction => site[A].LastHlc = transaction == 1 ? null : Later(1 + above);
+
+        var outcome = await world.Act(Writing(world, new Moment.ClockReached(Later(1)), new Interruption.Stop()));
+
+        Assert.Equal(expected, outcome.Moment);
+        Assert.Equal(expected == MomentReached.Never ? 3 : 2, Transactions(site));
+    }
+
     [Fact]
     public async Task An_interrupted_action_is_interrupted_again_at_another_moment()
     {

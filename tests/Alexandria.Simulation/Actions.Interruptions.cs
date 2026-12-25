@@ -20,7 +20,10 @@ namespace Alexandria.Simulation;
 public sealed record Interrupted<TResult>(SimulationAction<TResult> Action, SiteRef Site, Moment At, Interruption Does)
     : SimulationAction<InterruptedOutcome<TResult>>;
 
-/// <summary>A state an instance has committed, as <see cref="ISimulationObserver.Log"/> shows it.</summary>
+/// <summary>
+/// A state an instance has committed, as <see cref="ISimulationObserver.Log"/> shows it, and for its clock
+/// <see cref="ISimulationObserver.Replication"/>.
+/// </summary>
 public abstract record Moment
 {
     private Moment()
@@ -35,6 +38,12 @@ public abstract record Moment
 
     /// <summary>The instance has logged a change of its own since the action began.</summary>
     public sealed record OwnChange : Moment;
+
+    /// <summary>
+    /// The instance's HLC has reached this one (<see cref="ReplicationState.LastHlc"/>), whether by a change it received,
+    /// a stamp of its own or the override's raise.
+    /// </summary>
+    public sealed record ClockReached(Hlc Hlc) : Moment;
 }
 
 /// <summary>What happens to the instance at the moment.</summary>
@@ -45,8 +54,10 @@ public abstract record Interruption
     }
 
     /// <summary>
-    /// The instance stops, as a crash stops it: no further transaction of it begins, what it had committed stays, and
-    /// nobody has its answer. It is a stopped instance from then on, and <see cref="StartInstance"/> starts it.
+    /// The instance stops there: no further transaction of the action begins, what it had committed stays, and nobody has
+    /// its answer. The service then stops as at any <see cref="StopInstance"/>, and stores its running-time counter as it
+    /// does so (K-2), which a crash would not: an age measured across the stop has lost nothing. It is a stopped instance
+    /// from then on, and <see cref="StartInstance"/> starts it.
     /// </summary>
     public sealed record Stop : Interruption;
 

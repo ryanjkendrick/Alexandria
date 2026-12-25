@@ -10,8 +10,9 @@ namespace Alexandria.Simulation.Hosting;
 public sealed class StoreFailedException(SiteRef site) : DbException($"The store of {site} fails here: a test put the failure in its way.");
 
 /// <summary>
-/// The instance has stopped (<see cref="Interruption.Stop"/>): thrown by <see cref="IInterleaving.Yield"/>, and by
-/// every later one until the engine has stopped the host. Nothing the host does with it matters, since a process that
-/// is gone answers nothing: the engine discards whatever the action still returns.
+/// The instance is to stop (<see cref="Interruption.Stop"/>): thrown by <see cref="IInterleaving.Yield"/>, and by
+/// every later one until the action has ended. The engine discards whatever the action still returns, and then stops the
+/// host in the ordinary way (<see cref="ISiteHost.Stop"/>), whose own transaction may begin: it stores the running-time
+/// counter.
 /// </summary>
 public sealed class InstanceStoppedException(SiteRef site) : Exception($"{site} has stopped between two transactions: a test stopped it.");

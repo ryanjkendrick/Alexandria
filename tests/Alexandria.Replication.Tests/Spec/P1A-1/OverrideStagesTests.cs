@@ -34,16 +34,21 @@ public sealed class OverrideStagesTests
     private static Interrupted<WriteOutcome<Done>> Overriding(SpecWorld w, Moment at, Interruption does) =>
         new(new AcceptSkew(w.B, w.Admin, w.A), w.B, at, does);
 
-    // Catches: the event written with the last part, or after it, so that a stop leaves a raised clock, or applied
-    // changes, with nothing to say why; the event stamped before the clock was raised; changes that are refused, or need
+    // The first transaction is met twice: by the event, and by the clock, which has reached the last of the changes.
+    // Catches: the event written with the last part, or after it, so that a stop leaves applied changes with nothing to
+    // say why; the clock raised in a transaction before the event's, so that a stop leaves it raised with nothing to say
+    // why (the second row alone); the event stamped before the clock was raised; changes that are refused, or need
     // a second override, though the clock was raised for them; one transaction for all.
-    [CaseFact("C-179", "T-6", "X-4", "T-4", Phase = "1A")]
-    public async Task C179_a_stop_after_the_first_transaction_leaves_the_event_and_the_next_exchange_passes_the_changes_without_a_second_override()
+    [CaseTheory("C-179", "T-6", "X-4", "T-4", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C179_a_stop_after_the_first_transaction_leaves_the_event_and_the_next_exchange_passes_the_changes_without_a_second_override(bool byTheClock)
     {
         await using var w = await SpecWorld.TwoSites();
         var deferred = await DeferredAtB(w);
+        Moment first = byTheClock ? new Moment.ClockReached(deferred.All.Max(c => c.Hlc)) : new Moment.OwnChange();
 
-        var stopped = await w.Act(Overriding(w, new Moment.OwnChange(), new Interruption.Stop()));
+        var stopped = await w.Act(Overriding(w, first, new Interruption.Stop()));
 
         Assert.Equal(MomentReached.BetweenTransactions, stopped.Moment);
         await w.StartInstance(w.B);
@@ -127,6 +132,26 @@ public sealed class OverrideStagesTests
 
         (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
         await AssertAllPassed(w, deferred);
+    }
+
+    // B's wall clock jumps two hours when the event is committed, so that B writes nothing of its own until its time is
+    // corroborated (T-5). The changes are A's, and the override has been granted.
+    // Catches: each part of the judging run as a write, behind the guard of the site's own writes: the answer is then a
+    // refusal, though the event stands, or says that some are still deferred.
+    [CaseFact("C-179", "T-6", "X-4", "T-4", Phase = "1A")]
+    public async Task C179_a_clock_that_jumps_after_the_first_transaction_refuses_nothing_of_the_override()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var deferred = await DeferredAtB(w);
+
+        var jumped = await w.Act(Overriding(
+            w, new Moment.OwnChange(), new Interruption.Clock(new ClockStep.JumpWallClock(TimeSpan.FromHours(2)))));
+
+        Assert.Equal((MomentReached.BetweenTransactions, true), (jumped.Moment, jumped.Answered));
+        jumped.Answer!.AssertCommitted("the override");
+        Assert.Equal(0L, jumped.Answer!.StillDeferred);
+        await AssertAllPassed(w, deferred);
+        (await w.Act(new CreateLabel(w.B, w.Admin, "after the jump"))).AssertRefused(RefusalKind.ReadOnly);
     }
 
     private static async Task AssertCommittedThroughTheFirst(SpecWorld w, Deferred deferred)

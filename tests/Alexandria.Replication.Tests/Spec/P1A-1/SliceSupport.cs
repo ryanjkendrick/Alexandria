@@ -45,6 +45,12 @@ internal static class Subjects
     public const string RefusedVersions = "P1A-1/refused-versions";
 
     /// <summary>
+    /// Of the follow-up (decisions 138 and 139): what is judged at the end of a part of a judging, and in which order, which
+    /// no case says.
+    /// </summary>
+    public const string JudgingOrder = "P1A-1/judging-order";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>

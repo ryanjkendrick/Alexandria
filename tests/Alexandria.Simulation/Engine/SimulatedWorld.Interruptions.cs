@@ -105,6 +105,8 @@ public sealed partial class SimulatedWorld
                 var own = new OriginStream(instance.Site, (await host.Replication()).CurrentIncarnation);
                 var before = await Written(own);
                 return async () => await Written(own) > before;
+            case Moment.ClockReached clock:
+                return async () => (await host.Replication()).LastHlc is { } last && last.CompareTo(clock.Hlc) >= 0;
             default:
                 throw new NotSupportedException($"The engine does not know the moment {at.GetType().Name}.");
         }

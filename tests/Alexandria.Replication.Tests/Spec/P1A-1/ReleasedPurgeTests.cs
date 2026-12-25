@@ -282,25 +282,29 @@ public sealed class ReleasedPurgeTests
         Pull.Everything(w.B, w.A) with { BatchSize = ahead.FirstBatch }, w.B,
         new Moment.Held(ahead.LastDeferred), new Interruption.Clock(new ClockStep.Elapse(TenMinutes)));
 
-    // Without a stop, and in the same pull with one after each part.
-    // Catches: everything a judging before a batch releases in one transaction; the released changes in the
-    // transaction of a purge the batch brings; the judging of the batch before what the clock released; what waited
-    // for the page left for the end, after the purges.
+    // The pull with a stop after each part. Each purge is followed by its audit event, which is released with it and is
+    // the part between it and the next purge.
+    // Catches: everything a judging before a batch releases in one transaction; what is released after a purge in the
+    // transaction of that purge; the last of the released changes in the transaction of the purge the batch brings, as
+    // where the batch's first transaction does what is left of the judging before it; the judging of the batch before
+    // what the clock released; what waited for the page left for the end, after the purges.
     [CaseTheory("C-178", "X-4", "D-5", "T-4", Phase = "1A")]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
     public async Task C178_what_is_released_before_a_batch_is_committed_in_parts_each_purge_alone_the_batchs_own_included(int committed)
     {
         await using var w = await SpecWorld.TwoSites();
         var ahead = await DeferredBeforeABatch(w);
-        ChangeRef[] parts = [ahead.Creation, ahead.First, ahead.Second, ahead.OfTheBatch];
+        ChangeRef[] parts = [ahead.Creation, ahead.First, ahead.BeforeSecond, ahead.Second, ahead.LastDeferred, ahead.OfTheBatch];
 
         var stopped = await w.Act(new Interrupted<InterruptedOutcome<DeliveryReport>>(
             InTwoBatches(w, ahead), w.B, new Moment.Settled(parts[committed]), new Interruption.Stop()));
 
-        // The batch's purge is followed by its audit event, so that the pull goes on after each of the four.
+        // The batch's purge is followed by its audit event, so that the pull goes on after each of the six.
         Assert.Equal(MomentReached.BetweenTransactions, stopped.Moment);
         await w.StartInstance(w.B);
         for (var part = 0; part < parts.Length; part++)
@@ -318,8 +322,8 @@ public sealed class ReleasedPurgeTests
 
         (await w.Disposition(w.B, ahead.Waited)).AssertDisposition(ChangeDisposition.Replayed, "what waited for the page, in the part of its creation");
         var held = await w.Replication(w.B);
-        Assert.Equal(committed < 2, held.BufferEntryOf(ahead.Second)?.Reason == BufferReason.ClockSkew);
-        Assert.Equal(committed == 3, await w.StoredChange(w.B, ahead.OfTheBatch) is not null);
+        Assert.Equal(committed < 3, held.BufferEntryOf(ahead.Second)?.Reason == BufferReason.ClockSkew);
+        Assert.Equal(committed == 5, await w.StoredChange(w.B, ahead.OfTheBatch) is not null);
 
         await w.Pull(w.B, w.A);
         (await w.Replication(w.B)).AssertBufferEmpty();
