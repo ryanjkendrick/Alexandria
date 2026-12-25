@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
 
@@ -193,7 +194,17 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
                 rollsBackWhen: o => o.Refusal is not null);
             if (answer.Refusal is null && accepted is not null)
             {
-                await GoOnJudging(accepted);
+                try
+                {
+                    await GoOnJudging(accepted);
+                }
+                catch (DbException)
+                {
+                    // T-6 (decision 139): "A failure after that first transaction is no refusal: the answer is that the changes were accepted, and how many are still deferred." What is
+                    // left waits for the next exchange, or the override run again. A stop of the instance is no failure of its store, and goes through.
+                }
+
+                return answer with { StillDeferred = Observe(l => l.StillDeferredOf(accepted)) };
             }
 
             return answer;

@@ -688,6 +688,52 @@ public sealed class JudgingInPartsModelTests
         Assert.Single((await w.Registers(w.B)).AuditEvents.Values, e => e.Action == AuditActions.SkewAccepted);
     }
 
+    // I-10: "Each part asks again ... that the instance has adopted and has not gone back". B is put back to where it had not written a label that A's current instance has received. It
+    // meets A's older instance, which has not, and judges in parts what it had deferred. Between the first part and the purge, the current instance asks B, whose own answer finds
+    // that it has gone back. The parts that are left judge nothing.
+    [RuleTheory("I-10", "X-4")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task I10_an_instance_found_to_have_gone_back_between_two_parts_judges_no_further_part(bool found)
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts);
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        await w.Skew(w.A, TimeSpan.FromHours(1));
+        var creation = (await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "one"))).Changes[0];
+        var purge = (await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason))).Changes[0];
+        var later = (await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "two"))).Changes[0];
+        await w.Pull(w.B, w.A);
+        var current = await RestoredBeside(w, w.A);
+        await w.Handshake(w.B, current);
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "lost"));
+        await w.Pull(current, w.B);
+        await w.Act(new PutBack(backup));
+        await w.Elapse(TimeSpan.FromHours(2));
+        AssertSetup((await w.Replication(w.B)).Buffer.Count(b => b.Reason == BufferReason.ClockSkew) == 4, "the two labels, the purge and its audit event to be deferred at B, put back");
+        var siteA = (await w.Replication(w.A)).Site;
+        var watch = hosts.Of(w.B);
+        watch.At(2, () =>
+        {
+            watch.StopsNowhere();
+            if (found)
+            {
+                hosts.HostOf(current).OpenPull(new Channel(hosts.HostOf(w.B), siteA, w.B)).GetAwaiter().GetResult(); // the world itself runs one action at a time.
+            }
+        });
+
+        await w.Handshake(w.B, w.A);
+
+        Assert.Equal(found, (await w.Report(w.B)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.GoneBack));
+        Assert.Equal(DispositionKind.Applied, (await w.Disposition(w.B, creation))?.Kind);
+        foreach (var change in new[] { purge, later })
+        {
+            Assert.Equal(found ? null : DispositionKind.Applied, (await w.Disposition(w.B, change))?.Kind);
+        }
+    }
+
     // T-3: "Only the override, which someone ran, raises the clock over a deferred change that then proves to be one", a recorded no-op. Two instances of A are ahead: the one whose
     // stream comes first purges a page, and the other, which does not know it, retitles the page an hour later than that. Released at a handshake the title is a no-op, and the
     // clock is not moved to it; by the override it is a no-op as well, and the clock stands above it.
@@ -844,18 +890,29 @@ public sealed class JudgingInPartsModelTests
         }
     }
 
+    /// <summary>What a site sends to a host directly, while the world is at another action.</summary>
+    private sealed class Channel(ISiteHost responder, SiteId caller, SiteRef peer) : IPeerChannel
+    {
+        public SiteRef Peer => peer;
+
+        public async Task<ExchangeMessage?> Send(ExchangeMessage request) => await responder.Respond(caller, request);
+    }
+
     /// <summary>The model, with a watch on each instance.</summary>
     private sealed class WatchedHosts : ISiteProduct
     {
         private readonly ReferenceProduct _model = new();
         private readonly Dictionary<SiteRef, Watch> _watches = [];
+        private readonly Dictionary<SiteRef, ISiteHost> _hosts = [];
 
         public Watch Of(SiteRef instance) => _watches[instance];
+
+        public ISiteHost HostOf(SiteRef instance) => _hosts[instance];
 
         public ISiteHost CreateHost(SiteHostContext context)
         {
             var watch = _watches[context.Instance] = new Watch(context.Sources.WallClock, context.Interleaving);
-            return _model.CreateHost(context with { Interleaving = watch, Sources = context.Sources with { WallClock = watch } });
+            return _hosts[context.Instance] = _model.CreateHost(context with { Interleaving = watch, Sources = context.Sources with { WallClock = watch } });
         }
 
         public Task<ReplicatedModelDescription> Model() => _model.Model();

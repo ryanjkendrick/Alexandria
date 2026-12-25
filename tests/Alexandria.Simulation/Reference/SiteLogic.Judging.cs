@@ -42,6 +42,9 @@ internal sealed partial class SiteLogic
     /// <summary>T-6: the judging that follows the transaction of an override just accepted; the host runs its parts.</summary>
     public JudgingProgress? AcceptedOverride { get; private set; }
 
+    /// <summary>T-6: how many of the changes an override accepted are deferred for skew still.</summary>
+    public long StillDeferredOf(JudgingProgress accepted) => Store.Records.Count(r => r.Deferred && accepted.Overridden!.Contains(r.Envelope.Id));
+
     /// <summary>
     /// T-4, D-5: the skew check of a change at its turn. One held is noted, so that no part that follows, and nothing that arrives in the batch, lets it or a later change of its
     /// stream pass because the clock has moved meanwhile. A change claiming a later sequence and a lower HLC than one held passes on its own time.
