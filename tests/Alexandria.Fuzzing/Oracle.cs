@@ -3002,8 +3002,10 @@ public static partial class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
-                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
-                CompareLines(step.Id, site, "Replication", productReplication, WithoutAnsweringBelowMinimum(site, p.Outcome, productReplication, modelReplication));
+                var modelShown = await WithoutAnsweringBelowMinimum(site, p.Outcome, productReplication, modelReplication);
+                var productReport = await product.Observe.Report(site);
+                CompareLines(step.Id, site, "Report", productReport, WithoutAcknowledged(site, productReport, await model.Observe.Report(site)));
+                CompareLines(step.Id, site, "Replication", productReplication, modelShown);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);

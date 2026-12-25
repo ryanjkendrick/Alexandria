@@ -275,6 +275,34 @@ public sealed class ModelAheadTests(ITestOutputHelper output)
         new CreateLabelStep(6, "A", "l6", "six"),
     ]);
 
+    /// <summary>What A acknowledges in the refused request: that it had applied B's first label and not yet, in another exchange, the second.</summary>
+    [Theory]
+    [InlineData(0L, false)]
+    [InlineData(-1L, true)]
+    [InlineData(1L, true)]
+    public async Task Only_what_the_refused_caller_had_applied_is_expected_to_be_missing(long off, bool reported)
+    {
+        var report = await Run(new History(141UL, true,
+        [
+            new CreateLabelStep(1, "B", "l1", "one"),
+            new PullStep(2, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new SetBuildStep(3, "A", "Rules:2:2"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CreateLabelStep(5, "B", "l5", "five"),
+        ]), model: inner => new PlantedWorld(inner)
+        {
+            Replication = (site, state) => site.Name != "B" ? state : state with
+            {
+                Peers = new(state.Peers.Select(p => p with
+                {
+                    AcknowledgedWatermarks = new(p.AcknowledgedWatermarks.Select(a => KeyValuePair.Create(a.Key, new Sequence(a.Value.Value > 3 ? a.Value.Value + off : a.Value.Value)))),
+                })),
+            },
+        });
+        Assert.Equal(reported, report.Failed);
+        Assert.True(reported || report.Coverage[ModelAhead.BelowTheCallersMinimum.Key] > 0, "the exchange was not met");
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(-1, true)]

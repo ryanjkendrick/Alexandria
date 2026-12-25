@@ -54,11 +54,11 @@ public static partial class ModelAhead
 
     /// <summary>
     /// A site below its caller's minimum answers it as any other caller, and the caller refuses the answer (P-9). The product refuses the request and
-    /// keeps nothing of it. Taken at a site that was asked in an exchange refused for a rule version: a corroboration, by the readings
-    /// it had then, that the model shows and the product does not, until the two agree again.
+    /// keeps nothing of it. Taken at a site that was asked in an exchange refused for a rule version, until the two agree again: a corroboration by the
+    /// readings it had then, and what the caller acknowledged in the request, which the model shows and the product does not.
     /// </summary>
-    public static ProductBehind BelowTheCallersMinimum { get; } = new(140, "Awaits the product, decision 140: a request answered below its caller's minimum corroborates",
-        "the reading of the last corroboration at the site that was asked, where the model's is that of the refused exchange");
+    public static ProductBehind BelowTheCallersMinimum { get; } = new(140, "Awaits the product, decision 140: a request below its caller's minimum corroborates and acknowledges",
+        "at the site that was asked, the last corroboration where the model's is that of the refused exchange, a watermark the caller acknowledged where the model's is what the caller had applied then, and how long that peer has held a change back, where the product says longer");
 
     public static IReadOnlyList<ProductBehind> All { get; } =
         [StampedDefault, StampedDefaultWon, NothingGiven, StillDeferredNotSaid, JudgedInOneTransaction, ChunksNotShown, BelowTheCallersMinimum];
@@ -173,22 +173,57 @@ public static partial class Oracle
             }
         }
 
-        /// <summary>Decision 140: per site that was asked in an exchange refused for a rule version, its wall clock and time since boot at that step's end.</summary>
-        private readonly Dictionary<SiteRef, (DateTimeOffset? Wall, TimeSpan? SinceBoot)> _asked = [];
+        /// <summary>
+        /// Decision 140: per site that was asked in an exchange refused for a rule version, its wall clock and time since boot at that step's end, and per
+        /// site that asked, how far that had applied each stream, by the stream's name.
+        /// </summary>
+        private readonly Dictionary<SiteRef, Asked> _asked = [];
+
+        /// <summary>The peers of each site whose acknowledgements the product now shows lower for want of decision 140.</summary>
+        private readonly Dictionary<SiteRef, HashSet<SiteId>> _acknowledgedLess = [];
+
+        /// <summary>
+        /// The model's report as the product shows it for want of the same acknowledgements: the age of the oldest change such a peer has not acknowledged (K-4) is the
+        /// product's figure where the model's is none or less.
+        /// </summary>
+        private SiteReport WithoutAcknowledged(SiteRef site, SiteReport shown, SiteReport modelled)
+        {
+            if (!_acknowledgedLess.TryGetValue(site, out var peers))
+            {
+                return modelled;
+            }
+
+            var figures = modelled.OldestHeldBackByPeer.ToDictionary(f => f.Key, f => f.Value);
+            foreach (var peer in peers)
+            {
+                if (shown.OldestHeldBackByPeer.TryGetValue(peer, out var longer) && (!figures.TryGetValue(peer, out var figure) || figure < longer))
+                {
+                    figures[peer] = longer;
+                }
+            }
+
+            return modelled with { OldestHeldBackByPeer = new(figures) };
+        }
+
+        private sealed record Asked(DateTimeOffset? Wall, TimeSpan? SinceBoot, Dictionary<SiteId, Dictionary<string, Sequence>> Applied);
 
         /// <summary>The model's replication state as the product shows it for want of decision 140 (<see cref="ModelAhead.BelowTheCallersMinimum"/>). Everything else stands.</summary>
-        private ReplicationState WithoutAnsweringBelowMinimum(SiteRef site, object? outcome, ReplicationState shown, ReplicationState modelled)
+        private async Task<ReplicationState> WithoutAnsweringBelowMinimum(SiteRef site, object? outcome, ReplicationState shown, ReplicationState modelled)
         {
-            var exchanges = Inner(outcome).Prepend(outcome).SelectMany(o => o switch
+            _acknowledgedLess.Remove(site);
+            string Of(OriginStream stream, bool ofTheModel) => Canon.Render(stream, ofTheModel ? _pairing.Model : _pairing.Product);
+            var clocks = modelled.Clocks;
+            foreach (var exchange in Inner(outcome).Prepend(outcome).SelectMany(o => o switch
             {
                 DeliveryReport one => [one],
                 ValueList<DeliveryReport> several => several,
                 _ => Enumerable.Empty<DeliveryReport>(),
-            });
-            var (product, model) = (shown.Clocks, modelled.Clocks);
-            if (exchanges.Any(e => e.Responder == site && e.Result == ExchangeResult.RefusedRuleVersion))
+            }).Where(e => e.Responder == site && e.Result == ExchangeResult.RefusedRuleVersion))
             {
-                _asked[site] = (model.WallClock, model.SinceBootIncludingSuspend);
+                var caller = await model!.Observe.Replication(exchange.Puller);
+                var applied = _asked.TryGetValue(site, out var before) ? before.Applied : [];
+                applied[caller.Site] = caller.Cursors.ToDictionary(c => Of(c.Key, true), c => c.Value.Applied, StringComparer.Ordinal);
+                _asked[site] = new(clocks.WallClock, clocks.SinceBootIncludingSuspend, applied);
             }
 
             if (!_asked.TryGetValue(site, out var asked))
@@ -196,17 +231,51 @@ public static partial class Oracle
                 return modelled;
             }
 
-            var of = (model.LastCorroboratedWallClock, model.LastCorroboratedSinceBoot);
-            if ((product.LastCorroboratedWallClock, product.LastCorroboratedSinceBoot) == of || of != asked)
+            var taken = false;
+            if ((shown.Clocks.LastCorroboratedWallClock, shown.Clocks.LastCorroboratedSinceBoot) != (clocks.LastCorroboratedWallClock, clocks.LastCorroboratedSinceBoot)
+                && (clocks.LastCorroboratedWallClock, clocks.LastCorroboratedSinceBoot) == (asked.Wall, asked.SinceBoot))
+            {
+                taken = true;
+                clocks = clocks with { LastCorroboratedWallClock = shown.Clocks.LastCorroboratedWallClock, LastCorroboratedSinceBoot = shown.Clocks.LastCorroboratedSinceBoot };
+            }
+
+            // K-1: what the caller acknowledged in the request, stream by stream: the model's figure is what the caller had applied, the product's a lower one or none.
+            var peers = modelled.Peers.Select(peer =>
+            {
+                if (!asked.Applied.TryGetValue(peer.Peer, out var applied) || shown.Peers.FirstOrDefault(p => p.Peer == peer.Peer) is not { } other)
+                {
+                    return peer;
+                }
+
+                var held = other.AcknowledgedWatermarks.ToDictionary(a => Of(a.Key, false), a => a.Value, StringComparer.Ordinal);
+                var acknowledged = new List<KeyValuePair<OriginStream, Sequence>>();
+                foreach (var (stream, through) in peer.AcknowledgedWatermarks)
+                {
+                    var name = Of(stream, true);
+                    var has = held.TryGetValue(name, out var lower);
+                    if ((has && lower >= through) || !applied.TryGetValue(name, out var reported) || reported != through)
+                    {
+                        acknowledged.Add(KeyValuePair.Create(stream, through));
+                        continue;
+                    }
+
+                    taken = true;
+                    (_acknowledgedLess.TryGetValue(site, out var less) ? less : _acknowledgedLess[site] = []).Add(peer.Peer);
+                    if (has)
+                    {
+                        acknowledged.Add(KeyValuePair.Create(stream, lower));
+                    }
+                }
+
+                return peer with { AcknowledgedWatermarks = new(acknowledged) };
+            }).ToList();
+            if (!taken)
             {
                 return modelled;
             }
 
             report.Coverage.Count(ModelAhead.BelowTheCallersMinimum.Key);
-            return modelled with
-            {
-                Clocks = model with { LastCorroboratedWallClock = product.LastCorroboratedWallClock, LastCorroboratedSinceBoot = product.LastCorroboratedSinceBoot },
-            };
+            return modelled with { Clocks = clocks, Peers = new(peers) };
         }
 
         /// <summary>One row of the model beside the product's, for its registers one after another.</summary>
