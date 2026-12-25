@@ -5,20 +5,21 @@
 > on SQLite. It found no fault that loses a change, gives one two turns, moves a watermark too far or lets
 > the sites end apart.
 >
-> *Before the merge.* Finding 1 goes to the product's host and, for the kinds without a `Content` member, to
-> the model. Finding 2 is the run on a PostgreSQL server that precedes the merge. Finding 3 is mended in the
-> product with them, since X-4 already says "alone".
+> *Mended in the product* (`d0382ed`, `999584d`): finding 1 in the host, for the four kinds C-058 takes;
+> finding 3, since X-4 already says "alone", with the review's history as a test; findings 5 (a), 6, 7 and 8;
+> and finding 12, whose query no PostgreSQL server has yet planned or run. The replication had no log
+> before findings 5 (a) and 8: it now has one, with two events.
 >
-> *With them, being small.* Findings 5 (a), 6, 7 and 8 go to the product engineer. Finding 4 is the model's
-> and goes to the modeller: the product follows the text of D-4 and D-5.
+> *Mended in the model* (its fourth round): finding 4, where the product follows the text of D-4 and D-5
+> and the model did not, the model's side of finding 3, and the model's side of finding 1.
+>
+> *Before the merge still.* Finding 2: the run on a PostgreSQL server.
 >
 > *Later.* Three sentences are owed to the rules and wait for the next change of them: one in D-5 on the
 > turn of a set that waits for a generation (findings 3 and 4), "of the store" in T-6 (finding 5 (b)), and
 > one in G-8 on a seed's generation whose only chunk is null (finding 10). Finding 9 joins the note for the
-> package that brings R-9. Findings 11 to 13 are cost: 11 was so before this work, 12 is small, and 13, a
-> release with no purge in it being one transaction with no bound, needs a ruling of its own. None of the
-> three is mended here.
-
+> package that brings R-9. Findings 11 and 13 are cost and are not mended here: 11 was so before this work,
+> and 13, a release with no purge in it being one transaction with no bound, needs a ruling of its own.
 
 Read against decisions 126 to 141 and the rules they change, together with the model and the specification tests.
 
