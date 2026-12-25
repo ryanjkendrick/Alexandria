@@ -185,6 +185,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int RestoredAgainWithoutCurrent { get; set; }
 
+    /// <summary>Seed 108,057: the same beside an older instance gone back, for a peer's replay that waits; counted and cleared alike.</summary>
+    public int RestoredAgainBesideAnOlderGoneBack { get; set; }
+
     /// <summary>
     /// Seed 104,509: how many machines a convergence point rebooted whose site refused writes for a jumped clock with its wall
     /// clock not ahead of the true time; the oracle counts and clears it after each convergence point.

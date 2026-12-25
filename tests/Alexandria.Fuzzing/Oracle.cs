@@ -405,6 +405,12 @@ public static partial class Oracle
     public const string RestoredAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance restored again";
 
     /// <summary>
+    /// Seed 108,057 (I-6, I-10): the same where an older instance of the site runs that has gone back, and the seed that would replace
+    /// it cannot be had, the peer's newest instance waiting in its replay for this site's current incarnation.
+    /// </summary>
+    public const string RestoredAgainBesideAnOlderGoneBackKey = "Convergence I-10: a site with no current instance restored again beside an older one gone back, for a replay that waits for it";
+
+    /// <summary>
     /// Seed 104,509 (T-5): a machine rebooted at a convergence point because its site refuses writes for a jumped clock though its
     /// wall clock is not ahead of the true time: its time was accepted on a slow clock, which its guard measures from.
     /// </summary>
@@ -1008,6 +1014,8 @@ public static partial class Oracle
             world.PrunedAtTheCurrentNotTheNewest = 0;
             coverage.Count(RestoredAgainWithoutCurrentKey, world.RestoredAgainWithoutCurrent);
             world.RestoredAgainWithoutCurrent = 0;
+            coverage.Count(RestoredAgainBesideAnOlderGoneBackKey, world.RestoredAgainBesideAnOlderGoneBack);
+            world.RestoredAgainBesideAnOlderGoneBack = 0;
             coverage.Count(RebootedAtTheTrueTimeKey, world.RebootedAtTheTrueTime);
             world.RebootedAtTheTrueTime = 0;
             coverage.Count(RebootedOnceOpenKey, world.RebootedOnceOpen);
@@ -1993,6 +2001,7 @@ public static partial class Oracle
             // seed has no such answer. Seed 107,463 (I-10): the peer has. An instance gone back is replaced by "the restore or seed
             // that replaces it", and a seed of it can come only from the site that waits; so it is restored from the backup it was put
             // back to, and the seed then has the peer's current incarnation to replay from. Failing such a backup the seed is left and counted.
+            var seedsLeft = new HashSet<SiteRef>();
             async Task<bool> RestoreAgainBesideGoneBack()
             {
                 var restored = false;
@@ -2062,7 +2071,9 @@ public static partial class Oracle
                             continue;
                         }
 
-                        world.SeedLeftBesideGoneBack++;
+                        // Left for now, as a site gone back is: counted only if it is still in maintenance when the convergence point
+                        // ends (seed 108,057, where the restore of the peer that follows lets it open).
+                        seedsLeft.Add(newest);
                         continue;
                     }
 
@@ -2094,6 +2105,16 @@ public static partial class Oracle
                     }
 
                     var running = states.Where(s => s.State.Mode != SiteMode.Stopped).ToList();
+
+                    // Seed 108,057 (I-10): an older instance gone back is no current instance either. ReplaceGoneBack replaces it by a seed
+                    // from the peer; where the peer's newest is itself replaying, and no instance of the peer answers that is not fenced
+                    // as retired, that seed cannot be had, and the replay waits for the report of a current incarnation nobody writes under.
+                    var besideGoneBack = running.Any(s => s.State.Mode == SiteMode.GoneBack);
+                    if (besideGoneBack && running.Any(s => s.State.ReadOnly is ReadOnlyReason.IncarnationRetired) && await SeedOutOfReach(world, name == "A" ? "B" : "A"))
+                    {
+                        running.RemoveAll(s => s.State.Mode == SiteMode.GoneBack);
+                    }
+
                     if (running.Count == 0 || running.Any(s => s.State.ReadOnly is not ReadOnlyReason.IncarnationRetired))
                     {
                         continue;
@@ -2149,7 +2170,8 @@ public static partial class Oracle
 
                     await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
                     await RegisterPeers(world, Do);
-                    world.RestoredAgainWithoutCurrent++;
+                    world.RestoredAgainWithoutCurrent += besideGoneBack ? 0 : 1;
+                    world.RestoredAgainBesideAnOlderGoneBack += besideGoneBack ? 1 : 0;
                     restored = true;
                 }
 
@@ -2218,6 +2240,12 @@ public static partial class Oracle
                     break;
                 }
             }
+
+            foreach (var seed in seedsLeft)
+            {
+                world.SeedLeftBesideGoneBack += (await world.Observe.Replication(seed)).Mode == SiteMode.Maintenance ? 1 : 0;
+            }
+
             foreach (var beside in left.Values)
             {
                 world.GoneBackLeft++;
@@ -2293,6 +2321,29 @@ public static partial class Oracle
             }
 
             return held ? newest : before ?? newest;
+        }
+
+        /// <summary>
+        /// Seed 108,057: whether the newest instance of the site is a restore or seed still replaying and no instance of the site answers
+        /// that is not fenced as retired, so that no seed can be had from it.
+        /// </summary>
+        private static async Task<bool> SeedOutOfReach(WorldRun world, string name)
+        {
+            var newest = world.Site(name)!;
+            if (await world.Observe.Replication(newest) is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying })
+            {
+                return false;
+            }
+
+            foreach (var instance in world.Sim.Sites.Where(s => s.Name == name))
+            {
+                if (await Answers(world, instance) && (await world.Observe.Replication(instance)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>Whether <paramref name="instance"/> writes under the incarnation <paramref name="newest"/> knows as their site's current one.</summary>

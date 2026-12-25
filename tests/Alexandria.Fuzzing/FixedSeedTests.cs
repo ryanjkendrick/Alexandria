@@ -3995,6 +3995,27 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(25),
             new ClockChangeStep(26, null, "Elapse", 90000L, false, 0L),
         ]) { Unregistered = true }),
+        ("s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back", new History(108057UL, true,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateProjectStep(3, "A", "p3", "ops"),
+            new SettleStep(4, 20),
+            new CreatePageStep(5, "B", "g5", "r5", "p3", null, "text"),
+            new SettleStep(6, 20),
+            new TakeBackupStep(7, "A", "b7"),
+            new RestoreBackupStep(8, "b7", true, false, true, false, null),
+            new PutBackStep(9, "b2"),
+            new TakeBackupStep(10, "B", "b10"),
+            new RestoreBackupStep(11, "b10", true, false, false, false, null),
+            new TakeBackupStep(12, "B", "b12"),
+            new CreateLabelStep(13, "B", "l13", "after the backup"),
+            new SettleStep(14, 20),
+            new PutBackStep(15, "b12"),
+            new SettleStep(16, 20),
+            new RestoreBackupStep(17, "b2", true, false, true, true, null),
+            new ConvergeStep(18),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4803,6 +4824,18 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (14, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Marks("A")),
                 "mode Open, restore Open, high-water mark of 3 streams; mode Open, restore Open, high-water mark of 5 streams; "
                 + "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Stopped, B#3 Stopped, B#4 Open; marks A 8, B 3, B 3")],
+        },
+        ["s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back"] = new(18, 0)
+        {
+            Counters = [Oracle.RestoredAgainBesideAnOlderGoneBackKey],
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Incarnations("A")),
+                "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; "
+                + "A GoneBack, A#2 Stopped, A#3 OpenDegraded, B Open, read-only IncarnationRetired, B#2 GoneBack; "
+                + "own incarnations 1 current, 1 retired, writes under the current one"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Incarnations("A")),
+                "mode Open, restore Open, high-water mark of 7 streams; mode Open, restore Open, high-water mark of 5 streams; "
+                + "A GoneBack, A#2 Stopped, A#3 Stopped, A#4 Stopped, A#5 Open, B Open, read-only IncarnationRetired, B#2 Stopped, B#3 Open; "
+                + "own incarnations 1 current, 4 retired, writes under the current one")],
         },
         ["s107497-an-isolated-restore-behind-a-retired-newest"] = new(17, 0)
         {
