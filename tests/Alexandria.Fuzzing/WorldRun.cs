@@ -191,6 +191,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int RebootedAtTheTrueTime { get; set; }
 
+    /// <summary>Seed 106,817: the same after the first settle, where the instance was in maintenance until then; counted and cleared alike.</summary>
+    public int RebootedOnceOpen { get; set; }
+
     /// <summary>
     /// Seed 104,295: how many times a convergence point seeded again such a site that no restore ever made; and seed 104,311: how
     /// many times it replaced a site's current instance, gone back behind a newest-numbered instance fenced as retired. The oracle
@@ -311,6 +314,12 @@ public sealed class WorldRun : IAsyncDisposable
 
     /// <summary>P1A-0 (I-10): seeds left replaying at a convergence point because every instance of the peer had gone back.</summary>
     public int SeedLeftBesideGoneBack { get; set; }
+
+    /// <summary>Seed 107,463 (I-10): sites gone back restored at a convergence point from the backup they were put back to, for a seed that waits for them.</summary>
+    public int GoneBackRestoredForASeed { get; set; }
+
+    /// <summary>The backup this instance was last put back to, if it was.</summary>
+    public BackupRef? PutBackTo(SiteRef site) => _putBackTo.TryGetValue(site, out var backup) ? backup : null;
 
     /// <summary>The restore that made this instance, if a restore made it.</summary>
     public RestoreBackup? RestoredBy(SiteRef site) => _restoredBy.GetValueOrDefault(site);
@@ -445,6 +454,7 @@ public sealed class WorldRun : IAsyncDisposable
 
     private readonly Dictionary<(SiteRef Site, string Peer), long> _purgesShown = [];
     private readonly HashSet<SiteRef> _putBack = [];
+    private readonly Dictionary<SiteRef, BackupRef> _putBackTo = [];
     private readonly Dictionary<SiteRef, SiteRef> _from = [];
     private readonly Dictionary<BackupRef, SiteRef> _backupOf = [];
     private readonly Dictionary<SeedRef, SiteRef> _seedOf = [];
@@ -461,6 +471,7 @@ public sealed class WorldRun : IAsyncDisposable
         {
             case PutBack put:
                 _putBack.Add(put.Backup.Site);
+                _putBackTo[put.Backup.Site] = put.Backup;
                 break;
             case TakeBackup taken when result is BackupRef backup:
                 _backupOf[backup] = taken.Site;

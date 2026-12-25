@@ -354,6 +354,18 @@ public static partial class Oracle
     /// </summary>
     public const string RestoredAgainIsolatedKey = "Convergence I-6: an isolated restore beside a peer gone back, restored again degraded";
 
+    /// <summary>
+    /// Seed 107,463 (I-10): at a convergence point, a site gone back restored, rejoining and opening degraded, from the backup it was
+    /// put back to, where the only instance of the other site that could seed it is itself a seed that waits for its report.
+    /// </summary>
+    public const string GoneBackRestoredForASeedKey = "Convergence I-10: a site gone back restored from the backup it was put back to, beside a seed that waits for it";
+
+    /// <summary>
+    /// Seed 107,497 (I-6, I-10, decision 98): finding 63's shape where the peer's isolated restore, whose enabling at the convergence
+    /// point was not answered, is not its newest instance: the newest is retired, and every instance that answers is an older one.
+    /// </summary>
+    public const string F63BehindARetiredNewestKey = "Excluded F63: a restore left replaying beside its peer's isolated restore behind a retired newest instance";
+
     public const string SeedLeftKey = "Excluded I-10: a seed left replaying beside a peer gone back";
 
     /// <summary>
@@ -361,6 +373,12 @@ public static partial class Oracle
     /// its site, opened isolated, enabled at the convergence point and still isolated: no exchange reaches it.
     /// </summary>
     public const string UnknownAtOlderIsolatedKey = "Excluded: an unknown operation held at rest by an older instance opened isolated, whose enabling at the convergence point left it isolated";
+
+    /// <summary>
+    /// Seed 107,156: a change buffered as an unknown operation, left out at rest at an instance that is not the newest of its site and is
+    /// itself held replaying by decision 57's limit, no instance of its peer answering it.
+    /// </summary>
+    public const string UnknownAtOlderReplayingKey = "Excluded: an unknown operation held at rest by an older instance left replaying under decision 57's limit";
 
     public const string GoneBackAtRestKey = "Gone back at rest: an instance stopped for good, left out of the checks at rest";
 
@@ -391,6 +409,12 @@ public static partial class Oracle
     /// wall clock is not ahead of the true time: its time was accepted on a slow clock, which its guard measures from.
     /// </summary>
     public const string RebootedAtTheTrueTimeKey = "Convergence T-5: a machine rebooted whose site calls the true time a jumped clock";
+
+    /// <summary>
+    /// Seed 106,817 (T-5): the same, found only after the first settle of a convergence point: the instance was in maintenance when the
+    /// clocks were looked at, and refuses writes for the jump since its restore opened.
+    /// </summary>
+    public const string RebootedOnceOpenKey = "Convergence T-5: a machine rebooted whose site, open since its restore, calls the true time a jumped clock";
 
     /// <summary>
     /// Seed 104,295 (after the ruling on seed 103,091; I-6, I-8): a site with no current instance that no restore ever made, only
@@ -986,6 +1010,8 @@ public static partial class Oracle
             world.RestoredAgainWithoutCurrent = 0;
             coverage.Count(RebootedAtTheTrueTimeKey, world.RebootedAtTheTrueTime);
             world.RebootedAtTheTrueTime = 0;
+            coverage.Count(RebootedOnceOpenKey, world.RebootedOnceOpen);
+            world.RebootedOnceOpen = 0;
             coverage.Count(SeededAgainWithoutCurrentKey, world.SeededAgainWithoutCurrent);
             world.SeededAgainWithoutCurrent = 0;
             coverage.Count(GoneBackBehindARetiredReplacedKey, world.GoneBackBehindARetiredReplaced);
@@ -1029,6 +1055,8 @@ public static partial class Oracle
             coverage.Count(RestoredAgainIsolatedKey, world.RestoredAgainIsolatedBesideGoneBack);
             world.RestoredAgainIsolatedBesideGoneBack = 0;
             coverage.Count(SeedLeftKey, world.SeedLeftBesideGoneBack);
+            coverage.Count(GoneBackRestoredForASeedKey, world.GoneBackRestoredForASeed);
+            world.GoneBackRestoredForASeed = 0;
             world.RestoredAgainBesideGoneBack = 0;
             world.SeedLeftBesideGoneBack = 0;
             world.GoneBackReplaced = 0;
@@ -1787,14 +1815,22 @@ public static partial class Oracle
             // clock at the true time may still be a jumped one to its guard, and no clock an operator would set ends that. The
             // rule's other way does: "the site writes again once its clock is put right, or once a time is accepted after a
             // reboot". So such a machine is rebooted, its operating system reporting its clock synchronised, as an operator would.
-            foreach (var (site, state) in await Running())
+            async Task<int> RebootWhereTheTrueTimeIsRefused()
             {
-                if (state.ReadOnly == ReadOnlyReason.ClockJumped && state.Clocks.WallClock <= world.TrueTime(site))
+                var rebooted = 0;
+                foreach (var (site, state) in await Running())
                 {
-                    await Do(new ChangeClock(site, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true)));
-                    world.RebootedAtTheTrueTime++;
+                    if (state.ReadOnly == ReadOnlyReason.ClockJumped && state.Clocks.WallClock <= world.TrueTime(site))
+                    {
+                        await Do(new ChangeClock(site, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true)));
+                        rebooted++;
+                    }
                 }
+
+                return rebooted;
             }
+
+            world.RebootedAtTheTrueTime += await RebootWhereTheTrueTimeIsRefused();
 
             var all = world.Sim.Sites;
             foreach (var a in all.Where(s => s.Name == "A"))
@@ -1946,7 +1982,9 @@ public static partial class Oracle
             // P1A-0 (ruling on seed 100023): a peer gone back takes part in no exchange, so to a restore it is out of reach, and
             // I-6 gives the answer: the operator restores the same backup again, rejoining, replacing, opening degraded,
             // registers the peer by hand if K-4's wait needs it, and then seeds the peer's site from it (ReplaceGoneBack). A
-            // seed has no such answer, and is left and counted.
+            // seed has no such answer. Seed 107,463 (I-10): the peer has. An instance gone back is replaced by "the restore or seed
+            // that replaces it", and a seed of it can come only from the site that waits; so it is restored from the backup it was put
+            // back to, and the seed then has the peer's current incarnation to replay from. Failing such a backup the seed is left and counted.
             async Task<bool> RestoreAgainBesideGoneBack()
             {
                 var restored = false;
@@ -2006,6 +2044,16 @@ public static partial class Oracle
 
                     if (world.RestoredBy(newest) is not { } restore)
                     {
+                        if (!isolated && world.Site(name == "A" ? "B" : "A") is { } gone
+                            && (await world.Observe.Replication(gone)).Mode == SiteMode.GoneBack && world.PutBackTo(gone) is { } backup)
+                        {
+                            await Do(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true });
+                            await RegisterPeers(world, Do);
+                            world.GoneBackRestoredForASeed++;
+                            restored = true;
+                            continue;
+                        }
+
                         world.SeedLeftBesideGoneBack++;
                         continue;
                     }
@@ -2117,6 +2165,13 @@ public static partial class Oracle
                 var before = actions.Count;
                 await RegisterPeers(world, Do);
                 acted |= actions.Count > before;
+
+                // Seed 106,817 (T-5, T-6): a restore that opened since may refuse every write for the true time as well. In maintenance its
+                // read-only reason hid that when the clocks were looked at. An operator meets the refusal now, and reboots the machine now;
+                // only then can the skew it holds deferred be accepted. The instance must refuse as it stands: one still in maintenance is left.
+                var rebootedOnceOpen = await RebootWhereTheTrueTimeIsRefused();
+                world.RebootedOnceOpen += rebootedOnceOpen;
+                acted |= rebootedOnceOpen > 0;
                 foreach (var (site, state) in await Running())
                 {
                     var report = await world.Observe.Report(site);
@@ -3871,8 +3926,19 @@ public static partial class Oracle
                     coverage.Count(UnknownAtOlderIsolatedKey);
                 }
 
+                // Seed 107,156: an older instance left replaying, whose peer's newest instance is replaying too, is held by decision 57's
+                // limit as the newest is (R9): no instance of its peer answers it, so it completes no exchange and never judges its buffer
+                // again. The UnknownOperation branch only, no wider; that its restore is left is not excused here.
+                var unknownHeldOlderReplaying = state.Buffer.Any(b => b.Reason is BufferReason.UnknownOperation)
+                    && await OlderReplayingUnanswered(world, site, state);
+                if (unknownHeldOlderReplaying)
+                {
+                    coverage.Count(UnknownAtOlderReplayingKey);
+                }
+
                 foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld && !notAdoptedHeld)
-                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused && !unknownHeldOlderIsolated)))
+                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused && !unknownHeldOlderIsolated
+                        && !unknownHeldOlderReplaying)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
@@ -3915,6 +3981,14 @@ public static partial class Oracle
                     if (waitingOnIsolated && !waitingOnEachOther && !counterRefused)
                     {
                         coverage.Count(F63AtRest);
+                    }
+
+                    // Seed 107,497: the same shape where the isolated restore stands behind a retired newest instance; no wider.
+                    if (!waitingOnIsolated && !retired && !pruned && !waitingOnEachOther && !counterRefused
+                        && await WaitingOnIsolatedBehindRetired(world, site, state))
+                    {
+                        waitingOnIsolated = true;
+                        coverage.Count(F63BehindARetiredNewestKey);
                     }
 
                     // Ruling F-8 (round eighteen, part twelve, seed 1970): the peer's newest instance is retired and the
@@ -3995,6 +4069,45 @@ public static partial class Oracle
             var peer = world.Site(site.Name == "A" ? "B" : "A");
             return peer is not null && world.ConvergenceEnableLeftIsolated(peer) && await world.IsRunning(peer)
                 && (await world.Observe.Replication(peer)).Mode == SiteMode.OpenIsolated;
+        }
+
+        /// <summary>
+        /// Seed 107,497 (I-6, I-10, decision 98): <see cref="WaitingOnIsolatedPeer"/> where the peer's newest instance is retired and its
+        /// isolated restore is an instance behind it. The restore "does not open before the peer's current incarnation has reported to
+        /// it", and "while only an instance answers that the site knows to be an older one of its peer, the peer is out of reach": it
+        /// waits; and the isolated restore's enabling waits for the restore, which answers nobody. An instance is excused when it is the
+        /// newest of its site, made by a restore that rejoins, in maintenance, replaying (not retired nor stopped at pruned history,
+        /// which the caller checks); the peer's newest instance runs and is retired; another instance of the peer is opened isolated,
+        /// left so with no refusal by the convergence point's enable; and every instance of the peer that answers is one the restore
+        /// knows as older.
+        /// </summary>
+        private static async Task<bool> WaitingOnIsolatedBehindRetired(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site
+                || world.RestoredBy(site) is not { Rejoin: true })
+            {
+                return false;
+            }
+
+            var peer = world.Site(site.Name == "A" ? "B" : "A");
+            if (peer is null || !await world.IsRunning(peer) || (await world.Observe.Replication(peer)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+            {
+                return false;
+            }
+
+            var isolated = false;
+            foreach (var instance in world.Sim.Sites.Where(s => s.Name == peer.Name))
+            {
+                var held = await world.Observe.Replication(instance);
+                if (await Answers(world, instance) && !KnownAsOlder(state, held))
+                {
+                    return false;
+                }
+
+                isolated |= held.Mode == SiteMode.OpenIsolated && world.ConvergenceEnableLeftIsolated(instance);
+            }
+
+            return isolated;
         }
 
         /// <summary>
@@ -4279,6 +4392,32 @@ public static partial class Oracle
             return peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
                 && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying }
                 && !await OpenHolderInReach(world, site, state, olderCounts: false);
+        }
+
+        /// <summary>
+        /// Seed 107,156: decision 57's limit at an instance that is not the newest of its site. It is itself in maintenance replaying, and no
+        /// isolated restore; its peer's newest instance is replaying and no isolated restore either; and no instance of the peer answers at all.
+        /// The last is stricter than for the newest (<see cref="OpenHolderInReach"/>): a buffer is judged in any exchange, one that is only
+        /// a handshake included (T-4), so an instance that answers is a way out for the buffer whatever it holds and however old it is.
+        /// </summary>
+        private static async Task<bool> OlderReplayingUnanswered(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) == site || world.IsIsolatedRestore(site)
+                || world.Site(site.Name == "A" ? "B" : "A") is not { } peer || world.IsIsolatedRestore(peer)
+                || await world.Observe.Replication(peer) is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying })
+            {
+                return false;
+            }
+
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name != site.Name))
+            {
+                if (await Answers(world, candidate))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
