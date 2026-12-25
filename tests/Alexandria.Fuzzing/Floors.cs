@@ -147,6 +147,10 @@ public static class Floors
         [Oracle.GoneBackBeforeTheCurrentReplacedKey] = 1,
         [Ledger.RetiredWhereNoPeerAnswers] = 1,
         [Oracle.RebootedAtTheTrueTimeKey] = 1,
+        // Seed 106,817 (T-5): held by s106817-a-jumped-clock-behind-maintenance.
+        [Oracle.RebootedOnceOpenKey] = 1,
+        // Seed 107,463 (I-10): held by s107463-a-seed-beside-its-exporter-gone-back.
+        [Oracle.GoneBackRestoredForASeedKey] = 1,
         // Seeds 100,246 and 101,245 (ruling F-8): a site with no current instance not restored again beside a restore F-8 leaves
         // replaying; held by s100246-no-current-instance-left-to-f8 and s101245-no-current-instance-left-to-f8-skew.
         [Oracle.LeftToRetiredPeerHolderGoneKey] = 1,
@@ -265,9 +269,11 @@ public static class Floors
         // while D-10 leaves it replaying (ceiling 0 before it), the two of s102143-restore-held-by-a-project-only-a-seed-held, and
         // the two of s103109-restore-held-by-a-dependency-past-a-gap (three before decision 106, when a seed was held there); and
         // the seven that s100246-no-current-instance-left-to-f8 and its -skew sibling leave, under ruling F-8, at instances no
-        // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state.
-        [Ledger.HeldWhereNothingAnswers] = 16,
-        [Oracle.ReplayHeldForLostDependencyKey] = 3,
+        // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state; and the two that the
+        // restore of s107497-an-isolated-restore-behind-a-retired-newest writes as it adopts, held only by it while it replays.
+        [Ledger.HeldWhereNothingAnswers] = 18,
+        // The fourth is A's restore in s107598-each-site-to-be-seeded-from-the-other, before D-10's remedy.
+        [Oracle.ReplayHeldForLostDependencyKey] = 4,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
         // Seed 100,290: s100290-isolated-beside-an-older-peer-instance leaves B gone back beside A's isolated newest, which an older
@@ -285,13 +291,21 @@ public static class Floors
         // other with no open instance of either site in reach to hold what the other's mark needs; the fixed set does
         // not reach it. P1A-0 (decision 98, seed 100,091): s100091-two-restores-beside-an-older-peer-instance reaches it beside an
         // older instance of the peer, which is no way out since decision 98; it counts 2, and 1 of them beside that instance.
-        ["Excluded: a restore left replaying under decision 57's limit"] = 2,
+        // s107156-an-older-restore-left-replaying is that limit too, and counts 2: the newest instance of each site.
+        ["Excluded: a restore left replaying under decision 57's limit"] = 4,
         [Oracle.Decision57BesideOlderKey] = 1,
 
         // Round eighteen, part nine (seed 1085): finding 63's shape reached past the executor's check, a rejoining restore
         // left replaying beside its peer's isolated restore, whose enable at the convergence point was not answered; the
         // fixed set does not reach it.
         [Oracle.F63AtRest] = 0,
+
+        // Seed 107,497: that shape where the isolated restore stands behind a retired newest instance; held by
+        // s107497-an-isolated-restore-behind-a-retired-newest.
+        [Oracle.F63BehindARetiredNewestKey] = 1,
+
+        // Seed 107,598: the page, its revision and the label of s107598-each-site-to-be-seeded-from-the-other.
+        [Ledger.PeerInReplayByLostHistory] = 3,
 
         // Round eighteen, part ten (ruling F-1, seed 1300): skew held at rest by an instance that adopted no incarnation,
         // its acceptance at the convergence point refused as not adopted; the fixed set does not reach it.
@@ -301,9 +315,14 @@ public static class Floors
         // convergence point leaving it isolated; the fixed set does not reach it.
         [Oracle.UnknownAtOlderIsolatedKey] = 0,
 
+        // Seed 107,156 (decision 57's limit): an unknown operation held at rest by an older instance left replaying;
+        // s107156-an-older-restore-left-replaying counts 1.
+        [Oracle.UnknownAtOlderReplayingKey] = 1,
+
         // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
-        // instance of the other site answers; met once by s105038-the-newest-fenced-beside-a-restore-left-to-f8.
-        [Oracle.OlderWithNoPeerAnswering] = 1,
+        // instance of the other site answers; met once each by s105038-the-newest-fenced-beside-a-restore-left-to-f8,
+        // s107497-an-isolated-restore-behind-a-retired-newest and s107598-each-site-to-be-seeded-from-the-other.
+        [Oracle.OlderWithNoPeerAnswering] = 3,
 
         // Seed 105,038: a change held only at the site of the instance judged, which is retired while no instance of its peer is open; the
         // same history, one change.
