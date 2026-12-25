@@ -55,8 +55,8 @@ public sealed partial class SiteService
     /// boot it stopped in, the elapsed-time evidence stands and nothing happens; after a reboot the
     /// guard accepts the time or leaves it awaiting corroboration. A site loaded by a restore or a
     /// seed and not adopted, its adoption refused or interrupted, attempts the adoption again,
-    /// asking <paramref name="peer"/> when there is one; it stays loaded if it is refused again. A
-    /// build whose rule version differs from the one the stored projections were computed under
+    /// asking <paramref name="peer"/> when there is one; it stays loaded if it is refused again. One that
+    /// has stopped, gone back or at pruned history, attempts nothing (I-7, I-9; decision 140). A build whose rule version differs from the one the stored projections were computed under
     /// re-projects first (P-9).
     /// </summary>
     public async Task Start(IPeerLink? peer, CancellationToken cancellationToken = default)
@@ -72,7 +72,7 @@ public sealed partial class SiteService
             await ReprojectIfNeeded(cancellationToken);
         }
 
-        if (counter is not null && state is { RestorePhase: RestorePhase.Loaded, GoneBack: false })
+        if (counter is not null && state is { RestorePhase: RestorePhase.Loaded, GoneBack: false } && !StoppedAtPrunedHistory(state))
         {
             await Adopt(peer, cancellationToken);
         }

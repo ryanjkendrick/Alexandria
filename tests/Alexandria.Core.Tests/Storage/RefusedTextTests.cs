@@ -5,18 +5,16 @@ namespace Alexandria.Core.Tests.Storage;
 // R-9: the text the two databases cannot both keep, and what a chunk set that holds one is under G-8.
 public sealed class RefusedTextTests
 {
-    [Theory]
-    [InlineData("", false)]
-    [InlineData("plain\n\t\u0001\uFFFD\uFFFF", false)]
-    [InlineData("a \U0001F600 pair", false)]
-    [InlineData("a\0b", true)]
-    [InlineData("high \uD83D alone", true)]
-    [InlineData("high at the end \uD83D", true)]
-    [InlineData("low \uDE00 alone", true)]
-    [InlineData("the wrong way round \uDE00\uD83D", true)]
-    [InlineData("\uD83D\uD83D\uDE00", true)]
-    public void A_text_is_refused_for_U0000_and_for_half_a_surrogate_pair(string text, bool refused) =>
-        Assert.Equal(refused, RefusedText.IsIn(text));
+    // The texts are here and not in attributes, which keep a text as UTF-8 and so would give U+FFFD for half a pair.
+    [Fact]
+    public void A_text_is_refused_for_U0000_and_for_half_a_surrogate_pair_and_for_nothing_else()
+    {
+        string[] kept = ["", "plain\n\t\u0001\uFFFD\uFFFF", "a \U0001F600 pair"];
+        string[] refused = ["a\0b", "high \uD83D alone", "high at the end \uD83D", "low \uDE00 alone", "the wrong way round \uDE00\uD83D", "\uD83D\uD83D\uDE00"];
+
+        Assert.All(kept, t => Assert.False(RefusedText.IsIn(t)));
+        Assert.All(refused, t => Assert.True(RefusedText.IsIn(t)));
+    }
 
     // Catches: the hash taken first, which half a pair does not have, so that a load or a batch ends in an exception; a
     // field of the chunk left out of the question.

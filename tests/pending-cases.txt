@@ -79,12 +79,8 @@ C-150 1A
 # C-151 closes at P1A-14 (a restore and what it does to the sign-in), with P1A-4 (the name).
 C-151 1A
 
-# P1A-1 follow-up (decisions 126 to 141): cases C-167 to C-181, and six subjects for what no case says: of decisions 134
-# and 137, and the other four of decisions 140 and 141. Product and model must first give the shared contract its new
-# words, so a case is pending here also where a decision changes nothing in one of them. The two take each line out in
-# the follow-up. What decision 130 adds to C-149 is under that case, which stays listed above, until P1A-4.
-P1A-1/stopped-restore 1A
-P1A-1/rejection-reasons 1A
+# P1A-1 follow-up (decisions 126 to 141): the product and the model have both followed, and one line of it is left. What
+# decision 130 adds to C-149 is under that case, which stays listed above, until P1A-4.
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

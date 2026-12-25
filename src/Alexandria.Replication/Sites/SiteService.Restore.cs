@@ -114,7 +114,8 @@ public sealed partial class SiteService
     /// restore opens isolated; a restore whose peer is out of reach opens degraded on the operator's
     /// acknowledgement. An instance that learned during its replay that its incarnation is retired
     /// does not open: it answers replaying, refused as read-only for that reason, however often it is
-    /// completed (I-8).
+    /// completed (I-8). One that has stopped, gone back or at pruned history, asks its peer nothing and stores
+    /// nothing (I-6, K-2; decision 140).
     /// </summary>
     public async Task<RestoreProgress> CompleteRestore(IPeerLink? peer, CancellationToken cancellationToken = default)
     {
@@ -125,7 +126,12 @@ public sealed partial class SiteService
             return GoneBackProgress(state, counter);
         }
 
-        if (state?.RestorePhase == RestorePhase.Loaded)
+        if (StoppedAtPrunedHistory(state))
+        {
+            // Step 3 stopped it, before it adopted or after: it is to be seeded or restored again (I-9), and an answer
+            // of its peer could no longer change that, so it asks for none (I-7; decision 140).
+        }
+        else if (state?.RestorePhase == RestorePhase.Loaded)
         {
             var adopted = await Adopt(peer, cancellationToken);
             if (adopted.Refusal is not null)
@@ -149,6 +155,10 @@ public sealed partial class SiteService
 
         return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);
     }
+
+    /// <summary>Whether step 3 has stopped a restore or a seed that has not opened (I-7). An instance opened isolated whose enabling was refused there has not stopped.</summary>
+    private static bool StoppedAtPrunedHistory(SiteStateRow? state) =>
+        state is { PrunedHistory: true, RestorePhase: RestorePhase.Loaded or RestorePhase.Adopted or RestorePhase.Replaying };
 
     /// <summary>
     /// Step 2: the read-only incarnation call, when there is a peer to ask, then the adoption. A load
@@ -329,20 +339,13 @@ public sealed partial class SiteService
 
         // Step 3 for a restore that rejoins, before it writes anything: a peer that cannot serve a
         // stream from where the loaded rows hold it cannot make the site coherent, so nothing is
-        // adopted or replayed and the site is to be seeded instead. Once found, it stands until
-        // the peer answers otherwise; a peer out of reach does not lift it.
-        if (!fresh && !isSeed && state.Rejoin)
+        // adopted or replayed and the site is to be seeded instead. Once found, it stands: the adoption
+        // is not attempted again (decision 140).
+        if (!fresh && !isSeed && state.Rejoin
+            && call is not null && (await Unservable(writer, counter, self, call, null, cancellationToken)).Count != 0)
         {
-            if (call is not null && (await Unservable(writer, counter, self, call, null, cancellationToken)).Count != 0)
-            {
-                await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder, AdoptionRefusal = null }, cancellationToken);
-                return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true }, null);
-            }
-
-            if (call is null && state.PrunedHistory)
-            {
-                return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true });
-            }
+            await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder, AdoptionRefusal = null }, cancellationToken);
+            return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true }, null);
         }
 
         // I-6: the adoption HLCs the peer reports for incarnations of this site are merged into the
@@ -755,6 +758,11 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(GoneBackProgress(state, counter));
             }
 
+            if (StoppedAtPrunedHistory(state))
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true });
+            }
+
             return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: false, cancellationToken, deregistered);
         }
     }
@@ -888,7 +896,7 @@ public sealed partial class SiteService
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             var state = await writer.State(cancellationToken);
-            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, GoneBack: false } || counter?.Stream is not { } stream)
+            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, GoneBack: false, PrunedHistory: false } || counter?.Stream is not { } stream)
             {
                 return TransactionEnd<bool>.RolledBack(false);
             }

@@ -85,14 +85,12 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
     public override IReadOnlyList<EntityKind> ReplacesDerivedRowsOf { get; } = [EntityKind.Chunk, EntityKind.Embedding];
 
     /// <summary>
-    /// A publication reads when its payload does and no chunk or heading in it is null. Whether it agrees
+    /// A publication reads when its payload does, in which no chunk or heading is null. Whether it agrees
     /// with itself, and its chunks have the form a site publishes and give the hash it carries, is judged
     /// apart (D-7): no later build would find that they do, so waiting for one would be for good.
     /// </summary>
     public override bool CanRead(ChangeEnvelope change) =>
-        PayloadReader.CanRead<GenerationPayload>(change)
-        && Payload<GenerationPayload>(change) is var p
-        && p.Chunks.All(c => c is not null && c.Heading.All(h => h is not null));
+        PayloadReader.CanRead<GenerationPayload>(change);
 
     /// <summary>Its scope names its source and the page or document it gives, and its identifier is of what it gives (X-9, G-1).</summary>
     public override bool ContradictsItself(ChangeEnvelope change) =>
@@ -232,10 +230,9 @@ internal sealed class EmbeddingSetRule() : ChangeRule(EntityKind.EmbeddingSet, O
 {
     public override IReadOnlyList<EntityKind> ReplacesDerivedRowsOf { get; } = [EntityKind.Embedding];
 
-    /// <summary>A set reads when its payload does and none of its vectors is null.</summary>
+    /// <summary>A set reads when its payload does, in which no vector is null.</summary>
     public override bool CanRead(ChangeEnvelope change) =>
-        PayloadReader.CanRead<EmbeddingSetPayload>(change)
-        && Payload<EmbeddingSetPayload>(change).Vectors.All(v => v is { Vector: not null });
+        PayloadReader.CanRead<EmbeddingSetPayload>(change);
 
     /// <summary>
     /// Its scope names its source and the page or document it gives, its generation is the one of the

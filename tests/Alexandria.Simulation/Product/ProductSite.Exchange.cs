@@ -281,7 +281,7 @@ public sealed partial class ProductSiteHost
         return forgery switch
         {
             Forgery.ReusedCoordinates or Forgery.OtherCoordinates or Forgery.MaximalCounter => same,
-            Forgery.SecondWrite => same with { Operation = OperationKind.Update, Payload = original.IsStub ? null : "{\"Forged\":true}" },
+            Forgery.SecondWrite => same with { Operation = OperationKind.Update },
             Forgery.ExtraDependency extra => same with { Dependencies = original.Dependencies.Add(extra.Dependency) },
             Forgery.Publication p => same with
             {
