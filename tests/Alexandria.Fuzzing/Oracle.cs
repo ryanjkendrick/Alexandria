@@ -1282,6 +1282,10 @@ public static partial class Oracle
                 {
                     coverage.Count("Excluded F105: an exchange or completion of an instance with no incarnation");
                 }
+                else if (ModelAhead.All.FirstOrDefault(b => result.Skipped.Contains(b.Key, StringComparison.Ordinal)) is { } awaited)
+                {
+                    coverage.Count(awaited.Key);
+                }
             }
 
             CountOutcome(coverage, result.Outcome);
@@ -2983,7 +2987,7 @@ public static partial class Oracle
                 }
 
                 var productState = await product.Observe.State(site);
-                var modelState = await model.Observe.State(site);
+                var modelState = await WithStampedDefaults(await model.Observe.State(site), productState);
                 var productTies = ConfigurationTies(productState);
                 var modelTies = ConfigurationTies(modelState);
                 CheckConfigurationTies(product, step.Id, site, productState, productTies);
