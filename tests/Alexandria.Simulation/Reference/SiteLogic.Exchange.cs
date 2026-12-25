@@ -870,7 +870,7 @@ internal sealed partial class SiteLogic
             ReceivedIds = ids,
             AuditDetails = HeldAuditDetails(counted).Where(e => rows.AuditEvents.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value.ToJsonString()),
             MessagesWritten = HeldMessageTimes(counted).Where(e => rows.Messages.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value),
-            Hidden = Hidden(counted.Where(r => r.Own || r.Disposition is not null), Store.BaseHidden),
+            Hidden = HiddenNow(counted, rows),
         };
     }
 

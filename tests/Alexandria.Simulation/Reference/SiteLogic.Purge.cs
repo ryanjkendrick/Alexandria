@@ -269,7 +269,7 @@ internal sealed partial class SiteLogic
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
             var joined = Store.Records.Where(r => r.Own || r.Disposition is not null);
-            Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
+            Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, Store.BaseHidden, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
         }
@@ -775,7 +775,7 @@ internal sealed partial class SiteLogic
     {
         // X-8, round fourteen (F-36): a flag is computed from the rows and audit events the site holds, so pruning the log (K-1) changes no flag.
         var counted = Counted();
-        var rows = Recomputation.Registers(counted, Store.BaseRows);
+        var rows = Recomputation.Registers(counted, Store.BaseRows, Store.BaseHidden);
         var times = ConversationTimes(counted, rows);
         var details = HeldAuditDetails(counted);
         var flagged = new List<FlaggedConversation>();
@@ -810,7 +810,7 @@ internal sealed partial class SiteLogic
     {
         var found = new List<TextOccurrence>();
         var build = store.Build ?? SiteBuild.Current;
-        Scan(Recomputation.Registers(Recomputation.Counted(store.Records, store.BaseRows, build), store.BaseRows), "Row", marker, found);
+        Scan(Recomputation.Registers(Recomputation.Counted(store.Records, store.BaseRows, build), store.BaseRows, store.BaseHidden), "Row", marker, found);
         foreach (var record in store.Records)
         {
             if (record.LogRow.Payload is { } payload && payload.Contains(marker, StringComparison.Ordinal))

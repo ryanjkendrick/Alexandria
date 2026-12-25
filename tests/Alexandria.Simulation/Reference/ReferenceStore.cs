@@ -474,6 +474,12 @@ internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<HeldChunk> Chu
 /// </summary>
 internal sealed record HiddenRows(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)> Origins, ImmutableDictionary<EntityId, Register<bool>> Archived)
 {
+    /// <summary>
+    /// N-2, N-3: for each row with a derived identifier whose view shows its origin coordinates, the HLC of the creation that has them, by those coordinates. Two creations from
+    /// one site are told apart by it, so it goes with the row wherever the coordinates go.
+    /// </summary>
+    public ImmutableDictionary<Coordinates, Hlc> Creations { get; init; } = ImmutableDictionary<Coordinates, Hlc>.Empty;
+
     public static HiddenRows Empty { get; } = new(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)>.Empty, ImmutableDictionary<EntityId, Register<bool>>.Empty);
 }
 
