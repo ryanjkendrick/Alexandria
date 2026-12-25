@@ -219,13 +219,14 @@ public sealed record GenerationPayload(
 public sealed record EmbeddedChunk(int Ordinal, byte[] Vector);
 
 /// <summary>
-/// <c>EmbeddingSet.PublishEmbeddings</c>: the vectors of one generation in one space, with the output
-/// hash of the text embedded (D-4), and the generation's key, so that step 5 can rank it (P-8)
-/// before its row arrives. The payload carries the vectors; the data model's transport blob is
+/// <c>EmbeddingSet.PublishEmbeddings</c>: the vectors of one generation in one space, with the source and
+/// the page or document it belongs to, which the set's scope names (X-9), the output hash of the text
+/// embedded (D-4), and the generation's key, so that step 5 can rank it (P-8) before its row arrives. The payload carries the vectors; the data model's transport blob is
 /// phase 2's.
 /// </summary>
 public sealed record EmbeddingSetPayload(
     EntityRef Source,
+    EntityRef Root,
     EntityId GenerationId,
     EntityId SpaceId,
     int ExtractorVersion,

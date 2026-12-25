@@ -45,6 +45,21 @@ public abstract class ChangeRule
     /// </summary>
     public abstract bool CanRead(ChangeEnvelope change);
 
+    /// <summary>
+    /// Whether a change this build can read contradicts itself (D-7): no later build would find that it
+    /// agrees with itself, and what it waited for might never come, so it is rejected before its
+    /// dependencies are asked. Only a publication and an embedding set give of themselves what can.
+    /// </summary>
+    public virtual bool ContradictsItself(ChangeEnvelope change) => false;
+
+    /// <summary>
+    /// After the dependencies, and before <see cref="Waits"/> and <see cref="Apply"/>: the first ground, in
+    /// the order D-7 gives, on which a received change is rejected whatever the site holds under its
+    /// identifier; null where there is none, and for every rule but those of derived data. A local write
+    /// asks the same of what it is given before it writes, and refuses it as invalid.
+    /// </summary>
+    public virtual Task<RejectionReason?> Refuses(IRuleContext context, ChangeEnvelope change) => Task.FromResult<RejectionReason?>(null);
+
     /// <summary>Whether the change creates its row at its origin; only a creation contests a row's coordinates (D-7).</summary>
     public virtual bool IsCreation(ChangeEnvelope change) => false;
 
@@ -55,7 +70,7 @@ public abstract class ChangeRule
     public virtual IReadOnlyList<EntityKind> ReplacesDerivedRowsOf => [];
 
     /// <summary>
-    /// After the dependencies and before <see cref="Apply"/>: whether the change's own rule says it
+    /// After <see cref="Refuses"/> and before <see cref="Apply"/>: whether the change's own rule says it
     /// waits (D-4 step 9), with the entities its wait is indexed by, so that it is judged again when
     /// one of them has a generation published, embedded or collected. Null for every other rule.
     /// </summary>

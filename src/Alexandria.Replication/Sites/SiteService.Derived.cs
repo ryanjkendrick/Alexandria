@@ -167,7 +167,7 @@ public sealed partial class SiteService
                             generation.Entity,
                             present,
                             present && DerivedFacts.FullTextIndexed(facts, lexical, generation),
-                            chunks is null ? null : GenerationOutput.OfChunks(chunks))
+                            chunks is null ? null : GenerationOutput.OfHeld(chunks))
                         {
                             Chunks = chunks,
                         });
@@ -246,7 +246,7 @@ public sealed partial class SiteService
             }
 
             var chunks = (await reader.ChunksOf(row.Id, cancellationToken)).Select(c => c.Content).ToList();
-            if (GenerationOutput.OfChunks(chunks) == row.OutputHash)
+            if (GenerationOutput.OfHeld(chunks) == row.OutputHash)
             {
                 served.Add(new ServedChunkSet(row.Id, row.OutputHash, chunks));
             }
@@ -257,7 +257,7 @@ public sealed partial class SiteService
 
     /// <summary>
     /// The puller's side of G-8, under the exclusion: each chunk set served is stored only where its
-    /// chunks are whole and hash to the hash the row here records, and only while this site still lacks the
+    /// chunks may be held under the hash the row here records (<see cref="GenerationOutput.IsOf"/>), and only while this site still lacks the
     /// chunks; each other asked for is recorded as one the peer could not supply, which the alert of
     /// G-8 reads. The sets waiting for a generation of a source whose chunks arrived are judged again
     /// (D-4).
@@ -286,8 +286,7 @@ public sealed partial class SiteService
                 }
 
                 var set = served.FirstOrDefault(s => s?.Generation == row.Id);
-                if (set is { Chunks: not null } && set.OutputHash == row.OutputHash && set.Chunks.All(ChunkContent.IsWhole)
-                    && GenerationOutput.OfChunks(set.Chunks) == row.OutputHash)
+                if (set is { Chunks: not null } && set.OutputHash == row.OutputHash && GenerationOutput.IsOf(row.OutputHash, set.Chunks))
                 {
                     foreach (var (chunk, ordinal) in set.Chunks.Select((chunk, ordinal) => (chunk, ordinal)))
                     {

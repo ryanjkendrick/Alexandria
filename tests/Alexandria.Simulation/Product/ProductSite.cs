@@ -395,6 +395,7 @@ public sealed partial class ProductSiteHost : ISiteHost
         {
             Incarnation = progress.Phase == RestorePhase.Loaded ? null : progress.Incarnation,
             Refusal = progress.Refusal is { } refusal ? Map(refusal) : null,
+            ChunkSetsAtFault = progress.ChunkSetsAtFault,
         };
 
     internal static RestoreStep Map(RestorePhase phase, ServiceMode mode) => phase switch

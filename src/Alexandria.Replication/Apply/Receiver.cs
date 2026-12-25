@@ -346,12 +346,26 @@ internal sealed class Receiver
             return Waiting(change, BufferReason.UnknownOperation, ValueSet<EntityRef>.Empty, moved: true);
         }
 
+        //    One that can be read and contradicts itself is no such change: it is rejected before
+        //    anything asks for what it names, which a purge its scope left out may have taken (D-7).
+        if (rule.ContradictsItself(change))
+        {
+            return Outcome(change, ChangeDisposition.Rejected(RejectionReason.Fault), moved: true);
+        }
+
         // 4. Dependencies (D-1): what the change names, and for a change that is not a creation its
         //    own row. Satisfied by a row live or tombstoned, or by the purge set (D-2).
         var missing = await Missing(change, rule);
         if (missing.Count != 0)
         {
             return Waiting(change, BufferReason.MissingDependencies, missing, moved: true);
+        }
+
+        //    The grounds on which a publication or an embedding set is rejected whatever the site holds,
+        //    its source's row apart, which is held by now (D-7): before D-4 discards a set or has it wait.
+        if (await rule.Refuses(_context, change) is { } refused)
+        {
+            return Outcome(change, ChangeDisposition.Rejected(refused), moved: true);
         }
 
         // 5. Its own rule, and then the projections of what it wrote, in the same transaction (P-1).

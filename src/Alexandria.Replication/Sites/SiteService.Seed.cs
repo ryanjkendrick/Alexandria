@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Changes;
 using Alexandria.Replication.Derived;
 using Alexandria.Replication.Projections;
 using Alexandria.Replication.Protocol;
@@ -146,15 +147,15 @@ public sealed partial class SiteService
         ArgumentNullException.ThrowIfNull(peer);
         var document = SeedDocument.FromBytes(seed);
         StartRunning(RunningTime.Zero);
-        await _transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
-        return await Adopt(peer, cancellationToken);
+        var atFault = await _transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
+        return await Adopt(peer, cancellationToken) with { ChunkSetsAtFault = atFault };
     }
 
-    private sealed class LoadSeedTransaction(SiteService site, SeedDocument seed) : ISiteTransaction<bool>
+    private sealed class LoadSeedTransaction(SiteService site, SeedDocument seed) : ISiteTransaction<ValueSet<EntityRef>>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        public async Task<TransactionEnd<ValueSet<EntityRef>>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             if (counter is not null)
             {
@@ -167,7 +168,16 @@ public sealed partial class SiteService
             // seed of a large site takes minutes, with long gaps while the rows are taken in. The load
             // stays all or nothing; the wait for a lock keeps its limit.
             await writer.LiftStatementAndIdleLimits(cancellationToken);
-            foreach (var row in seed.Rows.All())
+
+            // G-8: the rows are loaded as they are, but of the chunk sets only those the site may hold
+            // under the hash of their generation's row, with the vectors on them.
+            var (withChunks, atFault) = JudgedChunkSets(seed.Rows);
+            foreach (var row in seed.Rows.All().Where(r => r switch
+            {
+                ChunkRow chunk => withChunks.Contains(chunk.GenerationId),
+                EmbeddingRow vector => withChunks.Contains(vector.GenerationId),
+                _ => r is not null,
+            }))
             {
                 writer.Add(row);
             }
@@ -177,11 +187,10 @@ public sealed partial class SiteService
             await writer.Flush(cancellationToken);
             await Reprojection.Store(writer, cancellationToken);
 
-            // What the seeded site holds of each generation: the chunks the seed carried, counted as
+            // What the seeded site holds of each generation: the chunks it stored, counted as
             // held from the import (K-2); and since when each has not been active (G-6).
             var now = site._environment.WallClock.GetUtcNow();
             var runTime = site.CurrentRunTime();
-            var withChunks = seed.Rows.Chunks.Select(c => c.GenerationId).ToHashSet();
             var activity = new ActivityNotes();
             foreach (var generation in seed.Rows.Generations)
             {
@@ -244,7 +253,7 @@ public sealed partial class SiteService
             // wall clock at the load, and no one otherwise, until an event gives the site's HLC a
             // later physical time (T-8; decisions 52 and 53, the fuzzer's 108 and 115).
             var last = LoadedLastHlc(seed.Clock, seed.Rows.Sites.FirstOrDefault(s => s.Id == self));
-            return TransactionEnd<bool>.Committed(true, new SiteCounter
+            return TransactionEnd<ValueSet<EntityRef>>.Committed(atFault, new SiteCounter
             {
                 Site = self,
                 NextSequence = new Sequence(1),
@@ -252,6 +261,36 @@ public sealed partial class SiteService
                 ClockAheadOrigin = SiteCounter.LoadedOrigin(last, now),
                 RunTime = RunningTime.Zero,
             });
+        }
+
+        /// <summary>
+        /// The load's judgement of the chunk sets a seed carries (G-8): the generations whose chunks are
+        /// stored, and those whose chunks are at fault, by their form, a text that R-9 refuses, a null, or
+        /// the hash and the place in the list that each is stored under. A generation for which the seed
+        /// carries no chunk is neither. A null among the chunks names no generation: the set it stands in
+        /// lacks a chunk, and no longer gives the hash of its row.
+        /// </summary>
+        private static (IReadOnlySet<EntityId> Stored, ValueSet<EntityRef> AtFault) JudgedChunkSets(SeedRows rows)
+        {
+            var generations = rows.Generations.ToDictionary(g => g.Id);
+            var stored = new HashSet<EntityId>();
+            var atFault = new List<EntityRef>();
+            foreach (var set in rows.Chunks.OfType<ChunkRow>().GroupBy(c => c.GenerationId))
+            {
+                var chunks = set.OrderBy(c => c.Ordinal).ToList();
+                if (generations.TryGetValue(set.Key, out var generation)
+                    && chunks.Select((c, ordinal) => c.Ordinal == ordinal && c.Id == DerivedIds.Chunk(set.Key, ordinal)).All(inPlace => inPlace)
+                    && GenerationOutput.IsOf(generation.OutputHash, [.. chunks.Select(c => c.Content)]))
+                {
+                    stored.Add(set.Key);
+                }
+                else
+                {
+                    atFault.Add(new EntityRef(EntityKind.DerivationGeneration, set.Key));
+                }
+            }
+
+            return (stored, new ValueSet<EntityRef>(atFault));
         }
 
         /// <summary>
