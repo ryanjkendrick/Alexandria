@@ -723,6 +723,9 @@ internal sealed partial class SiteLogic
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
 
+    /// <summary>I-7: the restore has stopped at pruned history, before its adoption or after it.</summary>
+    public bool StoppedAtPrunedHistory => Store.Mode == SiteMode.Maintenance && Store.RestoreStep == RestoreStep.PrunedHistory;
+
     /// <summary>
     /// Step 5: open once the high-water mark is reached and nothing below it is buffered. An instance that
     /// learned during its replay that its incarnation is retired does not open: it stays at the replay,
@@ -748,6 +751,13 @@ internal sealed partial class SiteLogic
         if (Store.Mode != SiteMode.Maintenance)
         {
             return Report(Store.RestoreStep ?? RestoreStep.Open);
+        }
+
+        if (StoppedAtPrunedHistory)
+        {
+            // I-7: the restore has stopped for good, "it does not replay". The completion answers so, asks nothing and records nothing (K-2). Decision 58 (n129): of the two ends,
+            // pruned history is shown as the step, since its remedy, a seed, also answers a retirement, which shows as its own alert.
+            return Report(RestoreStep.PrunedHistory);
         }
 
         if (Store.AdoptionRefused)
@@ -874,12 +884,6 @@ internal sealed partial class SiteLogic
             Store.HwmUnknown = false;
         }
 
-        if (Store.RestoreStep == RestoreStep.PrunedHistory)
-        {
-            // I-7, decision 58 (n129): of the two ends, pruned history is shown as the step, since its remedy, a seed, also answers the other; a retirement shows as its own alert.
-            return Report(RestoreStep.PrunedHistory);
-        }
-
         if (IsFenced)
         {
             Store.RestoreStep = RestoreStep.Replaying;
@@ -910,11 +914,6 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
-        if (Store.RestoreStep == RestoreStep.PrunedHistory)
-        {
-            return Report(RestoreStep.PrunedHistory); // I-7: it does not replay for good.
-        }
-
         if (AwaitsThePeersCurrentIncarnation && Store.LastReportByOlder && Store.AcknowledgedDegraded)
         {
             // I-6, I-10 (decision 98): while only an instance it knows to be an older one of the peer answers, the peer is out of reach: the restore opens degraded on
@@ -928,8 +927,9 @@ internal sealed partial class SiteLogic
         var buffered = Buffered();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
-            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check.
-            if (Store.HighWaterMark.Any(mark => Applied(mark.Key, buffered) < mark.Value
+            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
+            // holds when it is asked", and it holds what waits in its buffer: what is asked here is what was received. Whether the mark is reached (D-5) is the question above.
+            if (Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value
                 && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;

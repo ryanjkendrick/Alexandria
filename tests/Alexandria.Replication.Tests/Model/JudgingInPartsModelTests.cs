@@ -380,6 +380,17 @@ public sealed class JudgingInPartsModelTests
 
         Assert.NotEqual(RestoreStep.PrunedHistory, (await w.Replication(b2)).RestoreStep);
         Assert.Equal(released ? DispositionKind.Applied : null, (await w.Disposition(b2, expunged.Changes[0]))?.Kind);
+
+        // The completion asks two questions. What the replay needs is judged by what was received, and nothing pruned is needed; whether the mark is reached, by what was applied.
+        Assert.Equal(released ? RestoreStep.Open : RestoreStep.Replaying, (await w.Act(new CompleteRestore(b2))).Step);
+        (await w.Report(b2)).AssertAlertActive(AlertKind.PrunedHistory);
+        if (!released)
+        {
+            await w.SetBuild(b2, Builds.Removal(EntityKind.Page, 2));
+            await w.Handshake(b2, w.A);
+            Assert.Equal(DispositionKind.Applied, (await w.Disposition(b2, expunged.Changes[0]))?.Kind);
+            Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(b2))).Step);
+        }
     }
 
     // The purge that ends the judging before a batch is committed alone as well: the site stops in the first of the batch's own changes, which is lost, and the purge stands.

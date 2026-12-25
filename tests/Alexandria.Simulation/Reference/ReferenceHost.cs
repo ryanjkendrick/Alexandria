@@ -594,7 +594,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         var (answer, _) = await CallIncarnations(peer);
         _pointedAt = peer;
-        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: StoresStep);
+
+        // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter. One refused for
+        // another reason changes nothing, and stores nothing.
+        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: r => r.Refusal is null || r.Step == RestoreStep.GoneBack);
     }
 
     /// <summary>
@@ -610,6 +613,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// </summary>
     public async Task<RestoreReport> CompleteRestore()
     {
+        if (Observe(l => l.StoppedAtPrunedHistory || l.HasGoneBack))
+        {
+            return Observe(l => l.CompleteRestore()); // K-2: "One that only answers that the restore has stopped so already records nothing and stores nothing."
+        }
+
         PeerAnswer? asked = null;
         var askedAgain = false;
         var deregistered = false;
@@ -628,8 +636,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
         // records nothing, nor stores the running-time counter, so the transaction is discarded.
+        // Any other completion stores the counter, whatever it answers: one of an instance that has adopted, the one at which the restore stops, gone back or at pruned history, and one
+        // that finds the instance retired among them; and an attempt at adoption, which records why it was refused (decision 132).
         var alreadyOpen = false;
-        var attemptsTheAdoption = Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null);
         return await Transact(
             l =>
             {
@@ -646,12 +655,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
                 return l.CompleteRestore(markAnswer: asked);
             },
-            storesWhen: report => attemptsTheAdoption || StoresStep(report), // K-2 (decision 132): an attempt at adoption records why it was refused, and stores.
             rollsBackWhen: _ => alreadyOpen);
     }
-
-    /// <summary>K-2, decision 58: a restore's refusal steps store nothing, a load and an attempt at adoption apart (decision 132).</summary>
-    private static bool StoresStep(RestoreReport report) => report.Refusal is null && report.Step != RestoreStep.PrunedHistory;
 
     public Task<SeedFile> ExportSeed() => Task.FromResult(Observe(l => l.ExportSeed().ToFile()));
 
