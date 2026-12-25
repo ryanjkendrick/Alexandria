@@ -3036,7 +3036,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(54, "A"),
             new PutBackStep(68, "b49"),
             new ClockChangeStep(69, "B", "Suspend", 3600L, false, 0L),
-            new SetProjectPolicyStep(72, "A", "p48", null, null),
+            new SetProjectPolicyStep(72, "A", "p48", false, null),
             new ClockChangeStep(73, null, "Elapse", 300L, false, 0L),
             new ConfigurePeerStep(76, "B", "A", PeerAction.Deregister),
             new RegisterPeerStep(81, "B", "A", "None"),
@@ -3636,6 +3636,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // P1A-1, decisions 115 and 123: a line given, padded and blank, a media type given and not, a file of no bytes and one whose bytes are more
         // than its characters, for a document's first and later version, a page's revision and an attachment; and two sites deriving one
         // generation from texts that differ in the form of one letter (G-3).
+        ("d134-blank-media-type", new History(8103UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateDocumentStep(3, "A", "d3", "v3", "p2", "bytes 3") { MediaType = " " },
+            new ConvergeStep(4),
+        ])),
         ("fields-of-files-and-texts", new History(8102UL, true,
         [
             new ClockChangeStep(1, null, "Elapse", 1, false, 0),
@@ -3782,6 +3789,119 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(13, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(14),
         ])),
+        // When a set that waits for its generation is judged (D-4, D-5): at its turn in the next exchange, and not when its source is superseded or
+        // its space retired. B cannot read the publication, so the set waits.
+        ("d5-a-waiting-set-whose-source-is-superseded", new History(8110UL, false,
+        [
+            .. DerivedSetup(true),
+            new SetBuildStep(12, "B", "Unknown:DerivationGeneration.PublishGeneration"),
+            new PublishGenerationStep(13, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new PublishEmbeddingsStep(14, "A", "r1", "g1", "n1", "s1", false, 0),
+            new PullStep(15, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new AddRevisionStep(16, "A", "r2", "g1", "r1", [], false, "later"),
+            new PullStep(17, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(18, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(19),
+        ])),
+        ("d5-a-waiting-set-whose-space-is-retired", new History(8111UL, false,
+        [
+            .. DerivedSetup(true),
+            new SetBuildStep(12, "B", "Unknown:DerivationGeneration.PublishGeneration"),
+            new PublishGenerationStep(13, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new PublishEmbeddingsStep(14, "A", "r1", "g1", "n1", "s1", false, 0),
+            new PullStep(15, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new SetEmbeddingRoleStep(16, "B", "s1", "f1", EmbeddingSpaceRole.Retired),
+            new PullStep(17, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(18),
+        ])),
+        ("d5-a-waiting-set-and-the-later-revision-released-after-it", new History(8113UL, false,
+        [
+            .. DerivedSetup(true),
+            new SetBuildStep(12, "B", "Unknown:DerivationGeneration.PublishGeneration+PageRevision.AddRevision"),
+            new PublishGenerationStep(13, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new PublishEmbeddingsStep(14, "A", "r1", "g1", "n1", "s1", false, 0),
+            new AddRevisionStep(15, "A", "r2", "g1", "r1", [], false, "later"),
+            new PullStep(16, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new SetBuildStep(17, "B", "Unknown:DerivationGeneration.PublishGeneration"),
+            new PullStep(18, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(19),
+        ])),
+        ("x4-a-waiting-set-between-two-released-purges", new History(8114UL, false,
+        [
+            .. DerivedSetup(true),
+            new CreatePageStep(12, "A", "g12", "r12", "p1", null, "first"),
+            new CreatePageStep(13, "A", "g13", "r13", "p1", null, "third"),
+            new SettleStep(14, 20),
+            new SetBuildStep(15, "B", "Unknown:DerivationGeneration.PublishGeneration+Page.Purge"),
+            new ExpungeStep(16, "A", ["g12"]),
+            new PublishGenerationStep(17, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new PublishEmbeddingsStep(18, "A", "r1", "g1", "n1", "s1", false, 0),
+            new ExpungeStep(19, "A", ["g13"]),
+            new PullStep(20, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new SetEmbeddingRoleStep(21, "B", "s1", "f1", EmbeddingSpaceRole.Retired),
+            new SetBuildStep(22, "B", "Unknown:DerivationGeneration.PublishGeneration"),
+            new PullStep(23, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(24),
+        ])),
+        ("x4-a-waiting-set-and-the-purge-of-its-page-released-after-it", new History(8115UL, false,
+        [
+            .. DerivedSetup(true),
+            new SetBuildStep(12, "B", "Unknown:DerivationGeneration.PublishGeneration+Page.Purge"),
+            new PublishGenerationStep(13, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new PublishEmbeddingsStep(14, "A", "r1", "g1", "n1", "s1", false, 0),
+            new PullStep(15, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ExpungeStep(16, "A", ["g1"]),
+            new PullStep(17, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new SetEmbeddingRoleStep(18, "B", "s1", "f1", EmbeddingSpaceRole.Retired),
+            new SetBuildStep(19, "B", "Current"),
+            new PullStep(20, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(21),
+        ])),
+        ("d4-a-waiting-set-whose-generation-the-site-derives-again", new History(8116UL, false,
+        [
+            .. DerivedSetup(true),
+            new PublishGenerationStep(12, "A", "n1", "r1", "g1", 1, 1, "k1", ["X"]),
+            new SettleStep(13, 20),
+            new PublishEmbeddingsStep(14, "B", "r1", "g1", "n1", "s1", false, 0),
+            new LinkStep(15, "A", "B", false),
+            new AddRevisionStep(16, "A", "r2", "g1", "r1", [], false, "at A"),
+            new AddRevisionStep(17, "B", "r3", "g1", "r1", [], false, "at B"),
+            new RunJobStep(18, "B", SiteJob.EmbeddingReconciler),
+            new ClockChangeStep(19, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(20, "A", SiteJob.ChunkCollection),
+            new RunJobStep(21, "B", SiteJob.ChunkCollection),
+            new ExpungeStep(22, "A", ["r2"]),
+            new ExpungeStep(23, "B", ["r3"]),
+            new LinkStep(24, "A", "B", true),
+            new SettleStep(25, 20),
+            new PublishGenerationStep(26, "A", "n26", "r1", "g1", 1, 1, "k1", ["X"]),
+            new ConvergeStep(27),
+        ])),
+
+        // R-5: a second write of each kind of user history: a page's revision, a document's first and later version, a message, one redacted before
+        // it was forged, an audit event, and the stub of a revision.
+        ("r5-a-second-write-of-each-kind-of-history", new History(8112UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreateDocumentStep(3, "A", "d3", "v3", "p1", "bytes 3"),
+            new AddRevisionStep(4, "A", "v4", "d3", "v3", [], false, "bytes 4"),
+            new CreateConversationStep(5, "A", "c5", ConversationKind.General, null),
+            new AddMessageStep(6, "A", "x6", "c5", MessageRole.User, "message 6", [], [], null, null),
+            new WriteAuditEventStep(7, "A", "e7", AuditClass.Activity, "viewed", null),
+            new CreatePageStep(8, "A", "g8", "r8", "p1", null, "text 8"),
+            new ExpungeStep(9, "A", ["g8"]),
+            new AddMessageStep(10, "A", "x10", "c5", MessageRole.Assistant, "message 10", ["r8|g8"], [], null, null),
+            new SettleStep(11, 20),
+            new ForgeStep(12, "B", "c2.1", "Second"),
+            new ForgeStep(13, "B", "c3.1", "Second"),
+            new ForgeStep(14, "B", "c4.0", "Second"),
+            new ForgeStep(15, "B", "c6.0", "Second"),
+            new ForgeStep(16, "B", "c7.0", "Second"),
+            new ForgeStep(17, "B", "c10.0", "Second"),
+            new ForgeStep(18, "A", "c8.1", "Second"),
+            new ConvergeStep(19),
+        ])),
         ("s106817-a-jumped-clock-behind-maintenance", new History(106817UL, true,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -3875,6 +3995,27 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(25),
             new ClockChangeStep(26, null, "Elapse", 90000L, false, 0L),
         ]) { Unregistered = true }),
+        ("s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back", new History(108057UL, true,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateProjectStep(3, "A", "p3", "ops"),
+            new SettleStep(4, 20),
+            new CreatePageStep(5, "B", "g5", "r5", "p3", null, "text"),
+            new SettleStep(6, 20),
+            new TakeBackupStep(7, "A", "b7"),
+            new RestoreBackupStep(8, "b7", true, false, true, false, null),
+            new PutBackStep(9, "b2"),
+            new TakeBackupStep(10, "B", "b10"),
+            new RestoreBackupStep(11, "b10", true, false, false, false, null),
+            new TakeBackupStep(12, "B", "b12"),
+            new CreateLabelStep(13, "B", "l13", "after the backup"),
+            new SettleStep(14, 20),
+            new PutBackStep(15, "b12"),
+            new SettleStep(16, 20),
+            new RestoreBackupStep(17, "b2", true, false, true, true, null),
+            new ConvergeStep(18),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -4610,6 +4751,57 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                     "pull Completed: Page.Purge Applied, AuditEvent.Create Applied; from the buffer Page.Create Applied, PageRevision.AddRevision Applied, PageRevision.AddRevision Applied; "
                     + "removals Purge of Page PageRevision, Purge of Page PageRevision, Purge of Page Page")],
         },
+        ["d5-a-waiting-set-whose-source-is-superseded"] = new(19, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                    "pull Completed: PageRevision.AddRevision Applied; buffer DerivationGeneration.PublishGeneration UnknownOperation, EmbeddingSet.PublishEmbeddings AwaitingGeneration"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                    "pull Completed: ; from the buffer EmbeddingSet.PublishEmbeddings Discarded(step 4); buffer DerivationGeneration.PublishGeneration UnknownOperation")],
+        },
+        ["d5-a-waiting-set-whose-space-is-retired"] = new(18, 0)
+        {
+            Facts = [(16, Fuzzing.Facts.Buffer("B"), "buffer DerivationGeneration.PublishGeneration UnknownOperation, EmbeddingSet.PublishEmbeddings AwaitingGeneration"),
+                (17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                    "pull Completed: ; from the buffer EmbeddingSet.PublishEmbeddings Discarded(step 3); buffer DerivationGeneration.PublishGeneration UnknownOperation")],
+        },
+        ["d5-a-waiting-set-and-the-later-revision-released-after-it"] = new(19, 0)
+        {
+            Facts = [(16, Fuzzing.Facts.Buffer("B"),
+                    "buffer DerivationGeneration.PublishGeneration UnknownOperation, EmbeddingSet.PublishEmbeddings AwaitingGeneration, PageRevision.AddRevision UnknownOperation"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                    "pull Completed: ; from the buffer PageRevision.AddRevision Applied, EmbeddingSet.PublishEmbeddings Discarded(step 4); buffer DerivationGeneration.PublishGeneration UnknownOperation")],
+        },
+        ["x4-a-waiting-set-between-two-released-purges"] = new(24, 0)
+        {
+            Facts = [(21, Fuzzing.Facts.Buffer("B"),
+                    "buffer Page.Purge UnknownOperation, DerivationGeneration.PublishGeneration UnknownOperation, EmbeddingSet.PublishEmbeddings AwaitingGeneration, Page.Purge UnknownOperation"),
+                (23, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                    "pull Completed: ; from the buffer Page.Purge Applied, EmbeddingSet.PublishEmbeddings Discarded(step 3), Page.Purge Applied; buffer DerivationGeneration.PublishGeneration UnknownOperation")],
+        },
+        ["x4-a-waiting-set-and-the-purge-of-its-page-released-after-it"] = new(21, 0)
+        {
+            Facts = [(18, Fuzzing.Facts.Buffer("B"),
+                    "buffer DerivationGeneration.PublishGeneration UnknownOperation, EmbeddingSet.PublishEmbeddings AwaitingGeneration, Page.Purge UnknownOperation"),
+                (20, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")),
+                    "pull Completed: ; from the buffer DerivationGeneration.PublishGeneration Applied, EmbeddingSet.PublishEmbeddings Discarded(step 3), Page.Purge Applied; buffer empty")],
+        },
+        ["d4-a-waiting-set-whose-generation-the-site-derives-again"] = new(27, 0)
+        {
+            Facts = [(25, Fuzzing.Facts.Buffer("A"),
+                    "buffer EmbeddingSet.PublishEmbeddings AwaitingGeneration"),
+                (26, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "committed, nothing logged; buffer empty")],
+        },
+        ["r5-a-second-write-of-each-kind-of-history"] = new(19, 0)
+        {
+            Facts = [(12, Fuzzing.Facts.Outcome("B"), "pull Completed: PageRevision.Update Rejected(SecondWrite)"),
+                (13, Fuzzing.Facts.Outcome("B"), "pull Completed: DocumentVersion.Update Rejected(SecondWrite)"),
+                (14, Fuzzing.Facts.Outcome("B"), "pull Completed: DocumentVersion.Update Rejected(SecondWrite)"),
+                (15, Fuzzing.Facts.Outcome("B"), "pull Completed: Message.Update Rejected(SecondWrite)"),
+                (16, Fuzzing.Facts.Outcome("B"), "pull Completed: AuditEvent.Update Rejected(SecondWrite)"),
+                (17, Fuzzing.Facts.Outcome("B"), "pull Completed: Message.Update Rejected(SecondWrite)"),
+                (18, Fuzzing.Facts.Outcome("A"), "pull Completed: PageRevision.Update NoOpStub")],
+        },
         ["s106817-a-jumped-clock-behind-maintenance"] = new(9, 0)
         {
             Counters = [Oracle.RebootedOnceOpenKey],
@@ -4633,6 +4825,18 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 "mode Open, restore Open, high-water mark of 3 streams; mode Open, restore Open, high-water mark of 5 streams; "
                 + "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Stopped, B#3 Stopped, B#4 Open; marks A 8, B 3, B 3")],
         },
+        ["s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back"] = new(18, 0)
+        {
+            Counters = [Oracle.RestoredAgainBesideAnOlderGoneBackKey],
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Incarnations("A")),
+                "mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; "
+                + "A GoneBack, A#2 Stopped, A#3 OpenDegraded, B Open, read-only IncarnationRetired, B#2 GoneBack; "
+                + "own incarnations 1 current, 1 retired, writes under the current one"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Incarnations("A")),
+                "mode Open, restore Open, high-water mark of 7 streams; mode Open, restore Open, high-water mark of 5 streams; "
+                + "A GoneBack, A#2 Stopped, A#3 Stopped, A#4 Stopped, A#5 Open, B Open, read-only IncarnationRetired, B#2 Stopped, B#3 Open; "
+                + "own incarnations 1 current, 4 retired, writes under the current one")],
+        },
         ["s107497-an-isolated-restore-behind-a-retired-newest"] = new(17, 0)
         {
             Counters = [Oracle.F63BehindARetiredNewestKey],
@@ -4655,6 +4859,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; "
                 + "buffer Page.Create MissingDependencies, PageRevision.AddRevision MissingDependencies; alerts LostHistory naming A; "
                 + "alerts LostHistory naming A")],
+        },
+        ["d134-blank-media-type"] = new(4, 0)
+        {
+            Facts = [(4, Fuzzing.Facts.All(Fuzzing.Facts.Files("A", "v3"), Fuzzing.Facts.Files("B", "v3")),
+                "v3 no line 7 bytes, application/octet-stream; v3 no line 7 bytes, application/octet-stream")],
         },
         ["fields-of-files-and-texts"] = new(17, 0)
         {

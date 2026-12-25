@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 187 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 196 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 187 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 196 fixed histories first without any fault (they must find nothing), then each of the 129 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -2134,6 +2134,76 @@ The entry pins every line of the four, on both sides, and leaves out only the nu
 *Runs.* The project's 566 tests pass, 386 of them `FixedSeedTests`, in 1,121 s, with the model as it was before any change for decisions 138 and
 139. Seeds 106,661, 106,817 and 107,156 are clean with it and compared to the end, with every comparison. The seeded faults were not run.
 
+## The model ahead of the product
+
+The reference model has built decisions 126 to 141 and the product none of them. What differs for it is expected until the product follows:
+the product is at fault, by the decision named. Everything the fuzzer allows for it is in one file, `ModelAhead.cs`, in the list
+`ModelAhead.All`, beside the entries of `KnownFindingTests` that name such a decision.
+
+**Taking it out.** The product's pull request deletes `ModelAhead.cs` and `ModelAheadTests.cs`. The build then fails at each place that uses
+them, and there is nothing else to look for: the guard of `WorldRun`, the comparison of state, report, replication state and lines in `Oracle.cs`, the
+count of what was not performed, `KnownDisagreements.All` (which becomes empty again) and the floors. Of the known findings, `d5-...` and `d138-...`
+then come out clean and move to the fixed set. Nothing may be left that differs.
+
+**The design.** Decision 130 differs from the first creation of a principal, so in nearly every history, and a history stops being compared at its
+first difference. The comparison therefore reads the model's registers as the product shows them, one register at a time and only where all of this
+holds: the product shows the register's default; it shows it under the HLC of a change of that very row; the same change in the model's
+log does not name the register; and the model has it unwritten (named so, its default shown and no HLC), or has a value with a lower HLC. The model's log says what a creation was given, so
+the oracle need not know the rule. Any later write is compared again as before, value and HLC, because its change names the register.
+The other way, to have the generator and the set-up give every value at a creation, was not taken: the two sides would agree because the case
+was gone, and nothing would try what the model now does with a register nobody has written. Where a difference changes what the worlds hold afterwards
+(a creation that gives nothing at all), neither world performs the step, as with findings 104 and 105.
+
+| Decision | What is allowed for (`ModelAhead`) | What it lets through |
+|---|---|---|
+| 130 | `StampedDefault`: the default a creation stamped in a register it was not given | nothing but that default under that creation's HLC, while the model has the register unwritten |
+| 130 | `StampedDefaultWon`: the same default where it beat a value given before it at the other site | the loss of that value in the product, which is what the decision was made for; not the loss of a value given after it |
+| 130 | `NothingGiven`: a creation of a credential or a project's policy that gives no value | that step, in both worlds: what either does with it is not tried |
+| 139 | `StillDeferredNotSaid`: the override's answer says nothing where the model says 0 | an override that ought to say 0 and says nothing; every other number is compared |
+| 139 | `JudgedInOneTransaction`: `MovedClock` of a change that left the buffer, true in the product and false in the model, in an outcome in which a purge left the buffer too | a wrong flag of that direction beside a released purge; the disposition and the clock itself are compared |
+| 129 | `ChunksNotShown`: the contract's new view of a generation's chunks, which the product's adapter does not fill | the fields of the chunks, never compared before either; that chunks are held, their hash and the index are |
+| 140 (2) | `BelowTheCallersMinimum`: at a site asked by a caller whose minimum is above its version, the corroboration, the watermarks acknowledged in that request, and how long a change has been held back by that peer | those readings, only where the model's are exactly those of the refused exchange; the sides are compared again once they agree |
+
+Known findings, one history each: `d5-...` (139) and `d138-...` (138). (`n3-...`, of seed 108,057, belongs to no decision the product awaits; see
+"Seeds 107,801 to 108,400".) `d134-blank-media-type` is none any more: there the product was right, the model has
+followed, and the history is in the fixed set. `ModelAheadTests` plants a fault beside each allowance and has it reported:
+after a real write to a register left out, the write lost, the value under the creation's HLC, and the default under the write's HLC, for
+each of the three rows; before one, another value, and an HLC no change has; a default that was written in so many words; a register the model
+names as unwritten and shows as written; a stamped default over a later value; another number still deferred; the flag the other way, with another disposition, or with no purge released; another hash, no
+chunks, another index; a corroboration a second off, and a watermark one off.
+
+*Runs, on SQLite.* The whole fuzzing project: 611 passed in 1,204 s. Long histories: 44 of the seeds 107,201 to 107,230 and 107,301 to 107,314 clean
+and compared to the end, one of them (107,224) after the watermarks of decision 140 were allowed for. Twelve of the seeded faults, chosen for what the
+allowances touch: every one found, within its budget, by the comparison its line names. The baseline before them took 1,683 s of its budget of
+1,800 s on a developer's machine; the machine was why (below). The other faults were not run.
+
+*The model's mend of waiting sets and of the second write.* The model now judges a set that waits for its generation at its turn in an exchange,
+after the last round of the part the turn came in, and at an event of its own source, as D-4 and D-5 say, and no longer whenever anything changed
+that a judging would read. Nothing in the project differed for it and no allowance came or went: the product judged such a set so already, and
+the fixed set had met no other case. Six histories now hold it, and both sides agree in each: a source superseded by a batch
+(`d5-a-waiting-set-whose-source-is-superseded`, the one of the six that the model before the mend fails, at step 17), a space retired, a later
+revision released after the set in one judging, the set between two released purges and before the purge of its own page (`x4-...`), and
+a generation the site derives again (`d4-...`). `Forgery.SecondWrite` now throws where a change has no text to alter. The guard already
+forges it from nothing but creations of user history, and `r5-a-second-write-of-each-kind-of-history` asks it of each: a page's revision,
+a document's first and later version, a message, a redacted one, an audit event, and a revision's stub, which is delivered as it is (`NoOpStub`).
+The product's adapter still forges `{"Forged":true}` for a payload; so the held form of such a change stays out of the comparison.
+
+*The baseline's time.* The fixed set one history after another, as the faults script runs it, each alone on a quiet machine: the fuzzer and model of
+`0faf5c5`, before decisions 126 to 141, 204 histories in 801 s; the model before the mend 205 in 801 s; the mended model 205 in 817 s; with the
+seven new histories 212 in 822 s, in the script itself. So neither the model nor the comparison was the cause of the 1,683 s, which leaves the
+load on the machine that day. The slowest hosted baseline so far took 1,039 s for 190 histories; in proportion this set takes such a runner about
+1,160 s. `-Budget` 1,800 s and `-Limit` 2,100 s stand.
+
+*Runs with the mend.* The whole fuzzing project: 625 passed in 1,057 s. Seeded faults, chosen for what the mend touches (waiting changes, sets
+and their generations, redaction, what a release records): `D-waiting`, `G6-G6`, `G7-G5`, `D4-D9`, `D5-D5`, `D12-D10`, `D13-D10`, `T8-T3` and `G18`, every
+one found by the comparison its line names, in 35 s to 462 s. Long histories: the 16 seeds 107,315 to 107,330, clean and
+compared to the end. The other faults were not run.
+
+*Not met by any history yet*, since the generator draws none of the new words: the forged publications and sets of decisions 131, 135 and 136, texts R-9
+refuses, a seed's chunk set at fault (129), an override that stops part-way (139), rounds (141), and the refusals of an enabling and of a
+completion after a stop of decision 140 (7). `WithoutAnsweringBelowMinimum` allows for no more than its row says: that a site prunes more for a
+watermark it was told so has not been met either, and would be found.
+
 ## Seeds 107,201 to 107,800: three with findings, traced
 
 The hosted survey found 597 clean. In all three seeds product and model do what the rules require, and the fuzzer was wrong: in its convergence
@@ -2193,6 +2263,48 @@ or waiting for skew instead.
 *Runs, on SQLite.* The three seeds, every comparison: clean and compared to the end; 107,598 now goes past step 185, where its findings ended it
 before. The whole fuzzing project: 579 passed in 989 s. The seeded faults and the rest of the range were not run again after the corrections.
 
+## Seeds 107,801 to 108,400: one with findings, traced
+
+The hosted survey, made with the code before decisions 126 to 141, found 599 clean. Seed 108,057 still differs, at the same step 134, with
+the model of those decisions, and what differs is none of `ModelAhead`'s allowances. It shows two causes at that one convergence point.
+
+*The model: a creation that comes after a seed* (known finding `n3-a-creation-before-the-one-a-seed-carried`, 9 steps). A creates an embedding
+space, and B receives it. A is restored from a backup of before that and creates the same space again, under a new incarnation and with a higher
+HLC. B is seeded from A before A has its former stream back, and the first creation then reaches B from A.
+
+| At B, once the first creation has come | Product | Model |
+|---|---|---|
+| the disposition of `EmbeddingSpace.Create` at siteA/#1#8 | `Applied` | `Superseded` |
+| the coordinates the space records | siteA/#1#8, the first creation | siteA/#22#3, the second |
+
+The model is at fault. N-2: "between two creations from one site, the one with the lowest HLC wins". N-3: "Both sites therefore record the same
+coordinates, whichever creation each saw first". D-7 has a creation that changes only the coordinates recorded as applied. The model has the
+creation's HLC only from its log, takes a row a seed delivered to have none, and counts it as the lowest (`Recomputation.LowerOrigin`). So its
+own two sites end with different coordinates, which is found too. The product keeps the HLC in the row, and a seed carries it. The same history gives
+the same difference for a label, a chunking configuration, a directory principal, a role assignment and a project's model policy, which are the
+other callers of that function. For a space the model leaves the rest of the row to the winner as well, so the probe vectors would differ
+where the two creations hold different ones (read from its code, not tried). C-127 is this case without the seed. Every line that differs is pinned in `KnownFindingTests`, and
+nothing is excused in any other run: a seed that meets this is reported.
+
+*The fuzzer: its convergence point* (`s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back`, 18 steps; "a restore left
+replaying" on both sides). A#3 is a restore from a backup so old that its incarnation ranks below that of A#2, which it replaced and stopped. It is
+retired, and A's current incarnation is that of an instance that no longer runs. B#2 has gone back and is seeded from A#3, the instance of A that
+answers. By I-10 the seed asks A#3, an older instance, for nothing of B's former streams "until the peer's current incarnation has reported to
+it", and I-6 does not let it open before; so it waits for ever, rightly. The remedy was known: another restore of A (I-6), which is what the
+convergence point does for seed 103,091. It did not do so here because A#1, older still, had gone back and runs, and a site with an instance gone back was left
+to the step that seeds it from its peer. That peer is the one that waits. Now A is restored again there too. Counted as `Convergence I-10: a site
+with no current instance restored again beside an older one gone back, for a replay that waits for it`, floor 1. All of this must hold:
+every running instance of the site is retired or gone back, and one at least is retired; the current incarnation the retired ones know is a stopped
+instance's; the peer's newest instance is replaying; no instance of the peer answers that is not retired; and the state is not ruling F-8's.
+
+What it lets through that it did not: such a replay is no longer a finding, once the peer is restored again and the replay then opens. Nothing is
+excused: a replay that still does not open is found (`PlantTests`). `Excluded I-10: a seed left replaying beside a peer gone back`, a count that
+excuses nothing, now counts a seed only if it is still in maintenance when the convergence point ends, not each time it is met on the way. With the correction the seed shows the model's fault alone. It is not compared
+after step 134, so what the later steps would show between product and model is not known.
+
+*Runs, on SQLite.* The whole fuzzing project: 630 passed in 1,100 s. The seeded faults and the rest of the range were not run again after the
+correction.
+
 ## Phase 1A: the fields of P1A-1
 
 **No excuse stands.** While the model was ahead of the product, four known disagreements excused what P1A-1 (the schema) added: the
@@ -2229,7 +2341,7 @@ Not given, and why:
 - *A blank media type.* The two sides differ, by one history of a document given the type `" "`: the product stores
   `application/octet-stream` (`FileUpload.TypeOrUnknown` takes a blank for none), the model stores the blank. Decision 134: one that
   is empty or blank is not given and is stored as `application/octet-stream`, so the product is right. The generator draws blank ones
-  once the model follows. Until then the history is in `KnownFindingTests` (`d134-blank-media-type`), which excuses nothing: it takes
+  once the model follows. (It has since, and the history is in the fixed set.) Until then the history was in `KnownFindingTests` (`d134-blank-media-type`), which excuses nothing: it takes
   the finding only where the model's lines, their blank read as the decision has it, are the product's lines.
 - *`StoreRunningTime`* (K-2): the action is in the contract and no step names it yet.
 

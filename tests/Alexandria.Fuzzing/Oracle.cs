@@ -405,6 +405,12 @@ public static partial class Oracle
     public const string RestoredAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance restored again";
 
     /// <summary>
+    /// Seed 108,057 (I-6, I-10): the same where an older instance of the site runs that has gone back, and the seed that would replace
+    /// it cannot be had, the peer's newest instance waiting in its replay for this site's current incarnation.
+    /// </summary>
+    public const string RestoredAgainBesideAnOlderGoneBackKey = "Convergence I-10: a site with no current instance restored again beside an older one gone back, for a replay that waits for it";
+
+    /// <summary>
     /// Seed 104,509 (T-5): a machine rebooted at a convergence point because its site refuses writes for a jumped clock though its
     /// wall clock is not ahead of the true time: its time was accepted on a slow clock, which its guard measures from.
     /// </summary>
@@ -1008,6 +1014,8 @@ public static partial class Oracle
             world.PrunedAtTheCurrentNotTheNewest = 0;
             coverage.Count(RestoredAgainWithoutCurrentKey, world.RestoredAgainWithoutCurrent);
             world.RestoredAgainWithoutCurrent = 0;
+            coverage.Count(RestoredAgainBesideAnOlderGoneBackKey, world.RestoredAgainBesideAnOlderGoneBack);
+            world.RestoredAgainBesideAnOlderGoneBack = 0;
             coverage.Count(RebootedAtTheTrueTimeKey, world.RebootedAtTheTrueTime);
             world.RebootedAtTheTrueTime = 0;
             coverage.Count(RebootedOnceOpenKey, world.RebootedOnceOpen);
@@ -1066,17 +1074,21 @@ public static partial class Oracle
 
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
-        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model, IReadOnlyList<string> compared)
         {
             if (product.Count == 0 && model.Count == 0)
             {
                 return (product, model);
             }
 
-            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
+            var (p, m, excused) = KnownDisagreement.Apply(ModelAhead.Applying(options.Excuses, compared), product, model);
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
+                if (ModelAhead.All.Any(b => b.Key == name))
+                {
+                    report.Coverage.Count(name);
+                }
             }
 
             return (p, m);
@@ -1281,6 +1293,10 @@ public static partial class Oracle
                 else if (result.Skipped.Contains("F105", StringComparison.Ordinal))
                 {
                     coverage.Count("Excluded F105: an exchange or completion of an instance with no incarnation");
+                }
+                else if (ModelAhead.All.FirstOrDefault(b => result.Skipped.Contains(b.Key, StringComparison.Ordinal)) is { } awaited)
+                {
+                    coverage.Count(awaited.Key);
                 }
             }
 
@@ -1985,6 +2001,7 @@ public static partial class Oracle
             // seed has no such answer. Seed 107,463 (I-10): the peer has. An instance gone back is replaced by "the restore or seed
             // that replaces it", and a seed of it can come only from the site that waits; so it is restored from the backup it was put
             // back to, and the seed then has the peer's current incarnation to replay from. Failing such a backup the seed is left and counted.
+            var seedsLeft = new HashSet<SiteRef>();
             async Task<bool> RestoreAgainBesideGoneBack()
             {
                 var restored = false;
@@ -2054,7 +2071,9 @@ public static partial class Oracle
                             continue;
                         }
 
-                        world.SeedLeftBesideGoneBack++;
+                        // Left for now, as a site gone back is: counted only if it is still in maintenance when the convergence point
+                        // ends (seed 108,057, where the restore of the peer that follows lets it open).
+                        seedsLeft.Add(newest);
                         continue;
                     }
 
@@ -2086,6 +2105,16 @@ public static partial class Oracle
                     }
 
                     var running = states.Where(s => s.State.Mode != SiteMode.Stopped).ToList();
+
+                    // Seed 108,057 (I-10): an older instance gone back is no current instance either. ReplaceGoneBack replaces it by a seed
+                    // from the peer; where the peer's newest is itself replaying, and no instance of the peer answers that is not fenced
+                    // as retired, that seed cannot be had, and the replay waits for the report of a current incarnation nobody writes under.
+                    var besideGoneBack = running.Any(s => s.State.Mode == SiteMode.GoneBack);
+                    if (besideGoneBack && running.Any(s => s.State.ReadOnly is ReadOnlyReason.IncarnationRetired) && await SeedOutOfReach(world, name == "A" ? "B" : "A"))
+                    {
+                        running.RemoveAll(s => s.State.Mode == SiteMode.GoneBack);
+                    }
+
                     if (running.Count == 0 || running.Any(s => s.State.ReadOnly is not ReadOnlyReason.IncarnationRetired))
                     {
                         continue;
@@ -2141,7 +2170,8 @@ public static partial class Oracle
 
                     await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
                     await RegisterPeers(world, Do);
-                    world.RestoredAgainWithoutCurrent++;
+                    world.RestoredAgainWithoutCurrent += besideGoneBack ? 0 : 1;
+                    world.RestoredAgainBesideAnOlderGoneBack += besideGoneBack ? 1 : 0;
                     restored = true;
                 }
 
@@ -2210,6 +2240,12 @@ public static partial class Oracle
                     break;
                 }
             }
+
+            foreach (var seed in seedsLeft)
+            {
+                world.SeedLeftBesideGoneBack += (await world.Observe.Replication(seed)).Mode == SiteMode.Maintenance ? 1 : 0;
+            }
+
             foreach (var beside in left.Values)
             {
                 world.GoneBackLeft++;
@@ -2285,6 +2321,29 @@ public static partial class Oracle
             }
 
             return held ? newest : before ?? newest;
+        }
+
+        /// <summary>
+        /// Seed 108,057: whether the newest instance of the site is a restore or seed still replaying and no instance of the site answers
+        /// that is not fenced as retired, so that no seed can be had from it.
+        /// </summary>
+        private static async Task<bool> SeedOutOfReach(WorldRun world, string name)
+        {
+            var newest = world.Site(name)!;
+            if (await world.Observe.Replication(newest) is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying })
+            {
+                return false;
+            }
+
+            foreach (var instance in world.Sim.Sites.Where(s => s.Name == name))
+            {
+                if (await Answers(world, instance) && (await world.Observe.Replication(instance)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>Whether <paramref name="instance"/> writes under the incarnation <paramref name="newest"/> knows as their site's current one.</summary>
@@ -2983,7 +3042,7 @@ public static partial class Oracle
                 }
 
                 var productState = await product.Observe.State(site);
-                var modelState = await model.Observe.State(site);
+                var modelState = await WithStampedDefaults(await model.Observe.State(site), productState);
                 var productTies = ConfigurationTies(productState);
                 var modelTies = ConfigurationTies(modelState);
                 CheckConfigurationTies(product, step.Id, site, productState, productTies);
@@ -2994,8 +3053,10 @@ public static partial class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
-                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
-                CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
+                var modelShown = await WithoutAnsweringBelowMinimum(site, p.Outcome, productReplication, modelReplication);
+                var productReport = await product.Observe.Report(site);
+                CompareLines(step.Id, site, "Report", productReport, WithoutAcknowledged(site, productReport, await model.Observe.Report(site)));
+                CompareLines(step.Id, site, "Replication", productReplication, modelShown);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);
@@ -3421,7 +3482,7 @@ public static partial class Oracle
         {
             var po = Marked(_pairing.Product, () => OutcomeLines(p, _pairing.Product)).Where(l => !IsBuildDetail(l)).ToList();
             var mo = Marked(_pairing.Model, () => OutcomeLines(m, _pairing.Model)).Where(l => !IsBuildDetail(l)).ToList();
-            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
+            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight, mo);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
@@ -3470,7 +3531,7 @@ public static partial class Oracle
             var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
             var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
-            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight, []);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 // R8 of the review: the finding keeps every differing line, which the reducer matches; the text

@@ -95,6 +95,23 @@ internal sealed partial class SiteLogic
 
             var change = record.Envelope;
 
+            if (record.Awaiting && !record.Deferred && !Recomputation.IsUnknown(change, Build))
+            {
+                // D-4, D-5: a set that waits for its generation has its turn as any change has, and is judged "after the last round" of the part in which the turn came. X-4: so a purge
+                // released after it is of the next part, and so is a set whose turn comes after a purge: the purge is "alone, with what waited only for the entity it puts in the
+                // purge set".
+                if (ofAPurge)
+                {
+                    return (true, true);
+                }
+
+                record.Judged(Build);
+                _setsAtTheirTurn.Add(record);
+                judging.Last = record;
+                began = true;
+                continue;
+            }
+
             // D-7: the skew check, then whether the build reads it, then its dependencies. What waits after them waits as it did, judged under this build (D-9, T-4).
             var passes = !record.Deferred || PassesTheSkewCheck(change, judging);
             var isJudged = passes && !record.Awaiting && !Recomputation.IsUnknown(change, Build) && Recomputation.MissingDependencies(change, JoinedEntities(Joined())).Count == 0;
@@ -140,7 +157,8 @@ internal sealed partial class SiteLogic
     /// <summary>
     /// D-5: at the end of a transaction, what waited for a dependency that the transaction brought or released is judged, "after every change that had its turn there": all that is
     /// ready, in <see cref="BufferOrder"/>, and then what waited for one of those, "in the same way, until nothing more is released". What waits for skew or as unknown keeps
-    /// its turn, since it does not wait for a dependency yet. An embedding set that waits for a generation is judged then too (D-4).
+    /// its turn, since it does not wait for a dependency yet. An embedding set that waits for a generation is judged "after the last round": one whose turn came in this part, and one
+    /// for whose source this transaction published or embedded a generation (D-4), and no other.
     /// </summary>
     private void JudgeWhatWaited(List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? released = null)
     {

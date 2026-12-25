@@ -327,6 +327,7 @@ internal sealed partial class SiteLogic
                 Store.Chunks[id] = new HeldChunks(hash, chunks);
                 Store.Want.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
+                _sourcesOfGenerations.Add(write.Source.Id);
                 RetryAwaiting();
                 return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, true), null, ValueList<ChangeRef>.Empty);
             }
@@ -373,6 +374,7 @@ internal sealed partial class SiteLogic
         Store.Chunks[id] = new HeldChunks(hash, chunks);
         Store.Want.Remove(id);
         Store.DerivedOtherHash.Remove(id);
+        _sourcesOfGenerations.Add(write.Source.Id);
         RetryAwaiting();
         return tx.Done(new GenerationPublished(generation, hash, true));
     }
@@ -456,6 +458,7 @@ internal sealed partial class SiteLogic
             Store.Due.Remove(new SourceInSpace(write.Source, write.Space));
         }
 
+        _sourcesOfGenerations.Add(write.Source.Id);
         RetryAwaiting();
         return tx.Done(default(Done));
     }
@@ -658,6 +661,7 @@ internal sealed partial class SiteLogic
             return;
         }
 
+        _sourcesOfGenerations.Add(row.Source.Id);
         var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
         if (Store.Chunks.TryGetValue(id, out var held) && held.Hash != row.OutputHash)
         {
@@ -723,7 +727,13 @@ internal sealed partial class SiteLogic
         if (row is not null && row.OutputHash == hash && Store.Chunks.TryGetValue(generation.Id, out var held) && held.Hash == hash)
         {
             var vectors = ((JsonArray)body["Vectors"]!).Select(n => (new EntityId(Guid.Parse((string)n!["Chunk"]!)), ContentHash.Parse((string)n["Vector"]!)));
-            return StoreVectors(rows, change.Coordinates, change.Coordinates.Origin, hash, generation.Id, space, source, vectors);
+            var stored = StoreVectors(rows, change.Coordinates, change.Coordinates.Origin, hash, generation.Id, space, source, vectors);
+            if (stored.Kind == DispositionKind.Applied)
+            {
+                _sourcesOfGenerations.Add(source.Id);
+            }
+
+            return stored;
         }
 
         if (row is not null && row.OutputHash != hash && row.PublishedBySiteId == OriginSiteOf(rows, source))
@@ -744,35 +754,38 @@ internal sealed partial class SiteLogic
         return null;
     }
 
-    /// <summary>
-    /// D-4 step 9: every set buffered for its generation is judged again when a generation is published, embedded or collected here. D-5, decision 59 (n61): in the order a pull
-    /// takes changes, ascending site, incarnation and sequence. The contract on MovedClock, decision 84 (M88): a set that passed the skew check in this transaction
-    /// (<paramref name="movedInThis"/>, the changes the transaction released from the skew buffer) and waited in it for a generation released after it says so in the one
-    /// entry the transaction gives it; one that passed in an earlier transaction leaves with the flag false.
-    /// </summary>
-    public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null, HashSet<ChangeRecord>? movedInThis = null)
-    {
-        // D-5, D-9: a set that a build which cannot read it has judged again waits as unknown, and is judged again only by a build that reads it, in an exchange.
-        var waiting = Store.Records.Where(r => r.Awaiting && !Recomputation.IsUnknown(r, Build)).OrderBy(r => r, BufferOrder).ToList();
-        if (waiting.Count == 0)
-        {
-            return;
-        }
+    /// <summary>D-5: the sets that wait for a generation and have had their turn in the part of a judging that this transaction runs.</summary>
+    private readonly HashSet<ChangeRecord> _setsAtTheirTurn = [];
 
-        // D-4: "every set buffered for a source is judged again whenever a generation of that source is published, embedded or collected at the site": a set applied here embeds one,
-        // so those that go on waiting are judged again, in the same order, until a round applies none.
-        while (JudgeWaitingSets(waiting, fromBuffer, movedInThis))
+    /// <summary>D-4: the sources of which this transaction published, embedded or collected a generation, or came to hold the chunks of one, since the waiting sets were last judged.</summary>
+    private readonly HashSet<EntityId> _sourcesOfGenerations = [];
+
+    /// <summary>
+    /// D-4 step 9: judges again the sets that wait for a generation and have had their turn in this part of a judging, and "every set buffered for a source ... whenever a generation of
+    /// that source is published, embedded or collected at the site"; at no other moment, whatever else has changed that a judging would read. A set applied here embeds a generation, so
+    /// those that go on waiting for its source are judged again, until none is applied. D-5, decision 59 (n61): in the order a pull takes changes, ascending site, incarnation and
+    /// sequence. The contract on MovedClock, decision 84 (M88): a set that passed the skew check in this transaction (<paramref name="movedInThis"/>, the changes the transaction
+    /// released from the skew buffer) and waited in it for a generation released after it says so in the one entry the transaction gives it; one that passed in an earlier
+    /// transaction leaves with the flag false.
+    /// </summary>
+    private void RetryAwaiting(List<DeliveredChange>? fromBuffer = null, HashSet<ChangeRecord>? movedInThis = null)
+    {
+        while (_setsAtTheirTurn.Count != 0 || _sourcesOfGenerations.Count != 0)
         {
-            waiting.RemoveAll(r => !r.Awaiting);
+            // D-5, D-9: a set that a build which cannot read it has judged again waits as unknown, and is judged again only by a build that reads it, in an exchange.
+            var due = Store.Records.Where(r => r.Awaiting && !Recomputation.IsUnknown(r, Build)
+                && (_setsAtTheirTurn.Contains(r) || _sourcesOfGenerations.Contains(Payload.Reference(r.Body, "Source").Id))).Order(BufferOrder).ToList();
+            _setsAtTheirTurn.Clear();
+            _sourcesOfGenerations.Clear();
+            JudgeWaitingSets(due, fromBuffer, movedInThis);
         }
     }
 
-    /// <summary>One round of <see cref="RetryAwaiting"/>. Returns whether it applied a set.</summary>
-    private bool JudgeWaitingSets(List<ChangeRecord> waiting, List<DeliveredChange>? fromBuffer, HashSet<ChangeRecord>? movedInThis)
+    /// <summary>One round of <see cref="RetryAwaiting"/>.</summary>
+    private void JudgeWaitingSets(List<ChangeRecord> due, List<DeliveredChange>? fromBuffer, HashSet<ChangeRecord>? movedInThis)
     {
-        var applied = false;
         var rows = Rows();
-        foreach (var record in waiting)
+        foreach (var record in due)
         {
             if (Recomputation.IsUnknown(record.Envelope, Build))
             {
@@ -785,7 +798,6 @@ internal sealed partial class SiteLogic
             var outcome = JudgeSet(record, rows);
             if (outcome is not null)
             {
-                applied |= outcome.Kind == DispositionKind.Applied;
                 record.Awaiting = false;
                 record.Disposition = outcome;
                 var change = record.Envelope;
@@ -796,8 +808,6 @@ internal sealed partial class SiteLogic
                 });
             }
         }
-
-        return applied;
     }
 
     // ---- Site-local bookkeeping after each transaction (G-6, G-7) -----------------------------------------------------
@@ -994,6 +1004,11 @@ internal sealed partial class SiteLogic
             if (Now - since.Wall >= age && RunTime - since.Run >= age && GenerationOutput.HasChunks(Store.Chunks[generation].Hash))
             {
                 RemoveChunks(generation);
+                if (rows.Generations.TryGetValue(generation, out var gone))
+                {
+                    _sourcesOfGenerations.Add(gone.Source.Id);
+                }
+
                 // G-6, decision 55: the vectors on the chunks go with them, each recorded as a removal of derived rows: a vector without its chunk can select nothing.
                 foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).OrderBy(k => k).ToList())
                 {
@@ -1250,6 +1265,7 @@ internal sealed partial class SiteLogic
                 Store.Want.Remove(id);
                 Store.Unsupplied.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
+                _sourcesOfGenerations.Add(row.Source.Id); // D-4 step 9: the set waits for "the chunks of the lexically active generation not yet held here ... until that changes".
                 obtained.Add(row.Generation);
             }
         }

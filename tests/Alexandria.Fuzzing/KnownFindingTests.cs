@@ -55,6 +55,14 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
             ]),
     };
 
+    /// <summary>What differs where a space's earlier creation reaches a site whose row a seed delivered from the later one: its coordinates and that disposition.</summary>
+    private static readonly Dictionary<string, (string Product, string Model)> s_earlierCreationAfterASeed = new(StringComparer.Ordinal)
+    {
+        ["outcome differs at delivered"] = ("Kind=Applied,", "Kind=Superseded,"),
+        ["State differs at State.Registers.EmbeddingSpaces"] = ("Origin=siteA/#1#8,", "Origin=siteA/#22#3,"),
+        ["Log differs at #20"] = ("Kind=Applied,", "Kind=Superseded,"),
+    };
+
     private static readonly Dictionary<string, Known> s_known = new(StringComparer.Ordinal)
     {
         ["s105422-two-histories-joined-past-a-pruned-stream"] = new(
@@ -75,19 +83,6 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
             {
                 Unregistered = true,
             }),
-        ["d134-blank-media-type"] = new(
-            "Decision 134: a blank media type is not given, and is stored as application/octet-stream. The product does so; the model stores the blank.",
-            ["State differs at State.Registers.Revisions"],
-            new History(8103UL, true,
-            [
-                new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
-                new CreateProjectStep(2, "A", "p2", "ops"),
-                new CreateDocumentStep(3, "A", "d3", "v3", "p2", "bytes 3") { MediaType = " " },
-                new ConvergeStep(4),
-            ]))
-        {
-            Is = OnlyTheModelsMediaTypeIsBlank,
-        },
         ["d5-a-change-waiting-beside-a-purge-released-with-what-it-waits-for"] = new(
             "X-4 and decision 139: a purge released from the buffer bounds the judging, in a transaction of its own. What waited for something released before it is judged at the end of the part before it, so the revision is applied and then removed, as the model has it. The product judges the whole buffer in one transaction, the purge in it, and finds the page purged when the revision's turn comes.",
             ["outcome differs at released"],
@@ -137,16 +132,70 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
         {
             Is = OnlyTheProductTriesTheChangeAgain,
         },
+        ["n3-a-creation-before-the-one-a-seed-carried"] = new(
+            "N-2, N-3, D-7, C-127: of two creations of one row by one site the one with the lowest HLC wins, whichever each site saw first. The product does that. The model keeps no creation HLC for a row a seed delivered and counts it as the lowest, so the earlier creation, which comes after the seed, is superseded there and the model's own two sites differ. The model is at fault.",
+            [.. s_earlierCreationAfterASeed.Keys, "Model sites differ after settling at Registers.EmbeddingSpaces"],
+            new History(108057UL, true,
+            [
+                new TakeBackupStep(1, "A", "b1"),
+                new CreateEmbeddingSpaceStep(2, "A", "s2", ModelBackend.Builtin, "model-0", 8),
+                new SettleStep(3, 20),
+                new RestoreBackupStep(4, "b1", false, false, true, false, null),
+                new CreateEmbeddingSpaceStep(5, "A", "s5", ModelBackend.Builtin, "model-0", 8),
+                new ExportSeedStep(6, "A", "e6"),
+                new EnableReplicationStep(7, "A", false),
+                new SeedSiteStep(8, "e6", "B", false, null),
+                new ConvergeStep(9),
+            ]))
+        {
+            Is = OnlyTheProductTakesTheEarlierCreation,
+        },
     };
+
+    /// <summary>
+    /// Pinned as the change tried again for skew is: the space's coordinates, and the disposition of its first creation. Of the model's two
+    /// sites, that they differ in nothing but the coordinates of the space.
+    /// </summary>
+    private static bool OnlyTheProductTakesTheEarlierCreation(Finding f)
+    {
+        if (f.Comparison == "site-site")
+        {
+            var rows = f.Detail.Split(Environment.NewLine).Where(l => l.StartsWith("    ", StringComparison.Ordinal))
+                .Select(l => Regex.Replace(l, "Origin=[^,]+", "Origin=", RegexOptions.CultureInvariant)).ToList();
+            return rows is [var one, var other] && one == other && one.Contains("Origin=,", StringComparison.Ordinal);
+        }
+
+        return s_earlierCreationAfterASeed.TryGetValue(f.Signature, out var line)
+            && OnlyDiffersIn(f, line.Model, line.Product)
+            && f.Product is [var only] && only.Contains("siteA/#1#8", StringComparison.Ordinal) && only.Contains("EmbeddingSpace", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_earlier_creation_after_a_seed_covers_no_other_difference()
+    {
+        foreach (var (signature, line) in s_earlierCreationAfterASeed)
+        {
+            var recorded = new Finding("product-model", signature, 9, "x") { Product = [Line(line.Product)], Model = [Line(line.Model)] };
+            Assert.True(OnlyTheProductTakesTheEarlierCreation(recorded));
+            Assert.False(OnlyTheProductTakesTheEarlierCreation(recorded with { Product = recorded.Model, Model = recorded.Product }), "the sides the other way round");
+            Assert.False(OnlyTheProductTakesTheEarlierCreation(recorded with { Product = [recorded.Product[0] + " z"] }), "another part of the line");
+            Assert.False(OnlyTheProductTakesTheEarlierCreation(recorded with { Product = [.. recorded.Product, "another line"] }), "a line more");
+            Assert.False(OnlyTheProductTakesTheEarlierCreation(recorded with { Product = [.. recorded.Product.Select(OfAnother)], Model = [.. recorded.Model.Select(OfAnother)] }), "another change");
+            Assert.False(OnlyTheProductTakesTheEarlierCreation(recorded with { Signature = "State differs at State.Registers.Pages" }));
+        }
+
+        static string OfAnother(string line) => line.Replace("siteA/#1#8", "siteA/#1#9", StringComparison.Ordinal);
+        static string Line(string differs) => $"EmbeddingSpace.Create siteA/#1#8 {differs} x";
+        static Finding Sites(string one, string other) => new("site-site", "Model sites differ after settling at Registers.EmbeddingSpaces", 9,
+            string.Join(Environment.NewLine, "A#2 only:", "    " + one, "B#2 only:", "    " + other));
+        Assert.True(OnlyTheProductTakesTheEarlierCreation(Sites("Origin=a#8, Probe=1", "Origin=b#3, Probe=1")));
+        Assert.False(OnlyTheProductTakesTheEarlierCreation(Sites("Origin=a#8, Probe=1", "Origin=b#3, Probe=2")));
+    }
 
     /// <summary>Whether every line of the model holds <paramref name="model"/> and, that alone read as <paramref name="product"/>, is the product's line.</summary>
     private static bool OnlyDiffersIn(Finding f, string model, string product) =>
         f.Model.Count > 0 && f.Model.All(l => l.Contains(model, StringComparison.Ordinal))
         && f.Product.SequenceEqual(f.Model.Select(l => l.Replace(model, product, StringComparison.Ordinal)), StringComparer.Ordinal);
-
-    /// <summary>The signature names every register of every revision, so the lines are held to the one field: the model's blank read as decision 134 has it gives the product's lines.</summary>
-    private static bool OnlyTheModelsMediaTypeIsBlank(Finding f) =>
-        OnlyDiffersIn(f, "MediaType=\" \"", "MediaType=\"application/octet-stream\"");
 
     /// <summary>The disposition alone, of the revision that waits.</summary>
     private static bool OnlyTheProductJudgesTheRevisionAfterThePurge(Finding f) =>
@@ -188,16 +237,6 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
         }
 
         static string OfTheOtherChange(string line) => line.Replace("#1#9", "#1#8", StringComparison.Ordinal).Replace("Applied=9", "Applied=7", StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void The_blank_media_type_covers_no_other_difference_of_a_revision()
-    {
-        static Finding Of(string product, string model) => new("product-model", "State differs at State.Registers.Revisions", 3, "x") { Product = [product], Model = [model] };
-        Assert.True(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"application/octet-stream\", SizeBytes=7}", "R{MediaType=\" \", SizeBytes=7}")));
-        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"application/octet-stream\", SizeBytes=8}", "R{MediaType=\" \", SizeBytes=7}")));
-        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\"text/plain\", SizeBytes=7}", "R{MediaType=\" \", SizeBytes=7}")));
-        Assert.False(OnlyTheModelsMediaTypeIsBlank(Of("R{MediaType=\" \", SizeBytes=7}", "R{MediaType=\"application/octet-stream\", SizeBytes=7}")));
     }
 
     public static TheoryData<string> Names => [.. s_known.Keys];

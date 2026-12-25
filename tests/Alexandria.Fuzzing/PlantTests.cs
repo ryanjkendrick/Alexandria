@@ -2266,6 +2266,20 @@ public sealed class PlantTests(ITestOutputHelper output)
         },
             "invariant", "Model a restore left replaying");
 
+    /// <summary>
+    /// Seed 108,057 (I-10): the step excuses nothing. The model's seed shown replaying still, once the site it waits for was restored again,
+    /// is reported.
+    /// </summary>
+    [Fact]
+    public Task A_seed_left_replaying_after_its_peer_was_restored_again_beside_one_gone_back_is_still_reported() =>
+        AssertReported(Fixed("s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 3) && state.Mode is SiteMode.Open or SiteMode.OpenDegraded
+                ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
     /// <summary>Seed 107,497 (finding 63's shape): the isolated restore stands behind the peer's retired newest instance; excused and counted in both worlds.</summary>
     [Fact]
     public async Task A_restore_left_replaying_beside_an_isolated_restore_behind_a_retired_newest_is_excused()
