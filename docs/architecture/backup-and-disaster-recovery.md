@@ -370,9 +370,18 @@ high-water mark captured at that moment. It puts the site back into **maintenanc
 reopens it at step 5, as `--rejoin` does: step 4 is where the revocations, disabled accounts,
 changed passwords and removals made at the peer since the backup arrive, and users admitted before
 it finishes would be using access the peer has since withdrawn. It is refused while step 3 fails. A
-refused enable leaves the site as it is, but for the record of a stop (rule K-2), and says where the
-restore stands: for a restore that the check of step 3 has stopped, and that is not open isolated,
-it reports pruned history, as completing that restore does.
+refused enable leaves the site as it is, but for the record of a stop, or of a refusal as
+deregistered (rules K-2 and K-4), and says where the restore stands: for a restore that the check of
+step 3 has stopped, and that is not open isolated, it reports pruned history, as completing that
+restore does.
+
+**Have the peer register the site first** where the peer has deregistered it. An enable at a peer
+that has deregistered this site is answered by that refusal. The site then stays open isolated and
+becomes read-only at once, also for the users who were writing in it, and no command at the site
+undoes that (rule K-4). It writes again only once the peer has registered it, a later enable has
+passed and an exchange has completed. Where the check of step 3 refuses that enable, the site stays
+open isolated and read-only. It may be enabled again, but that passes only if the peer can by then
+serve what the site lacks. Otherwise it is seeded, or restored from a later backup.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so. It is not a refusal, since the
