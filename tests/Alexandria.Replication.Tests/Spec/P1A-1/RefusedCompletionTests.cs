@@ -106,7 +106,7 @@ public sealed class RefusedCompletionTests
         Assert.Equal((RestoreStep.Replaying, null), (refused.Step, refused.Refusal));
         Assert.Empty((await w.Replication(a2)).HighWaterMark);
         Assert.Equal(reading, await Stored(w, a2));
-        await AssertOverrideFenced(w, a2);
+        await AssertOverrideRefused(w, a2);
         Assert.Equal((true, true), await HeldOfTheLastAnswer(w, a2, w.B));
 
         var registered = (await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register))).Last();
@@ -114,7 +114,7 @@ public sealed class RefusedCompletionTests
 
         Assert.Equal((RestoreStep.Replaying, null), (answered.Step, answered.Refusal));
         Assert.Equal(registered.Coordinates.Sequence, (await w.Replication(a2)).HighWaterMark[registered.Coordinates.Stream]);
-        await AssertOverrideFenced(w, a2);
+        await AssertOverrideRefused(w, a2);
         Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
 
         (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
@@ -267,7 +267,7 @@ public sealed class RefusedCompletionTests
         (await w.Act(new CreateProject(instance, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
     }
 
-    internal static async Task AssertOverrideFenced(SpecWorld w, SiteRef instance) =>
+    internal static async Task AssertOverrideRefused(SpecWorld w, SiteRef instance) =>
         (await w.Act(new AcceptSkew(instance, w.Admin, w.B))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
 
     internal static async Task AssertWritesAgain(SpecWorld w, SiteRef instance)

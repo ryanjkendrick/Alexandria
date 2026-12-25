@@ -34,7 +34,7 @@ public sealed class RefusedEnablingTests
 
         Assert.Equal((RestoreStep.Adopted, null), (enabled.Step, enabled.Refusal));
         Assert.Equal(afresh, incarnation != (await w.Replication(a2)).CurrentIncarnation);
-        await AssertOverrideFenced(w, a2);
+        await AssertOverrideRefused(w, a2);
         Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
 
         (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
