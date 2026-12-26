@@ -313,16 +313,16 @@ has caught up on B's stream. Rules D-1 to D-10 in
   else, and a reference to a purged entity is ineffective by projection (X-2, X-9), so
   nothing waits for something that was hard-deleted. A purge also turns the buffered changes in
   its scope into stubs (X-5).
-- **Every write is atomic with a purge** (X-2). On PostgreSQL the mechanism is a
-  transaction-scoped advisory lock on a **root**: a page, document, project or conversation. A
-  write that is not a purge, whether a local handler or the applier applying a replicated change,
-  takes a **shared** lock on the root of each entity in its scope and on each of its purge
-  references: for a message, the page or document of every prompt source and citation it
-  carries; for the creation of a page or document or its move, the project it goes into. It takes
-  them at the start of its transaction, before it writes any domain row, and reads the purge set
-  in a statement issued after they are granted. The application of a purge takes an
-  **exclusive** lock on the root of the entity it purges, which the `Purge` change names so that
-  no lookup is needed first. Writers therefore do not wait for one another, a purge waits for the
+- **Every write is atomic with a purge** (X-2). On PostgreSQL the mechanism is a transaction-scoped
+  advisory lock on a **root**: a page, document, project or conversation. A write that is not a
+  purge, whether a local handler or the applier applying a replicated change, takes a **shared**
+  lock on the root of each entity in its scope and on each of its purge references: for any change
+  of a message, one that will be rejected included, the page or document of every prompt source and
+  citation it carries; for the creation of a page or document or its move, the project it goes into.
+  It takes them at the start of its transaction, before it writes any domain row, and reads the
+  purge set in a statement issued after they are granted. The application of a purge takes an
+  **exclusive** lock on the root of the entity it purges, which the `Purge` change names so that no
+  lookup is needed first. Writers therefore do not wait for one another, a purge waits for the
   writers in flight on its root, and a writer that starts later sees the purge.
 
   The order is fixed: **advisory locks first, in key order, then the site counter**. A purge does
