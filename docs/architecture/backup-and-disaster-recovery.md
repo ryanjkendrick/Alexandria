@@ -493,12 +493,14 @@ if tombstones have been purged by retention is a backup needed.
 
 A document shared by mistake cannot wait for retention. `alexandria content expunge --id <id>`
 (System Administrator, with a reason, audited) issues a replicated `Purge` at once, on a live or a
-deleted page, document, attachment or project, without waiting for the peer's acknowledgement or
-the minimum age ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). At every site that applies it
-the entity, its revisions or versions, attachments, chunks, vectors and rendered views are removed;
-citations to it lose their quoted text; every message whose prompt drew on it is redacted; the
-payloads of its change-log rows are replaced by stubs; and its blobs, where nothing else references
-them, are condemned and swept without the usual grace period once no running backup pins them.
+deleted page, document, attachment or project, without waiting for the peer's acknowledgement or the
+minimum age ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). At every site that applies it the
+entity, its revisions or versions, attachments, chunks, vectors and rendered views are removed;
+citations to it lose their quoted text; every message whose prompt drew on it is redacted, in its
+row and in every message change in the log that names the source as one its prompt drew on, a
+rejected one included, but for what the limits below say; the payloads of its change-log rows are
+replaced by stubs; and its blobs, where nothing else references them, are condemned and swept
+without the usual grace period once no running backup pins them.
 
 The commonest case is narrower: a password or a key pasted into **one revision** of an otherwise
 good page. An expunge can name single revisions, versions or attachments (rule X-6), several at
@@ -533,7 +535,13 @@ These limits are stated to the operator rather than hidden:
   publication names another in its place, it waits instead, and is reported as lost history is (rule
   D-10). Its text stays for as long as it waits. In either case an expunge of the source itself, the
   revision, version or attachment, removes the text, where the publication names that source in its
-  scope.
+  scope. A second write to a message that carries the text and names none of its sources is not
+  found either: its text stays in the change log until the log is pruned or the conversation is
+  expunged.
+- **A build that cannot read a message's change cannot take text out of it** (rule D-9). A change
+  that waits for that reason keeps its text until a build that reads it judges it. One judged
+  already, at a site that was since put on an older build that cannot read it, keeps its text in the
+  change log until the log is pruned. An expunge of the conversation removes either at once.
 - **PostgreSQL's own files and any log archive are outside the purge.** A purged row stays in
   its table's file as dead space until the space is reused, and in the write-ahead log until
   those segments are recycled. An archive kept for point-in-time recovery holds it for as long
