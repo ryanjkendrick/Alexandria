@@ -22,7 +22,7 @@ ApplyContext..ctor <- JudgingPart.UnderExclusion | X-4, T-6, decision 139: a lat
 ApplyContext..ctor <- ReceiveTransaction.UnderExclusion | D-1: the receiver applies what was pulled
 ApplyContext..ctor <- SiteService+PullerHandshake.UnderExclusion | I-3, D-5: incarnations merged, and the buffer judged again
 ApplyContext..ctor <- SiteService+ResponderHandshake.UnderExclusion | I-3: incarnations merged
-ApplyContext..ctor <- SiteService.AdoptUnderExclusion | I-3, I-5: incarnations merged as a new one is adopted
+ApplyContext..ctor <- SiteService.MergeOtherSites | I-3, I-5, decision 145: other sites' incarnations merged from an answer to the incarnation call
 ApplyContext..ctor <- SiteService.DerivedTransaction | G-5, G-6, G-8: derived rows collected, removed or fetched
 ApplyContext..ctor <- StampedWriter..ctor | D-1: a local write applies its own change as a receiver would
 ChangeRule.Apply <- Receiver.Judge | D-1: a received change, kept in the log
