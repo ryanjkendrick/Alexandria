@@ -687,6 +687,7 @@ internal sealed partial class SiteLogic
         if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash)
         {
             Store.Chunks[id] = new HeldChunks(payloadHash, HeldChunk.ReadAll(record.Body["Chunks"])!);
+            Store.Want.Remove(id); // G-8: a site that holds the chunks under the recorded hash asks its peer for none.
             Store.DerivedOtherHash.Remove(id);
         }
     }

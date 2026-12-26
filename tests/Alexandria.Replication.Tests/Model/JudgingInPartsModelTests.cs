@@ -134,6 +134,31 @@ public sealed class JudgingInPartsModelTests
         Assert.Equal(derivedMeanwhile ? null : ChangeDisposition.Discarded(3), await w.Disposition(b2, waiting));
     }
 
+    // G-8: a site whose derivation gave another hash asks its peer for the chunk set "unless it still holds chunks under the recorded hash". B#2 has a row of its own site's without the
+    // chunks, and derives another text; the publication of the source's origin then brings the chunks, before the site asks. It holds them, and asks for nothing.
+    [RuleFact("G-8", "G-3")]
+    public async Task G8_a_site_that_a_publication_has_given_the_chunks_it_lacked_asks_its_peer_for_none()
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts);
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var chunks = Forging.ChunksOf("text");
+        var generation = (await Forging.PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, chunks)).Value.Generation;
+        await w.Settle();
+        var seed = await w.Act(new ForgeSeed(await w.ExportSeed(w.A), generation, chunks.With(ChunkFault.AnotherText)));
+        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+        var other = (await PublishAssertCommitted(w, b2, d.Revision, d.Page, d.Configuration, Chunks("another text"))).Value;
+        AssertSetup(!other.ChunksStored, "the derivation at B#2 to give another hash, which it stores nothing of");
+        var published = Assert.Single((await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, chunks)).Changes);
+
+        var pulled = await w.Pull(b2, w.A);
+
+        pulled.Got(published).AssertDisposition(ChangeDisposition.Applied, "the origin's publication, which stores the chunks it carries");
+        Assert.Empty(pulled.ChunkSetsObtained);
+        await AssertChunksOnlyUnderRecordedHash(w, b2);
+        Assert.True((await w.Derived(b2)).Generations[generation.Id].ChunksPresent);
+    }
+
     // C-176: "A second purge, of another page, that this build still does not know bounds nothing and goes on waiting." The page and its revision wait as above and nothing
     // purges the page; the purge of another page stands between them in the order. The judging has one transaction.
     [RuleTheory("X-4", "D-5", "D-9")]
