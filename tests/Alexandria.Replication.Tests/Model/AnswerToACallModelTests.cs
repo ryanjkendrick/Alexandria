@@ -16,12 +16,24 @@ public sealed class AnswerToACallModelTests
     // I-6: "the completion answers that the restore replays, with the refusal, and the mark stays pending." I-5: what the answer says of the peer's incarnations is merged, "though its
     // fresh adoption be refused", and what it says of the site's own is not. K-4: it "registers the peer only in the fresh adoption made on it". The restore was stopped before its
     // replay. The refusal is of a clock that has jumped, and the next completion, with the clock put right, adopts and registers.
-    [RuleFact("I-6", "I-5", "K-4", "T-5")]
-    public async Task I6_a_completion_refused_at_its_fresh_adoption_replays_learns_of_the_peer_and_registers_nobody()
+    // Where A's backup holds a row for B and of its site, what is learned shows at once.
+    [RuleTheory("I-6", "I-5", "K-4", "T-5")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task I6_a_completion_refused_at_its_fresh_adoption_replays_learns_of_the_peer_and_registers_nobody(bool registered)
     {
-        await using var w = await ModelWorld(registered: false);
+        await using var w = await ModelWorld(registered);
+        if (registered)
+        {
+            await w.Settle();
+        }
+
         var backup = await w.TakeBackup(w.A);
-        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        if (!registered)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        }
+
         await w.Settle();
         var second = await w.TakeBackup(w.A);
         var b2 = await RestoredB(w, replace: false);
@@ -44,7 +56,11 @@ public sealed class AnswerToACallModelTests
         Assert.Empty(after.HighWaterMark);
         Assert.Null(after.IncarnationOf(later));
         var b = await w.Replication(b2);
-        Assert.Null(after.PeerOf(b.Site));
+        Assert.Equal(registered, after.PeerOf(b.Site) is not null);
+        if (registered)
+        {
+            Assert.True(after.IncarnationOf(b.CurrentIncarnation)?.IsCurrent);
+        }
 
         await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(-10)));
         var completed = await w.Act(new CompleteRestore(a2));
@@ -53,6 +69,15 @@ public sealed class AnswerToACallModelTests
         Assert.Null(completed.Refusal);
         Assert.NotEqual(mine, after.CurrentIncarnation);
         Assert.Equal(PeerStatus.Enabled, after.PeerOf(b.Site)?.Status);
+        var registrations = (await w.Registers(a2)).AuditEvents.Values.Where(e => e.Action == AuditActions.PeerChanged && e.Origin.Stream.Site == after.Site).ToList();
+        if (registered)
+        {
+            Assert.DoesNotContain(registrations, e => e.Origin.Stream.Incarnation == after.CurrentIncarnation);
+        }
+        else
+        {
+            Assert.Equal(after.CurrentIncarnation, Assert.Single(registrations).Origin.Stream.Incarnation);
+        }
     }
 
     // I-5: a completion that the answer does not stop merges what it says of the peer's incarnations, that of a retired restore too, which takes its mark from the answer and goes on
