@@ -218,6 +218,9 @@ public sealed class SecondCreationModelTests
         var ofSecond = await VectorsOf(w, a2, d.Space, generation.OutputHash);
         AssertSetup((lower == "first") == (first.Hlc < second.Hlc), "the order of the two HLCs");
         AssertSetup(ofFirst.Count == 2 && ofSecond.Count == 2 && ofFirst.All(v => ofSecond.All(o => o.Vector != v.Vector)), "two sets of two vectors, none in both");
+        await w.Elapse(TimeSpan.FromHours(2));
+        var last = Assert.Single((await w.ActAssertCommitted(new CreateLabel(a2, w.Admin, "last"))).Changes);
+        AssertSetup(last.Hlc > first.Hlc && last.Hlc > second.Hlc, "the exporter to hold an HLC above those of both sets");
         var seedOfSecond = await w.ExportSeed(a2);
         var (holder, other) = held == "first" ? (w.B, a2) : (a2, w.B);
         switch (come)
