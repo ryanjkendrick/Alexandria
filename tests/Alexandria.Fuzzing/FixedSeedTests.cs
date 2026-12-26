@@ -3965,6 +3965,15 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(16, "B"),
             new ConvergeStep(17),
         ])),
+        // K-4 (decision 82): a pull refused as deregistered ends the alert of an earlier refusal as not registered. What m84 was built for, which an
+        // answered call now ends before its pull (decision 142 (8)).
+        ("k4-a-refusal-as-deregistered-after-one-as-not-registered", new History(8134UL, true,
+        [
+            new PullStep(1, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new RegisterPeerStep(2, "A", "B", "None"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Deregister),
+            new PullStep(4, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        ]) { Unregistered = true }),
         // K-4, I-7: a completion that the peer's answer stops at pruned history has had an answer at which the site may write, so it registers the peer its loaded rows lack before it stops.
         ("k4-a-completion-stopped-at-pruned-history-registers-its-peer", new History(8133UL, true,
         [
@@ -5158,6 +5167,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(10, Fuzzing.Facts.AlertsNaming("B"), "alerts ChangeRejected naming A, DeregisteredByPeer naming none, LogicalCounterExhausted naming none"),
                 (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Restore("B")), "restore Replaying, refused ReadOnly/LogicalCounterExhausted; mode Maintenance, restore Replaying, high-water mark of 0 streams"),
                 (16, Fuzzing.Facts.Restore("B"), "mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams")],
+        },
+        ["k4-a-refusal-as-deregistered-after-one-as-not-registered"] = new(4, 0)
+        {
+            Facts = [(1, Fuzzing.Facts.Alerts("B"), "alerts PeerNotRegistered of 0"), (4, Fuzzing.Facts.Alerts("B"), "alerts DeregisteredByPeer of 0")],
         },
         ["k4-a-completion-stopped-at-pruned-history-registers-its-peer"] = new(13, 0)
         {

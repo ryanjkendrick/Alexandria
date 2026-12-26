@@ -278,8 +278,10 @@ public static class Floors
         // the two of s103109-restore-held-by-a-dependency-past-a-gap (three before decision 106, when a seed was held there); and
         // the seven that s100246-no-current-instance-left-to-f8 and its -skew sibling leave, under ruling F-8, at instances no
         // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state; and the two that the
-        // restore of s107497-an-isolated-restore-behind-a-retired-newest writes as it adopts, held only by it while it replays.
-        [Ledger.HeldWhereNothingAnswers] = 18,
+        // restore of s107497-an-isolated-restore-behind-a-retired-newest writes as it adopts, held only by it while it replays;
+        // and the two that the restore of d143-a-completion-whose-fresh-adoption-is-refused wrote as it first adopted: the pull of the convergence
+        // point tells it that its incarnation is retired, so it adopts nothing afresh and stays replaying (I-8).
+        [Ledger.HeldWhereNothingAnswers] = 20,
         // The fourth is A's restore in s107598-each-site-to-be-seeded-from-the-other, before D-10's remedy.
         [Oracle.ReplayHeldForLostDependencyKey] = 4,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
