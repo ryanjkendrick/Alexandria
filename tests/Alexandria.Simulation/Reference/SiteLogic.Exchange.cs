@@ -601,6 +601,13 @@ internal sealed partial class SiteLogic
             return new PullHandshake(ExchangeResult.GoneBack);
         }
 
+        if (HasGoneBack)
+        {
+            // I-10, K-2 (decision 145): an instance that has gone back since it sent the request "applies and records nothing of one that was under way when it stopped, a refusal
+            // included"; to it the peer is out of reach. The caller discards the transaction, so that no counter is stored.
+            return new PullHandshake(ExchangeResult.Unreachable);
+        }
+
         Store.Peers.TryGetValue(peerSite, out var peer);
         if (result == "NotRegistered")
         {
