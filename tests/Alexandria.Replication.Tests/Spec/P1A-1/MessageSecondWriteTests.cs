@@ -201,7 +201,7 @@ public sealed class MessageSecondWriteTests
     // B has expunged the page and A has not heard of it, so the second write leaves A whole; or A has heard, and it leaves A
     // redacted.
     // Catches: the text stored because the change was going to be rejected anyway.
-    [CaseTheory("C-190", "X-2", "X-7", "R-5", Phase = "1A")]
+    [CaseTheory("C-190", "X-7", "R-5", Phase = "1A")]
     [InlineData(Came.InTheStream, true)]
     [InlineData(Came.InTheStream, false)]
     [InlineData(Came.OutOfTheStream, true)]
@@ -237,7 +237,7 @@ public sealed class MessageSecondWriteTests
     }
 
     // Catches: a rejected change stored as it came once the message has lost its quoted text.
-    [CaseFact("C-190", "X-2", "X-5", "R-5", Phase = "1A")]
+    [CaseFact("C-190", "X-5", "R-5", Phase = "1A")]
     public async Task C190_a_second_write_that_arrives_after_a_retention_purge_is_stored_without_the_quoted_text_and_rejected()
     {
         await using var w = await SpecWorld.TwoSites();
