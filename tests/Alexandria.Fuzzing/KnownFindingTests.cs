@@ -33,6 +33,30 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
             {
                 Unregistered = true,
             }),
+        ["d146-a-pull-that-stops-its-puller-while-it-wants-chunks"] = new(
+            "The product's. I-9, I-7, G-8, decision 146 (6) (c): what is left out of an exchange because its handshake stopped the restore at pruned history \"does not turn a completed handshake into a peer out of reach\", and the exchange answers as that handshake did. B's restore wants a chunk set; the product rightly asks for none, but answers that the peer is out of reach. The model answers completed.",
+            ["outcome differs at exchange"],
+            new History(8143UL, false,
+            [
+                new CreateProjectStep(1, "A", "p1", "ops"),
+                new CreateChunkingConfigurationStep(2, "A", "k2", 0),
+                new CreatePageStep(3, "A", "g3", "r3", "p1", null, "shape 3"),
+                new PublishGenerationStep(4, "A", "n4", "r3", "g3", 1, 1, "k2", ["chunk ex"]),
+                new AddRevisionStep(5, "A", "r5", "g3", "r3", [], true, "edit 5"),
+                new SettleStep(6, 20),
+                new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+                new RunJobStep(8, "B", SiteJob.ChunkCollection),
+                new PublishGenerationStep(9, "B", "n9", "r3", "g3", 1, 1, "k2", ["chunk zed"]),
+                new TakeBackupStep(10, "B", "b10"),
+                new CreateLabelStep(11, "A", "l11", "after 11"),
+                new ClockChangeStep(12, null, "Elapse", 7862400L, false, 0L),
+                new SettleStep(13, 20),
+                new RunJobStep(14, "A", SiteJob.ChangeLogPruning),
+                new LinkStep(15, "A", "B", false),
+                new RestoreBackupStep(16, "b10", true, false, false, false, null),
+                new LinkStep(17, "A", "B", true),
+                new PullStep(18, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            ])),
     };
 
     public static TheoryData<string> Names => [.. s_known.Keys];
