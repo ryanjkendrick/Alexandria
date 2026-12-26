@@ -222,6 +222,15 @@ public static class Facts
         return $"{change} stored " + (stored is null ? "nowhere" : stored.Form.ToString());
     };
 
+    /// <summary>The form of each rejected second write of a message in the site's log (X-5, X-7), in order. Decision 144.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> SecondWrites(string site) => async (world, _) =>
+    {
+        var forms = (await world.Observe.Log(world.Site(site)!)).Changes
+            .Where(c => c.Envelope.EntityType == EntityKind.Message && c.Envelope.Operation == OperationKind.Update && c.Disposition is { Kind: DispositionKind.Rejected })
+            .OrderBy(c => c.Envelope.Coordinates.Sequence.Value).Select(c => c.Form.ToString()).ToList();
+        return forms.Count == 0 ? "no second write" : "second writes " + string.Join(", ", forms);
+    };
+
     /// <summary>
     /// A race of a creation against a purge, run by run in the order the race ran them: how many entities the second
     /// step purged, and whether the entity the first created was among them (X-8, decision 73: a request for a principal's

@@ -258,6 +258,21 @@ public static partial class Oracle
     /// </summary>
     public const string ReplayHeldForCounterKey = "Excluded F-9: a restore left replaying whose mark needs only what it holds for skew, its acceptance refused for the logical counter";
 
+    /// <summary>X-7 (decision 144): a rejected second write of a message, forged from a whole copy of its creation, so that it has a text for a purge to take out.</summary>
+    public const string SecondWriteOfAWholeMessage = "X-7 second write of a message forged from a whole copy";
+
+    /// <summary>R-5 alone: a second write of a message of which no whole copy is left. It has no text, and is no proof of X-7.</summary>
+    public const string SecondWriteOfAMessageWithoutItsText = "R-5 second write of a message forged without its text";
+
+    /// <summary>R-5: a second write of a revision, a version or an audit event, or of the stub of one.</summary>
+    public const string SecondWriteOfOtherHistory = "R-5 second write of other user history";
+
+    /// <summary>X-7: such a second write, forged whole, held in the redacted form at an instance of the product where product and model compared the logs.</summary>
+    public const string SecondWriteRedacted = "X-7 second write forged whole, redacted by an expunge";
+
+    /// <summary>X-5: the same, with its quoted text blank and its content kept.</summary>
+    public const string SecondWriteBlanked = "X-5 second write forged whole, its quoted text blanked by a purge";
+
     /// <summary>
     /// Decision 102 (3), D-10 (seeds 101,109 and 101,467): a restore left replaying whose mark is unreached only because of changes
     /// buffered for missing dependencies that no running instance of either site holds (as a change of that entity not itself
@@ -1269,6 +1284,7 @@ public static partial class Oracle
                 coverage.Fields(step, result.Outcome);
                 await CarryTies(world, step, result.Outcome);
                 NoteForgedCoordinates(world, result);
+                await CountSecondWrite(world, result, coverage);
             }
 
             if (result.Skipped is not null)
@@ -1301,6 +1317,54 @@ public static partial class Oracle
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// X-7 (decision 144): a second write that was rejected, by what it was forged from. The harness takes a whole copy where an instance has one. A message of which
+        /// only the redacted form is left gives a second write with no text, which shows nothing of what a purge does to a second write: it counts for R-5 alone.
+        /// </summary>
+        private async Task CountSecondWrite(WorldRun world, StepResult result, Coverage coverage)
+        {
+            if (result is not { Action: DeliverForged { Forgery: Forgery.SecondWrite } forged, Outcome: DeliveryReport { Delivered: [{ Disposition: { Kind: DispositionKind.Rejected } } written, ..] } })
+            {
+                return;
+            }
+
+            var copies = new List<StoredChange>();
+            foreach (var site in world.Sim.Sites)
+            {
+                copies.AddRange((await world.Observe.Log(site)).Changes.Where(c => c.Envelope.Id == forged.Original.Id));
+            }
+
+            if (copies.Count == 0 || copies[0].Envelope.EntityType != EntityKind.Message)
+            {
+                coverage.Count(SecondWriteOfOtherHistory);
+            }
+            else if (copies.Any(c => c.Form == StoredForm.Whole))
+            {
+                coverage.Count(SecondWriteOfAWholeMessage);
+                _writtenAgainWhole.Add((world.Implementation, written.Change.Id));
+            }
+            else
+            {
+                coverage.Count(SecondWriteOfAMessageWithoutItsText);
+            }
+        }
+
+        private readonly HashSet<(Implementation, ChangeId)> _writtenAgainWhole = [];
+        private readonly HashSet<(SiteRef, ChangeId, StoredForm)> _writtenAgainAndPurged = [];
+
+        /// <summary>X-5, X-7: a second write of a message, forged from a whole copy, that the product's log holds without the text a purge has taken out; once an instance and form.</summary>
+        private void CountPurgedSecondWrites(SiteRef site, ChangeLogState log)
+        {
+            foreach (var stored in log.Changes)
+            {
+                if (stored.Form is StoredForm.Redacted or StoredForm.QuotedTextBlanked && _writtenAgainWhole.Contains((Implementation.Product, stored.Envelope.Id))
+                    && _writtenAgainAndPurged.Add((site, stored.Envelope.Id, stored.Form)))
+                {
+                    report.Coverage.Count(stored.Form == StoredForm.Redacted ? SecondWriteRedacted : SecondWriteBlanked);
+                }
+            }
         }
 
         private static void CountOutcome(Coverage coverage, object? outcome)
@@ -1712,10 +1776,6 @@ public static partial class Oracle
             {
                 world.Record(race.First, runs[^1].First);
                 world.Record(race.Second, runs[^1].Second);
-                foreach (var run in world.Calls is null ? [] : runs)
-                {
-                    await world.Calls!.After(first.Action, run.First, null); // a race may hold a pull; its other action is a purge.
-                }
             }
 
             return new StepResult(all);
@@ -3001,7 +3061,7 @@ public static partial class Oracle
             }
             else
             {
-                CompareOutcome(step.Id, "outcome", p.Outcome, WithoutEnablingsCall(p.Action, p.Outcome, m.Outcome));
+                CompareOutcome(step.Id, "outcome", p.Outcome, m.Outcome);
             }
 
             // What every instance holds and says.
@@ -3049,13 +3109,13 @@ public static partial class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
-                var modelReport = await model.Observe.Report(site);
-                CompareLines(step.Id, site, "Report", WithoutEndedAlerts(step.Id, site, await product.Observe.Report(site), modelReport, productReplication), modelReport);
+                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
                 CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);
                     var modelLog = await model.Observe.Log(site);
+                    CountPurgedSecondWrites(site, productLog);
                     CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                     CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies, site, Implementation.Product), WithoutTies(await DerivedView(model, site), modelState, modelTies, site, Implementation.Model));
                     CompareLines(step.Id, site, "Removals",
