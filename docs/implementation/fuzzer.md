@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 204 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 209 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 204 fixed histories first without any fault (they must find nothing), then each of the 138 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 209 fixed histories first without any fault (they must find nothing), then each of the 138 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -2167,7 +2167,7 @@ findings, each a history in `KnownFindingTests`, neither excused in any other ru
   rejected change redacted, the product has it whole, with its text. X-7: "The payload of its change is replaced by the redacted form ... so that a site
   sent the change stores the redacted message"; X-5, of quoted text: "the payload of a change that carries such a citation loses that quoted text
   too". The product looks at creations alone (`PurgeForms.IsMessage`). It is read as the product's fault. "Its change" in X-7 could be read as the
-  creation alone, so it wants a ruling. No site that keeps the rules writes such a change.
+  creation alone, so it wanted a ruling: decision 144 (1) is that the model is right. The product has yet to follow. No site that keeps the rules writes such a change.
 - *The product's adapter: no second write of a redacted message* (`r5-a-second-write-of-a-redacted-message`, 8 steps). The contract defines `SecondWrite`
   for every creation of a row of user history. The adapter looks for a text to alter and throws for a message created redacted, which has none;
   the model gives such a message the other role. With an adapter that does the same, which was tried in a scratch copy, what is
@@ -2222,12 +2222,12 @@ eighteen of its 600 seeds were not clean. Run again here under the same weights,
 
 - Clean and compared to the end, fifteen: 107,831, 107,845, 107,995, 107,998, 108,072, 108,088, 108,128, 108,197, 108,251, 108,262, 108,287, 108,313, 108,315,
   108,337 and 108,380.
-- 108,057, step 134: the known finding `n3-a-creation-before-the-one-a-seed-carried`, the model's fault.
+- 108,057, step 134: the then known finding `n3-a-creation-before-the-one-a-seed-carried`, the model's fault, since mended (decision 143 (8)).
 - 108,080, step 205, at A#4, and 108,324, step 85, at B#2, one shape: the product shows the alert `DeregisteredByPeer` and the model does not. An
   instance restored beside another, opened isolated and refused as deregistered, is registered again and enabled at a convergence point; the
   peer answers, and the enabling is refused at pruned history (I-7). K-4: "An enabling that is answered ends the alert and leaves the fence", also "where it is
   refused at pruned history". The product keeps the alert. It is the product's fault, and known work: decision 142 (1), which it has yet to
-  build. Nothing is allowed for it, so a seed that draws the shape is reported until then.
+  build. Nothing was allowed for it then; it is now, until the product follows ("The model ahead of the product by decisions 142 to 144").
 
 *Runs while the model was ahead, on SQLite.* The whole fuzzing project: 611 passed in 1,204 s. Twelve of the seeded faults, chosen for what the
 allowances touched, each found. The baseline before them took 1,683 s of its budget of 1,800 s on a developer's machine; the machine was why (below).
@@ -2322,7 +2322,7 @@ before. The whole fuzzing project: 579 passed in 989 s. The seeded faults and th
 The hosted survey, made with the code before decisions 126 to 141, found 599 clean. Seed 108,057 still differs, at the same step 134, with
 the model of those decisions, and what differs was none of what was then allowed for them. It shows two causes at that one convergence point.
 
-*The model: a creation that comes after a seed* (known finding `n3-a-creation-before-the-one-a-seed-carried`, 9 steps). A creates an embedding
+*The model: a creation that comes after a seed* (`n3-a-creation-before-the-one-a-seed-carried`, 9 steps; a known finding until the model kept the HLC with the row, and in the fixed set since). A creates an embedding
 space, and B receives it. A is restored from a backup of before that and creates the same space again, under a new incarnation and with a higher
 HLC. B is seeded from A before A has its former stream back, and the first creation then reaches B from A.
 
@@ -2337,8 +2337,8 @@ creation's HLC only from its log, takes a row a seed delivered to have none, and
 own two sites end with different coordinates, which is found too. The product keeps the HLC in the row, and a seed carries it. The same history gives
 the same difference for a label, a chunking configuration, a directory principal, a role assignment and a project's model policy, which are the
 other callers of that function. For a space the model leaves the rest of the row to the winner as well, so the probe vectors would differ
-where the two creations hold different ones (read from its code, not tried). C-127 is this case without the seed. Every line that differs is pinned in `KnownFindingTests`, and
-nothing is excused in any other run: a seed that meets this is reported.
+where the two creations hold different ones (read from its code, not tried). C-127 is this case without the seed. Every line that differed was pinned in `KnownFindingTests`, and
+nothing was excused in any other run. The model has since taken the HLC of a creation for a part of the row, and the history agrees.
 
 *The fuzzer: its convergence point* (`s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back`, 18 steps; "a restore left
 replaying" on both sides). A#3 is a restore from a backup so old that its incarnation ranks below that of A#2, which it replaced and stopped. It is
@@ -2358,6 +2358,75 @@ after step 134, so what the later steps would show between product and model is 
 
 *Runs, on SQLite.* The whole fuzzing project: 630 passed in 1,100 s. The seeded faults and the rest of the range were not run again after the
 correction.
+
+## The model ahead of the product by decisions 142 to 144
+
+The model keeps decisions 142, 143 and 144 and the product none of their product work yet. What differs for it is allowed for in one file, `ModelAhead.cs`, for as long as that lasts.
+The product's pull request deletes that file and `ModelAheadTests.cs`; the build then fails at each place that uses them (`Oracle.cs`,
+`WorldRun.Calls`, `Floors.cs`), and nothing else knows of them. Each allowance is counted, with a floor of 1 over the fixed set, so one that nothing
+meets any more fails the suite.
+
+| Allowance | Clause | What it takes, and nothing else | Met in the fixed set | What ends it |
+|---|---|---|---|---|
+| `EnablingsCallNotSaid` | 143 (2) | `RestoreReport.PeerCall` of an enabling that leaves its instance open isolated with no refusal: null in the product, out of reach or not registered in the model | 6 | the product says which of the two it was |
+| `DeregisteredPastEnabling` | 142 (1) | the product's alert `DeregisteredByPeer` after an enabling that the peer answered, unless it was refused at its fresh adoption | 2 | the alert ends at each answered enabling that is recorded |
+| `DeregisteredPastCompletion` | 142 (2) | the same alert after a completion whose call the peer answered and which adopted nothing | 1 | the alert ends at each answered call of a completion |
+| `DeregisteredPastLoad` | 143 (1) | the same alert after a load whose call the peer answered and which adopted nothing | 1 | the answer is recorded also where the adoption is refused or the load stops |
+| `NotRegisteredPastCall` | 142 (8) | the product's alert `PeerNotRegistered` after such a call that the peer's current incarnation answered | 4 | the alert ends at such a call |
+| `RefusalPastTheStop` | 143 (4) | either alert at an instance at which both worlds show the alert that it has gone back; the one as deregistered not where a pull of its own showed it | 2 | the stop ends the alert of either refusal |
+
+**How an alert is allowed for.** Never as "a difference in the alerts". The product's report is compared without one alert, where all of this holds: the alert is of one
+of the two kinds, active, and in every field what the contract gives it; the model has none of that kind; and the instance's last word from its
+peer is a call that one of the clauses is about. That last part is read from the product's own world and never from the
+model (`PeerCalls`): the call was the first request the instance sent in the action, it was answered, and the peer held the instance's site as registered. An
+answered exchange after it ends the allowance, because the product does record that; so does a refusal, and an adoption, for the alert as deregistered. A
+backup carries what its instance had heard. What the model has and the product lacks is always a difference.
+
+*What each now lets through that it did not.* A product that keeps one of the two alerts past an answered call for a reason of its own cannot be told from one
+that has not built the clause. So nothing is known, until the allowance goes, of those alerts between such a call and the next answered exchange. The fence, the
+mode and the step are compared as before.
+
+*A clause narrowed.* The product already ends the alert of a refusal as deregistered where the answer to a pull of the instance's own shows that it has gone back (decision
+102 (2)). The first wording of `RefusalPastTheStop` covered that too, and would have hidden the seeded fault `K13-K4-the-refusal-alert-kept-past-the-gone-back-answer`. It now
+does not, and a planted difference holds it to that.
+
+`ModelAheadTests` holds each clause to its history and plants what is beside it: the alert with a figure, not active, with another origin, or beside
+another alert; at an instance that made no call, or whose call reached nobody; past a later exchange; past a load that adopts; missing in the product; after an enabling
+refused at its fresh adoption, or whose call was refused; a call that an older instance of the peer answered, for the alert as not registered; and, for
+the enabling, another value of `PeerCall`, another step, a refusal, and the same difference at a restore.
+
+**New in the fixed set**, five, each compared to its end:
+
+| History | What it holds |
+|---|---|
+| `d142-the-alert-ended-by-an-enabling-refused-at-pruned-history` | the shape of seeds 108,080 and 108,324, 10 steps |
+| `d142-the-alert-ended-by-an-answered-completion` | a restore whose load finds its peer out of reach and whose completion is answered by a peer put back to before it deregistered the site |
+| `d143-the-alert-ended-by-a-load-that-adopts-nothing` | a load that is answered and whose adoption is refused for an exhausted logical counter; a completion then adopts with its peer out of reach |
+| `d143-the-alert-ended-by-the-stop-as-gone-back` | an instance whose last answer was a refusal as not registered, stopped by what its peer asks of it |
+| `n3-a-creation-before-the-one-a-seed-carried` | moved from the known findings: the model now keeps the HLC of a creation with the row, and a seed carries it |
+
+**Known findings that remain**, three. `x7-a-second-write-of-a-message-whose-source-is-expunged`: the product's, and decision 144 (1) names its
+work. `r5-a-second-write-of-a-redacted-message`: the product's adapter throws where the contract asks for a forgery, and decision 144 has the product's part mend it. Neither
+is excused in any other run, so a drawn seed that meets one is reported. `s105422-two-histories-joined-past-a-pruned-stream`: a limit of I-10 from before
+decision 122, on both sides alike.
+
+*Read in the rows and met by no history.* A completion whose fresh adoption is refused: the model replays and answers with the refusal, and the product, by its code and by
+row 143 (1), opens degraded where the operator has acknowledged that. Nothing is allowed for it, so a seed that draws it is reported. The attempt that a start makes cannot be seen through the
+shared contract (row 143).
+
+*Runs, on SQLite, on a machine that others were using.* The whole fuzzing project before any allowance: 598 of 613 passed in 1,244 s; the fifteen were the enabling's `PeerCall`, the alert as
+not registered (`m84`, core seed 50), and what follows from them. With the allowances: 664 passed in 1,768 s. The eight seeds that were not clean in the survey of 107,801 to 108,400:
+
+- 108,057: clean and compared to the end.
+- 108,080 and 108,324: compared to the end with `DeregisteredPastEnabling`, nothing after it differs.
+- 107,801 (step 150), 107,872 (step 79), 108,010 (step 79), 108,099 (step 212) and 108,365 (step 171): the adapter's exception of `r5-a-second-write-of-a-redacted-message`, which ends
+  the run, so what comes after it is not known.
+
+Seeds 107,315 to 107,330 again and 108,401 to 108,412, under the long weights: 28 clean and compared to the end, none with an allowance. No difference was met
+that rows 142 to 144 do not account for. The seeded faults were not run.
+
+*Faults to read in the next run of them.* `K4-K4-...`, `K6-K4-...`, `K13-K4-...` and `K14-K4-...` are about the two alerts, and their histories are the ones an
+allowance could blunt. By reading, none does.
 
 ## Phase 1A: the fields of P1A-1
 
