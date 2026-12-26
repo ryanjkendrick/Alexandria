@@ -229,6 +229,59 @@ public sealed class AnswerToTheCallTests
         Assert.Equal((RestoreStep.Open, null), await StepAndRefusal(w, a2));
     }
 
+    // ---- An enabling that is refused registers no peer -----------------------------------------------------
+
+    // A holds no row of B when it is backed up. C-135 has the refusal at pruned history.
+    // Catches: the peer registered as soon as it answers, by an enabling that is then refused at its fresh adoption, or
+    // because its refusal as deregistered is recorded.
+    [SubjectTheory(Subjects.IncarnationsOfAnAnswerHeld, "K-4", "145")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_enabling_refused_as_deregistered_or_at_its_fresh_adoption_registers_no_peer(bool deregistered)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var ofB = (await w.Replication(w.B)).Site;
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var a2 = await IsolatedAssertOpen(w, backup);
+        if (deregistered)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        }
+        else
+        {
+            await w.Elapse(TimeSpan.FromMinutes(1));
+            await InstanceBesideHeardOfBy(w, backup, w.B);
+            await w.Clock(a2, new ClockStep.JumpWallClock(TenMinutes));
+        }
+
+        await w.Heal(a2, w.B);
+
+        var refused = await w.Act(new EnableReplication(a2));
+
+        Assert.Equal((RestoreStep.OpenIsolated, deregistered ? null : ReadOnlyReason.ClockJumped), (refused.Step, refused.Refusal?.ReadOnlyReason));
+        Assert.Null((await w.Replication(a2)).PeerOf(ofB));
+
+        if (deregistered)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        }
+        else
+        {
+            await w.Clock(a2, new ClockStep.JumpWallClock(-TenMinutes));
+        }
+
+        Assert.Null((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Refusal);
+        if (deregistered)
+        {
+            // Nothing is registered under the fence, which the first exchange lifts; the second is an answer at which the site may write.
+            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(ofB)?.Status);
+    }
+
     // ---- The setup -------------------------------------------------------------------------------------
 
     /// <summary>A new instance of a site restored beside it, with its peer in reach.</summary>
