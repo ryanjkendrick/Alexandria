@@ -293,8 +293,27 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>The row of the log: what is shown of it, served to a peer and searched for a text.</summary>
     public ChangeEnvelope LogRow => ForgedRow ?? Envelope;
 
-    /// <summary>The form of <see cref="LogRow"/>; one that is forged was whole, and is a stub once a purge of an entity its scope names has reached it (X-5).</summary>
-    public StoredForm LogForm => ForgedRow is not { } forged ? Form : forged.IsStub ? StoredForm.Stub : StoredForm.Whole;
+    /// <summary>The form of <see cref="LogRow"/>; that of a forged one is what the row itself says, since a purge gives it its form as it does every change in the log (X-5, X-7).</summary>
+    public StoredForm LogForm => ForgedRow is { } forged ? FormOf(forged) : Form;
+
+    /// <summary>The form a stored change says it has: a stub, and of a message's change the redacted form (X-7) or the one whose quoted text is blank (X-5).</summary>
+    public static StoredForm FormOf(ChangeEnvelope change)
+    {
+        if (change.IsStub)
+        {
+            return StoredForm.Stub;
+        }
+
+        if (change.EntityType != EntityKind.Message || change.Payload is null)
+        {
+            return StoredForm.Whole;
+        }
+
+        var body = (JsonObject)JsonNode.Parse(change.Payload)!;
+        return Says("Redacted") ? StoredForm.Redacted : Says("Blanked") ? StoredForm.QuotedTextBlanked : StoredForm.Whole;
+
+        bool Says(string form) => body[form] is { } said && (bool)said;
+    }
 
     public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime)
     {

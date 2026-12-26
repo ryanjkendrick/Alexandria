@@ -947,8 +947,7 @@ internal static class Recomputation
     /// <summary>X-5, X-7: a message stored after, or before, the purge of what it cites: quoted text blank; redacted after an expunge of a source it drew on.</summary>
     private static MessageView Redact(MessageView message, HashSet<EntityRef> expunged, Func<EntityRef, bool> gone)
     {
-        var redacted = message.PromptSources.Any(p => expunged.Contains(p.Source) || expunged.Contains(p.Root))
-            || message.Citations.Any(c => expunged.Contains(c.Source) || expunged.Contains(c.Root));
+        var redacted = message.PromptSources.Any(p => expunged.Contains(p.Source) || expunged.Contains(p.Root));
         var citations = message.Citations.Select(c => redacted || gone(c.Source) || gone(c.Root) ? c with { QuotedText = string.Empty } : c);
         return message with
         {
