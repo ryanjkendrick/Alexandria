@@ -273,7 +273,7 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
     /// as not registered both leave the instance open isolated, with no refusal and no alert, and this says which of the two
     /// it was: <see cref="ExchangeResult.Unreachable"/> or <see cref="ExchangeResult.NotRegistered"/> (K-4, decision 143).
     /// </summary>
-    public ExchangeResult? PeerResult { get; init; }
+    public ExchangeResult? PeerCall { get; init; }
 
     /// <summary>
     /// The generations whose chunk sets the load of a seed found at fault (G-8, decision 129): it loaded the row of

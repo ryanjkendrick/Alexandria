@@ -289,7 +289,7 @@ public sealed class LastAnswerTests
         var refused = await w.Act(new EnableReplication(b2));
 
         Assert.Equal((RestoreStep.OpenIsolated, null), (refused.Step, refused.Refusal));
-        Assert.Equal(inReach ? ExchangeResult.NotRegistered : ExchangeResult.Unreachable, refused.PeerResult);
+        Assert.Equal(inReach ? ExchangeResult.NotRegistered : ExchangeResult.Unreachable, refused.PeerCall);
     }
 
     // A is put back to its state before it first registered B.

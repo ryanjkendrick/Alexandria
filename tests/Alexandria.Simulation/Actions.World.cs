@@ -542,7 +542,7 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// it finds that the instance has gone back. One refused at its fresh adoption keeps both alert and fence (K-4, I-9,
 /// decision 142). One that the peer refuses as not registered is as one that cannot reach its peer: it records and stores
 /// nothing, raises no alert and ends none, and the instance stays as it was, open isolated;
-/// <see cref="RestoreReport.PeerResult"/> says which of the two it was (K-4, decision 143). An enable refused at its fresh adoption reports the
+/// <see cref="RestoreReport.PeerCall"/> says which of the two it was (K-4, decision 143). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
 /// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
 /// (K-4, decision 95). An instance that has gone back, isolated or not, answers an enabling for that,
