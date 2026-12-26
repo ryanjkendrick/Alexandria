@@ -2496,6 +2496,26 @@ its own exchange has ended as completed, and a stopped instance's does not. By r
 the other's own handshake not showing that the instance has gone back. No fixed history has such a race, and none was written. Twenty-eight more of the list, those that touch a file decision 145 changed and still apply, were tried too, and all are found. The rest of the list was not
 tried, and the faults script was not run.
 
+**After the second review's mend.** The product now judges every answer to a completion's call first, and uses it also where it finds no mark to take, another attempt having
+adopted or opened meanwhile; the model records nothing of an exchange at an instance that takes part in none. Runs at that code, on SQLite, the tests unchanged:
+
+| Run | Result |
+|---|---|
+| The whole fuzzing project, 225 fixed histories | 650 passed, none failed, in 1,059 s |
+| Eight of the long seeds (107801, 107872, 108010, 108057, 108080, 108099, 108324, 108365) | 8 clean, 8 compared to the end, in 420 s |
+
+So the model's new answers "out of reach" differ from the product's nowhere in these. Whether they are met there was not counted.
+
+Three patches no longer applied and were remade; each is found by the history its line names: `I4-I6-...` by `fresh-adoption`, `I6-I7-...` by `f149`, `I11-I7-...` by
+`i11-first-restore-retired-at-its-first-pull`. None plants its fault in more places than its line says. The check that stops a replay at pruned history is one method for a handshake
+and for an answer with no mark to take. `I11-I7-...` is planted in the handshake's part alone; `I6-I7-...` is planted in the shared method, but its condition is of a pending mark, which
+the second caller never has; `I4-I6-...` is planted after that answer has gone its own way.
+
+*An answer that finds no mark to take, dropped* (the product before the mend) is **not found**, and is not in the list. No core seed and no fixed history reaches such an answer: with an
+exception planted at that place all of them stay clean. The fuzzer can reach it, by a `RaceStep` of two completions of a restore adopted while its peer was stopped; tried by hand,
+product and model agree there. But the fault is not seen in that race: both calls bring the same answer, and the first to be used has left nothing for the second. Seeing it wants an answer that
+changes between the two calls, which a race of two steps does not give. Tests outside the fuzzer hold the mend.
+
 ## Phase 1A: the fields of P1A-1
 
 **No excuse stands.** While the model was ahead of the product, four known disagreements excused what P1A-1 (the schema) added: the
