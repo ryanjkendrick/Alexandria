@@ -407,6 +407,48 @@ public sealed class PeersIncarnationsOfAnAnswerTests
         Assert.Equal(known, await RowOf(restored, DirectSite.SiteB));
     }
 
+    // K-4, "whatever becomes of the restore": of three completions under way the first to commit is stopped at pruned history, the
+    // second is refused as deregistered, and the third is answered.
+    // Catches: the alert of the refusal left standing at a restore that asks its peer nothing any more; anything else of the
+    // answer taken in there.
+    [Fact]
+    public async Task An_answer_that_comes_after_the_restore_stopped_at_pruned_history_ends_the_alert_alone()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        await a.PullFrom(b);
+        await using var restored = await a.Backup();
+        (await b.Site.CreateProject(administrator, "one", "One", Cancel)).AssertCommitted();
+        (await b.Site.CreateProject(administrator, "two", "Two", Cancel)).AssertCommitted();
+        await Load(restored, rejoin: true, adopts: true);
+        var known = (await RowOf(restored, DirectSite.SiteB))!;
+        var toB = new DirectLink(b.Site, DirectSite.SiteA);
+        var pruned = new Meanwhile<IncarnationsRequest>(toB, answer => Task.FromResult<byte[]?>(Rewritten(answer, x => x with
+        {
+            Incarnations = [.. WithNewerPeer(x.Incarnations, known).Select(i => i.Incarnation == known.CurrentIncarnation ? i with { Lowest = i.Head } : i)],
+        })));
+        var refused = new Meanwhile<IncarnationsRequest>(toB, async _ =>
+        {
+            Assert.True((await restored.Site.CompleteRestore(pruned, Cancel)).PrunedHistory);
+            return new RefusedAnswer(b.Clock.GetUtcNow(), RefusalReason.Deregistered).ToBytes();
+        });
+        var link = new Meanwhile<IncarnationsRequest>(toB, async answer =>
+        {
+            Assert.True((await restored.Site.CompleteRestore(refused, Cancel)).PrunedHistory);
+            Assert.Equal(PeerError.Deregistered, Assert.Single(await restored.Read(r => r.Peers(Cancel))).LastError);
+            return Rewritten(answer, x => x with { Incarnations = [.. WithNewerPeer(x.Incarnations, known), OfSiteC(b)] });
+        });
+
+        var progress = await restored.Site.CompleteRestore(link, Cancel);
+
+        Assert.Equal((1, true), (link.Met, progress.PrunedHistory));
+        var peer = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
+        Assert.Equal((null, true), (peer.LastError, peer.FencedAsDeregistered));
+        Assert.Equal(known, await RowOf(restored, DirectSite.SiteB));
+        Assert.Empty(await restored.Read(r => r.PendingIncarnations(Cancel)));
+    }
+
     private static async Task ComesFirst(DirectSite restored, Before before, DirectSite older)
     {
         if (before != Before.OpenedDegraded)
