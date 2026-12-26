@@ -3,7 +3,8 @@
 > **What became of this review.** One reading by the adversarial reviewer of the product's part of decisions
 > 142, 143 and 144. It found nothing that stops the merge, and seven things to mend. All seven are mended in
 > the product, on the same branch, each with a test of the product's own that failed before the mend. Four
-> things are left, with the architect and the modeller. The mends have run on SQLite only.
+> things were left, with the architect and the modeller. Decision 145 has ruled on the three that were the
+> architect's; the last section says what the product built for it. The mends have run on SQLite only.
 
 Read against decisions 142 to 144 and the rules they change, together with the specification tests.
 
@@ -91,3 +92,43 @@ Read against decisions 142 to 144 and the rules they change, together with the s
 - For the architect: a rejected second creation received redacted holds pruning and has no report.
 - For the architect: a completion can open degraded a minute after one whose fresh adoption was refused.
 - For the architect: an answer to the incarnation call that does not name its responder is left as it is.
+
+## What decision 145 ruled, and what was built for it
+
+On the points left above:
+
+- **A second creation received redacted, at other coordinates,** is as any second write: it is rejected,
+  redacts nothing, holds no pruning and is owed no report but that of its rejection (X-7, K-1, D-10). The
+  product did all of that but one thing: its hold asked for any creation in the redacted form. It asks now for
+  the creation that the message's row records (`LostHistory.UnaccountedRedaction`). The row is read, by its
+  key, only for a creation in the redacted form that no expunge accounts for. Test:
+  `RedactionTests.A_second_creation_of_a_message_that_comes_redacted_redacts_nothing_and_holds_no_pruning_and_the_recorded_one_does`.
+- **A completion that opens degraded after one whose fresh adoption was refused** is right: the refusal is not
+  remembered (I-6). Nothing to build.
+- **An answer that does not name its responder** needs no rule, since every build names it. Nothing to build.
+
+On the mends:
+
+- **R6** is the rule now (R-5): a site may keep a payload as its own build writes it, and has to find a change
+  in any spelling that it reads. What is to stay as it came does, and has a test now: a payload that the build
+  cannot read (`RedactionTests.A_change_of_a_message_that_the_build_cannot_read_is_kept_as_it_came`) and a
+  publication rejected for its text (`PublicationHashTests.A_publication_rejected_for_its_text_is_kept_as_it_came`).
+- **R2 and R3** are the rule now (I-10, K-2). Their tests ask of the counter too, which such an instance does
+  not store.
+- **R7** is confirmed, with its exception (K-4). An enabling that is refused registers no peer, as it was.
+
+And one thing that the review had not found, **what an answer says of incarnations** (I-5):
+
+- **The rule:** what the answer to the read-only incarnation call says of the site's own incarnations is
+  merged only by an adoption made on it. What it says of another site's is merged as from an exchange, or kept
+  until that site's row comes, by a completion that the answer does not stop and by an enabling that is not
+  refused as well.
+- **Before:** a completion and an enabling that adopted nothing merged none of it. The restore had its mark and
+  its report from a newer instance of its peer and did not know that instance, so the older one passed for the
+  current one at the next pull, and could lower the mark (C-192).
+- **Done:** `MergeOtherSites`, which the adoption had in its own body, is called by `CaptureMarkTransaction`, also
+  where the fresh adoption is refused, by `EnableTransaction` where it enables, and by `AdoptTransaction` where
+  another attempt has adopted meanwhile and no mark is pending (R4), so that the order of the two attempts
+  decides nothing. A stop, a refused enabling and a load that adopts nothing do not call it.
+- **Tests:** `PeersIncarnationsOfAnAnswerTests`, on the rows, for each of these; and the history of C-192 through
+  a completion and through an enabling.

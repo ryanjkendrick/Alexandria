@@ -195,7 +195,7 @@ public sealed partial class SiteService
                 var stop = false;
                 foreach (var row in rows)
                 {
-                    var mayPrune = Pruning.MayPrune(row, facts, environment.MinimumAge, buffered, purged, expunged);
+                    var mayPrune = await Pruning.MayPrune(writer, row, facts, environment.MinimumAge, buffered, purged, expunged, cancellationToken);
                     if (pruned.Count == limit)
                     {
                         more = mayPrune;

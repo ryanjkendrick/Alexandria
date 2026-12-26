@@ -81,6 +81,35 @@ public sealed class PublicationHashTests
         Assert.Equal(cursor!.ReceivedSequence, cursor.AppliedWatermark);
     }
 
+    // R-9, R-5: a publication rejected for its text is kept as it came, "so that every site that is served it judges the same
+    // text": U+0000 as the escape it came as, and the identifier in the spelling it came in.
+    // Catches: the text replaced, or the payload written again, in the log of the site that rejected it.
+    [Fact]
+    public async Task A_publication_rejected_for_its_text_is_kept_as_it_came()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        var project = (await a.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var configuration = (await a.Site.CreateChunkingConfiguration(administrator, new ChunkingSettingsRequest("words", 100, 120, 10), Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        var outcome = await a.Site.PublishGeneration(administrator, revision, page, 1, 1, configuration.Id, ["first chunk", "two"], Cancel);
+        var generation = outcome.AssertCommitted().Generation;
+        var published = Assert.Single(outcome.Changes);
+        var id = revision.Id.Value.ToString("D");
+        var sent = string.Empty;
+        var link = new Altering(new DirectLink(a.Site, DirectSite.SiteB), published.Id, payload =>
+            sent = payload.Replace("first chunk", "first\\u0000chunk", StringComparison.Ordinal).Replace(id, id.ToUpperInvariant(), StringComparison.Ordinal));
+
+        var pull = await b.Site.Pull(DirectSite.SiteA, link, Cancel);
+
+        Assert.Equal((1, true, true), (link.Altered, sent.Contains("\\u0000", StringComparison.Ordinal), sent.Contains(id.ToUpperInvariant(), StringComparison.Ordinal)));
+        Assert.Equal(ChangeDisposition.Rejected(RejectionReason.Fault), pull.Delivered.Single(d => d.Id == published.Id).Disposition);
+        Assert.Null(await b.Read(r => r.Find<DerivationGenerationRow>(generation.Id, Cancel)));
+        Assert.Equal(sent, (await b.Read(r => r.ChangeById(published.Id, Cancel)))!.Payload);
+    }
+
     // G-8: a chunk set that cannot be stored is one the peer does not supply, whatever is wrong with it, and the
     // next exchange asks again. The peer's own answer is stored at the end, so nothing else kept it out.
     [Theory]

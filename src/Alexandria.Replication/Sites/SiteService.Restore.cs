@@ -591,7 +591,7 @@ public sealed partial class SiteService
         // site whose row it does not hold teaches it nothing until the row arrives.
         if (call is not null)
         {
-            await IncarnationMerge.Merge(new ApplyContext(writer, candidate, cancellationToken), self, reported.Where(i => i.Site != self));
+            await MergeOtherSites(writer, candidate, self, call, cancellationToken);
             state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
         }
 
@@ -622,6 +622,19 @@ public sealed partial class SiteService
             new RestoreProgress(RestorePhase.Adopted) { Incarnation = adopted },
             stamp.Complete(runTime));
     }
+
+    /// <summary>
+    /// I-5 (decision 145): what the answer to the read-only incarnation call says of the incarnations of
+    /// every site but this one, merged as an exchange merges it, or kept where this site holds no row of
+    /// that site: by an adoption made on the answer, by a completion that the answer does not stop, one
+    /// refused at its fresh adoption included, and by an enabling that is not refused. So this site knows
+    /// from then on which instance of its peer gave the mark and the report it kept, and an older one that
+    /// answers later is known as that (I-10). What the answer says of this site's own incarnations only an
+    /// adoption made on it takes in; anything else judges it as if it were merged, and learns it at its next
+    /// exchange.
+    /// </summary>
+    private static Task<bool> MergeOtherSites(ISiteWriter writer, SiteCounter counter, SiteId self, IncarnationCall call, CancellationToken cancellationToken) =>
+        IncarnationMerge.Merge(new ApplyContext(writer, counter, cancellationToken), self, call.Incarnations.Where(i => i.Site != self));
 
     /// <summary>
     /// The high-water mark of a replay (step 4, I-7): every stream to the highest sequence some
@@ -791,8 +804,8 @@ public sealed partial class SiteService
     /// Step 2 after a load, under the exclusion: once, and only after a load. An attempt that finds the site
     /// adopted by another adopts nothing, and what the peer answered its call is recorded all the same (K-4):
     /// an answer as the answer to a completion's call is, which gives a pending mark (I-6), or, where no mark
-    /// is pending, as of an isolated restore, by ending the alert of a refusal; and a refusal as deregistered
-    /// with its fence and its alert.
+    /// is pending, as of an isolated restore, by merging what it says of the other sites' incarnations (I-5) and
+    /// ending the alert of a refusal; and a refusal as deregistered with its fence and its alert.
     /// </summary>
     private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered) : ISiteTransaction<RestoreProgress>
     {
@@ -826,6 +839,7 @@ public sealed partial class SiteService
 
                 if (state is { MarkPending: false, GoneBack: false } && !StoppedAtPrunedHistory(state))
                 {
+                    await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
                     await writer.Put(await EndAlertOfRefusal(writer, call, state, cancellationToken), cancellationToken);
                     return TransactionEnd<RestoreProgress>.Committed(Progress(state, counter), null);
                 }
@@ -935,8 +949,12 @@ public sealed partial class SiteService
                 return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
             }
 
+            // I-5 (decision 145): an enabling that is not refused merges what the answer says of the other
+            // sites' incarnations, as the adoption above does; what it says of this site's own it leaves to
+            // the next exchange.
             if (call is not null)
             {
+                await MergeOtherSites(writer, counter, self, call, cancellationToken);
                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
             }
 
@@ -983,7 +1001,8 @@ public sealed partial class SiteService
     /// nothing afresh and stays retired (I-6, I-8). The end of the alert of a refusal is recorded on every
     /// path (K-4; decision 142). Returns nothing where the open check is to say where the restore stands; and
     /// where the fresh adoption is refused, that it replays, with the refusal, its mark left pending, which
-    /// is recorded with what the answer brought (I-6; decision 143).
+    /// is recorded with what the answer brought (I-6; decision 143). Where the answer does not stop it, what
+    /// it says of the other sites' incarnations is merged (I-5; decision 145).
     /// </summary>
     private sealed class CaptureMarkTransaction(SiteService site, IncarnationCall call) : ISiteTransaction<RestoreProgress?>
     {
@@ -1033,12 +1052,15 @@ public sealed partial class SiteService
                     return new TransactionEnd<RestoreProgress?>(null, adopted.Commit, adopted.Counter);
                 }
 
+                // I-5 (decision 145): refused, it has adopted nothing and the answer has not stopped it.
+                await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
                 var replaying = state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
                 await writer.Put(replaying, cancellationToken);
                 return TransactionEnd<RestoreProgress?>.Committed(Progress(replaying, counter) with { Refusal = refusal }, null);
             }
 
+            await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
             state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
 
             var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);

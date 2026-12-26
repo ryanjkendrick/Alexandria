@@ -95,7 +95,8 @@ public sealed class LastAnswerDirectTests
     // K-4 (decision 143 (4)): "An instance that stops because it has gone back (I-10) ends the alert of either refusal [...] as
     // it stops", for "nothing could end the alert later either". Here the refusal is on its way while another exchange shows the
     // instance that it has gone back. The simulation runs nothing between a request and its answer.
-    // Catches: a refusal recorded at an instance that has stopped, whose alert then stands for good.
+    // K-2 (decision 145): such an exchange "records the refusal and stores the counter, unless it has gone back meanwhile".
+    // Catches: a refusal recorded at an instance that has stopped, whose alert then stands for good; its counter stored.
     [Theory]
     [InlineData(RefusalReason.NotRegistered)]
     [InlineData(RefusalReason.Deregistered)]
@@ -107,12 +108,14 @@ public sealed class LastAnswerDirectTests
         await using var second = b;
         await a.PullFrom(b);
         var before = await a.Read(r => r.Peers(Cancel));
+        var counter = await a.Read(r => r.Counter(Cancel));
         var link = RefusedMeanwhile<PullRequest>(a, b, reason);
 
         var pull = await a.Site.Pull(DirectSite.SiteB, link, Cancel);
 
         Assert.Equal((ExchangeOutcome.Unreachable, 1), (pull.Outcome, link.Met));
         Assert.Equal(before, await a.Read(r => r.Peers(Cancel)));
+        Assert.Equal(counter, await a.Read(r => r.Counter(Cancel)));
     }
 
     // The same of the refusal that meets the call of an enabling, and that of a completion.
@@ -130,12 +133,14 @@ public sealed class LastAnswerDirectTests
         var loaded = await restored.Site.RestoreBackup(new RestoreOptions(!enabling, false, false), null, Cancel);
         Assert.Equal(enabling ? RestorePhase.Open : RestorePhase.Adopted, loaded.Phase);
         var before = await restored.Read(r => r.Peers(Cancel));
+        var counter = await restored.Read(r => r.Counter(Cancel));
         var link = RefusedMeanwhile<IncarnationsRequest>(restored, b, RefusalReason.Deregistered);
 
         var progress = enabling ? await restored.Site.EnableReplication(link, Cancel) : await restored.Site.CompleteRestore(link, Cancel);
 
         Assert.Equal((true, 1), (progress.GoneBack, link.Met));
         Assert.Equal(before, await restored.Read(r => r.Peers(Cancel)));
+        Assert.Equal(counter, await restored.Read(r => r.Counter(Cancel)));
         Assert.False((await restored.Read(r => r.State(Cancel)))!.FencedAsDeregisteredWithoutPeerRow);
     }
 
@@ -144,6 +149,7 @@ public sealed class LastAnswerDirectTests
         new(new DirectLink(peer.Site, DirectSite.SiteA), _ =>
         {
             asking.HasGoneBack();
+            asking.Clock.Advance(TimeSpan.FromMinutes(1));
             return Task.FromResult<byte[]?>(new RefusedAnswer(peer.Clock.GetUtcNow(), reason).ToBytes());
         });
 
