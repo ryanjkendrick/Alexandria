@@ -20,6 +20,8 @@ public sealed class MessageSecondWriteTests
 
     private static readonly TimeSpan PastRetention = TimeSpan.FromDays(91);
 
+    private static readonly TimeSpan BetweenThePurges = TimeSpan.FromDays(10);
+
     /// <summary>How the second write comes to B.</summary>
     public enum Came
     {
@@ -328,6 +330,101 @@ public sealed class MessageSecondWriteTests
         }
     }
 
+    // ---- Two cited pages purged in turn ----------------------------------------------------------------
+
+    /// <summary>How the second of the two cited pages is purged, ten days after the first was by retention.</summary>
+    public enum Then
+    {
+        ByRetention,
+        ByExpunge,
+    }
+
+    // The case speaks of one page. Here retention purges the first page the message cites, and the second is purged after
+    // it, both at B, which received the second write and rejected it. A, whose own the second write is, receives the two
+    // purges in one pull or in two.
+    // Catches: a change passed over by a purge because an earlier one has given it a form already, so that the quoted text
+    // of the second page, or after an expunge the content, stays in the log.
+    [SubjectTheory(Subjects.PurgesInTurn, "X-5", "X-7", "R-5", "144")]
+    [InlineData(Then.ByRetention, true)]
+    [InlineData(Then.ByRetention, false)]
+    [InlineData(Then.ByExpunge, true)]
+    [InlineData(Then.ByExpunge, false)]
+    public async Task A_purge_of_a_second_cited_page_reaches_the_changes_of_a_message_that_an_earlier_purge_has_blanked(Then then, bool inOnePull)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var m = await MessageAssertCommitted(w);
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, m.Page));
+        await w.Settle();
+        await w.Elapse(BetweenThePurges);
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, m.Other));
+        await w.Settle();
+        await w.Elapse(PastRetention - BetweenThePurges);
+        await w.Settle();
+        var second = await SecondWriteAssertLogged(w, w.A, m);
+        (await w.Pull(w.B, w.A)).Got(second).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.SecondWrite), "A's second write at B");
+        var creations = (AtA: await Envelope(w, w.A, m.Creation), AtB: await Envelope(w, w.B, m.Creation));
+        var seconds = (AtA: await Envelope(w, w.A, second), AtB: await Envelope(w, w.B, second));
+        var judged = (AtA: await w.Disposition(w.A, m.Creation), AtB: await w.Disposition(w.B, m.Creation));
+
+        Assert.Equal([m.Page], (await w.RunJob(w.B, SiteJob.Retention)).PurgesIssued);
+        await AssertBlankedOfTheFirst(w.B);
+        if (!inOnePull)
+        {
+            await w.Pull(w.A, w.B);
+            await AssertBlankedOfTheFirst(w.A);
+        }
+
+        await w.Elapse(BetweenThePurges);
+        await w.Pull(w.B, w.A);
+        if (then == Then.ByRetention)
+        {
+            Assert.Equal([m.Other], (await w.RunJob(w.B, SiteJob.Retention)).PurgesIssued);
+        }
+        else
+        {
+            await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Other), "removed"));
+        }
+
+        await AssertPurgedOfBoth(w.B, creations.AtB, seconds.AtB);
+        Assert.Equal(!inOnePull, (await w.Registers(w.A)).PurgeSet.ContainsKey(m.Page.Id));
+        Assert.DoesNotContain(m.Other.Id, (await w.Registers(w.A)).PurgeSet.Keys);
+        await w.Pull(w.A, w.B);
+        await AssertPurgedOfBoth(w.A, creations.AtA, seconds.AtA);
+
+        await AssertRejectedAndReported(w, w.B, second, ChangeDisposition.Rejected(RejectionReason.SecondWrite), "the second write");
+        Assert.Null(await w.Disposition(w.A, second));
+        Assert.Equal(judged, (await w.Disposition(w.A, m.Creation), await w.Disposition(w.B, m.Creation)));
+
+        async Task AssertBlankedOfTheFirst(SiteRef site)
+        {
+            await AssertBlankedOfThePage(w, site, m.Creation, m);
+            await AssertBlankedOfThePage(w, site, second, m);
+        }
+
+        async Task AssertPurgedOfBoth(SiteRef site, ChangeEnvelope creation, ChangeEnvelope secondWrite)
+        {
+            await w.AssertNoText(site, m.Quote);
+            await w.AssertNoText(site, m.OtherQuote);
+            var stored = (await w.Registers(site)).Messages[m.Message.Id];
+            if (then == Then.ByExpunge)
+            {
+                await w.AssertNoText(site, m.Content);
+                await AssertRedactedForm(w, site, creation);
+                await AssertRedactedForm(w, site, secondWrite);
+                Assert.Equal(Redacted(m.Written), stored);
+                return;
+            }
+
+            foreach (var change in new[] { m.Creation, second })
+            {
+                Assert.Equal((true, false, false), await Holds(w, site, change, m));
+                Assert.Equal(StoredForm.QuotedTextBlanked, (await w.StoredChange(site, change))?.Form);
+            }
+
+            Assert.Equal(Redacted(m.Written) with { IsRedacted = false, Content = m.Content }, stored);
+        }
+    }
+
     // ---- One of the two changes came redacted ----------------------------------------------------------
 
     // A expunges the page after it has logged the second write, so that A serves the second write redacted before the purge.
@@ -445,7 +542,7 @@ public sealed class MessageSecondWriteTests
 
         var written = (await w.Registers(w.A)).Messages[message.Value.Id];
         AssertSetup(written.Content == content && !written.IsRedacted, "the message whole at A");
-        return new Answer(project, page.Page, page.Revision, conversation, message.Value, message.Last(), written, content, quote, otherQuote);
+        return new Answer(project, page.Page, page.Revision, other.Page, conversation, message.Value, message.Last(), written, content, quote, otherQuote);
     }
 
     /// <summary>A second write to the message, with all its text, as the newest change of an instance's own stream.</summary>
@@ -540,6 +637,7 @@ public sealed class MessageSecondWriteTests
         EntityRef Project,
         EntityRef Page,
         EntityRef Revision,
+        EntityRef Other,
         EntityRef Conversation,
         EntityRef Message,
         ChangeRef Creation,

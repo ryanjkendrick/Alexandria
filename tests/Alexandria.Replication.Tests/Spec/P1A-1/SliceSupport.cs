@@ -81,6 +81,12 @@ internal static class Subjects
     public const string ServedSetNotNeeded = "P1A-1/served-set-not-needed";
 
     /// <summary>
+    /// Of the follow-up (decision 144): a purge of one page a message cites after a purge of another, where C-190 speaks of
+    /// one page.
+    /// </summary>
+    public const string PurgesInTurn = "P1A-1/purges-in-turn";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>
