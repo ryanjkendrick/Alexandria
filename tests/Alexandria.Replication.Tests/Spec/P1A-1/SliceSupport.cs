@@ -75,6 +75,12 @@ internal static class Subjects
     public const string StoppedRestoreHeld = "P1A-1/stopped-restore-held";
 
     /// <summary>
+    /// Of the follow-up (decision 144): a chunk set that is served when the site holds the chunks by then, which no case says,
+    /// since only a race shows it.
+    /// </summary>
+    public const string ServedSetNotNeeded = "P1A-1/served-set-not-needed";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>
