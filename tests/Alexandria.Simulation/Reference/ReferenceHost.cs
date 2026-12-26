@@ -329,6 +329,12 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
     {
+        if (Observe(OutOfExchange))
+        {
+            // I-9, I-10: stopped by the handshake that selected the stream, or since, the instance takes part in no exchange, and asks for nothing.
+            return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
+        }
+
         if (_handshakeBy is { } opened && opened.Peer == responder.Peer && Observe(l => l.TakesNothingFrom(PeerSite(responder.Peer), opened.By, fetch.Stream)))
         {
             // I-10 (decision 98): the handshake selected the stream, and this site has learnt since, in this pull or beside it, that the responder is an older instance of
