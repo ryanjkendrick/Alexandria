@@ -394,15 +394,15 @@ needing the other to answer; and two sites that are both rejoining wait on each 
 way. The way out is to restore one of them with `--rejoin` and the acknowledgement that its peer is
 out of reach. A restore that waits for its peer should say why; the restore tool is to report it.
 
-A restore that could not reach its peer at step 2 adopted its incarnation without merging the
-peer's HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call.
-If the peer holds an incarnation of this site with a higher adoption HLC, enabling as things
-stand would retire the isolated incarnation with a fence of zero and lose everything written
-while isolated. The command instead adopts a fresh incarnation as step 2 does, with the peer's
-HLCs merged, which retires the isolated incarnation **at its own counter**, so that its changes
-travel as a retired stream and are kept. While a site is isolated its retention job issues no
-purge, because its registered peer is not current (rule X-3), or, where the backup is from before
-the peer was registered, because the peer it was pointed at is not registered yet (rule K-4).
+A restore that could not reach its peer at step 2 adopted its incarnation without merging the peer's
+HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call. If the
+peer holds an incarnation of this site with a higher adoption HLC, enabling as things stand would
+have the isolated incarnation retired during the replay, when the site serves nobody, and lose
+everything written while isolated. The command instead adopts a fresh incarnation as step 2 does,
+with the peer's HLCs merged, which retires the isolated incarnation **at its own counter**, so that
+its changes travel as a retired stream and are kept. While a site is isolated its retention job
+issues no purge, because its registered peer is not current (rule X-3), or, where the backup is from
+before the peer was registered, because the peer it was pointed at is not registered yet (rule K-4).
 
 A **seed** uses the same machine with a seed export in place of a backup: the export contains
 replicated tables only, so the new or rebuilt site starts with empty site-local tables, but for the
