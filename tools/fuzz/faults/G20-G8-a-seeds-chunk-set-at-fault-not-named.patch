@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Seed.cs b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+index 9a9ef7e..b56344c 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+@@ -299,7 +299,7 @@ public sealed partial class SiteService
+                 }
+             }
+ 
+-            return (stored, new ValueSet<EntityRef>(atFault));
++            return (stored, ValueSet<EntityRef>.Empty);
+         }
+ 
+         /// <summary>

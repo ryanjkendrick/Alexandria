@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/AssistantRules.cs b/src/Alexandria.Replication/Apply/AssistantRules.cs
+index 5e15d57..8ab3fdb 100644
+--- a/src/Alexandria.Replication/Apply/AssistantRules.cs
++++ b/src/Alexandria.Replication/Apply/AssistantRules.cs
+@@ -116,7 +116,7 @@ internal static class AssistantRules
+             DefaultProfileId = p.DefaultProfileId?.Value,
+             FieldHlcs = IdentityRules.Clocks(
+                 change.Hlc,
+-                (nameof(ProjectModelPolicyRow.IsRestricted), p.IsRestricted is not null),
++                (nameof(ProjectModelPolicyRow.IsRestricted), true),
+                 (nameof(ProjectModelPolicyRow.DefaultProfileId), p.DefaultProfileId is not null)),
+             UpdatedHlc = change.Hlc,
+             OriginHlc = change.Hlc,

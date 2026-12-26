@@ -1,13 +1,13 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index cf1ffca..ecdc83d 100644
+index c6a4ca0..412a74c 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -286,7 +286,7 @@ public sealed partial class SiteService
-         var offset = 0;
+@@ -334,7 +334,7 @@ public sealed partial class SiteService
+         BufferTurns? turns = null;
          foreach (var segment in segments)
          {
 -            var counted = observer is null ? null : new CountedObserver(observer, offset, changes.Count);
 +            var counted = observer is null || (segment.Count == 1 && segment[0].Operation == OperationKind.Purge && offset + segment.Count == changes.Count) ? null : new CountedObserver(observer, offset, changes.Count);
-             var applied = await _transactions.Run(
-                 new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted) { Admits = admits },
-                 cancellationToken);
+             BatchResult applied;
+             do
+             {

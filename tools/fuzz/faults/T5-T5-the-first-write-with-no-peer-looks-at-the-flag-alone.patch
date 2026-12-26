@@ -1,5 +1,5 @@
 diff --git a/src/Alexandria.Core/Storage/Stamp.cs b/src/Alexandria.Core/Storage/Stamp.cs
-index bd83b53..51451dc 100644
+index 5a6d47f..2e1ae21 100644
 --- a/src/Alexandria.Core/Storage/Stamp.cs
 +++ b/src/Alexandria.Core/Storage/Stamp.cs
 @@ -95,7 +95,8 @@ public sealed class Stamp
@@ -38,10 +38,10 @@ index b92d18a..98a8360 100644
          {
              return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index 7c31527..64e99b0 100644
+index c6a4ca0..d6ca960 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -539,7 +539,7 @@ public sealed partial class SiteService
+@@ -580,7 +580,7 @@ public sealed partial class SiteService
      private SiteCounter? AcceptedOnAgreeingPeerClock(SiteCounter counter, ClockNow now)
      {
          var verdict = ClockGuard.Judge(counter.Evidence, now, _environment.SkewBound, () => false, hasPeer: true, () => true);
@@ -51,10 +51,10 @@ index 7c31527..64e99b0 100644
  
      /// <summary>
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 49be4dc..1084848 100644
+index b3e6952..13eb67d 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -1094,7 +1094,7 @@ public sealed partial class SiteService
+@@ -1102,7 +1102,7 @@ public sealed partial class SiteService
          }
  
          var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
@@ -64,10 +64,10 @@ index 49be4dc..1084848 100644
          {
              return null;
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Skew.cs b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
-index c363ffa..3926352 100644
+index a1f8bb9..d682467 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Skew.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
-@@ -55,7 +55,7 @@ public sealed partial class SiteService
+@@ -120,7 +120,7 @@ public sealed partial class SiteService
  
              var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
              var now = environment.Now();
@@ -76,12 +76,12 @@ index c363ffa..3926352 100644
              if (guard.Refusal is { } refused)
              {
                  return Refuse(SiteRules.RefusalOf(refused));
-@@ -76,7 +76,7 @@ public sealed partial class SiteService
+@@ -145,7 +145,7 @@ public sealed partial class SiteService
+                 raised = raised.Observed(change.Hlc, now.WallClock);
+             }
  
-             await receiver.UpdateWatermarks();
-             await receiver.RefreshActivity();
--            var decision = Stamp.Decide(context.Counter, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
-+            var decision = Stamp.Decide(context.Counter, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
+-            var decision = Stamp.Decide(raised, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
++            var decision = Stamp.Decide(raised, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
              if (decision.Stamp is not { } stamp)
              {
                  return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
