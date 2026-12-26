@@ -85,6 +85,13 @@ C-151 1A
 # Decisions 142 to 144 (cases C-182 to C-191, and the subjects P1A-1/served-set-not-needed and
 # P1A-1/purges-in-turn): the model and the product have both followed, and none is listed.
 #
+# Decision 145. The product does not yet do two things of it, and takes the lines out as it builds them. The rest of what
+# the decision says passes on it and is not listed.
+# What an answer to the read-only incarnation call says of the peer's incarnations is merged by a completion that it does
+# not stop and by an enabling that is not refused (I-5).
+C-192 1A
+P1A-1/peers-incarnations-of-an-answer 1A
+#
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

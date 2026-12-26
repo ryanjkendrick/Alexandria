@@ -2,6 +2,8 @@ using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Testing;
+using static Alexandria.Replication.Tests.Spec.P1A_1.AnswerToTheCallTests;
+using static Alexandria.Replication.Tests.Spec.P1A_1.StoppedRestoreTests;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_0;
 
@@ -11,7 +13,7 @@ namespace Alexandria.Replication.Tests.Spec.P1A_0;
 // number is none; and a restore that rejoins a peer its loaded rows hold no row for registers it, in
 // its adoption where the peer answers the incarnation call and otherwise when the peer first answers,
 // purging and pruning nothing by retention until then.
-// Cases: C-134 (K-4, X-3), C-135 (K-4, X-3, K-1), C-137 (an isolated restore pointed at a peer its loaded
+// Cases: C-134 (K-4, X-3), C-135 (K-4, X-3, K-1, I-7), C-137 (an isolated restore pointed at a peer its loaded
 // rows hold no row for waits for it from its load on, for its retention as for its clock; K-4, X-3, K-1).
 //
 // K-4 also says the deregistering site asks for confirmation when it deregisters: the contract's
@@ -159,6 +161,132 @@ public sealed class PeerRegistrationTests
         (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
         Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(siteB)?.Status);
     }
+
+    /// <summary>What B's first answer meets.</summary>
+    public enum FirstAnswer
+    {
+        ToACompletion,
+        ToAPull,
+    }
+
+    // B has pruned a project that A wrote after its backup and that the restore needs. In the second history a later
+    // instance of A's has met B since the restore adopted, so B's answer names it.
+    // Catches: the registration left out, or rolled back, because the restore stops, so that the site goes on as one that
+    // has no peer; the peer registered under an incarnation that a later one has replaced.
+    [CaseTheory("C-135", "K-4", "I-7", Phase = "1A")]
+    [InlineData(FirstAnswer.ToACompletion, false)]
+    [InlineData(FirstAnswer.ToAPull, false)]
+    [InlineData(FirstAnswer.ToACompletion, true)]
+    [InlineData(FirstAnswer.ToAPull, true)]
+    public async Task C135_a_first_answer_that_stops_the_restore_at_pruned_history_has_registered_the_peer_unless_it_names_a_later_incarnation(FirstAnswer answer, bool later)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var (siteA, siteB) = ((await w.Replication(w.A)).Site, (await w.Replication(w.B)).Site);
+        var (backup, _) = await PrunedAtBSinceABackupWithoutIt(w);
+        var a2 = await PendingAssertReplaying(w, backup);
+        Assert.Null((await w.Replication(a2)).PeerOf(siteB));
+        if (later)
+        {
+            await w.Elapse(TimeSpan.FromMinutes(1));
+            await InstanceBesideHeardOfBy(w, backup, w.B);
+        }
+
+        await w.Heal(a2, w.B);
+
+        if (answer == FirstAnswer.ToACompletion)
+        {
+            Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new CompleteRestore(a2))).Step);
+        }
+        else
+        {
+            await w.Pull(a2, w.B);
+        }
+
+        var stopped = await w.Replication(a2);
+        Assert.Equal((RestoreStep.PrunedHistory, SiteMode.Maintenance), (stopped.RestoreStep, stopped.Mode));
+        Assert.Equal(later ? null : PeerStatus.Enabled, stopped.PeerOf(siteB)?.Status);
+        Assert.Equal(!later, await RegisteredUnder(w, a2, new OriginStream(siteA, stopped.CurrentIncarnation)));
+    }
+
+    // B holds a later incarnation of A's, so its first answer makes the restore adopt afresh. In the second history the
+    // restore's wall clock has jumped when it asks, and is put right afterwards.
+    // Catches: the peer registered before the fresh adoption, under the incarnation that the adoption replaces, or left
+    // registered where the adoption is then refused.
+    [CaseTheory("C-135", "K-4", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C135_a_first_answer_that_names_a_later_incarnation_registers_the_peer_only_in_the_fresh_adoption(bool refusedFirst)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var (siteA, siteB) = ((await w.Replication(w.A)).Site, (await w.Replication(w.B)).Site);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.Settle();
+        var a2 = await PendingAssertReplaying(w, backup);
+        var first = (await w.Replication(a2)).CurrentIncarnation;
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        await InstanceBesideHeardOfBy(w, backup, w.B);
+        await w.Heal(a2, w.B);
+        if (refusedFirst)
+        {
+            await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(10)));
+            var refused = await w.Act(new CompleteRestore(a2));
+            Assert.Equal((RestoreStep.Replaying, ReadOnlyReason.ClockJumped), (refused.Step, refused.Refusal?.ReadOnlyReason));
+            Assert.Null((await w.Replication(a2)).PeerOf(siteB));
+            Assert.False(await RegisteredUnder(w, a2, new OriginStream(siteA, first)));
+            await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(-10)));
+        }
+
+        Assert.Null((await w.Act(new CompleteRestore(a2))).Refusal);
+
+        var adopted = await w.Replication(a2);
+        Assert.NotEqual(first, adopted.CurrentIncarnation);
+        Assert.Equal(PeerStatus.Enabled, adopted.PeerOf(siteB)?.Status);
+        Assert.True(await RegisteredUnder(w, a2, new OriginStream(siteA, adopted.CurrentIncarnation)), "K-4: B is registered in the fresh adoption.");
+        Assert.False(await RegisteredUnder(w, a2, new OriginStream(siteA, first)), "K-4: B is not registered before it.");
+    }
+
+    // The page is deleted before the enabling and is past its age after it.
+    // Catches: the peer registered by a call that enabled nothing; a site taken for one with no peer, or one that waits for
+    // nobody, because its enabling was refused.
+    [CaseFact("C-135", "K-4", "X-3", "K-1", "I-7", Phase = "1A")]
+    public async Task C135_an_enabling_refused_at_pruned_history_registers_nothing_and_the_site_purges_and_prunes_nothing_until_it_is_enabled()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteB = (await w.Replication(w.B)).Site;
+        var (backup, beforePruning) = await PrunedAtBSinceABackupWithoutIt(w);
+        await w.Cut(w.A, w.B);
+        var a2 = await IsolatedAssertOpen(w, backup);
+        var page = (await w.CreateProjectWithPageAssertCommitted(a2)).Page;
+        await w.ActAssertCommitted(new Delete(a2, w.Admin, page));
+        await w.Heal(a2, w.B);
+        var log = (await w.Log(a2)).Changes;
+
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new EnableReplication(a2))).Step);
+
+        Assert.Equal((SiteMode.OpenIsolated, null), ((await w.Replication(a2)).Mode, (await w.Replication(a2)).PeerOf(siteB)));
+        Assert.Equal(log, (await w.Log(a2)).Changes);
+        await w.Elapse(PastTheAge);
+        Assert.Empty((await w.RunJob(a2, SiteJob.Retention)).PurgesIssued);
+        Assert.Empty((await w.RunJob(a2, SiteJob.ChangeLogPruning)).ChangesPruned);
+
+        await w.PutBack(beforePruning);
+        var enabled = await w.Act(new EnableReplication(a2) { StopBeforeReplay = true });
+        Assert.Equal((RestoreStep.Adopted, null), (enabled.Step, enabled.Refusal));
+        Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(siteB)?.Status);
+    }
+
+    /// <summary>A backup of A from before it registered B, a project that A wrote since and B has pruned, and B as it was before it pruned.</summary>
+    private static async Task<(BackupRef Backup, BackupRef BeforePruning)> PrunedAtBSinceABackupWithoutIt(SpecWorld w)
+    {
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        return (backup, (await PrunedAtB(w)).BeforePruning);
+    }
+
+    /// <summary>Whether the instance holds the audit event of a registration of its peer that it wrote in this stream.</summary>
+    private static async Task<bool> RegisteredUnder(SpecWorld w, SiteRef instance, OriginStream stream) =>
+        (await w.Registers(instance)).AuditEvents.Values.Any(e => e.Action == AuditActions.PeerChanged && e.Origin.Stream == stream);
 
     // ---- C-137 -----------------------------------------------------------------------------------
 

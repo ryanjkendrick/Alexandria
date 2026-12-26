@@ -87,6 +87,18 @@ internal static class Subjects
     public const string PurgesInTurn = "P1A-1/purges-in-turn";
 
     /// <summary>
+    /// Of the follow-up (decision 145): what an answer to the read-only incarnation call says of the peer's incarnations, as a
+    /// completion and an enabling take it in, where C-192 does not say.
+    /// </summary>
+    public const string PeersIncarnationsOfAnAnswer = "P1A-1/peers-incarnations-of-an-answer";
+
+    /// <summary>
+    /// As <see cref="PeersIncarnationsOfAnAnswer"/>: what the product did already, the site's own incarnations above all, which
+    /// an enabling and a completion that adopt nothing leave to the next exchange. No case says it of an enabling.
+    /// </summary>
+    public const string IncarnationsOfAnAnswerHeld = "P1A-1/incarnations-of-an-answer-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>
