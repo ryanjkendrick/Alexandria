@@ -85,8 +85,11 @@
 //   rule version (whichever side finds it), whichever instance of the peer answers it, and at a
 //   restore's, a completion's, an enabling's or a seed's read-only call refused as deregistered; a completed exchange answered by
 //   an old instance of the peer does not clear it (K-4, decision 82). A site loading a seed or
-//   restoring treats the refusal as not registered as a peer it cannot reach (I-6): it records
-//   nothing, and a seed then opens, not degraded. A rule version is below the other side's
+//   restoring, and one being enabled, treats the refusal as not registered as a peer it cannot reach
+//   (I-6): it records nothing, so it raises no alert and ends none, and a seed then opens, not
+//   degraded. A site that stops because it has gone back ends its alert of either refusal as it
+//   stops, whichever instance of the peer showed it and whichever side asked, and keeps the fence of
+//   a refusal as deregistered (I-10, decision 143). A rule version is below the other side's
 //   minimum (P-9, `RefusedRuleVersion`). Nothing else refuses an exchange.
 // - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
 //   withdrew N3). A responder that finds its own current incarnation in the retired map of the

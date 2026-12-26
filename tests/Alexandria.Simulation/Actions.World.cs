@@ -540,7 +540,9 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// registered where the peer's current incarnation answers, and leaves the fence until an exchange completes: where it
 /// enables the instance, where it is refused at pruned history, after which the instance may be enabled again, and where
 /// it finds that the instance has gone back. One refused at its fresh adoption keeps both alert and fence (K-4, I-9,
-/// decision 142). An enable refused at its fresh adoption reports the
+/// decision 142). One that the peer refuses as not registered is as one that cannot reach its peer: it records and stores
+/// nothing, raises no alert and ends none, and the instance stays as it was, open isolated;
+/// <see cref="RestoreReport.PeerResult"/> says which of the two it was (K-4, decision 143). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
 /// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
 /// (K-4, decision 95). An instance that has gone back, isolated or not, answers an enabling for that,
@@ -586,7 +588,13 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// the alert and leaves the fence, whatever becomes of the restore: only an exchange that completes lifts it, so an
 /// instance may open under it. An instance in maintenance shows no alert of it. A completion of a restore
 /// that had stopped asks nothing, and so records neither; one of a restore that learned in its replay that its
-/// incarnation is retired still asks while its mark is pending (K-4, decision 142).
+/// incarnation is retired still asks while its mark is pending (K-4, decision 142). What the peer answers the call is
+/// recorded also where the instance then adopts nothing, at the load and at each later attempt, so a backup of the
+/// instance holds it. A refusal as not registered is no answer: it raises no alert, ends none, and is as a peer out of
+/// reach. Where the peer reports a later incarnation of the site and the fresh adoption is refused, for the clock (T-5)
+/// or as any write may be, the completion reports <see cref="RestoreStep.Replaying"/> with that refusal, leaves the mark
+/// pending, and does not open degraded, whatever the operator has acknowledged; the alert has ended all the same (I-6,
+/// K-4, decision 143).
 /// A restore that rejoins, or an enabling, whose
 /// mark is reached but to which the peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>,
 /// or opens degraded where the operator acknowledged that at the load (I-6, I-10, decision 98).
@@ -639,6 +647,8 @@ public sealed record ForgeSeed(SeedRef Seed, EntityRef Generation, ValueList<Chu
 /// the load cannot reach, and the seed opens, not degraded (K-4, I-6).
 /// The load judges each chunk set the seed carries (G-8, decision 129), and its report names the generations of
 /// those at fault (<see cref="RestoreReport.ChunkSetsAtFault"/>), which the site holds as ones whose chunks it lacks.
+/// A generation whose recorded output is empty lacks nothing: it is held as empty, whatever chunks the seed carries for
+/// it, none of which is stored (G-6, G-8, decision 143).
 /// </summary>
 public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<RestoreReport>
 {

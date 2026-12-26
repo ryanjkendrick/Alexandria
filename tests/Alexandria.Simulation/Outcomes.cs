@@ -217,8 +217,9 @@ public enum ExchangeResult
     /// (K-4); it refuses the read-only incarnation call the same way. Distinct from
     /// <see cref="RefusedDeregistered"/>: the puller does not fence itself. A running puller treats
     /// the responder as unreachable for this exchange and raises
-    /// <see cref="AlertKind.PeerNotRegistered"/>; a site loading a seed or restoring treats the
-    /// refusal as a peer it cannot reach (I-6).
+    /// <see cref="AlertKind.PeerNotRegistered"/>; a site loading a seed or restoring, and one being
+    /// enabled, treats the refusal as a peer it cannot reach (I-6): to them it is no answer, and it
+    /// raises no alert and ends none (K-4, decision 143).
     /// </summary>
     NotRegistered,
 
@@ -267,10 +268,20 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
     public Refusal? Refusal { get; init; }
 
     /// <summary>
+    /// What the action's call to its peer came to, where the action made one and the host says it. Null means that it is
+    /// not said, and never that the peer was reached. An enabling whose peer is out of reach and one whose peer refuses it
+    /// as not registered both leave the instance open isolated, with no refusal and no alert, and this says which of the two
+    /// it was: <see cref="ExchangeResult.Unreachable"/> or <see cref="ExchangeResult.NotRegistered"/> (K-4, decision 143).
+    /// </summary>
+    public ExchangeResult? PeerResult { get; init; }
+
+    /// <summary>
     /// The generations whose chunk sets the load of a seed found at fault (G-8, decision 129): it loaded the row of
     /// each and stored neither its chunks nor the vectors on them. A generation for which the seed carries no chunk is
     /// not one, whatever the reason, and neither is one of which every chunk is null as a whole: it is held as a generation
-    /// whose chunks the site lacks, without the vectors on them (decision 142). The report of <see cref="SeedSite"/> gives them, whether or not it stops before
+    /// whose chunks the site lacks, without the vectors on them (decision 142). One whose recorded output is empty is named
+    /// where the seed carries a chunk for it that is not null as a whole, since no chunk gives that hash; named or not, it is
+    /// held as empty and not as one whose chunks the site lacks (decision 143). The report of <see cref="SeedSite"/> gives them, whether or not it stops before
     /// the replay; every other report, that of a restore and of a later completion, gives none.
     /// </summary>
     public ValueSet<EntityRef> ChunkSetsAtFault { get; init; } = ValueSet<EntityRef>.Empty;

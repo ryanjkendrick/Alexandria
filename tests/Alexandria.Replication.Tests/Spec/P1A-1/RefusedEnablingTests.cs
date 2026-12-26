@@ -212,7 +212,7 @@ public sealed class RefusedEnablingTests
     /// An instance of A restored beside the one that runs, which B has heard of, and which was then put back to before B's
     /// answer had made it register B.
     /// </summary>
-    private static async Task<SiteRef> PutBackToBeforeItRegisteredB(SpecWorld w)
+    internal static async Task<SiteRef> PutBackToBeforeItRegisteredB(SpecWorld w)
     {
         var backup = await w.TakeBackup(w.A);
         await w.Cut(w.A, w.B);
