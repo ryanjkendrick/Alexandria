@@ -153,7 +153,8 @@ internal static class IdentityRules
 
     /// <summary>
     /// A principal: a local one, made at one site (N-1), or a directory one, whose identifier is
-    /// derived and which two sites can create (N-2); its name and its disabled flag are registers.
+    /// derived and which two sites can create (N-2); its name and its disabled flag are registers, and
+    /// the flag has no HLC where the creation did not give it (R-2).
     /// </summary>
     private static Task<ChangeDisposition> CreatePrincipal(IRuleContext context, ChangeEnvelope change)
     {
@@ -166,8 +167,8 @@ internal static class IdentityRules
             IdentityProvider = p.IdentityProvider,
             Realm = p.Realm,
             ExternalId = p.ExternalId,
-            IsDisabled = p.IsDisabled,
-            FieldHlcs = Clocks(change.Hlc, nameof(PrincipalRow.DisplayName), nameof(PrincipalRow.IsDisabled)),
+            IsDisabled = p.IsDisabled?.Value ?? false,
+            FieldHlcs = Clocks(change.Hlc, (nameof(PrincipalRow.DisplayName), true), (nameof(PrincipalRow.IsDisabled), p.IsDisabled is not null)),
             UpdatedHlc = change.Hlc,
             OriginHlc = change.Hlc,
             Origin = change.Coordinates,
@@ -182,7 +183,7 @@ internal static class IdentityRules
             change.EntityId,
             change,
             row,
-            (held, written) => MergePrincipal(held, written.OriginHlc, new PrincipalUpdatePayload(new(written.DisplayName), new(written.IsDisabled))),
+            (held, written) => MergePrincipal(held, written.OriginHlc, new PrincipalUpdatePayload(new(p.DisplayName), p.IsDisabled)),
             (held, written) => held with
             {
                 Kind = written.Kind,
@@ -211,7 +212,10 @@ internal static class IdentityRules
         return (row with { FieldHlcs = m.FieldHlcs, UpdatedHlc = m.Highest }, m.HeldThisWrite);
     }
 
-    /// <summary>A local credential, keyed by its principal so that two creations are one row (N-2); each field a register (R-2).</summary>
+    /// <summary>
+    /// A local credential, keyed by its principal so that two creations are one row (N-2); each field a
+    /// register (R-2), and one the creation was given no value for reads as its default and has no HLC.
+    /// </summary>
     private static Task<ChangeDisposition> CreateCredential(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<LocalCredentialPayload>(change);
@@ -219,17 +223,17 @@ internal static class IdentityRules
         {
             PrincipalId = change.EntityId,
             SignInName = p.SignInName,
-            PasswordHash = p.PasswordHash,
-            IsEnabled = p.IsEnabled,
-            IsBreakGlass = p.IsBreakGlass,
-            MustChangePassword = p.MustChangePassword,
+            PasswordHash = p.PasswordHash?.Value ?? string.Empty,
+            IsEnabled = p.IsEnabled?.Value ?? true,
+            IsBreakGlass = p.IsBreakGlass?.Value ?? false,
+            MustChangePassword = p.MustChangePassword?.Value ?? false,
             FieldHlcs = Clocks(
                 change.Hlc,
-                nameof(LocalCredentialRow.PasswordHash),
-                nameof(LocalCredentialRow.IsEnabled),
-                nameof(LocalCredentialRow.IsBreakGlass),
-                nameof(LocalCredentialRow.MustChangePassword),
-                nameof(LocalCredentialRow.SignInName)),
+                (nameof(LocalCredentialRow.PasswordHash), p.PasswordHash is not null),
+                (nameof(LocalCredentialRow.IsEnabled), p.IsEnabled is not null),
+                (nameof(LocalCredentialRow.IsBreakGlass), p.IsBreakGlass is not null),
+                (nameof(LocalCredentialRow.MustChangePassword), p.MustChangePassword is not null),
+                (nameof(LocalCredentialRow.SignInName), p.SignInName is not null)),
             UpdatedHlc = change.Hlc,
             OriginHlc = change.Hlc,
             Origin = change.Coordinates,
@@ -243,7 +247,7 @@ internal static class IdentityRules
                 held,
                 written.OriginHlc,
                 new LocalCredentialUpdatePayload(
-                    new(written.PasswordHash), new(written.IsEnabled), new(written.IsBreakGlass), new(written.MustChangePassword), new(written.SignInName))),
+                    p.PasswordHash, p.IsEnabled, p.IsBreakGlass, p.MustChangePassword, p.SignInName is { } name ? new(name) : null)),
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc });
     }
 
@@ -329,5 +333,9 @@ internal static class IdentityRules
 
     /// <summary>The field clocks of a row created with every named field at one HLC (T-2).</summary>
     public static ValueMap<string, Hlc> Clocks(Hlc hlc, params string[] fields) => new(fields.Select(f => KeyValuePair.Create(f, hlc)));
+
+    /// <summary>The field clocks of a row whose creation gave some of its registers: those have its HLC, and the others none (R-2).</summary>
+    public static ValueMap<string, Hlc> Clocks(Hlc hlc, params (string Name, bool Given)[] fields) =>
+        Clocks(hlc, [.. fields.Where(f => f.Given).Select(f => f.Name)]);
 
 }

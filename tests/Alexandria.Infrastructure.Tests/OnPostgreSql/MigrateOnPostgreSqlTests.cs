@@ -17,6 +17,10 @@ public sealed class MigrateOnPostgreSqlTests
 {
     private const string History = "SELECT count(*) FROM \"__EFMigrationsHistory\"";
 
+    /// <summary>The framework's history as it makes it, before anything is written to it.</summary>
+    private const string EmptyHistory =
+        "CREATE TABLE \"__EFMigrationsHistory\" (\"MigrationId\" character varying(150) NOT NULL CONSTRAINT \"PK___EFMigrationsHistory\" PRIMARY KEY, \"ProductVersion\" character varying(32) NOT NULL)";
+
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(120);
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -71,13 +75,43 @@ public sealed class MigrateOnPostgreSqlTests
         Assert.Equal((tables, rows), (await PostgreSqlOnly.Scalar(database, Tables), await PostgreSqlOnly.Scalar(database, Rows)));
     }
 
-    // The history is emptied, so that something is pending: the framework then asks for a lock the reader withholds.
+    // Decision 133: tables beside a history with no line in it, or beside none.
+    [Theory(Skip = PostgreSqlOnly.Reason, SkipUnless = nameof(PostgreSqlOnly.Configured), SkipType = typeof(PostgreSqlOnly))]
+    [InlineData("CREATE TABLE \"Notes\" (\"Text\" text)")]
+    [InlineData("CREATE TABLE \"Notes\" (\"Text\" text); " + EmptyHistory)]
+    [InlineData("CREATE SCHEMA \"other\"; CREATE TABLE \"other\".\"Notes\" (\"Text\" text); " + EmptyHistory)]
+    [InlineData("CREATE VIEW \"Notes\" AS SELECT 1 AS \"One\"")]
+    public async Task Tables_beside_no_migration_in_the_history_are_refused_and_nothing_is_made(string made)
+    {
+        await using var database = await StoreDatabase.OpenPostgreSql();
+        await PostgreSqlOnly.Execute(database, made);
+        const string Relations = "SELECT string_agg(relname, '|' ORDER BY relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace";
+        var before = await PostgreSqlOnly.Scalar(database, Relations);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Migrate(database.Settings));
+
+        Assert.Contains("no migration in its history", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, await PostgreSqlOnly.Scalar(database, Relations));
+    }
+
+    [Fact(Skip = PostgreSqlOnly.Reason, SkipUnless = nameof(PostgreSqlOnly.Configured), SkipType = typeof(PostgreSqlOnly))]
+    public async Task The_frameworks_empty_history_alone_is_a_migration_that_was_stopped_and_it_is_run_again()
+    {
+        await using var database = await StoreDatabase.OpenPostgreSql();
+        await PostgreSqlOnly.Execute(database, EmptyHistory);
+
+        await Migrate(database.Settings);
+
+        Assert.Equal(1L, await PostgreSqlOnly.Scalar(database, History));
+        Assert.Equal(0L, await PostgreSqlOnly.Scalar(database, "SELECT count(*) FROM \"Change\""));
+    }
+
+    // The history is there alone and empty, so that something is pending: the framework then asks for a lock the reader withholds.
     [Fact(Skip = PostgreSqlOnly.Reason, SkipUnless = nameof(PostgreSqlOnly.Configured), SkipType = typeof(PostgreSqlOnly))]
     public async Task A_migration_that_cannot_have_its_lock_in_time_ends_in_the_retryable_error()
     {
         await using var database = await StoreDatabase.OpenPostgreSql();
-        await Migrate(database.Settings);
-        await PostgreSqlOnly.Execute(database, "DELETE FROM \"__EFMigrationsHistory\"");
+        await PostgreSqlOnly.Execute(database, EmptyHistory);
         await using var reader = await ReadsTheHistory(database);
 
         var error = await Assert.ThrowsAsync<CounterUnavailableException>(

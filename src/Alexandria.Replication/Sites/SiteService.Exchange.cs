@@ -183,7 +183,8 @@ public sealed partial class SiteService
         switch (await Ask(link, request, cancellationToken))
         {
             case PullAnswer answer:
-                return await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
+                var (handshake, turns) = await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
+                return await JudgeOn(handshake, turns, cancellationToken);
             case RefusedAnswer refused:
                 return new HandshakeResult(await Refused(peer, refused, cancellationToken));
             default:
@@ -192,9 +193,35 @@ public sealed partial class SiteService
     }
 
     /// <summary>
+    /// The parts of a handshake's judging after the one the handshake itself committed (X-4, D-5; decision
+    /// 139), until every change that waited has had its turn. An instance that has gone back meanwhile judges no
+    /// more and takes no further part in the exchange (I-10).
+    /// </summary>
+    private async Task<HandshakeResult> JudgeOn(HandshakeResult handshake, BufferTurns turns, CancellationToken cancellationToken)
+    {
+        while (!turns.AreOver)
+        {
+            var part = await JudgePart(turns, cancellationToken);
+            if (part.TookNoPart)
+            {
+                return handshake with { Outcome = ExchangeOutcome.Unreachable, Streams = [] };
+            }
+
+            handshake = handshake with { FromBuffer = [.. handshake.FromBuffer, .. part.FromBuffer] };
+            turns = part.Next;
+        }
+
+        return handshake;
+    }
+
+    private Task<JudgingPart.Result> JudgePart(BufferTurns turns, CancellationToken cancellationToken) =>
+        _transactions.Run(
+            new JudgingPart(turns, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime), cancellationToken);
+
+    /// <summary>
     /// Asks for the next changes of one stream after what this site has received, none above
-    /// <paramref name="through"/>, at most <paramref name="limit"/>, and applies them as one batch in
-    /// one transaction (D-7). Called again with a link that replays earlier answers, it receives them
+    /// <paramref name="through"/>, at most <paramref name="limit"/>, and applies them as one batch
+    /// (<see cref="ApplyBatch"/>). Called again with a link that replays earlier answers, it receives them
     /// again, and admission skips what it holds. It may be called with no handshake before it, so it
     /// judges for itself whether this site takes part: an instance that has adopted nothing, has gone
     /// back, or otherwise takes part in no exchange asks nothing. The request names the change received at
@@ -270,8 +297,10 @@ public sealed partial class SiteService
     /// Applies the changes of one batch, in order: a purge in a transaction of its own, the applier
     /// committing what came before it and starting again after it (X-4; replication document, step
     /// 4), so that a purge's removals never share a transaction with other changes, and a long run of
-    /// purges holds the exclusion one purge at a time. A change rejected as above a fence ends the
-    /// batch, as it ends a transaction. An observer is told of each change as counted in the whole
+    /// purges holds the exclusion one purge at a time. What the stream has deferred for skew is judged again
+    /// before the batch, once, and in the same way where that releases a purge: in transactions that go
+    /// before the batch's own, and of which only the last, with no purge in it, is shared with changes of the
+    /// batch. A change rejected as above a fence ends the batch, as it ends a transaction. An observer is told of each change as counted in the whole
     /// batch.
     /// </summary>
     private async Task<PullResult> ApplyBatch(
@@ -302,20 +331,32 @@ public sealed partial class SiteService
         }
 
         var offset = 0;
+        BufferTurns? turns = null;
         foreach (var segment in segments)
         {
             var counted = observer is null ? null : new CountedObserver(observer, offset, changes.Count);
-            var applied = await _transactions.Run(
-                new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted) { Admits = admits },
-                cancellationToken);
-            if (applied.TookNoPart)
+            BatchResult applied;
+            do
             {
-                // I-10 (finding 162): the instance stopped while the batch was in flight.
-                return new PullResult(ExchangeOutcome.Unreachable, received, fromBuffer);
+                applied = await _transactions.Run(
+                    new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted)
+                    {
+                        Admits = admits,
+                        Turns = turns,
+                    },
+                    cancellationToken);
+                if (applied.TookNoPart)
+                {
+                    // I-10 (finding 162): the instance stopped while the batch was in flight.
+                    return new PullResult(ExchangeOutcome.Unreachable, received, fromBuffer);
+                }
+
+                turns = applied.Turns;
+                fromBuffer.AddRange(applied.FromBuffer);
             }
+            while (applied.EndedBeforeBatch);
 
             received.AddRange(applied.Received);
-            fromBuffer.AddRange(applied.FromBuffer);
             offset += segment.Count;
             if (applied.Received.Count < segment.Count
                 || applied.Received.LastOrDefault()?.Disposition is { Kind: DispositionKind.Rejected, Rejection: RejectionReason.AboveFence })
@@ -589,6 +630,21 @@ public sealed partial class SiteService
     }
 
     /// <summary>
+    /// Whether this site knows the sender of a message that it refuses for its rule version to be an old
+    /// instance of the peer (K-2, P-9; decision 137), by what it knows now, since such a message is merged
+    /// into nothing: only then are the versions in it not recorded. A sender whose incarnation this site has
+    /// not heard of, as of a peer restored onto an older build, counts as any other, and so does a message
+    /// that names none.
+    /// </summary>
+    private static async Task<bool> KnownAsOldInstance(ISiteReader reader, SiteId peer, IncarnationId? reporter, CancellationToken cancellationToken) =>
+        reporter is { } incarnation
+        && await reader.Find<SiteRow>(new EntityId(peer.Value), cancellationToken) is { } site
+        && site.RetiredIncarnations.ContainsKey(incarnation);
+
+    private static ReplicationPeerRow WithVersions(ReplicationPeerRow row, RulesStated rules) =>
+        row with { LastReportedRuleVersion = rules.Current, LastReportedMinimumRuleVersion = rules.MinimumCompatible };
+
+    /// <summary>
     /// K-1 (decision 102, case C-142): the one thing kept of a report from an older instance of the
     /// peer, on either side of an exchange, once what the message says of incarnations is merged:
     /// from where that instance serves the stream it writes under itself, which the message names,
@@ -634,16 +690,20 @@ public sealed partial class SiteService
         }
     }
 
-    /// <summary>The handshake's answer evaluated by the puller, all under the exclusion.</summary>
-    private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<HandshakeResult>
+    /// <summary>
+    /// The handshake's answer evaluated by the puller, all under the exclusion, and the first part of the
+    /// judging of its buffer, up to the first purge that is released: the turns after it come in transactions of
+    /// their own (<see cref="JudgeOn"/>). A handshake that releases no purge has this one transaction.
+    /// </summary>
+    private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<(HandshakeResult Result, BufferTurns Turns)>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<HandshakeResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        public async Task<TransactionEnd<(HandshakeResult Result, BufferTurns Turns)>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             if (counter?.Incarnation is null || TakesNoPart(await writer.State(cancellationToken)))
             {
-                return TransactionEnd<HandshakeResult>.RolledBack(new HandshakeResult(ExchangeOutcome.Unreachable));
+                return TransactionEnd<(HandshakeResult, BufferTurns)>.RolledBack((new HandshakeResult(ExchangeOutcome.Unreachable), BufferTurns.None));
             }
 
             var environment = site._environment;
@@ -659,34 +719,28 @@ public sealed partial class SiteService
                 // answer of another kind than the refusal as deregistered, and ends its alert.
                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
                 await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
-                return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.GoneBack), null);
+                return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((new HandshakeResult(ExchangeOutcome.GoneBack), BufferTurns.None), null);
             }
 
             var now = environment.Now();
             var row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
             if (RulesStated.Of(site._build.Rules).Refuses(answer.Rules))
             {
-                // P-9's refusal merges nothing: the answer's versions are kept or not by what this
-                // site knows now, as any report of the peer.
-                if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
+                // P-9's refusal merges nothing, and keeps of the answer only its versions, unless its
+                // sender is known here to be an old instance of the peer (K-2, decision 137). Whichever
+                // instance answered, the refusal takes the place of the one before it, as deregistered or
+                // as not registered, and ends its alert (K-4); the fence of the former stands.
+                if (row is not null)
                 {
-                    if (row is not null)
-                    {
-                        await writer.Put(
-                            row with { LastError = PeerError.RuleVersion, LastReportedRuleVersion = answer.Rules.Current, LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible },
-                            cancellationToken);
-                    }
-                    else
-                    {
-                        await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
-                    }
+                    var refused = await KnownAsOldInstance(writer, peer, answer.Reporter, cancellationToken) ? row : WithVersions(row, answer.Rules);
+                    await writer.Put(refused with { LastError = PeerError.RuleVersion }, cancellationToken);
                 }
                 else
                 {
-                    await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+                    await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
                 }
 
-                return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
+                return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), BufferTurns.None), null);
             }
 
             // I-10, I-6 (decision 98): a report of the peer's current incarnation, as this site knew it
@@ -772,18 +826,18 @@ public sealed partial class SiteService
             await StopReplayAtPrunedHistory(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
-            var fromBuffer = await receiver.JudgeBufferAgain();
+            var (turns, released) = await receiver.Take(await receiver.TurnsOfAll(), alone: false);
+            var waited = await receiver.JudgeWaitingAgain();
             await receiver.UpdateWatermarks();
             await receiver.RefreshActivity();
-            return TransactionEnd<HandshakeResult>.Committed(
-                new HandshakeResult(ExchangeOutcome.Completed)
-                {
-                    Streams = streams,
-                    FromBuffer = fromBuffer,
-                    ResponderFenced = answer.Fenced,
-                    PullerFenced = pullerFenced,
-                },
-                context.Counter);
+            var result = new HandshakeResult(ExchangeOutcome.Completed)
+            {
+                Streams = streams,
+                FromBuffer = [.. released, .. waited],
+                ResponderFenced = answer.Fenced,
+                PullerFenced = pullerFenced,
+            };
+            return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((result, turns), context.Counter);
         }
 
         /// <summary>
@@ -1256,13 +1310,11 @@ public sealed partial class SiteService
             {
                 // P-9's refusal merges nothing, and keeps of the refused request only the caller's
                 // rule versions, so that the alert can stand: not its acknowledgement, nor what it
-                // says of incarnations (decision 53, the fuzzer's 113). They are kept or not by what
-                // this site knows now, as any report of the peer.
-                if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
+                // says of incarnations (decision 53, the fuzzer's 113). They are kept unless this site
+                // knows the caller to be an old instance of the peer (K-2, decision 137).
+                if (row is not null && !await KnownAsOldInstance(writer, caller, request.Reporter, cancellationToken))
                 {
-                    await writer.Put(
-                        row with { LastReportedRuleVersion = request.Rules.Current, LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible },
-                        cancellationToken);
+                    await writer.Put(WithVersions(row, request.Rules), cancellationToken);
                 }
 
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.RuleVersion) { Rules = rules }, null);

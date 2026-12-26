@@ -7,8 +7,8 @@ namespace Alexandria.Replication.Apply;
 
 /// <summary>
 /// Reads the payload of a change for its rule, strictly: a member of the wrong JSON type, a value
-/// its converter refuses, a null where the payload's type allows none, a constructor parameter left
-/// out, or a member this build does not know, at any depth, makes the payload unreadable. A member
+/// its converter refuses, a null where the payload's type allows none, as an entry of a list, a set or a map
+/// too, a constructor parameter left out, or a member this build does not know, at any depth, makes the payload unreadable. A member
 /// a later build added is one this build cannot apply: applied without it, the change would leave
 /// that field different here for good. A change of a known type whose payload this build cannot
 /// read is one it does not know how to apply: judgement buffers it as unknown (D-9), never drops

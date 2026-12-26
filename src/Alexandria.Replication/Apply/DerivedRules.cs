@@ -77,24 +77,38 @@ internal static class DerivedRules
 /// discarded (derived rows replaced, K-3), and both outcomes record that two texts met here, which
 /// the alert of G-3 names. A site holds chunks only under the hash its row records (G-8), so a
 /// publication whose chunks do not give the hash it carries, or have not the form a site publishes, is
-/// rejected before any of that, and nothing of it is stored in these rows (D-7).
+/// rejected before any of that, and nothing of it is stored in these rows (D-7); and so is one that
+/// contradicts itself, holds a text that R-9 refuses, or gives another page or document than its source has.
 /// </summary>
 internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGeneration, OperationKind.PublishGeneration, ScopeRow.DerivedData)
 {
     public override IReadOnlyList<EntityKind> ReplacesDerivedRowsOf { get; } = [EntityKind.Chunk, EntityKind.Embedding];
 
     /// <summary>
-    /// A publication reads when its payload does, no chunk or heading in it is null, and its purge scope
-    /// names what it is about. Whether its chunks have the form a site publishes and give the hash it carries is
-    /// judged by the rule itself (D-7): no later build would find that they do, so waiting for one would be
-    /// for good.
+    /// A publication reads when its payload does, in which no chunk or heading is null. Whether it agrees
+    /// with itself, and its chunks have the form a site publishes and give the hash it carries, is judged
+    /// apart (D-7): no later build would find that they do, so waiting for one would be for good.
     /// </summary>
     public override bool CanRead(ChangeEnvelope change) =>
-        PayloadReader.CanRead<GenerationPayload>(change)
-        && Payload<GenerationPayload>(change) is var p
-        && p.Chunks.All(c => c is not null && c.Heading.All(h => h is not null))
-        && change.PurgeScope.Contains(p.Source)
-        && change.PurgeScope.Contains(p.Root);
+        PayloadReader.CanRead<GenerationPayload>(change);
+
+    /// <summary>Its scope names its source and the page or document it gives, and its identifier is of what it gives (X-9, G-1).</summary>
+    public override bool ContradictsItself(ChangeEnvelope change) =>
+        Payload<GenerationPayload>(change) is var p
+        && (!change.PurgeScope.Contains(p.Source)
+            || !change.PurgeScope.Contains(p.Root)
+            || change.EntityId != DerivedIds.Generation(p.Source, p.ExtractorVersion, p.ChunkerVersion, p.ConfigId));
+
+    /// <summary>The form of G-3, a text that R-9 refuses, the hash, and the page or document the source has, in that order (D-7).</summary>
+    public override async Task<RejectionReason?> Refuses(IRuleContext context, ChangeEnvelope change)
+    {
+        var p = Payload<GenerationPayload>(change);
+        return !p.Chunks.All(ChunkContent.IsWhole) ? RejectionReason.MalformedChunk
+            : p.Chunks.Any(RefusedText.IsIn) ? RejectionReason.Fault
+            : GenerationOutput.OfChunks(p.Chunks) != p.OutputHash ? RejectionReason.WrongOutputHash
+            : await SourceOrigin.HasOtherRoot(context, p.Source, p.Root) ? RejectionReason.Fault
+            : null;
+    }
 
     /// <summary>Every publication creates or contests the row; it needs only its source (D-1).</summary>
     public override bool IsCreation(ChangeEnvelope change) => true;
@@ -104,16 +118,6 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(change);
         var p = Payload<GenerationPayload>(change);
-        if (!p.Chunks.All(ChunkContent.IsWhole))
-        {
-            return ChangeDisposition.Rejected(RejectionReason.MalformedChunk);
-        }
-
-        if (GenerationOutput.OfChunks(p.Chunks) != p.OutputHash)
-        {
-            return ChangeDisposition.Rejected(RejectionReason.WrongOutputHash);
-        }
-
         var held = await context.Find<DerivationGenerationRow>(change.EntityId);
         if (held is null)
         {
@@ -226,11 +230,31 @@ internal sealed class EmbeddingSetRule() : ChangeRule(EntityKind.EmbeddingSet, O
 {
     public override IReadOnlyList<EntityKind> ReplacesDerivedRowsOf { get; } = [EntityKind.Embedding];
 
+    /// <summary>A set reads when its payload does, in which no vector is null.</summary>
     public override bool CanRead(ChangeEnvelope change) =>
-        PayloadReader.CanRead<EmbeddingSetPayload>(change)
-        && Payload<EmbeddingSetPayload>(change) is var p
-        && change.EntityId == DerivedIds.EmbeddingSet(p.GenerationId, p.SpaceId)
-        && change.PurgeScope.Contains(p.Source);
+        PayloadReader.CanRead<EmbeddingSetPayload>(change);
+
+    /// <summary>
+    /// Its scope names its source and the page or document it gives, its generation is the one of the
+    /// source, versions and configuration it gives, and its identifier is of its generation and space (X-9,
+    /// G-1, N-2).
+    /// </summary>
+    public override bool ContradictsItself(ChangeEnvelope change) =>
+        Payload<EmbeddingSetPayload>(change) is var p
+        && (!change.PurgeScope.Contains(p.Source)
+            || !change.PurgeScope.Contains(p.Root)
+            || p.GenerationId != DerivedIds.Generation(p.Source, p.ExtractorVersion, p.ChunkerVersion, p.ConfigId)
+            || change.EntityId != DerivedIds.EmbeddingSet(p.GenerationId, p.SpaceId));
+
+    /// <summary>
+    /// The page or document it gives is held to the one its source's row has, after step 2 of D-4 and before
+    /// step 3 (D-7). The generation's row is not asked: it may not be here yet.
+    /// </summary>
+    public override async Task<RejectionReason?> Refuses(IRuleContext context, ChangeEnvelope change)
+    {
+        var p = Payload<EmbeddingSetPayload>(change);
+        return await SourceOrigin.HasOtherRoot(context, p.Source, p.Root) ? RejectionReason.Fault : null;
+    }
 
     /// <summary>A set has no row of its own to need (D-1): its dependencies are its source and its space.</summary>
     public override bool IsCreation(ChangeEnvelope change) => true;
@@ -390,9 +414,35 @@ internal static class EmbeddingSets
     }
 }
 
-/// <summary>The origin site of a source (G-3, G-4): the site its row's coordinates name.</summary>
+/// <summary>
+/// What a source's row says of it: its origin site (G-3, G-4), the site its row's coordinates name, and
+/// the page or document it belongs to (X-9), which never changes.
+/// </summary>
 internal static class SourceOrigin
 {
+    /// <summary>The page or document the source belongs to, by its row; null when this site holds no row of it, or only a stub.</summary>
+    public static async Task<EntityRef?> RootOf(IDerivedReads rows, EntityRef source)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        if (source.Kind == EntityKind.PageRevision)
+        {
+            return await rows.Find<PageRevisionRow>(source.Id) is { IsStub: false } revision ? new EntityRef(EntityKind.Page, revision.PageId) : null;
+        }
+
+        if (source.Kind == EntityKind.DocumentVersion)
+        {
+            return await rows.Find<DocumentVersionRow>(source.Id) is { IsStub: false } version ? new EntityRef(EntityKind.Document, version.DocumentId) : null;
+        }
+
+        return source.Kind == EntityKind.Attachment && await rows.Find<AttachmentRow>(source.Id) is { } attachment
+            ? new EntityRef(EntityKind.Page, attachment.PageId)
+            : null;
+    }
+
+    /// <summary>Whether the source's row, which the dependency check has found here, has another page or document than <paramref name="given"/> (D-7).</summary>
+    public static async Task<bool> HasOtherRoot(IDerivedReads rows, EntityRef source, EntityRef given) =>
+        await RootOf(rows, source) is { } root && root != given;
+
     public static async Task<SiteId?> Of(IDerivedReads rows, EntityRef source)
     {
         ReplicatedRow? row = source.Kind == EntityKind.PageRevision ? await rows.Find<PageRevisionRow>(source.Id)

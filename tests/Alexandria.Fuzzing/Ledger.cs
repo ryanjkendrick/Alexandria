@@ -224,6 +224,9 @@ public sealed class Ledger
                         && cursors.TryGetValue(n.Envelope.Coordinates.Stream, out var through) && n.Envelope.Coordinates.Sequence <= through)],
                 };
                 return;
+            case ForgeSeed forged when outcome is SeedRef altered && _seeds.TryGetValue(forged.Seed, out var carried):
+                _seeds[altered] = carried.Copy(); // only the texts of a generation's chunks are another's
+                return;
             case PutBack put when _backups.TryGetValue(put.Backup, out var from):
                 {
                     var holding = HoldingOf(put.Backup.Site);

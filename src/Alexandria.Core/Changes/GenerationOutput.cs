@@ -26,6 +26,17 @@ public static class GenerationOutput
     public static bool HasChunks(ContentHash outputHash) => outputHash != EmptyOutputHash;
 
     /// <summary>
+    /// Whether the chunks may be stored under a row that records <paramref name="outputHash"/> (G-8): each
+    /// has the form of G-3, no text in them is one that R-9 refuses, and they give that hash. Asked in that
+    /// order, since a null, or a text with half a surrogate pair, has no hash.
+    /// </summary>
+    public static bool IsOf(ContentHash outputHash, IReadOnlyList<ChunkContent?> chunks)
+    {
+        ArgumentNullException.ThrowIfNull(chunks);
+        return chunks.All(ChunkContent.IsWhole) && !chunks.Any(c => RefusedText.IsIn(c!)) && OfChunks(chunks!) == outputHash;
+    }
+
+    /// <summary>
     /// The full SHA-256 of a generation's chunks, in the bytes the data model gives (decision 109): for
     /// each chunk in ordinal order its ordinal, from 0; its text; the number of its headings and each of
     /// them; its location's scheme version; and the page (0 where there is none), the block and the offset
@@ -56,6 +67,19 @@ public static class GenerationOutput
         }
 
         return ContentHash.FromBytes(hash.GetHashAndReset());
+    }
+
+    /// <summary>
+    /// The hash of chunks that a database holds, whatever became of them there: null where a null stands in
+    /// them or a text is one that R-9 refuses, which have no hash that a site takes.
+    /// </summary>
+    public static ContentHash? OfHeld(IReadOnlyList<ChunkContent> chunks)
+    {
+        ArgumentNullException.ThrowIfNull(chunks);
+        return chunks.All(c => c is { Text: not null, Heading: not null, Location: { Start.Block: not null, End.Block: not null } }
+                && c.Heading.All(h => h is not null) && !RefusedText.IsIn(c))
+            ? OfChunks(chunks)
+            : null;
     }
 
     /// <summary>The output hash of the chunks that bare texts stand for (<see cref="ChunkContent.OfText"/>).</summary>

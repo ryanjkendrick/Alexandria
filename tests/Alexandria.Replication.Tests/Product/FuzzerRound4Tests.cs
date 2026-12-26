@@ -326,8 +326,8 @@ public sealed class FuzzerRound4Tests
     // 70 (T-3, N-2, N-3, R-1; decision 50): identifiers are ordered as RFC 9562 byte strings, which
     // breaks the tie between two HLCs equal in time and counter. In this world B's identifier is the
     // lower, so A's creation of a project's policy row is the higher write of the two: at B it is
-    // applied and the registers take its HLC; at A, B's creation is applied for its coordinates, the
-    // lowest site's (N-3), and the registers keep A's HLC. Both sites end with A's.
+    // applied and the register takes its HLC; at A, B's creation is applied for its coordinates, the
+    // lowest site's (N-3), and the register keeps A's HLC. Both sites end with A's.
     [Fact]
     public async Task Finding_70_two_creations_equal_in_time_and_counter_are_ordered_by_the_sites_identifiers()
     {
@@ -338,7 +338,7 @@ public sealed class FuzzerRound4Tests
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
         await w.Settle();
         var atA = await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }));
-        var atB = await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project)));
+        var atB = await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }));
         var hlcA = atA.Hlc!.Value;
         var hlcB = atB.Hlc!.Value;
         AssertSetup(hlcA.PhysicalMilliseconds == hlcB.PhysicalMilliseconds && hlcA.Logical == hlcB.Logical, "the two creations to be equal in time and counter");
@@ -350,7 +350,7 @@ public sealed class FuzzerRound4Tests
         foreach (var site in new[] { w.A, w.B })
         {
             var policy = (await w.Registers(site)).ProjectModelPolicies[project.Id];
-            Assert.Equal((hlcA, hlcA), (policy.IsRestricted.Hlc, policy.DefaultProfile.Hlc));
+            Assert.Equal(new Register<bool>(false, hlcA), policy.IsRestricted);
         }
     }
 

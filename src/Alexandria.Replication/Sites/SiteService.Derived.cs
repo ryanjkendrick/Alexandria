@@ -26,7 +26,11 @@ public sealed record CollectionResult(IReadOnlyList<EntityRef> Collected, IReadO
 public sealed record ReconcilerResult(IReadOnlyList<SourceSpace> VectorsRemoved, IReadOnlyList<SourceSpace> Queued, IReadOnlyList<ReceivedChange> FromBuffer);
 
 /// <summary>What this site holds of one generation: whether its chunks, under what hash they are, and whether its full-text entries (G-6, G-8).</summary>
-public sealed record HeldGenerationObservation(EntityRef Generation, bool ChunksPresent, bool FullTextIndexed, ContentHash? ChunksHash);
+public sealed record HeldGenerationObservation(EntityRef Generation, bool ChunksPresent, bool FullTextIndexed, ContentHash? ChunksHash)
+{
+    /// <summary>The chunks held, in ordinal order; null where this site holds none of the generation.</summary>
+    public IReadOnlyList<ChunkContent>? Chunks { get; init; }
+}
 
 /// <summary>A source's semantically active generation in a space at this site (P-8, G-6).</summary>
 public sealed record SemanticallyActiveObservation(SourceSpace Key, EntityRef Generation);
@@ -158,8 +162,15 @@ public sealed partial class SiteService
                     foreach (var generation in generations)
                     {
                         var present = await reader.GenerationStore(generation.Id, cancellationToken) is { ChunksPresent: true };
-                        var hash = present ? GenerationOutput.OfChunks((await reader.ChunksOf(generation.Id, cancellationToken)).Select(c => c.Content)) : (ContentHash?)null;
-                        held.Add(new HeldGenerationObservation(generation.Entity, present, present && DerivedFacts.FullTextIndexed(facts, lexical, generation), hash));
+                        var chunks = present ? (await reader.ChunksOf(generation.Id, cancellationToken)).Select(c => c.Content).ToList() : null;
+                        held.Add(new HeldGenerationObservation(
+                            generation.Entity,
+                            present,
+                            present && DerivedFacts.FullTextIndexed(facts, lexical, generation),
+                            chunks is null ? null : GenerationOutput.OfHeld(chunks))
+                        {
+                            Chunks = chunks,
+                        });
                     }
 
                     foreach (var (space, generation) in await DerivedFacts.SemanticallyActive(rows, generations, configuration))
@@ -235,7 +246,7 @@ public sealed partial class SiteService
             }
 
             var chunks = (await reader.ChunksOf(row.Id, cancellationToken)).Select(c => c.Content).ToList();
-            if (GenerationOutput.OfChunks(chunks) == row.OutputHash)
+            if (GenerationOutput.OfHeld(chunks) == row.OutputHash)
             {
                 served.Add(new ServedChunkSet(row.Id, row.OutputHash, chunks));
             }
@@ -246,7 +257,7 @@ public sealed partial class SiteService
 
     /// <summary>
     /// The puller's side of G-8, under the exclusion: each chunk set served is stored only where its
-    /// chunks are whole and hash to the hash the row here records, and only while this site still lacks the
+    /// chunks may be held under the hash the row here records (<see cref="GenerationOutput.IsOf"/>), and only while this site still lacks the
     /// chunks; each other asked for is recorded as one the peer could not supply, which the alert of
     /// G-8 reads. The sets waiting for a generation of a source whose chunks arrived are judged again
     /// (D-4).
@@ -275,8 +286,7 @@ public sealed partial class SiteService
                 }
 
                 var set = served.FirstOrDefault(s => s?.Generation == row.Id);
-                if (set is { Chunks: not null } && set.OutputHash == row.OutputHash && set.Chunks.All(ChunkContent.IsWhole)
-                    && GenerationOutput.OfChunks(set.Chunks) == row.OutputHash)
+                if (set is { Chunks: not null } && set.OutputHash == row.OutputHash && GenerationOutput.IsOf(row.OutputHash, set.Chunks))
                 {
                     foreach (var (chunk, ordinal) in set.Chunks.Select((chunk, ordinal) => (chunk, ordinal)))
                     {
@@ -317,7 +327,7 @@ public sealed partial class SiteService
     private async Task<IReadOnlyList<ReceivedChange>> SettleDerived(ApplyContext context, Receiver receiver, CancellationToken cancellationToken)
     {
         await context.Data.Flush(cancellationToken);
-        var fromBuffer = await receiver.JudgeWaitingAgain();
+        var fromBuffer = await receiver.JudgeSetsAgain();
         await receiver.UpdateWatermarks();
         await receiver.RefreshActivity();
         return fromBuffer;

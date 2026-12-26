@@ -612,12 +612,11 @@ public sealed class PlantTests(ITestOutputHelper output)
         AssertReported(SkewHeldAtAnInstanceThatAdoptedNone(), SkewAcceptance(null), "invariant", "Model buffered at rest for ClockSkew");
 
     /// <summary>
-    /// Round eighteen, part nine: seed 1213 reduced. A project with a page is expunged at B; a message drawing on the page is
-    /// then written at B, stored redacted; a second write of the message's creation is forged to B and rejected in both
-    /// worlds, its held form the product's <c>Whole</c> and the model's <c>Redacted</c>, each from the payload its own
-    /// adapter forged.
+    /// Round eighteen, part nine: made from seed 1213. A project with a page is expunged at B; a message drawing on the page is
+    /// then written at B, stored redacted, and another that draws on nothing; a second write of the other's creation is forged
+    /// to B and rejected in both worlds. (Of the redacted one, as the seed had it: <c>KnownFindingTests</c>.)
     /// </summary>
-    private static History ForgedSecondWriteOfARedactedMessage() => new(1213UL, false,
+    private static History ForgedSecondWriteBesideARedactedMessage() => new(1213UL, false,
     [
         new CreatePrincipalStep(16, "B", "u16", "LocalUser", "Reader", null),
         new ClockChangeStep(19, null, "Elapse", 2592000L, false, 0L),
@@ -626,27 +625,29 @@ public sealed class PlantTests(ITestOutputHelper output)
         new CreatePageStep(27, "B", "g27", "r27", "p25", null, "shape 27"),
         new ExpungeStep(32, "B", ["p25"]),
         new AddMessageStep(36, "B", "x36", "c20", MessageRole.Assistant, "message 36", ["r27|g27"], [], null, "u16"),
-        new ForgeStep(46, "B", "c36.0", "Second"),
+        new AddMessageStep(37, "B", "x37", "c20", MessageRole.User, "message 37", [], [], null, "u16"),
+        new ForgeStep(46, "B", "c37.0", "Second"),
     ]);
 
     private static bool IsForgedMessage(StoredChange c) => c.Envelope.EntityType == EntityKind.Message && c.Envelope.Coordinates.Sequence.Value > 1_000_000;
 
     /// <summary>
-    /// Round eighteen, part nine (seed 1213): the held form of a forged second write is left out of the comparison of its
-    /// log line, so the two adapters' forms compare equal.
+    /// The held form of a forged second write was left out of the comparison of its log line from round eighteen, part nine
+    /// (seed 1213), while the product's adapter gave it a payload of no kind. It is compared like any other.
     /// </summary>
     [Fact]
-    public async Task The_held_form_of_a_forged_second_write_is_not_compared()
-    {
-        var report = await Run(ForgedSecondWriteOfARedactedMessage(), null);
-        Assert.False(report.Failed, "The forged second write's form must not be compared: " + report.Summary());
-        Assert.Null(report.CrossStopped);
-    }
+    public Task The_held_form_of_a_forged_second_write_planted_is_reported_by_the_comparison_of_logs() =>
+        AssertReported(ForgedSecondWriteBesideARedactedMessage(), new Plant
+        {
+            Armed = true,
+            Log = (site, log) => log with { Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => IsForgedMessage(c) ? c with { Form = c.Form == StoredForm.Redacted ? StoredForm.Whole : StoredForm.Redacted } : c)]) },
+        },
+            "product-model", "Log differs at");
 
     /// <summary>Round eighteen, part nine: anything else of a forged second write's log line (here its stored time) is still compared.</summary>
     [Fact]
     public Task Anything_else_of_a_forged_second_writes_log_line_planted_is_reported_by_the_comparison_of_logs() =>
-        AssertReported(ForgedSecondWriteOfARedactedMessage(), new Plant
+        AssertReported(ForgedSecondWriteBesideARedactedMessage(), new Plant
         {
             Armed = true,
             Log = (site, log) => log with { Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => IsForgedMessage(c) ? c with { StoredAt = c.StoredAt.AddSeconds(1) } : c)]) },
@@ -656,7 +657,7 @@ public sealed class PlantTests(ITestOutputHelper output)
     /// <summary>Round eighteen, part nine: the held form of a message's change that no forgery delivered is still compared.</summary>
     [Fact]
     public Task The_held_form_of_another_change_of_a_message_planted_is_reported_by_the_comparison_of_logs() =>
-        AssertReported(ForgedSecondWriteOfARedactedMessage(), new Plant
+        AssertReported(ForgedSecondWriteBesideARedactedMessage(), new Plant
         {
             Armed = true,
             Log = (site, log) => log with

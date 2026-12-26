@@ -184,14 +184,16 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             .Select(d => d.ChangeId)
             .ToListAsync(cancellationToken);
 
-    public async Task<Sequence?> LowestBuffered(OriginStream stream, IReadOnlyCollection<BufferReason> reasons, CancellationToken cancellationToken)
+    // Read in every transaction that touched the stream's buffer, so the database walks the stream's index from its
+    // start to the first row of such a reason, and no other row is read.
+    public Task<Sequence?> LowestBuffered(OriginStream stream, IReadOnlyCollection<BufferReason> reasons, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reasons);
-        var buffered = await context.Set<BufferedChangeRow>().AsNoTracking()
-            .Where(b => b.OriginSite == stream.Site && b.OriginIncarnation == stream.Incarnation)
-            .Select(b => new { b.Sequence, b.Reason })
-            .ToListAsync(cancellationToken);
-        return buffered.Where(b => reasons.Contains(b.Reason)).Select(b => (Sequence?)b.Sequence).Min();
+        return context.Set<BufferedChangeRow>().AsNoTracking()
+            .Where(b => b.OriginSite == stream.Site && b.OriginIncarnation == stream.Incarnation && reasons.Contains(b.Reason))
+            .OrderBy(b => b.Sequence)
+            .Select(b => (Sequence?)b.Sequence)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<AuditEventRow>> AuditEvents(string action, SiteId site, CancellationToken cancellationToken)

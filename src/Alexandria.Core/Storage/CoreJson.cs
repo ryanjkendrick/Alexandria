@@ -146,11 +146,21 @@ public static class CoreJson
         }
     }
 
+    /// <summary>
+    /// The entries of a collection as read. Where the options hold a reader to the nullable annotations, an entry that is
+    /// null is an error, as a member that is: no collection of the Core types has a place for one, and the serialiser's own
+    /// check does not reach the entries of a collection.
+    /// </summary>
+    private static List<T> NoNull<T>(List<T> entries, JsonSerializerOptions options) =>
+        options.RespectNullableAnnotations && entries.Any(e => e is null)
+            ? throw new JsonException($"An entry of a collection of {typeof(T).Name} is null.")
+            : entries;
+
     private sealed class ValueSetConverter<T> : JsonConverter<ValueSet<T>>
         where T : IComparable<T>
     {
         public override ValueSet<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-            new(JsonSerializer.Deserialize<List<T>>(ref reader, options) ?? []);
+            new(NoNull(JsonSerializer.Deserialize<List<T>>(ref reader, options) ?? [], options));
 
         public override void Write(Utf8JsonWriter writer, ValueSet<T> value, JsonSerializerOptions options) =>
             JsonSerializer.Serialize(writer, value.ToList(), options);
@@ -159,7 +169,7 @@ public static class CoreJson
     private sealed class ValueListConverter<T> : JsonConverter<ValueList<T>>
     {
         public override ValueList<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-            new(JsonSerializer.Deserialize<List<T>>(ref reader, options) ?? []);
+            new(NoNull(JsonSerializer.Deserialize<List<T>>(ref reader, options) ?? [], options));
 
         public override void Write(Utf8JsonWriter writer, ValueList<T> value, JsonSerializerOptions options) =>
             JsonSerializer.Serialize(writer, value.ToList(), options);
@@ -170,7 +180,7 @@ public static class CoreJson
     {
         public override ValueMap<TKey, TValue> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
-            var entries = JsonSerializer.Deserialize<List<Entry>>(ref reader, options) ?? [];
+            var entries = NoNull(JsonSerializer.Deserialize<List<Entry>>(ref reader, options) ?? [], options);
             return new ValueMap<TKey, TValue>(entries.Select(e => KeyValuePair.Create(e.Key, e.Value)));
         }
 

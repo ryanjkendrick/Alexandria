@@ -32,9 +32,11 @@ public static class SiteMigrations
     };
 
     /// <summary>
-    /// Applies what the database lacks. It looks first, and only reads: a database with tables and no history, or
-    /// with a migration in its history that this build does not have, is refused before anything is written to it,
-    /// and one that lacks nothing is left alone, since the framework asks for its lock before it looks.
+    /// Applies what the database lacks. It looks first, and only reads: a database with tables and no migration in
+    /// its history, missing or empty, or with a migration there that this build does not have, is refused before
+    /// anything is written to it (decision 133), and one that lacks nothing is left alone, since the framework asks
+    /// for its lock before it looks. The framework's own tables alone are what a first migration that was stopped
+    /// leaves, and it is run again.
     /// A file of SQLite's is looked at through a connection that can only read and sets nothing, for the first
     /// connection of a store that can write gives a file its write-ahead log.
     /// </summary>
@@ -73,29 +75,29 @@ public static class SiteMigrations
             return false;
         }
 
+        // The tables first and then the history: a migration commits its tables and its line in the history together,
+        // so one that ends in between is seen by its line, and never as tables that nothing accounts for.
         var hasTables = settings.Provider == SiteDatabaseProviders.Sqlite
             ? await SqliteDatabase.HasTables(settings, cancellationToken)
-            : await database.HasTablesAsync(cancellationToken);
-        if (!hasTables)
-        {
-            return false;
-        }
-
-        if (!await context.GetService<IHistoryRepository>().ExistsAsync(cancellationToken))
-        {
-            throw new InvalidOperationException(
-                "The database has tables and no history of migrations, so it cannot be told which build made it. It is left as it was. A database of a build before the first release is made anew.");
-        }
+            : await PostgreSqlDatabase.HasTables(settings, cancellationToken);
 
         // Two sets, compared by ordinal equality: the framework's own read of the history orders it by the
         // database's collation, and nothing here may depend on that.
         var own = context.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
-        var applied = await context.Set<AppliedMigration>().Select(m => m.MigrationId).ToListAsync(cancellationToken);
+        var applied = await context.GetService<IHistoryRepository>().ExistsAsync(cancellationToken)
+            ? await context.Set<AppliedMigration>().Select(m => m.MigrationId).ToListAsync(cancellationToken)
+            : [];
         if (applied.Where(m => !own.Contains(m)).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } unknown)
         {
             throw new InvalidOperationException(
                 $"The database's history holds a migration that this build does not have ({string.Join(", ", unknown)}): the database belongs to a newer build, to a build before the first release whose schema was another, or to another program. "
                     + "It is left as it was. Use the build that made it; a database of a build before the first release is made anew.");
+        }
+
+        if (hasTables && applied.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "The database has tables and no migration in its history, so it cannot be told which build made it, or whether another program did. It is left as it was. A database of a build before the first release is made anew.");
         }
 
         return own.IsSubsetOf(applied);

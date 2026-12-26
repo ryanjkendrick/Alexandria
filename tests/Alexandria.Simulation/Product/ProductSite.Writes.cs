@@ -94,6 +94,9 @@ public sealed partial class ProductSiteHost
             PublishGeneration p => Map(
                 await _site.PublishGeneration(actor, p.Source, p.Root, p.ExtractorVersion, p.ChunkerVersion, p.Configuration.Id, [.. p.Chunks]),
                 r => new GenerationPublished(r.Generation, r.OutputHash, r.ChunksStored)),
+            PublishChunks p => Map(
+                await _site.PublishGeneration(actor, p.Source, p.Root, p.ExtractorVersion, p.ChunkerVersion, p.Configuration.Id, p.Chunks),
+                r => new GenerationPublished(r.Generation, r.OutputHash, r.ChunksStored)),
             PublishEmbeddings p => Map(
                 await _site.PublishEmbeddings(actor, p.Source, p.Root, p.Generation.Id, p.Space.Id, p.EmbeddedOutputHash, chunk => VectorOf(p.VectorSeed, chunk)),
                 Nothing),
@@ -103,7 +106,7 @@ public sealed partial class ProductSiteHost
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Deregister } peer =>
                 Map(await _site.DeregisterPeer(actor, Context.Directory.IdOf(peer.Peer)), unreceived => new PeerResult(unreceived)),
-            AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin)), Nothing),
+            AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin))),
             Expunge { Target: ExpungeTarget.Entities e } x =>
                 Map(await _site.Expunge(actor, [.. e.Targets], x.Reason), purged => new ExpungeResult(new ValueList<EntityRef>(purged))),
             Expunge { Target: ExpungeTarget.ConversationsOf c } x =>
@@ -161,12 +164,14 @@ public sealed partial class ProductSiteHost
             IdentityProvider = u.IdentityProvider,
             Realm = u.Realm,
             ExternalId = u.ExternalId,
+            IsDisabled = u.IsDisabled.IsSet ? u.IsDisabled.Value : null,
         },
         PrincipalSpec.DirectoryGroup g => new PrincipalRequest(Stored.PrincipalKind.Group, g.DisplayName)
         {
             IdentityProvider = g.IdentityProvider,
             Realm = g.Realm,
             ExternalId = g.ExternalId,
+            IsDisabled = g.IsDisabled.IsSet ? g.IsDisabled.Value : null,
         },
         _ => throw new NotSupportedException($"The host does not know the principal {spec.GetType().Name}."),
     };
@@ -208,6 +213,10 @@ public sealed partial class ProductSiteHost
 
         return new WriteOutcome<TContract>(result(outcome.Result!), null, changes) { Hlc = outcome.Hlc };
     }
+
+    /// <summary>The override's outcome, with how many of the changes it accepted are deferred still (T-6).</summary>
+    private static WriteOutcome<Done> Map(LocalWriteOutcome<SkewAccepted> outcome) =>
+        Map(outcome, Nothing) with { StillDeferred = outcome.IsCommitted ? outcome.Result!.StillDeferred : null };
 
     private static Refusal Map(WriteRefusal refusal) => new(refusal.Kind switch
     {

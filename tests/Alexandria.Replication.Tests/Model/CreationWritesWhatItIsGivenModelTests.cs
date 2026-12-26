@@ -174,6 +174,68 @@ public sealed class CreationWritesWhatItIsGivenModelTests
         Assert.False((await w.Registers(w.A)).Principals[principal.Id].IsDisabled.Value);
     }
 
+    // Decision 130 names, of principals, "A directory principal: `IsDisabled`", and "The payload of the others does not change": the creation of a local principal, which no other site can
+    // create, gives the register, so that it has the HLC of the creation, at the site and at its peer.
+    [RuleTheory("R-2")]
+    [InlineData(PrincipalKind.User)]
+    [InlineData(PrincipalKind.Group)]
+    public async Task R2_the_creation_of_a_local_principal_writes_that_it_is_not_disabled(PrincipalKind kind)
+    {
+        await using var w = await ModelWorld();
+        var created = await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, kind == PrincipalKind.User ? new PrincipalSpec.LocalUser("local") : new PrincipalSpec.LocalGroup("local")));
+        await w.Settle();
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var row = (await w.Registers(site)).Principals[created.Value.Id];
+            Assert.Equal(new Register<bool>(false, Assert.Single(created.Changes).Hlc), row.IsDisabled);
+            Assert.Empty(row.Unwritten);
+        }
+    }
+
+    // The same of the two principals that a first start creates, the administrator and the principal of the jobs: every register has the HLC of the one transaction, at A, which had the
+    // first start, and at B, which was seeded from it.
+    [RuleFact("R-2", "I-1")]
+    public async Task R2_a_first_start_writes_that_its_two_principals_are_not_disabled()
+    {
+        await using var w = await ModelWorld();
+        var started = (await w.Log(w.A)).Changes.Select(c => c.Envelope).Where(c => c.EntityType == EntityKind.Principal && c.Operation == OperationKind.Create).ToList();
+        Assert.Equal(new[] { w.Admin.Id, w.Jobs.Id }.Order(), started.Select(c => c.EntityId).Order());
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var rows = (await w.Registers(site)).Principals;
+            Assert.Equal(started.Select(c => c.EntityId).Order(), rows.Keys.Order());
+            foreach (var creation in started)
+            {
+                var row = rows[creation.EntityId];
+                Assert.Equal((new Register<bool>(false, creation.Hlc), creation.Hlc), (row.IsDisabled, row.DisplayName.Hlc));
+                Assert.Empty(row.Unwritten);
+            }
+        }
+    }
+
+    // And a directory principal's creation is as it was: the register is written only where the directory has the principal disabled, and otherwise has no HLC.
+    [RuleTheory("R-2", "N-2")]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task R2_the_creation_of_a_directory_principal_writes_the_register_only_where_it_is_disabled(bool? disabled)
+    {
+        await using var w = await ModelWorld();
+        foreach (var group in new[] { false, true })
+        {
+            var says = disabled is { } value ? Edit<bool>.To(value) : default;
+            var created = await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, group
+                ? new PrincipalSpec.DirectoryGroup("directory", "example.test", "group", "Name") { IsDisabled = says }
+                : new PrincipalSpec.DirectoryUser("directory", "example.test", "user", "Name") { IsDisabled = says }));
+
+            var row = (await w.Registers(w.A)).Principals[created.Value.Id];
+            Assert.Equal(disabled == true ? new Register<bool>(true, Assert.Single(created.Changes).Hlc) : default, row.IsDisabled);
+            Assert.Equal(disabled == true ? [] : [UnwrittenRegisters.IsDisabled], row.Unwritten);
+        }
+    }
+
     // R-1: "So does a local creation of a project's model policy or of a credential that gives no value", or no sign-in name and nothing else (C-172): it succeeds and
     // writes nothing, no row and no audit event.
     [RuleTheory("R-1", "R-2", "P-10")]

@@ -78,7 +78,8 @@ public sealed class UpdateModelProfileWrite(
 
 /// <summary>
 /// Writes a project's model policy: its creation the first time, keyed by the project (N-2), an
-/// update after; then an administrative audit event. Its allow-list is relation rows (R-8).
+/// update after, either with the registers it was given a value for and no other (R-2); then an
+/// administrative audit event. Its allow-list is relation rows (R-8).
 /// </summary>
 public sealed class SetProjectPolicyWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, FieldValue<bool>? isRestricted, FieldValue<EntityId?>? defaultProfile)
@@ -103,9 +104,9 @@ public sealed class SetProjectPolicyWrite(
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
-        // An update of the policy that sets no field changes nothing and writes nothing, its audit
-        // event included (decision 47); the first write creates the row.
-        if (_exists && isRestricted is null && defaultProfile is null)
+        // A write of the policy that sets no field changes nothing and writes nothing, its audit event
+        // included, whether the row is there or not (decisions 47 and 130).
+        if (isRestricted is null && defaultProfile is null)
         {
             return true;
         }
@@ -129,7 +130,7 @@ public sealed class SetProjectPolicyWrite(
 
         object payload = _exists
             ? new ProjectModelPolicyUpdatePayload(isRestricted, defaultProfile)
-            : new ProjectModelPolicyPayload(isRestricted?.Value ?? false, defaultProfile?.Value);
+            : new ProjectModelPolicyPayload(isRestricted, defaultProfile);
         await writer.Record(entity, _exists ? OperationKind.Update : OperationKind.Create, payload, actor, new ValueSet<EntityRef>(dependencies), belongsTo: [projectRef]);
         await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, entity, new { Policy = project });
         return true;

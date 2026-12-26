@@ -107,6 +107,23 @@ public static class Facts
     };
 
     /// <summary>
+    /// Of each principal its flag and its credential, and of each project its model policy, by symbol: one register as the site shows it, and the registers
+    /// nobody has written (R-2, decision 130).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Unwritten(string site, params string[] symbols) => async (world, _) =>
+    {
+        var registers = (await world.Observe.State(world.Site(site)!)).Registers;
+        return string.Join("; ", symbols.Select(s => world.Entity(s) is not { } e ? $"{s} unresolved" : string.Join(", ", new[]
+        {
+            registers.Principals.TryGetValue(e.Id, out var p) ? $"{s} disabled {p.IsDisabled.Value}{Left(p.Unwritten)}" : null,
+            registers.Credentials.TryGetValue(e.Id, out var c) ? $"credential of {s} enabled {c.IsEnabled.Value}{Left(c.Unwritten)}" : null,
+            registers.ProjectModelPolicies.TryGetValue(e.Id, out var m) ? $"policy of {s} restricted {m.IsRestricted.Value}{Left(m.Unwritten)}" : null,
+        }.OfType<string>().DefaultIfEmpty($"{s} no row"))));
+
+        static string Left(IEnumerable<string> unwritten) => unwritten.Any() ? " without " + string.Join(" ", unwritten.Order(StringComparer.Ordinal)) : string.Empty;
+    };
+
+    /// <summary>
     /// What the site holds of each version, revision or attachment, by symbol: the line a person wrote (its line
     /// ends as bars), the number of the file's bytes and its media type (decisions 115 and 123). P1A-1.
     /// </summary>
@@ -391,7 +408,8 @@ public static class Facts
             case DeliveryReport pull:
                 return $"pull {pull.Result}: " + Delivered(pull.Delivered) + (pull.FromBuffer.Count > 0 ? "; from the buffer " + Delivered(pull.FromBuffer) : string.Empty);
             case RestoreReport restore:
-                return $"restore {restore.Step}" + (restore.Refusal is { } refusal ? ", refused " + Text(refusal) : string.Empty);
+                return $"restore {restore.Step}" + (restore.ChunkSetsAtFault.Count > 0 ? string.Create(CultureInfo.InvariantCulture, $", {restore.ChunkSetsAtFault.Count} chunk sets at fault") : string.Empty)
+                    + (restore.Refusal is { } refusal ? ", refused " + Text(refusal) : string.Empty);
             case JobReport job:
                 return $"job {job.Job}: {job.PurgesIssued.Count} purged, {job.ChangesPruned.Count} pruned, {job.GenerationsCollected.Count} collected, "
                     + $"{job.VectorsRemoved.Count} vectors removed, {job.QueuedForLocalEmbedding.Count} queued";
