@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 56443e0..ef5912a 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -314,7 +314,7 @@ public sealed partial class SiteService
+         if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == responder) is { } row)
+         {
+             if (row.LastError == PeerError.Deregistered
+-                || (row.LastError == PeerError.NotRegistered && await Credited(writer, call, responder, cancellationToken)))
++                || (false && row.LastError == PeerError.NotRegistered && await Credited(writer, call, responder, cancellationToken)))
+             {
+                 await writer.Put(row with { LastError = null }, cancellationToken);
+             }

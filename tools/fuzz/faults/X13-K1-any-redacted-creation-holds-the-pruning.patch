@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/Retention.cs b/src/Alexandria.Replication/Sites/Retention.cs
+index 76b43e0..7cbcb15 100644
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -309,8 +309,7 @@ internal static class LostHistory
+         var payload = PayloadReader.Read<MessagePayload>(change);
+         return payload.IsRedacted
+             && !Redaction.DrawsOnAny(payload.PromptSources, e => expunged.Contains(e.Id))
+-            && await reader.Find<MessageRow>(change.EntityId, cancellationToken) is { } message
+-            && message.Origin == change.Coordinates;
++            && await reader.Find<MessageRow>(change.EntityId, cancellationToken) is not null;
+     }
+ 
+     /// <summary>The purges that wait in the buffer, as unknown (D-9) or for skew (T-4), by the entity each names.</summary>

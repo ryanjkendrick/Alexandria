@@ -1,8 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 4ee8b3d..037f846 100644
+index 56443e0..f3601f3 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -745,11 +745,7 @@ public sealed partial class SiteService
+@@ -876,11 +876,7 @@ public sealed partial class SiteService
  
              if (state?.Mode != ServiceMode.OpenIsolated || counter?.Stream is not { } stream)
              {
@@ -14,4 +14,4 @@ index 4ee8b3d..037f846 100644
 +                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = WriteRefusal.Invalid });
              }
  
-             var reported = call?.Incarnations ?? [];
+             var call = asked?.Answer;

@@ -1,8 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/Retention.cs b/src/Alexandria.Replication/Sites/Retention.cs
-index eaea662..fb4285e 100644
+index 76b43e0..ce10c29 100644
 --- a/src/Alexandria.Replication/Sites/Retention.cs
 +++ b/src/Alexandria.Replication/Sites/Retention.cs
-@@ -209,11 +209,6 @@ internal static class Pruning
+@@ -217,11 +217,6 @@ internal static class Pruning
              return false;
          }
  
@@ -12,5 +12,5 @@ index eaea662..fb4285e 100644
 -        }
 -
          var envelope = row.ToEnvelope();
-         return !LostHistory.UnaccountedStub(envelope, purged) && !LostHistory.UnaccountedRedaction(envelope, expunged);
+         return !LostHistory.UnaccountedStub(envelope, purged) && !await LostHistory.UnaccountedRedaction(reader, envelope, expunged, cancellationToken);
      }

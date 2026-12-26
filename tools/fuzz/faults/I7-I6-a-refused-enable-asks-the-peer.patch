@@ -1,8 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 4ee8b3d..7134d0e 100644
+index 56443e0..917e398 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -88,11 +88,6 @@ public sealed partial class SiteService
+@@ -92,11 +92,6 @@ public sealed partial class SiteService
      public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
      {
          ArgumentNullException.ThrowIfNull(peer);
@@ -11,10 +11,10 @@ index 4ee8b3d..7134d0e 100644
 -            return await _transactions.Run(new EnableTransaction(this, null), cancellationToken);
 -        }
 -
-         var (call, deregistered) = await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
-         if (deregistered)
+         var asked = await LeftWithNoPeer(cancellationToken) ? PeerCall.NotMade : await AskIncarnations(peer, cancellationToken);
+         if (asked.Deregistered)
          {
-@@ -170,10 +165,6 @@ public sealed partial class SiteService
+@@ -189,10 +184,6 @@ public sealed partial class SiteService
  
      private static bool NoPeerLeft(IReadOnlyList<ReplicationPeerRow> peers) => peers.Count != 0 && peers.All(p => !p.IsPeer);
  
