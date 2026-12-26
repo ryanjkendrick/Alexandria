@@ -221,6 +221,49 @@ public sealed class LastAnswerTests
         await AssertGoneBackWithoutTheAlert(w, w.B);
     }
 
+    // A is the site. An earlier instance of B goes on running beside the one that A knows as current; it is the one that
+    // has received what A wrote, and the later one, which refused A and then registered it again, has stopped. Where B asks, it finds A out of reach.
+    // Catches: the alert of a refusal as deregistered left where an older instance shows the site that it has gone back, or
+    // the fence lifted because such an instance answered.
+    [CaseTheory("C-187", "K-4", "I-10", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C187_a_site_that_an_older_instance_of_its_peer_shows_that_it_has_gone_back_ends_the_alert_of_its_deregistration_and_keeps_the_fence(bool theSiteAsks)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"the restored B to open degraded ({restored.Step})");
+        var current = restored.Instance;
+        await w.Heal(w.A, current);
+        (await w.Pull(w.A, current)).AssertExchange(ExchangeResult.Completed);
+        await w.ActAssertCommitted(new ConfigurePeer(current, w.Admin, w.A, PeerAction.Deregister));
+        (await w.Pull(w.A, current)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        var copy = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(current, w.Admin, w.A, PeerAction.Register));
+        (await w.Pull(w.A, current)).AssertExchange(ExchangeResult.Completed);
+        var written = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "since", "Since the copy"))).Last();
+        await w.StopInstance(current);
+        await w.Heal(w.A, w.B);
+        await w.Pull(w.B, w.A);
+        AssertSetup((await w.Replication(w.B)).CursorOf(written.Coordinates.Stream)?.Received >= written.Coordinates.Sequence, "the earlier B to receive what A wrote");
+        await w.PutBack(copy);
+        await AssertFenced(w, w.A);
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        AssertSetup(
+            (await w.Replication(w.A)).IncarnationOf((await w.Replication(current)).CurrentIncarnation) is not null
+                && (await w.Replication(w.B)).CurrentIncarnation != (await w.Replication(current)).CurrentIncarnation,
+            "A to know the later instance of B");
+
+        var report = theSiteAsks ? await w.Handshake(w.A, w.B) : await w.Handshake(w.B, w.A);
+
+        report.AssertExchange(theSiteAsks ? ExchangeResult.GoneBack : ExchangeResult.Unreachable);
+        await AssertGoneBackWithoutTheAlert(w, w.A);
+        Assert.Equal((true, false), await HeldOfTheLastAnswer(w, w.A, w.B));
+    }
+
     // Catches: the same for a refusal as deregistered, and its fence lifted with the alert.
     [CaseTheory("C-187", "K-4", "I-10", Phase = "1A")]
     [InlineData(true)]
