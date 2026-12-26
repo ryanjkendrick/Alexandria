@@ -678,8 +678,12 @@ internal sealed partial class SiteLogic
         }
 
         // R-2 (decision 130): the creation writes the register "only where the directory has it disabled", so an entry that is not leaves it without an HLC, and does not enable at the
-        // other site a principal disabled there.
-        if (disabled is { IsSet: true, Value: true })
+        // other site a principal disabled there. Of a local principal, which no other site can create, "the payload ... does not change": its creation always gives the register.
+        if (directory is null)
+        {
+            body["IsDisabled"] = false;
+        }
+        else if (disabled is { IsSet: true, Value: true })
         {
             body["IsDisabled"] = true;
         }

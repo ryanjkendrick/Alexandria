@@ -151,7 +151,7 @@ internal sealed partial class SiteLogic
         var jobs = new EntityRef(EntityKind.Principal, NewId());
         var tx = new Transaction(this, hlc, administrator) { NoActor = true }; // no principal exists before the changes of an initialisation.
         tx.Add(EntityKind.Site, new EntityId(Site.Value), OperationKind.Create, SiteBody(Store.Incarnation.Value, []), noActor: true); // R-7: a change to a site's own row carries no actor.
-        tx.Add(EntityKind.Principal, administrator.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Administrator" });
+        tx.Add(EntityKind.Principal, administrator.Id, OperationKind.Create, LocalUserBody("Administrator"));
         tx.Add(
             EntityKind.LocalCredential,
             administrator.Id,
@@ -171,10 +171,13 @@ internal sealed partial class SiteLogic
                 ["Created"] = true,
             },
             [administrator]);
-        tx.Add(EntityKind.Principal, jobs.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Jobs" });
+        tx.Add(EntityKind.Principal, jobs.Id, OperationKind.Create, LocalUserBody("Jobs"));
         AddAudit(tx, AuditClass.Administrative, AuditActions.SiteInitialised, new EntityRef(EntityKind.Site, new EntityId(Site.Value))); // I-1: the first start is audited.
         return new SiteBootstrap(administrator, jobs);
     }
+
+    /// <summary>R-2 (decision 130): the creation of a local principal gives each of its registers a value; only that of a directory principal may leave one unwritten.</summary>
+    private static JsonObject LocalUserBody(string displayName) => new() { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = displayName, ["IsDisabled"] = false };
 
     private static JsonObject SiteBody(IncarnationId incarnation, IEnumerable<KeyValuePair<OriginStream, Sequence>> retired, IEnumerable<EntityRef>? served = null) => new()
     {
