@@ -418,12 +418,23 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
     }
 
+    /// <summary>
+    /// G-8: the last step of an exchange. I-9, I-10: an instance that takes part in none by then, stopped by the handshake of this very pull or since, asks for no chunk set, and the
+    /// step answers as with a peer out of reach. One that stops between its request and the answer "applies and records nothing" of it: no chunks, no set that waited for them, and
+    /// not that the peer lacks them. That is judged in the transaction that would record it.
+    /// </summary>
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
     {
+        var nothing = new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+        if (Observe(OutOfExchange))
+        {
+            return nothing;
+        }
+
         var wanted = Observe(l => l.Store.Want.OrderBy(w => w).ToList());
         if (wanted.Count == 0)
         {
-            return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+            return nothing;
         }
 
         var request = Observe(l => l.Request("Chunks"));
@@ -431,10 +442,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var answer = await responder.Send(Wire.Message(request));
         if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
         {
-            return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+            return nothing;
         }
 
-        return await Transact(l => l.ObtainChunks(json, wanted));
+        return await Transact(l => OutOfExchange(l) ? nothing : l.ObtainChunks(json, wanted), rollsBackWhen: o => ReferenceEquals(o, nothing));
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
