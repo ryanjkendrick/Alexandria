@@ -202,7 +202,10 @@ public sealed class SecondCreationTests
         await w.Elapse(TimeSpan.FromMinutes(1));
         var restored = await w.Restore(new RestoreBackup(backup)
         {
-            Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true, WallClockOffset = secondIsLower ? TimeSpan.FromHours(-1) : TimeSpan.Zero,
+            Rejoin = true,
+            ReplaceInstance = false,
+            OpenDegradedIfUnreachable = true,
+            WallClockOffset = secondIsLower ? TimeSpan.FromHours(-1) : TimeSpan.Zero,
         });
         AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"A restored to open degraded ({restored.Step})");
         var a2 = restored.Instance;

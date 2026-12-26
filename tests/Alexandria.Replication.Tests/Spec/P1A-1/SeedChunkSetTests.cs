@@ -193,7 +193,8 @@ public sealed class SeedChunkSetTests
         var ofNothing = GenerationOutput.OfChunks(ValueList<ChunkContent>.Empty);
         var seed = await w.Act(new ForgeSeed(await w.ExportSeed(w.A), chunks.Published.Generation, chunks.Chunks) { RecordedHash = ofNothing });
         seed = await w.Act(new ForgeSeed(
-            seed, nulls.Published.Generation, new ValueList<ChunkContent>(nulls.Chunks.Select(_ => (ChunkContent)null!))) { RecordedHash = ofNothing });
+            seed, nulls.Published.Generation, new ValueList<ChunkContent>(nulls.Chunks.Select(_ => (ChunkContent)null!)))
+        { RecordedHash = ofNothing });
 
         var load = await w.SeedFrom(seed, w.B, stop: true);
 
