@@ -168,6 +168,124 @@ public sealed class SecondCreationModelTests
         }
     }
 
+    /// <summary>How a site comes to hold the vectors of one of the two sets.</summary>
+    public enum Come
+    {
+        InTheLog,
+        FromASeed,
+        FromABackupOfASeededInstance,
+        WithTheChangePruned,
+    }
+
+    /// <summary>Each way to hold one set, with each set held first, and with each the lower.</summary>
+    public static TheoryData<Come, string, string> Sets()
+    {
+        var data = new TheoryData<Come, string, string>();
+        foreach (var come in Enum.GetValues<Come>())
+        {
+            foreach (var held in new[] { "first", "second" })
+            {
+                data.Add(come, held, "first");
+                data.Add(come, held, "second");
+            }
+        }
+
+        return data;
+    }
+
+    // G-4, N-3 (decision 143): "between two sets of one site the one with the lowest HLC (N-2), whichever arrived first", and the HLC of a set is part of the vectors' rows, which a
+    // seed and a backup carry and pruning leaves. A embeds a generation, is restored from a backup that lacks the set, and embeds it again. Where the holder holds the second
+    // set as the change itself or pruned, it is the restored A, and B brings it the first; otherwise it is B.
+    [RuleTheory("G-4", "N-2", "N-3", "K-1")]
+    [MemberData(nameof(Sets))]
+    public async Task G4_of_two_sets_of_one_site_the_vectors_of_the_one_with_the_lower_hlc_are_kept(Come come, string held, string lower)
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var generation = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("one", "two"))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Elapse(TimeSpan.FromSeconds(30));
+        var first = Assert.Single((await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, generation.Generation, d.Space, vectorSeed: 1)).Changes);
+        var ofFirst = await VectorsOf(w, w.A, d.Space, generation.OutputHash);
+        var seedOfFirst = await w.ExportSeed(w.A);
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        var offset = lower == "second" ? TimeSpan.FromHours(-1) : TimeSpan.Zero; // as in the history of the rows.
+        var a2 = (await w.Restore(new RestoreBackup(backup) { WallClockOffset = offset, Rejoin = true, OpenDegradedIfUnreachable = true })).Instance;
+        var second = Assert.Single((await EmbedAssertCommitted(w, a2, d.Revision, d.Page, generation.Generation, d.Space, vectorSeed: 2)).Changes);
+        var ofSecond = await VectorsOf(w, a2, d.Space, generation.OutputHash);
+        AssertSetup((lower == "first") == (first.Hlc < second.Hlc), "the order of the two HLCs");
+        AssertSetup(ofFirst.Count == 2 && ofSecond.Count == 2 && ofFirst.All(v => ofSecond.All(o => o.Vector != v.Vector)), "two sets of two vectors, none in both");
+        var seedOfSecond = await w.ExportSeed(a2);
+        var (holder, other) = held == "first" ? (w.B, a2) : (a2, w.B);
+        switch (come)
+        {
+            case Come.WithTheChangePruned:
+                await w.ActAssertCommitted(new ConfigurePeer(holder, w.Admin, other, PeerAction.Deregister));
+                await w.Elapse(TimeSpan.FromDays(91));
+                AssertSetup((await w.RunJob(holder, SiteJob.ChangeLogPruning)).ChangesPruned.Contains(held == "first" ? first : second), "the set held to be pruned");
+                await w.ActAssertCommitted(new ConfigurePeer(holder, w.Admin, other, PeerAction.Register));
+                break;
+            case Come.FromASeed or Come.FromABackupOfASeededInstance:
+                await w.Heal(a2, w.B);
+                await w.Settle(); // so that the restored A holds both changes, and sends the one that the seed lacks.
+                await w.Cut(a2, w.B);
+                var seeded = await w.Act(new SeedSite(held == "first" ? seedOfFirst : seedOfSecond, w.B) { WallClockOffset = offset });
+                AssertSetup(seeded.Step == RestoreStep.Open, $"the seeded instance to open, its exporter out of reach ({seeded.Step})");
+                await w.ActAssertCommitted(new SetEmbeddingRole(seeded.Instance, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Active));
+                (holder, other) = (seeded.Instance, a2);
+                if (come == Come.FromABackupOfASeededInstance)
+                {
+                    var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(holder)) { Rejoin = true, OpenDegradedIfUnreachable = true });
+                    AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"the restored instance to open ({restored.Step})");
+                    holder = restored.Instance;
+                }
+
+                break;
+        }
+
+        Assert.Equal(held == "first" ? ofFirst : ofSecond, await VectorsOf(w, holder, d.Space, generation.OutputHash));
+        await w.Heal(holder, other);
+
+        await w.Pull(holder, other);
+
+        Assert.Equal(held == lower ? DispositionKind.Superseded : DispositionKind.Applied, (await w.Disposition(holder, held == "first" ? second : first))?.Kind);
+        Assert.Equal(lower == "first" ? ofFirst : ofSecond, await VectorsOf(w, holder, d.Space, generation.OutputHash));
+    }
+
+    // The same where the vectors of the first set took the place of B's own, which were written after both: it is the HLC of the set held that decides, and not that of one it replaced.
+    [RuleFact("G-4", "N-2", "N-3")]
+    public async Task G4_the_vectors_that_replaced_another_sites_are_judged_by_the_hlc_of_their_own_set()
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var generation = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("one", "two"))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, generation.Generation, d.Space, vectorSeed: 1);
+        var ofFirst = await VectorsOf(w, w.A, d.Space, generation.OutputHash);
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        var a2 = (await w.Restore(new RestoreBackup(backup) { ReplaceInstance = false })).Instance;
+        var second = Assert.Single((await EmbedAssertCommitted(w, a2, d.Revision, d.Page, generation.Generation, d.Space, vectorSeed: 2)).Changes);
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        var ofB = Assert.Single((await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, generation.Generation, d.Space, vectorSeed: 3)).Changes);
+        AssertSetup(ofB.Hlc > second.Hlc, "B's own set to be the latest");
+        await w.Heal(w.A, w.B);
+        await w.Pull(w.B, w.A);
+        Assert.Equal(ofFirst, await VectorsOf(w, w.B, d.Space, generation.OutputHash));
+        await w.StopInstance(w.A);
+        await w.Heal(a2, w.B);
+        AssertSetup((await w.Act(new EnableReplication(a2))).Step == RestoreStep.Open, "replication to be enabled");
+
+        await w.Pull(w.B, a2);
+
+        Assert.Equal(DispositionKind.Superseded, (await w.Disposition(w.B, second))?.Kind);
+        Assert.Equal(ofFirst, await VectorsOf(w, w.B, d.Space, generation.OutputHash));
+    }
+
     // D-7: "A replay. The row is present with the same origin coordinates: skipped. Only the coordinates are compared. A seed taken while an earlier change in a stream was
     // buffered holds rows that catch-up then replays, and a seeded site has no log to recognise them by." A creates a relation row and then writes its register again; B holds an
     // earlier label of A's in its buffer. A is seeded from B, and the catch-up brings the creation again, of which the row's register holds nothing any more.

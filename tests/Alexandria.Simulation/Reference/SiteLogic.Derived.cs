@@ -395,6 +395,7 @@ internal sealed partial class SiteLogic
         var hash = write.EmbeddedOutputHash ?? chunks.Hash;
         // D-4, decision 58 (n33): it would write no vector where the vectors are already held, that is held vectors of that generation, space and output hash that this set
         // would not replace under G-4: the vectors of the source's origin win, ties by the lowest site. The origin's own set over a received one replaces them, and is committed.
+        // Over a set of this site itself it replaces nothing: a write is stamped above every HLC the site holds, and of two sets of one site the lowest HLC wins.
         var originSite = OriginSiteOf(rows, write.Source);
         bool Keeps(EmbeddingView held) =>
             (held.OriginSiteId == originSite ? 0 : 1).CompareTo(Site == originSite ? 0 : 1) is var byOrigin && (byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, Site)) <= 0;
@@ -449,7 +450,7 @@ internal sealed partial class SiteLogic
             },
             [write.Source, write.Space],
             [write.Source, write.Root]);
-        StoreVectors(rows, change.Coordinates, Site, hash, write.Generation.Id, write.Space, write.Source, vectors);
+        StoreVectors(rows, change.Coordinates, change.Hlc, Site, hash, write.Generation.Id, write.Space, write.Source, vectors);
 
         // G-7 (decision 78, M68): the site's own publication of the vectors an entry of the reconciler's queue asked for, those of the source's lexically active
         // generation in the space, is the work done and takes the entry off at once. Vectors received from another site do not: they leave it to the next pass.
@@ -495,6 +496,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.VectorGeneration.Remove(key);
+        Store.VectorHlc.Remove(key);
     }
 
     private void DropGeneration(EntityId generation, bool record = true, int rewrittenOrdinals = 0)
@@ -518,6 +520,7 @@ internal sealed partial class SiteLogic
             {
                 Store.Vectors.Remove(key);
                 Store.VectorGeneration.Remove(key);
+                Store.VectorHlc.Remove(key);
             }
         }
     }
@@ -558,12 +561,14 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// G-4, D-4 step 6: stores a set. A stored set computed from another hash is replaced; of two vectors for one
-    /// chunk and space with the same text, the one from the origin site of the source wins, ties by lowest site id.
+    /// chunk and space with the same text, the one from the origin site of the source wins, ties by lowest site id, and between two sets of one site, which two of its incarnations
+    /// wrote, the one with the lowest HLC (N-2, decision 143), whichever arrived first.
     /// G-6: the vectors of a generation that is no longer semantically active in the space go.
     /// </summary>
     private ChangeDisposition StoreVectors(
         RegisterState rows,
         Coordinates origin,
+        Hlc hlc,
         SiteId publisher,
         ContentHash hash,
         EntityId generation,
@@ -581,6 +586,7 @@ internal sealed partial class SiteLogic
                 // G-4, decision 54: a stored vector replaced by another for the same chunk and space has not left: nothing is recorded.
                 Store.Vectors.Remove(key);
                 Store.VectorGeneration.Remove(key);
+                Store.VectorHlc.Remove(key);
             }
             else
             {
@@ -594,8 +600,7 @@ internal sealed partial class SiteLogic
         foreach (var (chunk, vector) in incoming)
         {
             var key = new ChunkInSpace(chunk, space);
-            if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash
-                && (held.OriginSiteId == originSite ? 0 : 1).CompareTo(publisher == originSite ? 0 : 1) is var byOrigin && (byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, publisher)) <= 0)
+            if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash && HeldWins(key, held))
             {
                 replayed &= held.Origin == origin;
                 continue;
@@ -605,6 +610,14 @@ internal sealed partial class SiteLogic
             changed = true;
             Store.Vectors[key] = new EmbeddingView(chunk, space, publisher, hash, vector, origin);
             Store.VectorGeneration[key] = generation;
+            Store.VectorHlc[key] = hlc;
+        }
+
+        bool HeldWins(ChunkInSpace key, EmbeddingView held)
+        {
+            var byOrigin = (held.OriginSiteId == originSite ? 0 : 1).CompareTo(publisher == originSite ? 0 : 1);
+            var bySite = byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, publisher);
+            return bySite != 0 ? bySite < 0 : Store.VectorHlc[key] <= hlc;
         }
 
         // D-7: applied when it altered anything; the same set arriving again is a replay; one that lost G-4 altered nothing and is superseded.
@@ -727,7 +740,7 @@ internal sealed partial class SiteLogic
         if (row is not null && row.OutputHash == hash && Store.Chunks.TryGetValue(generation.Id, out var held) && held.Hash == hash)
         {
             var vectors = ((JsonArray)body["Vectors"]!).Select(n => (new EntityId(Guid.Parse((string)n!["Chunk"]!)), ContentHash.Parse((string)n["Vector"]!)));
-            var stored = StoreVectors(rows, change.Coordinates, change.Coordinates.Origin, hash, generation.Id, space, source, vectors);
+            var stored = StoreVectors(rows, change.Coordinates, change.Hlc, change.Coordinates.Origin, hash, generation.Id, space, source, vectors);
             if (stored.Kind == DispositionKind.Applied)
             {
                 _sourcesOfGenerations.Add(source.Id);

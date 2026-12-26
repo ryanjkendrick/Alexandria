@@ -76,7 +76,7 @@ internal sealed record SeedPayload(
     IReadOnlyList<(SiteId Site, IncarnationId Incarnation, Hlc Hlc)> Current,
     IReadOnlyList<(IncarnationId Incarnation, SiteId Site, Sequence Fence)> Retired,
     IReadOnlyDictionary<EntityId, HeldChunks> Chunks,
-    IReadOnlyDictionary<ChunkInSpace, (EmbeddingView View, EntityId Generation)> Vectors)
+    IReadOnlyDictionary<ChunkInSpace, (EmbeddingView View, EntityId Generation, Hlc Hlc)> Vectors)
 {
     /// <summary>The newest HLC the exporter holds: some rows (a label, say) show none, and the seeded site's adoption is stamped above it (T-5, R-1).</summary>
     public Hlc? Last { get; init; }
@@ -863,7 +863,7 @@ internal sealed partial class SiteLogic
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
             [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))],
             SeedChunks(),
-            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)))
+            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value, Store.VectorHlc[e.Key])))
         {
             Last = Store.LastHlc,
             CreatedAt = created,

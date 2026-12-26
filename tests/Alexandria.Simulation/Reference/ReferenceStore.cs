@@ -610,6 +610,12 @@ internal sealed class ReferenceStore
 
     public Dictionary<ChunkInSpace, EntityId> VectorGeneration { get; private set; } = [];
 
+    /// <summary>
+    /// N-3, G-4 (decision 143): the HLC of the embedding set each vector held came with, which is recorded with the set's coordinates and which the contract's view does not show. It is
+    /// part of the row and not of the log: a seed and a backup carry it, and pruning the change leaves it.
+    /// </summary>
+    public Dictionary<ChunkInSpace, Hlc> VectorHlc { get; private set; } = [];
+
     /// <summary>Site-local (SiteEmbeddingSpaceState): the role each space has here and the profile run for it.</summary>
     public Dictionary<EntityId, SpaceAtSite> Spaces { get; private set; } = [];
 
@@ -780,6 +786,7 @@ internal sealed class ReferenceStore
         ForgedServed = new(ForgedServed),
         Vectors = new(Vectors),
         VectorGeneration = new(VectorGeneration),
+        VectorHlc = new(VectorHlc),
         Spaces = new(Spaces),
         Inactive = new(Inactive),
         FirstHeld = new(FirstHeld),
@@ -880,6 +887,7 @@ internal sealed class ReferenceStore
         ForgedServed = other.ForgedServed;
         Vectors = other.Vectors;
         VectorGeneration = other.VectorGeneration;
+        VectorHlc = other.VectorHlc;
         Spaces = other.Spaces;
         Inactive = other.Inactive;
         FirstHeld = other.FirstHeld;

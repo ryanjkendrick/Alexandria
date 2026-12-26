@@ -336,10 +336,11 @@ internal sealed partial class SiteLogic
             Store.Chunks.TryAdd(generation.Generation.Id, new HeldChunks(generation.OutputHash, []));
         }
 
-        foreach (var (key, (view, generation)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation) && !notCarried.Contains(v.Value.Generation)))
+        foreach (var (key, (view, generation, hlc)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation) && !notCarried.Contains(v.Value.Generation)))
         {
             Store.Vectors[key] = view;
             Store.VectorGeneration[key] = generation;
+            Store.VectorHlc[key] = hlc;
         }
 
         // K-2: rows that arrived in a seed count as stored at the import.
