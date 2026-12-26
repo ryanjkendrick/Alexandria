@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/IdentityRules.cs b/src/Alexandria.Replication/Apply/IdentityRules.cs
+index cf30067..3dfa6e4 100644
+--- a/src/Alexandria.Replication/Apply/IdentityRules.cs
++++ b/src/Alexandria.Replication/Apply/IdentityRules.cs
+@@ -168,7 +168,7 @@ internal static class IdentityRules
+             Realm = p.Realm,
+             ExternalId = p.ExternalId,
+             IsDisabled = p.IsDisabled?.Value ?? false,
+-            FieldHlcs = Clocks(change.Hlc, (nameof(PrincipalRow.DisplayName), true), (nameof(PrincipalRow.IsDisabled), p.IsDisabled is not null)),
++            FieldHlcs = Clocks(change.Hlc, (nameof(PrincipalRow.DisplayName), true), (nameof(PrincipalRow.IsDisabled), true)),
+             UpdatedHlc = change.Hlc,
+             OriginHlc = change.Hlc,
+             Origin = change.Coordinates,
