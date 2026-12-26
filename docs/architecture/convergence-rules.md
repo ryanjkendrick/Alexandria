@@ -1142,6 +1142,13 @@ itself: what such a change is recorded as waiting for, and what is reported of i
 were until it is next judged, under the build the site runs then. It is given its form, and
 applied, when a build that reads it judges it again.
 
+A change that has been judged is not judged again. A purge gives it the form of X-5 and X-7 under
+whatever build the site runs then, whether or not that build knows the change's type, so long as the
+build can read the payload as that of a message. Where it cannot, because the site was put on an
+older build than the one that judged the change, the payload stays in the log as it is, and is
+served from it, until K-1 prunes the row or the conversation is purged (X-8). No later build makes
+up for it. That is a limit of these rules.
+
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
 dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. One
 report is made for each origin of the waiting changes: it names that origin and holds the changes
@@ -1195,10 +1202,10 @@ to, has a purge row with the expunged flag. The site was sent a redacted message
 accounts for it, which happens when the site that expunged the source served the message and was
 lost before it served the purge. While a purge naming one of those entities waits in this site's
 buffer, the message is reported with that purge, and where more than one waits, with the first of
-them, as a stub is. The bound runs from when the message was applied
-(K-2): one that waits in the buffer, for skew or as unknown, is not held and is reported as what it
-waits for. The redaction stands, since it is never undone; the remedy is an administrator's: expunge
-the source here too, or accept the message as it is.
+them, as a stub is. The bound runs from when the message was applied (K-2): one that waits in the
+buffer, for skew or as unknown, is not held and is reported as what it waits for. The redaction
+stands, since it is never undone; the remedy is an administrator's: expunge the source here too, or
+accept the message as it is, which leaves a second write to it that came whole as it came (X-7).
 
 ## Purge
 
@@ -1249,13 +1256,14 @@ purged, it names one of them, and which one is not specified. A refusal is an ou
 failure, and a background job that is refused has finished.
 
 A purge reference is an entity outside a write's scope whose purge changes what the write stores.
-There are two kinds. The first is the page or document of each prompt source and each citation of
-a message: a message written or applied after such a purge is stored as X-5 and X-7 require,
-with the citation's quoted text blank and, after an expunge, the message redacted, in its row and
-in its change. The second is the project a page or document is created in or moved into: after
-that project's purge a local creation or move is refused, and a replicated one leaves the
-content orphaned as below. Every other write to orphaned content commits, an edit of an orphaned
-page for one, since a page's project is not in its scope (X-9).
+There are two kinds. The first is the page or document of each prompt source and each citation of a
+message: a change of a message that is written, received or judged after such a purge, whatever
+becomes of it, is stored as X-5 and X-7 require, with the citation's quoted text blank and, after an
+expunge, in the redacted form, and so is the row it creates, where it creates one. The second is the
+project a page or document is created in or moved into: after that project's purge a local creation
+or move is refused, and a replicated one leaves the content orphaned as below. Every other write to
+orphaned content commits, an edit of an orphaned page for one, since a page's project is not in its
+scope (X-9).
 
 A dependency on a purged entity is satisfied (D-2). A reference to a purged entity is ineffective
 by projection: a page whose requested parent is purged goes to the root (P-2), and content whose
@@ -1346,18 +1354,20 @@ about any of these (generation stores, ingestion state). A citation of it keeps 
 its quoted text, **whenever the citation arrives**: a citation's quoted text is blank at a site
 exactly when its source, or the page or document the source belongs to, is in the purge set there,
 and the payload of a change that carries such a citation loses that quoted text too. That holds of
-every change of a message in the site's log or its buffer that the site's build can read (D-9),
-whatever its operation and whatever the site did with it, a second write that was rejected (R-5)
-included. The payloads of the entity's remaining change-log rows, the purge's own excepted (X-2),
-are replaced by stubs, so sequences stay gap-free (T-1) and no peer or seed is sent the content
-again. One change escapes this: a received publication or embedding set whose scope does not name
-its source, or the page or document the source belongs to, is rejected (D-7), but for the one case
-that D-7 names, and a purge of what the scope leaves out does not find it, whichever of the two came
-first, so its payload stays in the log, and is served from it, until K-1 prunes the row; in that one
-case it stays for as long as the change waits. A change in the buffer that has the entity in its
-purge scope becomes a stub and leaves the buffer, so nothing waits for what the purge removed and
-the applied watermark is not held back (D-5); it is recorded as a no-op for a purged entity, since
-it arrived whole. Its blobs become unreferenced and pass through the collector (K-5).
+every change of a message in the site's log or its buffer, whatever its operation and whatever the
+site did with it, a second write that was rejected (R-5) included. Only a change that waits and that
+the site's build cannot read is passed over, until a build that reads it judges it (D-9, which also
+states a limit for a change already judged). The payloads of the entity's remaining change-log rows,
+the purge's own excepted (X-2), are replaced by stubs, so sequences stay gap-free (T-1) and no peer
+or seed is sent the content again. One change escapes the stub: a received publication or embedding
+set whose scope does not name its source, or the page or document the source belongs to, is rejected
+(D-7), but for the one case that D-7 names, and a purge of what the scope leaves out does not find
+it, whichever of the two came first, so its payload stays in the log, and is served from it, until
+K-1 prunes the row; in that one case it stays for as long as the change waits. A change in the
+buffer that has the entity in its purge scope becomes a stub and leaves the buffer, so nothing waits
+for what the purge removed and the applied watermark is not held back (D-5); it is recorded as a
+no-op for a purged entity, since it arrived whole. Its blobs become unreferenced and pass through
+the collector (K-5).
 
 **X-6. A single revision, version or attachment may be purged.** Only an expunge does this:
 retention purges whole pages, documents and projects (X-3), so a purge record of a revision, a
@@ -1423,9 +1433,15 @@ An expunge sets `Expunged` on the entity's purge row (X-1). The following hold a
   replaced by the redacted form, with the content and the quoted text of its citations removed and
   everything else kept, so that a site sent the change stores the redacted message. So is the
   payload of every other change of a message in the site's log or its buffer that itself names such
-  a prompt source and that the site's build can read (D-9), whatever its operation and whatever the
-  site did with it: a second write that was rejected (R-5) stays in the log and is served from it
-  (D-5), and keeps its disposition when its payload is replaced. A redaction is a state each site
+  a prompt source, whatever its operation and whatever the site did with it: a second write that was
+  rejected (R-5) stays in the log and is served from it (D-5), and keeps its disposition when its
+  payload is replaced. Only a change that waits and that the site's build cannot read is passed
+  over, until a build that reads it judges it (D-9, which also states a limit for a change already
+  judged). Each is judged by the prompt sources it names itself. One that carries the text and names
+  none of them is not found by an expunge of the source, as text pasted into another page is not:
+  its payload stays in the log, and is served from it, until K-1 prunes the row or the conversation
+  is purged (X-8). Until the expunge itself is applied at a site, a second write that came whole
+  stays whole there, though the message's creation came redacted. A redaction is a state each site
   derives from the message and the purge set, or takes from the message's creation where it received
   that already in redacted form, as a restored site does when the message reaches it before the
   purge; it is not a change of its own. A second write received in the redacted form is rejected as
@@ -1672,44 +1688,45 @@ collected gets them back first (G-8).
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
-revision current again) compares its output hash with the row's. If they are equal it stores the
-chunks. If they differ it stores nothing under that generation and, unless it still holds chunks
-under the recorded hash, asks its peer for the generation's chunk set, which the peer serves only if
-what it holds matches the row's hash. A set that arrives when the site already holds chunks under
-that hash, because a publication brought them while the answer was under way, is not needed: nothing
-of it is stored, the chunks held keep their token counts, and the generation is reported neither as
-obtained nor as one the peer has not supplied. A served set that has a null in it, or a chunk
-without the form of G-3, is not stored and counts as one the peer has not supplied. The load of a
-seed judges the chunk set of each generation it carries in the same way: where a chunk has not the
-form of G-3, a text in it holds what R-9 refuses, a null stands where a value must be, or the chunks
-do not give the hash the row records, the row is loaded, neither the chunks nor the vectors on them
-are stored, the load names the generation, and the site holds it as one whose chunks it lacks, and
-for the lexically active generation of a current source gets them back as this rule says. A
-generation for which the seed carries no chunk is at no fault and is not named: a seed carries
-chunks for the lexically active generation of a current source alone, and only where the exporter
-holds them; and one whose output is empty has none to carry, and is held as G-6 says. A chunk that
-is null as a whole names no generation. Where the seed carries no other chunk of its generation, the
-load treats the generation as one whose exporter did not hold the chunks, though vectors in the seed
-may show otherwise: it is not named, no vector on it is stored, and it is held as one whose chunks
-the site lacks. Where the recorded output of a generation is empty, the site lacks nothing of it,
-whatever chunks the seed carries for it, or none: it holds the empty chunk set as G-6 says, and has
-nothing to get back. The load names such a generation where the seed carries a chunk for it that is
-not null as a whole, since no chunk gives the hash of an empty output. The restore of a backup
-judges nothing of the kind: it puts back the site's own rows as they were. If no site can supply
-chunks with the recorded hash, which a site knows only once it holds none itself, its own derivation
-has given another hash and its peer, asked, has not supplied them, the source has no active
-generation of that identity, an alert names it, and the remedy is the one G-3 already calls for: the
-extraction difference is fixed and the tool-chain version raised, which gives a new generation
-identifier under which the source is derived afresh. Until then a cut-over waits for the source as
-for any embeddable one (G-5), and the alert is what tells an administrator why. The alert stands
-only while that generation is the lexically active one of its source: a newer generation, which is
-the remedy, ends it, as it ends the alert of G-3. A site never holds chunks of one text under a row
-that records another, and never applies vectors to chunks it does not hold (D-4). The origin site of
-a source derives and publishes its generations in the ordinary course; any other site may derive one
-as well, and publish it where it holds no row of it (G-3), and derives where this rule or step 9 of
-D-4 asks it to. None of this overrides G-3: the origin site of a source publishes its own derivation
-even when a row from another site is already there, its publication replaces that one, and it stores
-its chunks under the hash the row then records.
+revision current again) compares its output hash with the row's. If they are equal and the site
+lacks the chunks, it stores them; chunks it already holds stay as they are, with their token counts.
+If they differ it stores nothing under that generation and, unless it still holds chunks under the
+recorded hash, asks its peer for the generation's chunk set, which the peer serves only if what it
+holds matches the row's hash. Where the site, when the answer comes, holds chunks under the hash its
+row records by then, because a publication brought them or it derived them meanwhile, nothing of the
+answer is needed: none of it is stored, the chunks held keep their token counts, and the generation
+is reported neither as obtained nor as one the peer has not supplied. A served set that has a null
+in it, or a chunk without the form of G-3, is not stored and counts as one the peer has not
+supplied. The load of a seed judges the chunk set of each generation it carries in the same way:
+where a chunk has not the form of G-3, a text in it holds what R-9 refuses, a null stands where a
+value must be, or the chunks do not give the hash the row records, the row is loaded, neither the
+chunks nor the vectors on them are stored, the load names the generation, and the site holds it as
+one whose chunks it lacks, and for the lexically active generation of a current source gets them
+back as this rule says. A generation for which the seed carries no chunk is at no fault and is not
+named: a seed carries chunks for the lexically active generation of a current source alone, and only
+where the exporter holds them; and one whose output is empty has none to carry, and is held as G-6
+says. A chunk that is null as a whole names no generation. Where the seed carries no other chunk of
+its generation, the load treats the generation as one whose exporter did not hold the chunks, though
+vectors in the seed may show otherwise: it is not named, no vector on it is stored, and it is held
+as one whose chunks the site lacks. Where the recorded output of a generation is empty, the site
+lacks nothing of it, whatever chunks the seed carries for it, or none: it holds the empty chunk set
+as G-6 says, and has nothing to get back. The load names such a generation where the seed carries a
+chunk for it that is not null as a whole, since no chunk gives the hash of an empty output. The
+restore of a backup judges nothing of the kind: it puts back the site's own rows as they were. If no
+site can supply chunks with the recorded hash, which a site knows only once it holds none itself,
+its own derivation has given another hash and its peer, asked, has not supplied them, the source has
+no active generation of that identity, an alert names it, and the remedy is the one G-3 already
+calls for: the extraction difference is fixed and the tool-chain version raised, which gives a new
+generation identifier under which the source is derived afresh. Until then a cut-over waits for the
+source as for any embeddable one (G-5), and the alert is what tells an administrator why. The alert
+stands only while that generation is the lexically active one of its source: a newer generation,
+which is the remedy, ends it, as it ends the alert of G-3. A site never holds chunks of one text
+under a row that records another, and never applies vectors to chunks it does not hold (D-4). The
+origin site of a source derives and publishes its generations in the ordinary course; any other site
+may derive one as well, and publish it where it holds no row of it (G-3), and derives where this
+rule or step 9 of D-4 asks it to. None of this overrides G-3: the origin site of a source publishes
+its own derivation even when a row from another site is already there, its publication replaces that
+one, and it stores its chunks under the hash the row then records.
 
 ## Retention and removal
 
@@ -2263,5 +2280,5 @@ named after the rules it exercises.
 | C-187 | A site is refused as not registered, its database is copied while that alert stands, and its peer then registers it and receives what it writes. The database is put back to the copy, without the restore tool, and the alert stands again. At the next exchange, whichever side asks, the site stops as gone back: the alert of the refusal is gone and that of an instance that has gone back stands. So it is too where the refusal was as deregistered, the peer having registered the site again, completed an exchange with it and received what it wrote before the database is put back; a backup of the stopped site, restored isolated with the peer out of reach, then opens under the fence without the alert. After either refusal it is the same where an older instance of the peer, which still runs and has received what the site wrote, shows it. An enabling of a site open isolated that its peer refuses as not registered changes nothing: the site stays open isolated and writes, and shows no alert of that refusal where its loaded rows held none. Where an earlier enabling was refused as deregistered, and the peer was then put back to a state from before it first registered the site, the fence and the alert of the first refusal stand after the second | K-4, I-10, K-2, I-6 | 1A |
 | C-188 | The origin site of a source publishes a generation and embeds it in a space. It is restored isolated from a backup taken before, or restored and opened degraded with its peer out of reach, and publishes and embeds the same again under its new incarnation, with a higher HLC. With the same output both sites end with the coordinates of the first publication, and a site to which both sets come, and which discards neither, with the vectors of the first, in either order of arrival. With another output the first publication wins at both sites, its text replaces the other, and at each site that has met both the alert of two outputs names the source. Where the other site had received the first publication and not its set, and embedded that text itself, its set, reaching the restored origin before the first publication does, is discarded there at step 7 of D-4; once that publication has arrived, the reconciler supplies the vectors there | G-3, G-4, D-4, N-2, N-3, G-7 | 1A |
 | C-189 | One site creates a row with a derived identifier twice, under two incarnations, as in C-127. The other site holds one of the two creations without its change when the other creation arrives: from a seed; from a backup of a site so seeded; or with the change pruned. Whichever of the two it holds, and whichever has the lower HLC, it ends with the coordinates of the creation with the lower HLC, and with what follows that creation where the two differ in it: the output of a generation, the kind of a principal | N-2, N-3, D-7, K-1 | 1A |
-| C-190 | Two sites hold a message that drew on a page and cites it, and the log of each holds a second write to that message: at one it stands in the site's own stream, the other received it and rejected it. The page is expunged at the second. At both sites the payload of the second write is then in the redacted form, with no content and no quoted text, as that of the message's creation is, and the message is redacted; at the second the rejection and its report stand. The first site, restored from a backup taken before the second write, is served it in that form, without a gap, and rejects it. A second write that arrives after the expunge is stored redacted and rejected; one that waits for clock skew when the page is expunged is redacted while it waits, and rejected once it is judged again. Where the page is purged by retention instead, the second write loses its quoted text and keeps its content | X-7, X-5, R-5, D-5 | 1A |
-| C-191 | Two sites publish the same generation, while apart, with chunks that differ in their token counts alone. In both orders of arrival both sites end with the publisher, the coordinates and the token counts of the publication by the source's origin, no alert of two outputs is raised, and the vectors the other site made on its own chunks stay | G-3, N-3, D-7 | 1A |
+| C-190 | Two sites hold a message that drew on a page and cites it, and the log of each holds a second write to that message: at one it stands in the site's own stream, the other received it and rejected it. The page is expunged at the second. At both sites the payload of the second write is then in the redacted form, with no content and no quoted text, as that of the message's creation is, and the message is redacted; at the second the rejection and its report stand. The first site, restored from a backup that holds the message and not the second write, is served it in that form before the purge reaches it, without a gap, and rejects it; its message stays whole until the purge arrives. A second write that arrives after the expunge is stored redacted and rejected; one that waits for clock skew when the page is expunged is redacted while it waits, and rejected once it is judged again. Where the page is purged by retention instead, the second write loses its quoted text and keeps its content | X-7, X-5, R-5, D-5 | 1A |
+| C-191 | Two sites publish the same generation, while apart, with chunks that differ in their token counts alone. In both orders of arrival both sites end with the publisher, the coordinates and the token counts of the publication by the source's origin, no alert of two outputs is raised, and, where only the other site has embedded the generation, its vectors stay. A site that then derives the generation once more, with token counts of its own, keeps those it holds | G-3, G-8, N-3, D-7 | 1A |
