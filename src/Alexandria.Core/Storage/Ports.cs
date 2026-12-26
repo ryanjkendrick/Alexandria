@@ -149,7 +149,8 @@ public interface ISiteReader
     /// The change rows of messages whose payload names the entity, as a prompt source or a citation,
     /// by origin, incarnation and sequence: read by a query, never by loading the log.
     /// The payload is matched as text as a first filter, and the caller compares the sources and
-    /// citations it reads as values.
+    /// citations it reads as values. The text is an entity reference as <see cref="CoreJson"/> writes it: a
+    /// message change is stored in that spelling whatever it came in, but for one that waits unread (D-9).
     /// </summary>
     Task<IReadOnlyList<ChangeRow>> MessageChangesNaming(EntityRef entity, CancellationToken cancellationToken);
 

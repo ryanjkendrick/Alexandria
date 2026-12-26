@@ -1,0 +1,92 @@
+# Review of the product's part of decisions 142 to 144
+
+> **What became of this review.** One reading by the adversarial reviewer of the product's part of decisions
+> 142, 143 and 144. It found nothing that stops the merge, and seven things to mend. All seven are mended in
+> the product, on the same branch, each with a test of the product's own that failed before the mend. Four
+> things are left, with the architect and the modeller. The mends have run on SQLite only.
+
+Read against decisions 142 to 144 and the rules they change, together with the specification tests.
+
+## Mended
+
+### R1. An instance that has gone back still took the chunk sets of the exchange
+
+- **Found:** the last step of an exchange asked only whether the instance had an incarnation. One found gone
+  back after the last batch still asked its peer, and then stored the chunks, or recorded that the peer
+  lacks them, and judged the waiting sets again (I-10).
+- **Done:** `PullChunkSets` sends no request from an instance that takes part in no exchange, and
+  `ObtainChunkSets` asks again under the exclusion, and rolls back. Both answer that the peer is out of
+  reach. An exchange that wants no chunk set still completes, as before: it asks nothing.
+- **Test:** `DerivedFaultTests.A_served_chunk_set_is_not_taken_by_an_instance_found_gone_back_while_it_was_asked_for`.
+
+### R2. A refusal in an exchange was recorded at an instance that had gone back
+
+- **Found:** a refusal on its way when the instance stopped was recorded after the stop had ended both
+  alerts, and nothing could end it any more (K-4, decision 143 (4), I-10).
+- **Done:** `RefusalRecord` reads the state under the exclusion and rolls back; the exchange answers that the
+  peer is out of reach. That covers the refusal for a rule version too.
+- **Test:** `LastAnswerDirectTests.A_refusal_that_comes_to_an_instance_found_gone_back_meanwhile_is_not_recorded`.
+
+### R3. The same at the call of an enabling and of a completion
+
+- **Found:** `DeregisteredRefusal` did not ask either.
+- **Done:** the same condition. The caller is told that the instance has gone back, as it was before.
+- **Test:** `LastAnswerDirectTests.A_refusal_of_the_call_of_an_enabling_or_a_completion_is_not_recorded_at_an_instance_found_gone_back_meanwhile`.
+
+### R4. A completion dropped its answer where a start had adopted meanwhile
+
+- **Found:** a start whose call reached nobody could adopt while the call of a completion was with the peer.
+  The completion then found nothing to adopt and dropped the answer: the alert stood, the mark stayed
+  pending, and the restore could open degraded though its peer had answered (K-4, I-6). The branch is older
+  than this work.
+- **Done:** `AdoptTransaction` goes on, in the same transaction, with what a completion does with an answer
+  while the mark is pending. A refusal as deregistered was dropped in the same branch, and is recorded now.
+- **Test:** `LastAnswerDirectTests.What_the_peer_answers_a_completion_is_taken_though_a_start_that_reached_nobody_adopted_meanwhile`,
+  for the answer and for the refusal.
+
+### R5. A purge could undo its own stub
+
+- **Found:** a change of a message that names the purged entity both in its scope and in its payload was made
+  a stub, and then given the redacted form of what it had been, because the second read did not see the
+  first write (X-5). Only a faulty build writes such a change; decision 144 widened it from creations to
+  every change of a message.
+- **Done:** `PurgeLog.Apply` writes the stubs before it reads the messages.
+- **Test:** `RedactionTests.A_change_of_a_message_that_names_the_purged_page_in_its_scope_as_well_as_in_its_sources_stays_a_stub`,
+  for a change in the log and for one in the buffer.
+
+### R6. A purge missed a change that spells an identifier in another way
+
+- **Found:** a purge finds the changes of a message by the text of the reference, in the spelling this build
+  writes. The reader takes capitals, the other forms of a UUID, and escapes in a JSON string. A change so
+  spelled was read, judged and kept, and a later purge left its text in the log (X-5, X-7).
+- **Not the reader:** no rule calls such a payload malformed. A payload the build cannot read waits as unknown
+  (D-9), so a narrower reader would make a change wait for good that is applied or rejected today, hold the
+  watermark of its stream, and keep its text through a purge.
+- **Not the query:** one that ignores case still misses the forms without hyphens, the hexadecimal form and
+  the escapes, and one that misses none has to read the payload of every message in each purge.
+- **Done:** `PurgeForms.Stored`, through which every change of a message passes before it is stored and each
+  time it is judged again, writes a payload that it has read in the spelling of this build. The change is
+  applied or rejected as before, with the same values; what differs is the text in this site's log, and so
+  what it serves. A change that waits unread keeps the form it came in, as D-9 says. No query changed.
+- **Limit:** a row stored by an earlier build keeps its spelling. None has been released, and a seed carries
+  no log.
+- **Test:** `RedactionTests.An_expunge_reaches_a_change_of_a_message_however_it_spells_the_page_it_names`, for a
+  creation and for a second write.
+
+### R7. A completion that stops at pruned history did not register its peer
+
+- **Found:** the restore stopped with its peer still to register, though the peer had answered. A handshake
+  that stops there registers the peer first.
+- **The rule:** K-4 registers it at the peer's first answer at which the site may write, and says that the
+  answer to a completion's call is one.
+- **Done:** `CaptureMarkTransaction` registers the peer, with its audit event, before the stop. It does not where
+  the answer names an incarnation of the site adopted above the restore's own: the site may not write there,
+  since what it wrote would lie above its fence (I-2, I-6).
+- **Test:** `LastAnswerDirectTests.A_completion_that_stops_at_pruned_history_registers_the_peer_that_answered_it_where_the_site_may_write`.
+
+## Left
+
+- For the modeller: the model does not yet keep a restore retired that a pull has told so, where the peer names a still later incarnation (I-6, I-8).
+- For the architect: a rejected second creation received redacted holds pruning and has no report.
+- For the architect: a completion can open degraded a minute after one whose fresh adoption was refused.
+- For the architect: an answer to the incarnation call that does not name its responder is left as it is.

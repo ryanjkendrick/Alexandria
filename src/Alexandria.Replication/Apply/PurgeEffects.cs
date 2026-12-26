@@ -61,6 +61,10 @@ internal static class PurgeLog
             data.ReplaceChange(stub);
         }
 
+        // Written before the messages are read: a change whose scope and payload both name the entity is a
+        // stub by now, and is to stay one.
+        await data.Flush(cancellationToken);
+
         // The flag as the purge row holds it now, after the rule merged this purge in: whichever
         // purge of the entity set it, its effects follow it (X-7).
         var expunged = (await data.Find<PurgedEntityRow>(entity.Id, cancellationToken))?.Expunged == true;
@@ -97,7 +101,8 @@ internal static class PurgeLog
 /// with the purge set as it stands, so no purge commits between the decision and the write (X-2).
 /// Only a build that can read the change decides its form: one it cannot read (D-9) is kept as it
 /// came until it is judged again by a build that can, which derives its form then, from the purge
-/// set as it stands then.
+/// set as it stands then. A change whose form is decided is stored as this build writes its payload,
+/// whatever spelling it came in, so that a purge finds it by the identifiers it names (X-5, X-7).
 /// </summary>
 internal static class PurgeForms
 {
@@ -127,10 +132,14 @@ internal static class PurgeForms
             }
         }
 
+        // Written again even where the purge set changes nothing of it: the reader takes other spellings of
+        // an identifier than the one this build writes (capitals, another form of the UUID, an escape), and a
+        // later purge finds the changes that name its entity by that one spelling (MessageChangesNaming).
         var stored = payload.IsRedacted || Redaction.DrawsOnAny(payload.PromptSources, e => purged.GetValueOrDefault(e))
             ? payload.AsRedacted()
             : payload with { Citations = Blank(payload.Citations, c => purged.ContainsKey(c.Source) || purged.ContainsKey(c.Root)) };
-        return stored.Equals(payload) ? change : change.WithPayload(CoreJson.Serialize(stored));
+        var written = CoreJson.Serialize(stored);
+        return written == change.Payload ? change : change.WithPayload(written);
     }
 
     /// <summary>

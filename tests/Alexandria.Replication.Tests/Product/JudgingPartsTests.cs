@@ -1,10 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
-using Alexandria.Simulation.Hosting;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Sites;
-using Microsoft.Data.Sqlite;
-using Npgsql;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -38,7 +35,7 @@ public sealed class JudgingPartsTests
         Assert.All(await b.Read(r => r.Buffer(Cancel)), e => Assert.Equal(BufferReason.ClockSkew, e.Reason));
 
         // The transactions: the handshake's, or the one that raises the clock and the first part; and then the purge's.
-        b.Transactions.At(byTheOverride ? 3 : 2, () => HasGoneBack(b.ConnectionString));
+        b.Transactions.At(byTheOverride ? 3 : 2, b.HasGoneBack);
         if (byTheOverride)
         {
             var accepted = (await b.Site.AcceptSkew(admin, DirectSite.SiteA, Cancel)).AssertCommitted();
@@ -87,17 +84,5 @@ public sealed class JudgingPartsTests
         await b.PullFrom(a);
 
         Assert.Empty(await b.Read(r => r.Buffer(Cancel)));
-    }
-
-    // As another transaction of the instance would record it, on a connection of its own.
-    private static void HasGoneBack(string connectionString)
-    {
-        using System.Data.Common.DbConnection connection = TestDatabases.OnPostgreSql
-            ? new NpgsqlConnection(connectionString)
-            : new SqliteConnection(connectionString);
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE \"SiteState\" SET \"GoneBack\" = TRUE";
-        Assert.Equal(1, command.ExecuteNonQuery());
     }
 }

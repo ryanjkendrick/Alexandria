@@ -7,7 +7,9 @@ using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
 using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Product;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -166,6 +168,19 @@ internal sealed class DirectSite : IAsyncDisposable
 
     public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, TestContext.Current.CancellationToken);
 
+    /// <summary>
+    /// Marks the instance as one that has gone back (I-10), as another transaction of it would, on a connection of its own: for a
+    /// stop that comes between two steps of something else. It records the mark alone, and ends no alert.
+    /// </summary>
+    public void HasGoneBack()
+    {
+        using DbConnection connection = TestDatabases.OnPostgreSql ? new NpgsqlConnection(ConnectionString) : new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE \"SiteState\" SET \"GoneBack\" = TRUE";
+        Assert.Equal(1, command.ExecuteNonQuery());
+    }
+
     public ValueTask DisposeAsync() => _database.DisposeAsync();
 }
 
@@ -205,6 +220,25 @@ internal sealed class TransactionHook : DbTransactionInterceptor
 internal sealed class DirectLink(SiteService peer, SiteId caller) : IPeerLink
 {
     public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => await peer.Respond(caller, request, cancellationToken);
+}
+
+/// <summary>A link on which something happens at the puller between a request of one kind and its answer, which it may change.</summary>
+internal sealed class Meanwhile<TRequest>(IPeerLink inner, Func<byte[]?, Task<byte[]?>> meanwhile) : IPeerLink
+    where TRequest : ReplicationMessage
+{
+    public int Met { get; private set; }
+
+    public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
+    {
+        var answer = await inner.Send(request, cancellationToken);
+        if (ReplicationMessage.FromBytes(request) is not TRequest)
+        {
+            return answer;
+        }
+
+        Met++;
+        return await meanwhile(answer);
+    }
 }
 
 /// <summary>A wall clock, the current boot's monotonic readings and the flag of one machine, moved only by the test.</summary>

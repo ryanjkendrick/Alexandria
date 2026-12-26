@@ -179,6 +179,52 @@ public sealed class DerivedFaultTests
             (await seeded.Site.PublishGeneration(administrator, revision, page, 1, 1, configuration.Id, [chunk], Cancel)).AssertCommitted();
     }
 
+    // I-10: an instance that has gone back "applies nothing of one that was under way when it stopped", and what finds it so
+    // may be another exchange, between the last batch of this one and its last step. The simulation runs nothing there.
+    // Catches: chunks stored, a generation recorded as one the peer lacks, or the waiting sets judged, at an instance that has
+    // stopped for good; a request for chunks sent by one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_served_chunk_set_is_not_taken_by_an_instance_found_gone_back_while_it_was_asked_for(bool supplied)
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        var project = (await a.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var configuration = (await a.Site.CreateChunkingConfiguration(administrator, new ChunkingSettingsRequest("words", 100, 120, 10), Cancel)).AssertCommitted();
+        var generation = (await a.Site.PublishGeneration(administrator, revision, page, 1, 1, configuration.Id, ["one"], Cancel)).AssertCommitted().Generation;
+        var seed = SeedDocument.FromBytes((await a.Site.ExportSeed(Cancel)).Seed!);
+        await using var seeded = await b.NewInstance();
+        await seeded.Site.LoadSeed(
+            (seed with { Rows = seed.Rows with { Chunks = [.. seed.Rows.Chunks.Select(c => c with { Text = "another" })] } }).ToBytes(),
+            new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        Assert.Equal(RestorePhase.Open, (await seeded.Site.CompleteRestore(Cancel)).Phase);
+        (await seeded.Site.PublishGeneration(administrator, revision, page, 1, 1, configuration.Id, ["other"], Cancel)).AssertCommitted();
+        var before = await Held();
+        Assert.False(before!.ChunksPresent);
+        var link = new Meanwhile<ChunkSetsRequest>(new DirectLink(a.Site, DirectSite.SiteB), answer =>
+        {
+            seeded.HasGoneBack();
+            var given = Assert.IsType<ChunkSetsAnswer>(ReplicationMessage.FromBytes(answer!));
+            Assert.Single(given.Served);
+            return Task.FromResult(supplied ? answer : (given with { Served = [] }).ToBytes());
+        });
+
+        var pull = await seeded.Site.Pull(DirectSite.SiteA, link, Cancel);
+
+        Assert.Equal((ExchangeOutcome.Unreachable, 1), (pull.Outcome, link.Met));
+        Assert.Empty(pull.ChunkSetsObtained);
+        Assert.Equal(before, await Held());
+        Assert.Empty(await seeded.Read(r => r.ChunksOf(generation.Id, Cancel)));
+
+        Assert.Equal(ExchangeOutcome.Unreachable, (await seeded.Site.PullChunkSets(DirectSite.SiteA, link, Cancel)).Outcome);
+        Assert.Equal(1, link.Met);
+
+        Task<GenerationStoreRow?> Held() => seeded.Read(r => r.GenerationStore(generation.Id, Cancel));
+    }
+
     // G-8 (decision 144): "If they are equal and the site lacks the chunks, it stores them; chunks it already holds stay as
     // they are, with their token counts", and the answer says whether chunks were stored.
     // Catches: "stored" said of every derivation with the row's hash.
@@ -202,25 +248,6 @@ public sealed class DerivedFaultTests
 
         Task<LocalWriteOutcome<GenerationPublication>> Derive(int tokens) => a.Site.PublishGeneration(
             administrator, revision, page, 1, 1, configuration.Id, [ChunkContent.OfText("one") with { TokenCount = tokens }], Cancel);
-    }
-
-    /// <summary>A link on which something happens at the puller between a request of one kind and its answer.</summary>
-    private sealed class Meanwhile<TRequest>(IPeerLink inner, Func<byte[]?, Task<byte[]?>> meanwhile) : IPeerLink
-        where TRequest : ReplicationMessage
-    {
-        public int Met { get; private set; }
-
-        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
-        {
-            var answer = await inner.Send(request, cancellationToken);
-            if (ReplicationMessage.FromBytes(request) is not TRequest)
-            {
-                return answer;
-            }
-
-            Met++;
-            return await meanwhile(answer);
-        }
     }
 
     // X-6: the purge of an attachment whose row went with its page is built from the change that wrote it, or from the
