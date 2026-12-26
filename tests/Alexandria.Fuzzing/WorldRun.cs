@@ -936,6 +936,7 @@ public sealed class WorldRun : IAsyncDisposable
                     _ => new Forgery.ExtraDependency(NeverArrives),
                 })
                 : null,
+            ForgeInLogStep s => Change(s.Change) is { } place && Change(s.Original) is { } content ? new ForgeInLog(At(s.Site), place, content, new Forgery.OtherCoordinates()) : null,
             TakeBackupStep s => new TakeBackup(At(s.Site)),
             PutBackStep s => _backups.TryGetValue(s.Backup, out var putBack) ? new PutBack(putBack) : null,
             RestoreBackupStep s => _backups.TryGetValue(s.Backup, out var backup)
@@ -1016,6 +1017,10 @@ public sealed class WorldRun : IAsyncDisposable
                 return "seed of itself";
             case DeliverForged forged when !await AnyHolds(forged.Original):
                 return "no instance holds the original";
+            case DeliverForged { Forgery: Forgery.OtherCoordinates or Forgery.SecondWrite } forged when await HoldsTheMessageOf(forged.Receiver, forged.Original):
+                // Decision 145: a seeded site holds the message and no copy of its creation. The row says which creation made it, so the forgery is judged as at one that has both,
+                // and only there can it come redacted to a site that holds the message whole.
+                return null;
             case DeliverForged forged when !(await Observe.Log(forged.Receiver)).Changes.Any(c => c.Envelope.Id == forged.Original.Id):
                 // A forgery of a change its receiver has not received yet creates the row there under
                 // the forged coordinates, and the genuine creation is then the fault: the two sites
@@ -1033,6 +1038,10 @@ public sealed class WorldRun : IAsyncDisposable
                 return null;
         }
     }
+
+    /// <summary>Whether the original is a message's creation and the receiver's row of the message records it as such (N-3).</summary>
+    private async Task<bool> HoldsTheMessageOf(SiteRef receiver, ChangeRef original) =>
+        (await Observe.State(receiver)).Registers.Messages.Values.Any(m => m.Origin == original.Coordinates);
 
     /// <summary>
     /// Decision 95: whether the receiver has received the original's stream through it: its writer, holding it in the stream it

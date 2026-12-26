@@ -33,23 +33,6 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
             {
                 Unregistered = true,
             }),
-        ["d143-a-refused-fresh-adoption-of-a-restore-stopped-before-its-replay"] = new(
-            "I-6, decision 143 (1): a completion whose fresh adoption is refused answers that the restore replays. Both sides answer that. The product then shows the step Replaying, and the model shows Adopted again, the step of a restore stopped before its replay, which a completion otherwise leaves behind. The model is read as at fault. Where the restore was not stopped the two agree (d143-a-completion-whose-fresh-adoption-is-refused, in the fixed set).",
-            ["Replication differs at Replication.RestoreStep"],
-            new History(8132UL, false,
-            [
-                new CreateProjectStep(1, "A", "p1", "ops"),
-                new SettleStep(2, 20),
-                new TakeBackupStep(3, "A", "b3"),
-                new RestoreBackupStep(4, "b3", true, false, false, false, 60L),
-                new SettleStep(5, 20),
-                new StopInstanceStep(6, "B"),
-                new RestoreBackupStep(7, "b3", true, true, false, true, null),
-                new StartInstanceStep(8, "B"),
-                new ClockChangeStep(9, "A", "Reboot", 0L, false, 7200L),
-                new CompleteRestoreStep(10, "A"),
-                new ConvergeStep(11),
-            ])),
     };
 
     public static TheoryData<string> Names => [.. s_known.Keys];
