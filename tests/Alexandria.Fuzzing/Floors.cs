@@ -158,6 +158,8 @@ public static class Floors
         [Oracle.RebootedOnceOpenKey] = 1,
         // Seed 107,463 (I-10): held by s107463-a-seed-beside-its-exporter-gone-back.
         [Oracle.GoneBackRestoredForASeedKey] = 1,
+        // Seed 108,057 (I-10): held by s108057-a-replay-waiting-for-a-current-incarnation-stopped-behind-one-gone-back.
+        [Oracle.RestoredAgainBesideAnOlderGoneBackKey] = 1,
         // Seeds 100,246 and 101,245 (ruling F-8): a site with no current instance not restored again beside a restore F-8 leaves
         // replaying; held by s100246-no-current-instance-left-to-f8 and s101245-no-current-instance-left-to-f8-skew.
         [Oracle.LeftToRetiredPeerHolderGoneKey] = 1,
