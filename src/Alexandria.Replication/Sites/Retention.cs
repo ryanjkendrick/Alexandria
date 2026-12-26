@@ -192,21 +192,24 @@ internal sealed class RetentionFacts
 /// stream has reached the fence. And a row is kept whatever its age while something still reads it:
 /// a change waiting in the buffer, which is judged again from its row (D-5, D-9, D-4, whether or not
 /// it holds the watermark); a stub of which no entity of its scope is in the purge set, which the
-/// report of D-10 reads; and a message's change in the redacted form that no expunge here accounts
-/// for, which the same report names. Pruning takes a prefix of each stream and stops at the first
+/// report of D-10 reads; and the creation that a message's row records (N-3), in the redacted form,
+/// that no expunge here accounts for, which the same report names. Pruning takes a prefix of each stream and stops at the first
 /// row it keeps, so that what a site holds of a stream runs without a gap from its first row to its
 /// head, which is where the pruned-history check says it can serve it from (restore step 3).
 /// </summary>
 internal static class Pruning
 {
-    public static bool MayPrune(
+    public static async Task<bool> MayPrune(
+        ISiteReader reader,
         ChangeRow row,
         RetentionFacts facts,
         TimeSpan minimumAge,
         IReadOnlySet<ChangeId> buffered,
         IReadOnlySet<EntityId> purged,
-        IReadOnlySet<EntityId> expunged)
+        IReadOnlySet<EntityId> expunged,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(facts);
         if (buffered.Contains(row.Id) || !facts.AcknowledgedByEveryPeer(row.Coordinates))
@@ -220,7 +223,7 @@ internal static class Pruning
         }
 
         var envelope = row.ToEnvelope();
-        return !LostHistory.UnaccountedStub(envelope, purged) && !LostHistory.UnaccountedRedaction(envelope, expunged);
+        return !LostHistory.UnaccountedStub(envelope, purged) && !await LostHistory.UnaccountedRedaction(reader, envelope, expunged, cancellationToken);
     }
 
     /// <summary>
@@ -286,11 +289,16 @@ internal static class LostHistory
     }
 
     /// <summary>
-    /// A message's change in the redacted form of which no prompt source, nor the page or document one
-    /// belongs to, has a purge row with the expunged flag here (X-7, D-10).
+    /// The creation that a message's row records (N-3), in the redacted form, of which no prompt source, nor
+    /// the page or document one belongs to, has a purge row with the expunged flag here (X-7, D-10). A second
+    /// creation of the message, at other coordinates, that came redacted is a second write, which redacted
+    /// nothing: no report names it, and it holds no pruning (K-1; decision 145). The message's row is read
+    /// only for a creation that everything else says is one.
     /// </summary>
-    public static bool UnaccountedRedaction(ChangeEnvelope change, IReadOnlySet<EntityId> expunged)
+    public static async Task<bool> UnaccountedRedaction(
+        ISiteReader reader, ChangeEnvelope change, IReadOnlySet<EntityId> expunged, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(change);
         if (change.IsStub || change.EntityType != EntityKind.Message || change.Operation != OperationKind.Create
             || !PayloadReader.CanRead<MessagePayload>(change))
@@ -299,7 +307,10 @@ internal static class LostHistory
         }
 
         var payload = PayloadReader.Read<MessagePayload>(change);
-        return payload.IsRedacted && !Redaction.DrawsOnAny(payload.PromptSources, e => expunged.Contains(e.Id));
+        return payload.IsRedacted
+            && !Redaction.DrawsOnAny(payload.PromptSources, e => expunged.Contains(e.Id))
+            && await reader.Find<MessageRow>(change.EntityId, cancellationToken) is { } message
+            && message.Origin == change.Coordinates;
     }
 
     /// <summary>The purges that wait in the buffer, as unknown (D-9) or for skew (T-4), by the entity each names.</summary>

@@ -657,11 +657,11 @@ public sealed record BufferedDependencyRow
 }
 
 /// <summary>
-/// What one exchange said of the incarnations of a site whose <c>Site</c> row this site did not
-/// hold then (I-5, K-1; decision 58, the fuzzer's 142): every such report is kept, numbered in the
-/// order it came for its site, and merged into the row in that order, as each exchange would have
-/// merged it had the row been held, in the transaction in which the row arrives; then forgotten.
-/// Nothing else reads it.
+/// What one exchange, or one answer to the read-only incarnation call (decision 145), said of the
+/// incarnations of a site whose <c>Site</c> row this site did not hold then (I-5, K-1; decision 58,
+/// the fuzzer's 142): every such report is kept, numbered in the order it came for its site, and
+/// merged into the row in that order, as each would have been merged had the row been held, in the
+/// transaction in which the row arrives; then forgotten. Nothing else reads it.
 /// </summary>
 public sealed record PendingIncarnationsRow
 {

@@ -209,7 +209,8 @@ internal static class PurgeForms
     /// <summary>
     /// Whether the change is one of a message, with a payload that may be a message's: its creation, or any
     /// other, a second write among them (R-5), which carries the text as the creation does. The reports of D-10
-    /// and the hold of K-1 ask for the creation alone (<see cref="LostHistory.UnaccountedRedaction"/>).
+    /// and the hold of K-1 ask for the creation that the message's row records, and for no other
+    /// (<see cref="LostHistory.UnaccountedRedaction"/>).
     /// </summary>
     private static bool IsMessage(ChangeEnvelope change) =>
         !change.IsStub && change.EntityType == EntityKind.Message && change.Operation != OperationKind.Purge && change.Payload is not null;

@@ -6,7 +6,8 @@ using Alexandria.Replication.Protocol;
 namespace Alexandria.Replication.Sites;
 
 /// <summary>
-/// The incarnation update an exchange brings (I-3, I-5, I-8). Each side of an exchange tells the
+/// The incarnation update an exchange brings (I-3, I-5, I-8), and of other sites' incarnations the answer
+/// to the read-only incarnation call too (I-5; decision 145). Each side of an exchange tells the
 /// other every incarnation it knows, of every site: the current one of each site with its adoption
 /// HLC, and the retired ones with their fences. The side that receives it merges it, site by site,
 /// into the site rows it holds, in the fixed order of I-5: the reported retired map is merged into
