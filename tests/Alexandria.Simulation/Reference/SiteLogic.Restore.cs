@@ -819,7 +819,11 @@ internal sealed partial class SiteLogic
             }
 
             NoteReport(markAnswer);
-            RegisterThePeerPointedAt(markAnswer.Peer);
+            if (!HoldsAHigherIncarnationOfThisSite(markAnswer))
+            {
+                // K-4 (decision 145): an answer that "names an incarnation of the site adopted above the restore's own registers the peer only in the fresh adoption made on it".
+                RegisterThePeerPointedAt(markAnswer.Peer);
+            }
         }
 
         if (Store.HwmUnknown && markAnswer is not null && !IsFenced && HoldsAHigherIncarnationOfThisSite(markAnswer))
@@ -838,8 +842,9 @@ internal sealed partial class SiteLogic
                 return Report(RestoreStep.PrunedHistory);
             }
 
+            // K-4: the peer is registered in this adoption, where the site holds no row for it; a refused one registers nothing.
             // T-8 (seed 103213): as at an enabling, the fresh adoption loads nothing and names no one as a load does; its own stamp leaves the name as T-8 has it.
-            if (Adopt(markAnswer, null, false, null, running: true) is { } refusedAfresh)
+            if (Adopt(markAnswer, null, false, null, running: true, rejoins: true) is { } refusedAfresh)
             {
                 // I-6: "the completion answers that the restore replays, with the refusal", and that is where the restore stands then, as the refusal has set it.
                 Store.AdoptionRefused = false;

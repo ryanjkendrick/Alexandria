@@ -13,6 +13,48 @@ namespace Alexandria.Replication.Tests.Model;
 // and B its peer, whose current instance A's loaded rows know nothing of. These tests run on the model alone, whichever implementation the run selects.
 public sealed class AnswerToACallModelTests
 {
+    // I-6: "the completion answers that the restore replays, with the refusal, and the mark stays pending." I-5: what the answer says of the peer's incarnations is merged, "though its
+    // fresh adoption be refused", and what it says of the site's own is not. K-4: it "registers the peer only in the fresh adoption made on it". The restore was stopped before its
+    // replay. The refusal is of a clock that has jumped, and the next completion, with the clock put right, adopts and registers.
+    [RuleFact("I-6", "I-5", "K-4", "T-5")]
+    public async Task I6_a_completion_refused_at_its_fresh_adoption_replays_learns_of_the_peer_and_registers_nobody()
+    {
+        await using var w = await ModelWorld(registered: false);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.Settle();
+        var second = await w.TakeBackup(w.A);
+        var b2 = await RestoredB(w, replace: false);
+        await w.Cut(w.A, w.B);
+        await w.Cut(w.A, b2);
+        await w.StopInstance(b2);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true })).Instance;
+        var mine = (await w.Replication(a2)).CurrentIncarnation;
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        await w.StartInstance(b2);
+        var later = await InstanceBesideHeardOfBy(w, second, b2);
+        await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(10)));
+        await w.Heal(a2, b2);
+
+        var refused = await w.Act(new CompleteRestore(a2));
+
+        Assert.Equal((RestoreStep.Replaying, ReadOnlyReason.ClockJumped, mine), (refused.Step, refused.Refusal?.ReadOnlyReason, refused.Incarnation));
+        var after = await w.Replication(a2);
+        Assert.Equal((RestoreStep.Replaying, SiteMode.Maintenance, mine), (after.RestoreStep, after.Mode, after.CurrentIncarnation));
+        Assert.Empty(after.HighWaterMark);
+        Assert.Null(after.IncarnationOf(later));
+        var b = await w.Replication(b2);
+        Assert.Null(after.PeerOf(b.Site));
+
+        await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(-10)));
+        var completed = await w.Act(new CompleteRestore(a2));
+
+        after = await w.Replication(a2);
+        Assert.Null(completed.Refusal);
+        Assert.NotEqual(mine, after.CurrentIncarnation);
+        Assert.Equal(PeerStatus.Enabled, after.PeerOf(b.Site)?.Status);
+    }
+
     // I-5: a completion that the answer does not stop merges what it says of the peer's incarnations, that of a retired restore too, which takes its mark from the answer and goes on
     // being pulled into. An enabling that adopts nothing does the same. Of the site's own incarnations neither learns: the retired restore is named one later still, and the enabled one
     // an earlier one that it had not heard of.
