@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 
@@ -85,6 +86,141 @@ public sealed class DerivedFaultTests
 
         Task<LocalWriteOutcome<bool>> Publish(EntityRef root) =>
             seeded.Site.PublishEmbeddings(administrator, revision, root, generation.Id, space.Id, null, _ => new byte[16], Cancel);
+    }
+
+    // N-2, N-3 (decisions 143 and 144): the probe vectors of a space follow the creation of it that wins, and one site makes
+    // two creations under two incarnations. The shared contract gives the probe vectors of a site and not of an incarnation,
+    // so C-189 sees the coordinates of a space alone. B holds the space from a seed, without the change, and then meets the
+    // creation of a restored A.
+    // Catches: probe vectors of one creation beside the coordinates of the other; a row whose creation is not in the log
+    // taken for the earliest, or for none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_probe_vectors_of_a_space_that_one_site_created_twice_are_those_of_the_creation_with_the_lower_HLC(bool secondIsLower)
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        var request = new EmbeddingSpaceRequest(ModelBackend.Builtin, "model", "pooling", 4);
+        await using var restored = await a.Backup();
+        a.Clock.Advance(TimeSpan.FromSeconds(50));
+        var probes = (OfFirst: GenerationOutput.Of(["first"]), OfSecond: GenerationOutput.Of(["second"]));
+        var created = await a.Site.CreateEmbeddingSpace(administrator, request, probes.OfFirst, Cancel);
+        var space = created.AssertCommitted();
+        await using var seeded = await b.NewInstance();
+        await seeded.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        Assert.Equal(RestorePhase.Open, (await seeded.Site.CompleteRestore(Cancel)).Phase);
+        Assert.Null(await seeded.Read(r => r.ChangeById(created.Changes[0].Id, Cancel)));
+        a.Clock.JumpWall(TimeSpan.FromSeconds(secondIsLower ? -30 : 1));
+        await restored.Site.RestoreBackup(new RestoreOptions(true, true, false), null, Cancel);
+        Assert.Equal(ServiceMode.OpenDegraded, (await restored.Site.CompleteRestore(Cancel)).Mode);
+        var again = await restored.Site.CreateEmbeddingSpace(administrator, request, probes.OfSecond, Cancel);
+        Assert.Equal(space, again.AssertCommitted());
+        Assert.Equal(secondIsLower, again.Changes[0].Hlc < created.Changes[0].Hlc);
+
+        var received = Assert.Single((await seeded.PullFrom(restored)).Delivered, d => d.Id == again.Changes[0].Id);
+
+        Assert.Equal(secondIsLower ? DispositionKind.Applied : DispositionKind.Superseded, received.Disposition?.Kind);
+        var row = await seeded.Read(r => r.Find<EmbeddingSpaceRow>(space.Id, Cancel));
+        var wins = secondIsLower ? again.Changes[0] : created.Changes[0];
+        Assert.Equal(
+            (wins.Coordinates, wins.Hlc, secondIsLower ? probes.OfSecond : probes.OfFirst, DirectSite.SiteA),
+            (row!.Origin, row.OriginHlc, row.ProbeVectors, row.ProbeSiteId));
+    }
+
+    // G-8 (decision 144): "Where the site, when the answer comes, holds chunks under the hash its row records by then, because
+    // [...] it derived them meanwhile, nothing of the answer is needed: none of it is stored, the chunks held keep their token
+    // counts, and the generation is reported neither as obtained nor as one the peer has not supplied." The simulation runs
+    // nothing between a request and its answer, and its race meets the moment only now and then.
+    // Catches: the served chunks stored over the site's own, or beside them; the generation listed as obtained, or its alert
+    // raised as if the peer had supplied nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_served_chunk_set_that_is_no_longer_needed_when_it_comes_is_dropped(bool supplied)
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        var project = (await a.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var configuration = (await a.Site.CreateChunkingConfiguration(administrator, new ChunkingSettingsRequest("words", 100, 120, 10), Cancel)).AssertCommitted();
+        var text = ChunkContent.OfText("one") with { TokenCount = 1 };
+        var generation = (await a.Site.PublishGeneration(administrator, revision, page, 1, 1, configuration.Id, [text], Cancel)).AssertCommitted().Generation;
+        var seed = SeedDocument.FromBytes((await a.Site.ExportSeed(Cancel)).Seed!);
+        await using var seeded = await b.NewInstance();
+        await seeded.Site.LoadSeed(
+            (seed with { Rows = seed.Rows with { Chunks = [.. seed.Rows.Chunks.Select(c => c with { Text = "another" })] } }).ToBytes(),
+            new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        Assert.Equal(RestorePhase.Open, (await seeded.Site.CompleteRestore(Cancel)).Phase);
+        Assert.False((await Held())!.ChunksPresent);
+
+        // Its own derivation gives another text, so it asks its peer.
+        Assert.False((await Derive(ChunkContent.OfText("other"))).ChunksStored);
+        var link = new Meanwhile<ChunkSetsRequest>(new DirectLink(a.Site, DirectSite.SiteB), async answer =>
+        {
+            Assert.True((await Derive(text with { TokenCount = 7 })).ChunksStored);
+            var given = Assert.IsType<ChunkSetsAnswer>(ReplicationMessage.FromBytes(answer!));
+            Assert.Single(given.Served);
+            return supplied ? answer : (given with { Served = [] }).ToBytes();
+        });
+
+        var pull = await seeded.Site.Pull(DirectSite.SiteA, link, Cancel);
+
+        Assert.Equal((ExchangeOutcome.Completed, 1), (pull.Outcome, link.Met));
+        Assert.Empty(pull.ChunkSetsObtained);
+        Assert.Equal([7], (await seeded.Read(r => r.ChunksOf(generation.Id, Cancel))).Select(c => c.TokenCount));
+        Assert.Equal((true, false), ((await Held())!.ChunksPresent, (await Held())!.PeerLacksChunks));
+
+        Task<GenerationStoreRow?> Held() => seeded.Read(r => r.GenerationStore(generation.Id, Cancel));
+
+        async Task<GenerationPublication> Derive(ChunkContent chunk) =>
+            (await seeded.Site.PublishGeneration(administrator, revision, page, 1, 1, configuration.Id, [chunk], Cancel)).AssertCommitted();
+    }
+
+    // G-8 (decision 144): "If they are equal and the site lacks the chunks, it stores them; chunks it already holds stay as
+    // they are, with their token counts", and the answer says whether chunks were stored.
+    // Catches: "stored" said of every derivation with the row's hash.
+    [Fact]
+    public async Task A_derivation_with_the_recorded_hash_says_that_it_stored_chunks_only_where_the_site_lacked_them()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        var project = (await a.Site.CreateProject(administrator, "project", "Project", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var configuration = (await a.Site.CreateChunkingConfiguration(administrator, new ChunkingSettingsRequest("words", 100, 120, 10), Cancel)).AssertCommitted();
+
+        var published = (await Derive(1)).AssertCommitted();
+        var again = await Derive(7);
+
+        Assert.True(published.ChunksStored);
+        Assert.Equal(published with { ChunksStored = false }, again.AssertCommitted());
+        Assert.Empty(again.Changes);
+        Assert.Equal([1], (await a.Read(r => r.ChunksOf(published.Generation.Id, Cancel))).Select(c => c.TokenCount));
+
+        Task<LocalWriteOutcome<GenerationPublication>> Derive(int tokens) => a.Site.PublishGeneration(
+            administrator, revision, page, 1, 1, configuration.Id, [ChunkContent.OfText("one") with { TokenCount = tokens }], Cancel);
+    }
+
+    /// <summary>A link on which something happens at the puller between a request of one kind and its answer.</summary>
+    private sealed class Meanwhile<TRequest>(IPeerLink inner, Func<byte[]?, Task<byte[]?>> meanwhile) : IPeerLink
+        where TRequest : ReplicationMessage
+    {
+        public int Met { get; private set; }
+
+        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
+        {
+            var answer = await inner.Send(request, cancellationToken);
+            if (ReplicationMessage.FromBytes(request) is not TRequest)
+            {
+                return answer;
+            }
+
+            Met++;
+            return await meanwhile(answer);
+        }
     }
 
     // X-6: the purge of an attachment whose row went with its page is built from the change that wrote it, or from the

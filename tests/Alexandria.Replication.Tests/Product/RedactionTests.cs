@@ -468,6 +468,54 @@ public sealed class RedactionTests
         Assert.Empty(await a.Store.FindText(content, Cancel));
     }
 
+    // X-5, X-7, D-9 (decision 144): a second write to a message is given the form that an expunge gives, judged by what it
+    // names itself. "Only a change that waits and that the site's build cannot read is passed over, until a build that
+    // reads it judges it"; one that was judged is given its form "whether or not that build knows the change's type". The
+    // second write names page p, which the message does not, so the message stays whole.
+    // Catches: a rejected change that keeps the text because the build was changed since; a waiting one that keeps it once
+    // it is judged; a message, or its creation, redacted on the word of a faulty change.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_expunge_reaches_a_second_write_that_the_build_does_not_know_at_once_where_it_was_judged_and_when_it_is_judged_where_it_waits(bool judged)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var text = Marker.Of("second-write-of-an-unknown-type-" + judged);
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var (other, otherRevision) = (await a.Site.CreatePage(admin, project.Id, "Other", "Text", null, null, Cancel)).AssertCommitted();
+        var (message, creation, row) = await AddMessage(a, admin, "answer", new PromptSourceRecord(otherRevision, other), "quoted");
+        await b.PullFrom(a);
+        var payload = Payload(await ChangeRow(a, creation));
+        var second = FromPeer(
+            b, 1, message, OperationKind.Update, PurgeScope.Empty,
+            payload with { Content = text, PromptSources = new ValueList<PromptSourceRecord>([new PromptSourceRecord(revision, page)]), Citations = ValueList<CitationRecord>.Empty },
+            ValueSet<EntityRef>.Empty, admin.Id);
+        var unknown = BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Message, OperationKind.Update)]) };
+        if (!judged)
+        {
+            b.Site.SetBuild(unknown);
+        }
+
+        var received = Assert.Single((await b.Site.ReceiveOutOfStream(second, Cancel)).Received);
+        Assert.Equal(judged ? ChangeDisposition.Rejected(RejectionReason.SecondWrite) : null, received.Disposition);
+        Assert.Equal(judged ? null : BufferReason.UnknownOperation, received.Buffered);
+        b.Site.SetBuild(unknown);
+
+        (await b.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+
+        Assert.Equal(judged ? StoredChangeForm.Redacted : StoredChangeForm.Whole, await FormOf(b, second));
+        b.Site.SetBuild(BuildProfile.Current);
+        await b.PullFrom(a);
+        Assert.Equal(StoredChangeForm.Redacted, await FormOf(b, second));
+        Assert.Equal(CoreJson.Serialize(ChangeDisposition.Rejected(RejectionReason.SecondWrite)), (await ChangeRow(b, second)).Disposition);
+        Assert.Empty(await b.Store.FindText(text, Cancel));
+        Assert.Equal(StoredChangeForm.Whole, await FormOf(b, creation));
+        Assert.Equal(row, await MessageRow(b, message));
+    }
+
     // ---- The redacted form keeps everything else (X-7) -----------------------------------------
 
     // An answer in reply to a question in conversation c drew on page p. During a partition A writes

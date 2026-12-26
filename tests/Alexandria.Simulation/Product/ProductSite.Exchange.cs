@@ -286,7 +286,7 @@ public sealed partial class ProductSiteHost
                 Operation = OperationKind.Update,
 
                 // A stub has no content, and one with some would be another fault than a second write.
-                Payload = original.IsStub ? null : Edited(original, json => WriteOther(json, TextOf(original))),
+                Payload = original.IsStub ? null : Edited(original, json => WriteOther(original, json)),
             },
             Forgery.ExtraDependency extra => same with { Dependencies = original.Dependencies.Add(extra.Dependency) },
             Forgery.Publication p => same with
@@ -329,10 +329,24 @@ public sealed partial class ProductSiteHost
         : original.EntityType == EntityKind.AuditEvent ? nameof(AuditEventPayload.Action)
         : throw new NotSupportedException($"The host knows no second write to a {original.EntityType}, which {original.Coordinates} is of.");
 
-    private static void WriteOther(JsonObject payload, string member) =>
+    /// <summary>
+    /// Says something else in that text. A message in the redacted form (X-7) has none: its second write gives it another
+    /// author's role, and stays in that form, since a payload with content would be none of a redacted message.
+    /// </summary>
+    private static void WriteOther(ChangeEnvelope original, JsonObject payload)
+    {
+        if (original.EntityType == EntityKind.Message && payload[nameof(MessagePayload.IsRedacted)]?.GetValue<bool>() == true)
+        {
+            var role = payload[nameof(MessagePayload.Role)].Deserialize<MessageRole>(CoreJson.Options);
+            payload[nameof(MessagePayload.Role)] = NodeOf(role == MessageRole.User ? MessageRole.Assistant : MessageRole.User);
+            return;
+        }
+
+        var member = TextOf(original);
         payload[member] = payload[member] is JsonValue text
             ? text.GetValue<string>() + ", written again"
             : throw new NotSupportedException($"The original has no {member} that a second write could give otherwise.");
+    }
 
     /// <summary>The payload's member for a value the data model names.</summary>
     private static string MemberOf(string value) => value switch

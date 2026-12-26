@@ -15,7 +15,10 @@ namespace Alexandria.Replication.Apply;
 /// entity loses that citation's quoted text; and once the entity's purge row carries the expunged
 /// flag, the payload of every message change with a prompt source that is the entity or belongs to
 /// it is replaced by its redacted form, a buffered one included, so that the site serves, seeds and
-/// applies the message redacted.
+/// applies the message redacted. A message change is any change of a message that carries a message's
+/// payload, whatever its operation and whatever became of it: a second write that was rejected (R-5) stays
+/// in the log and is served from it (decision 144). Each is judged by the sources and citations it names
+/// itself, and keeps its disposition.
 /// </summary>
 internal static class PurgeLog
 {
@@ -23,7 +26,7 @@ internal static class PurgeLog
     /// Carries out X-5 and X-7 on the log and the buffer for <paramref name="purge"/>; returns the
     /// buffered changes that left. A message change waiting in the buffer as one <paramref name="build"/>
     /// cannot read (D-9) is not rewritten: its form is derived when it is judged again. Every other
-    /// message change is, its row having been rewritten by the purge's rule.
+    /// message change is, one already judged whether or not the build knows its type.
     /// </summary>
     public static async Task<IReadOnlyList<ReceivedChange>> Apply(ISiteWriter data, ChangeEnvelope purge, BuildProfile build, CancellationToken cancellationToken)
     {
@@ -83,8 +86,9 @@ internal static class PurgeLog
 }
 
 /// <summary>
-/// The form a message's change is stored in at a site, and applied from, whenever it arrives and
-/// whoever writes it. Under X-7, a message with a prompt source whose purge row here carries the
+/// The form a change of a message is stored in at a site, and judged from, whenever it arrives, whoever
+/// writes it, whatever its operation and whatever becomes of it (decision 144); it goes by the sources and
+/// citations the change names itself, and not by the message. Under X-7, a message with a prompt source whose purge row here carries the
 /// expunged flag, or whose source's page or document does, is in the redacted form: no content and
 /// no quoted text, everything else kept; and a change received already in the redacted form, as a
 /// restored or seeded site receives one before the purge, is taken as it is and never undone. Under
@@ -193,8 +197,13 @@ internal static class PurgeForms
         return cited.Count != 0 && cited.All(c => c.QuotedText.Length == 0);
     }
 
+    /// <summary>
+    /// Whether the change is one of a message, with a payload that may be a message's: its creation, or any
+    /// other, a second write among them (R-5), which carries the text as the creation does. The reports of D-10
+    /// and the hold of K-1 ask for the creation alone (<see cref="LostHistory.UnaccountedRedaction"/>).
+    /// </summary>
     private static bool IsMessage(ChangeEnvelope change) =>
-        !change.IsStub && change.EntityType == EntityKind.Message && change.Operation == OperationKind.Create && change.Payload is not null;
+        !change.IsStub && change.EntityType == EntityKind.Message && change.Operation != OperationKind.Purge && change.Payload is not null;
 }
 
 /// <summary>
