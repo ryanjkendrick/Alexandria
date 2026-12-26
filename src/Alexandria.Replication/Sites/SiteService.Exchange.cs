@@ -471,7 +471,6 @@ public sealed partial class SiteService
             }
 
             await GoneBackCheck.Stop(writer, peer, cancellationToken);
-            await PullerHandshake.EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
             return TransactionEnd<ExchangeOutcome>.Committed(ExchangeOutcome.GoneBack, null);
         }
     }
@@ -715,10 +714,7 @@ public sealed partial class SiteService
             var verdict = await GoneBackCheck.Judge(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
             if (verdict.GoneBack)
             {
-                // K-4 (decision 102): the answer that shows this site that it has gone back is an
-                // answer of another kind than the refusal as deregistered, and ends its alert.
                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
-                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
                 return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((new HandshakeResult(ExchangeOutcome.GoneBack), BufferTurns.None), null);
             }
 
@@ -846,7 +842,7 @@ public sealed partial class SiteService
         /// instance's included, and lifts no fence. The record of a refusal as not registered is left:
         /// its alert ends only at an answer credited to the peer's current incarnation (decision 58).
         /// </summary>
-        internal static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
+        private static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
         {
             if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
             {
