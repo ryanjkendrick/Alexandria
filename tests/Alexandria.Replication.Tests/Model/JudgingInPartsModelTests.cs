@@ -130,7 +130,7 @@ public sealed class JudgingInPartsModelTests
             },
         });
 
-        Assert.Equal([generation], obtained.Obtained);
+        Assert.Equal(derivedMeanwhile ? [] : [generation], obtained.Obtained); // G-8: what the site holds by then is not obtained.
         Assert.Equal(derivedMeanwhile ? null : ChangeDisposition.Discarded(3), await w.Disposition(b2, waiting));
     }
 

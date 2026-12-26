@@ -275,7 +275,7 @@ public sealed class WaitingSetModelTests
 
         var again = await Forging.PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Forging.ChunksOf("text"));
 
-        Assert.Equal((0, true), (again.Changes.Count, again.Value.ChunksStored));
+        Assert.Equal((0, false), (again.Changes.Count, again.Value.ChunksStored)); // G-8: "chunks it already holds stay as they are", and nothing is stored.
         await AssertWaits(w, set);
     }
 
