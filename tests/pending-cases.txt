@@ -85,15 +85,9 @@ C-151 1A
 # Decisions 142 to 144 (cases C-182 to C-191, and the subject P1A-1/served-set-not-needed): the model and the
 # product have both followed, and none is listed.
 #
-# Decision 145. The product does not yet do two things of it, and takes the lines out as it builds them. The rest of what
-# the decision says passes on it and is not listed.
-# What an answer to the read-only incarnation call says of the peer's incarnations is merged by a completion that it does
-# not stop and by an enabling that is not refused (I-5).
-C-192 1A
-P1A-1/peers-incarnations-of-an-answer 1A
-# The hold on pruning is of the creation that a message's row records, and not of a second one that comes redacted (K-1).
-# The rest of C-190 passes, so the clause stands under a subject.
-P1A-1/redacted-second-creation 1A
+# Decision 145 (case C-192, new clauses of C-135, C-186 and C-190, and the subjects
+# P1A-1/incarnations-of-an-answer-held, P1A-1/peers-incarnations-of-an-answer and P1A-1/redacted-second-creation):
+# the model and the product have both followed, and none is listed.
 #
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
