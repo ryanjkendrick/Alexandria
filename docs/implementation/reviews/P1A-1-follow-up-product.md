@@ -13,7 +13,9 @@
 > *Mended in the model* (its fourth round): finding 4, where the product follows the text of D-4 and D-5
 > and the model did not, the model's side of finding 3, and the model's side of finding 1.
 >
-> *Before the merge still.* Finding 2: the run on a PostgreSQL server.
+> *Run since.* Finding 2: every test project ran from clean on a PostgreSQL 19 server at `b80671b`, the
+> migration tests of decision 133 and the query of finding 12 among them. All passed but one test of the
+> model, which could not connect to the server; its class passed when run again alone.
 >
 > *Later.* Three sentences are owed to the rules and wait for the next change of them: one in D-5 on the
 > turn of a set that waits for a generation (findings 3 and 4), "of the store" in T-6 (finding 5 (b)), and
