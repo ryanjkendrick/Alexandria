@@ -163,7 +163,7 @@ internal sealed partial class SiteLogic
     public ValueList<RowRemoval> Removals()
     {
         var removals = new List<RowRemoval>();
-        Recomputation.Registers(Counted(), Store.BaseRows, removals);
+        Recomputation.Registers(Counted(), Store.BaseRows, Store.BaseHidden, removals);
         foreach (var removal in removals)
         {
             ReferenceModel.AssertDeclared(removal); // K-3: what the rows still show is held to the list as the record is.

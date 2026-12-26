@@ -110,7 +110,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// <summary>The registers, recomputed from nothing.</summary>
     public RegisterState Rows()
     {
-        var rows = Recomputation.Registers(Counted(), Store.BaseRows);
+        var rows = Recomputation.Registers(Counted(), Store.BaseRows, Store.BaseHidden);
         if (Store.RemovedAudit.Count != 0)
         {
             rows = rows with { AuditEvents = new ValueMap<EntityId, AuditEventView>(rows.AuditEvents.Where(e => !Store.RemovedAudit.Contains(e.Key))) }; // K-3 (b): removed here, on this site's own schedule.
@@ -405,7 +405,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         JudgeArrived(); // D-9 (decision 74): a change whose dependencies have arrived is judged under the build the site runs now.
         var counted = Counted();
         var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
-        var rows = Recomputation.Registers(prefix, Store.BaseRows);
+        var rows = Recomputation.Registers(prefix, Store.BaseRows, Store.BaseHidden);
         var existing = JoinedEntities(prefix);
         DeliveredChange? result = null;
         foreach (var record in Pending(counted)
@@ -518,7 +518,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         if (change.Operation == OperationKind.Purge)
         {
             var already = Recomputation.PurgedEntities(prefix.Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows).Contains(change.Entity);
-            return (already ? ChangeDisposition.Merged : ChangeDisposition.Applied, Recomputation.Registers([.. prefix, record], Store.BaseRows));
+            return (already ? ChangeDisposition.Merged : ChangeDisposition.Applied, Recomputation.Registers([.. prefix, record], Store.BaseRows, Store.BaseHidden));
         }
 
         // R-5: history is immutable; any write to a row of user history that is not its creation is rejected.
@@ -537,8 +537,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             // empties.
             var held = RowOrigin(before, change.Entity)
                 ?? (kind is "Setting" or "ModelProfileAccess" or "LocalCredential" or "Site" or "ModelProfile"
-                    && Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var hiddenOrigin) ? hiddenOrigin.Origin
-                    : kind == "ModelProfile" && before.ModelProfiles.ContainsKey(change.EntityId) ? change.Coordinates : null);
+                    && Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var hiddenOrigin) ? hiddenOrigin.Origin : null);
             var derived = IsDerived(change, record.Body);
             // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
             var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted;
@@ -555,7 +554,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
         }
 
-        var after = Recomputation.Registers([.. prefix, record], Store.BaseRows);
+        var after = Recomputation.Registers([.. prefix, record], Store.BaseRows, Store.BaseHidden);
 
         // D-7, R-1 (ruling of P0-17, finding 94): a site's row is judged as the receiver shows it, with what a handshake taught it of incarnations (I-3).
         // An update that alters nothing of that is replayed where its HLC equals one the row holds, and is superseded otherwise.
@@ -613,7 +612,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// N-3, D-7, R-1 (round fourteen, M8, M12): what the rules read of the rows that the contract's views do not show (<see cref="HiddenRows"/>), from the rows a seed
     /// delivered or a pruning kept and the changes joined since, as the registers are.
     /// </summary>
-    internal static HiddenRows Hidden(IEnumerable<ChangeRecord> joined, HiddenRows? baseHidden)
+    private static HiddenRows Hidden(IEnumerable<ChangeRecord> joined, HiddenRows? baseHidden)
     {
         var origins = (baseHidden ?? HiddenRows.Empty).Origins.ToBuilder();
         var archived = (baseHidden ?? HiddenRows.Empty).Archived.ToBuilder();
@@ -638,6 +637,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
         return new HiddenRows(origins.ToImmutable(), archived.ToImmutable());
     }
+
+    /// <summary>N-3, N-4: all of <see cref="HiddenRows"/> for the rows the site holds now, <paramref name="rows"/>: what a seed carries with them, and what stays when the log is pruned.</summary>
+    private HiddenRows HiddenNow(List<ChangeRecord> counted, RegisterState rows) =>
+        Hidden(counted.Where(r => r.Own || r.Disposition is not null), Store.BaseHidden) with { Creations = Recomputation.Creations(rows, counted, Store.BaseHidden) };
 
     /// <summary>N-2: whether the row of this change has a derived identifier, or is keyed by the row it belongs to, so that two sites can each create it.</summary>
     private static bool IsDerived(ChangeEnvelope change, JsonObject body) => change.EntityType.Name switch
@@ -668,7 +671,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "Message" => rows.Messages.TryGetValue(id, out var m) ? m.Origin : null,
             "ProjectModelPolicy" => rows.ProjectModelPolicies.TryGetValue(id, out var policy) ? policy.Origin : null,
             "AuditEvent" => rows.AuditEvents.TryGetValue(id, out var e) ? e.Origin : null,
-            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>
+            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" =>
                 rows.Relations.TryGetValue(id, out var x) ? x.Origin : null,
             _ => null,
         };

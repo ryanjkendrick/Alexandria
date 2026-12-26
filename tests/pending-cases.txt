@@ -81,6 +81,21 @@ C-151 1A
 
 # P1A-1 follow-up (decisions 126 to 141): the product and the model have both followed, and one line of it is left. What
 # decision 130 adds to C-149 is under that case, which stays listed above, until P1A-4.
+#
+# Decisions 142 to 144: cases C-182 to C-191, and two subjects of decision 144 for what no case says. The model has
+# followed; the product takes each line out as it builds it.
+C-182 1A
+C-183 1A
+C-184 1A
+C-185 1A
+C-186 1A
+C-187 1A
+C-188 1A
+C-189 1A
+C-190 1A
+C-191 1A
+P1A-1/served-set-not-needed 1A
+P1A-1/purges-in-turn 1A
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

@@ -225,7 +225,7 @@ public sealed class StoppedRestoreTests
     }
 
     /// <summary>A backup of A, a project A wrote after it that B has pruned, and B as it was before it pruned.</summary>
-    private static async Task<(BackupRef Backup, BackupRef BeforePruning)> PrunedAtB(SpecWorld w)
+    internal static async Task<(BackupRef Backup, BackupRef BeforePruning)> PrunedAtB(SpecWorld w)
     {
         await w.Settle();
         var backup = await w.TakeBackup(w.A);
@@ -256,7 +256,7 @@ public sealed class StoppedRestoreTests
     }
 
     /// <summary>The backup restored with rejoin while B is out of reach, and so with its mark pending. B stays out of reach.</summary>
-    private static async Task<SiteRef> PendingAssertReplaying(SpecWorld w, BackupRef backup)
+    internal static async Task<SiteRef> PendingAssertReplaying(SpecWorld w, BackupRef backup)
     {
         await w.Cut(w.A, w.B);
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
@@ -264,17 +264,17 @@ public sealed class StoppedRestoreTests
         return restored.Instance;
     }
 
-    private static async Task<SiteRef> IsolatedAssertOpen(SpecWorld w, BackupRef backup)
+    internal static async Task<SiteRef> IsolatedAssertOpen(SpecWorld w, BackupRef backup)
     {
         var restored = await w.Restore(new RestoreBackup(backup));
         AssertSetup(restored.Step == RestoreStep.OpenIsolated, $"the restore to open isolated ({restored.Step})");
         return restored.Instance;
     }
 
-    private static async Task<TimeSpan> Reading(SpecWorld w, SiteRef instance) => (await w.Replication(instance)).Clocks.RunningTime.Elapsed;
+    internal static async Task<TimeSpan> Reading(SpecWorld w, SiteRef instance) => (await w.Replication(instance)).Clocks.RunningTime.Elapsed;
 
     /// <summary>The counter as the instance last stored it, which a restore of its backup starts from. The instance goes on running.</summary>
-    private static async Task<TimeSpan> Stored(SpecWorld w, SiteRef instance)
+    internal static async Task<TimeSpan> Stored(SpecWorld w, SiteRef instance)
     {
         var copy = await w.Restore(new RestoreBackup(await w.TakeBackup(instance)) { StopBeforeReplay = true, ReplaceInstance = false });
         var stored = await Reading(w, copy.Instance);

@@ -293,8 +293,27 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>The row of the log: what is shown of it, served to a peer and searched for a text.</summary>
     public ChangeEnvelope LogRow => ForgedRow ?? Envelope;
 
-    /// <summary>The form of <see cref="LogRow"/>; one that is forged was whole, and is a stub once a purge of an entity its scope names has reached it (X-5).</summary>
-    public StoredForm LogForm => ForgedRow is not { } forged ? Form : forged.IsStub ? StoredForm.Stub : StoredForm.Whole;
+    /// <summary>The form of <see cref="LogRow"/>; that of a forged one is what the row itself says, since a purge gives it its form as it does every change in the log (X-5, X-7).</summary>
+    public StoredForm LogForm => ForgedRow is { } forged ? FormOf(forged) : Form;
+
+    /// <summary>The form a stored change says it has: a stub, and of a message's change the redacted form (X-7) or the one whose quoted text is blank (X-5).</summary>
+    public static StoredForm FormOf(ChangeEnvelope change)
+    {
+        if (change.IsStub)
+        {
+            return StoredForm.Stub;
+        }
+
+        if (change.EntityType != EntityKind.Message || change.Payload is null)
+        {
+            return StoredForm.Whole;
+        }
+
+        var body = (JsonObject)JsonNode.Parse(change.Payload)!;
+        return Says("Redacted") ? StoredForm.Redacted : Says("Blanked") ? StoredForm.QuotedTextBlanked : StoredForm.Whole;
+
+        bool Says(string form) => body[form] is { } said && (bool)said;
+    }
 
     public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime)
     {
@@ -321,9 +340,9 @@ internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? St
 /// <summary>
 /// P0-11: an adoption refused (T-5: uncorroborated, or a logical counter that cannot stamp) is attempted again when the restore is completed, with what the load
 /// had and the peer's answer to the call made at that completion (decision 61); the answer of the last attempt is kept for a completion that has no link to ask.
-/// <paramref name="Deregistered"/>: a call of the load or of a refused attempt met the refusal as deregistered; K-4 fences the instance by it from the moment it opens.
+/// What the peer last answered is not kept here but in the store, the fence and the alert of a refusal as deregistered each for itself (K-4, decision 142).
 /// </summary>
-internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore, bool Deregistered = false);
+internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
 
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
 internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);
@@ -474,6 +493,12 @@ internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<HeldChunk> Chu
 /// </summary>
 internal sealed record HiddenRows(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)> Origins, ImmutableDictionary<EntityId, Register<bool>> Archived)
 {
+    /// <summary>
+    /// N-2, N-3: for each row with a derived identifier whose view shows its origin coordinates, the HLC of the creation that has them, by those coordinates. Two creations from
+    /// one site are told apart by it, so it goes with the row wherever the coordinates go.
+    /// </summary>
+    public ImmutableDictionary<Coordinates, Hlc> Creations { get; init; } = ImmutableDictionary<Coordinates, Hlc>.Empty;
+
     public static HiddenRows Empty { get; } = new(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)>.Empty, ImmutableDictionary<EntityId, Register<bool>>.Empty);
 }
 
@@ -604,6 +629,12 @@ internal sealed class ReferenceStore
 
     public Dictionary<ChunkInSpace, EntityId> VectorGeneration { get; private set; } = [];
 
+    /// <summary>
+    /// N-3, G-4 (decision 143): the HLC of the embedding set each vector held came with, which is recorded with the set's coordinates and which the contract's view does not show. It is
+    /// part of the row and not of the log: a seed and a backup carry it, and pruning the change leaves it.
+    /// </summary>
+    public Dictionary<ChunkInSpace, Hlc> VectorHlc { get; private set; } = [];
+
     /// <summary>Site-local (SiteEmbeddingSpaceState): the role each space has here and the profile run for it.</summary>
     public Dictionary<EntityId, SpaceAtSite> Spaces { get; private set; } = [];
 
@@ -644,7 +675,7 @@ internal sealed class ReferenceStore
     /// <summary>K-3 (b): the activity audit events this site has removed, on its own schedule; nothing replicates the removal.</summary>
     public HashSet<EntityId> RemovedAudit { get; private set; } = [];
 
-    /// <summary>N-2: the identifiers of the directory principals this site has held a creation of, kept apart from the change rows pruning folds away.</summary>
+    /// <summary>N-2: the identifiers of the directory principals whose creation pruning has folded away, or which a seed delivered.</summary>
     public HashSet<EntityId> DirectoryPrincipals { get; private set; } = [];
 
     /// <summary>
@@ -774,6 +805,7 @@ internal sealed class ReferenceStore
         ForgedServed = new(ForgedServed),
         Vectors = new(Vectors),
         VectorGeneration = new(VectorGeneration),
+        VectorHlc = new(VectorHlc),
         Spaces = new(Spaces),
         Inactive = new(Inactive),
         FirstHeld = new(FirstHeld),
@@ -874,6 +906,7 @@ internal sealed class ReferenceStore
         ForgedServed = other.ForgedServed;
         Vectors = other.Vectors;
         VectorGeneration = other.VectorGeneration;
+        VectorHlc = other.VectorHlc;
         Spaces = other.Spaces;
         Inactive = other.Inactive;
         FirstHeld = other.FirstHeld;

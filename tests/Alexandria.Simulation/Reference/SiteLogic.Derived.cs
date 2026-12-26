@@ -324,10 +324,16 @@ internal sealed partial class SiteLogic
         {
             if (held!.OutputHash == hash)
             {
+                if (HoldsChunksOf(held))
+                {
+                    // G-8 (decision 144): "chunks it already holds stay as they are, with their token counts". Nothing is stored, and the outcome says so.
+                    return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, false), null, ValueList<ChangeRef>.Empty);
+                }
+
+                _sourcesOfGenerations.Add(write.Source.Id); // D-4 (decision 142): the site comes to hold chunks it did not hold.
                 Store.Chunks[id] = new HeldChunks(hash, chunks);
                 Store.Want.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
-                _sourcesOfGenerations.Add(write.Source.Id);
                 RetryAwaiting();
                 return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, true), null, ValueList<ChangeRef>.Empty);
             }
@@ -335,7 +341,7 @@ internal sealed partial class SiteLogic
             // G-8: stores nothing under a row that records another hash and asks its peer for the chunk set. Decision 56 (134): this derivation gave another hash, so the peer's
             // answer to the request it makes now decides the alert; an earlier answer does not. Decision 56 (143): the outcome carries the hash of the text this call derived.
             // Decision 58 (n52): it asks for what it lacks; a site that still holds the chunks under the recorded hash has nothing to be supplied, and asks nobody.
-            if (!(Store.Chunks.TryGetValue(id, out var have) && have.Hash == held.OutputHash))
+            if (!HoldsChunksOf(held))
             {
                 Store.Want.Add(id);
                 Store.DerivedOtherHash.Add(id);
@@ -395,6 +401,7 @@ internal sealed partial class SiteLogic
         var hash = write.EmbeddedOutputHash ?? chunks.Hash;
         // D-4, decision 58 (n33): it would write no vector where the vectors are already held, that is held vectors of that generation, space and output hash that this set
         // would not replace under G-4: the vectors of the source's origin win, ties by the lowest site. The origin's own set over a received one replaces them, and is committed.
+        // Over a set of this site itself it replaces nothing: a write is stamped above every HLC the site holds, and of two sets of one site the lowest HLC wins.
         var originSite = OriginSiteOf(rows, write.Source);
         bool Keeps(EmbeddingView held) =>
             (held.OriginSiteId == originSite ? 0 : 1).CompareTo(Site == originSite ? 0 : 1) is var byOrigin && (byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, Site)) <= 0;
@@ -449,7 +456,7 @@ internal sealed partial class SiteLogic
             },
             [write.Source, write.Space],
             [write.Source, write.Root]);
-        StoreVectors(rows, change.Coordinates, Site, hash, write.Generation.Id, write.Space, write.Source, vectors);
+        StoreVectors(rows, change.Coordinates, change.Hlc, Site, hash, write.Generation.Id, write.Space, write.Source, vectors);
 
         // G-7 (decision 78, M68): the site's own publication of the vectors an entry of the reconciler's queue asked for, those of the source's lexically active
         // generation in the space, is the work done and takes the entry off at once. Vectors received from another site do not: they leave it to the next pass.
@@ -495,6 +502,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.VectorGeneration.Remove(key);
+        Store.VectorHlc.Remove(key);
     }
 
     private void DropGeneration(EntityId generation, bool record = true, int rewrittenOrdinals = 0)
@@ -518,6 +526,7 @@ internal sealed partial class SiteLogic
             {
                 Store.Vectors.Remove(key);
                 Store.VectorGeneration.Remove(key);
+                Store.VectorHlc.Remove(key);
             }
         }
     }
@@ -558,12 +567,14 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// G-4, D-4 step 6: stores a set. A stored set computed from another hash is replaced; of two vectors for one
-    /// chunk and space with the same text, the one from the origin site of the source wins, ties by lowest site id.
+    /// chunk and space with the same text, the one from the origin site of the source wins, ties by lowest site id, and between two sets of one site, which two of its incarnations
+    /// wrote, the one with the lowest HLC (N-2, decision 143), whichever arrived first.
     /// G-6: the vectors of a generation that is no longer semantically active in the space go.
     /// </summary>
     private ChangeDisposition StoreVectors(
         RegisterState rows,
         Coordinates origin,
+        Hlc hlc,
         SiteId publisher,
         ContentHash hash,
         EntityId generation,
@@ -581,6 +592,7 @@ internal sealed partial class SiteLogic
                 // G-4, decision 54: a stored vector replaced by another for the same chunk and space has not left: nothing is recorded.
                 Store.Vectors.Remove(key);
                 Store.VectorGeneration.Remove(key);
+                Store.VectorHlc.Remove(key);
             }
             else
             {
@@ -594,8 +606,7 @@ internal sealed partial class SiteLogic
         foreach (var (chunk, vector) in incoming)
         {
             var key = new ChunkInSpace(chunk, space);
-            if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash
-                && (held.OriginSiteId == originSite ? 0 : 1).CompareTo(publisher == originSite ? 0 : 1) is var byOrigin && (byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, publisher)) <= 0)
+            if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash && HeldWins(key, held))
             {
                 replayed &= held.Origin == origin;
                 continue;
@@ -605,6 +616,14 @@ internal sealed partial class SiteLogic
             changed = true;
             Store.Vectors[key] = new EmbeddingView(chunk, space, publisher, hash, vector, origin);
             Store.VectorGeneration[key] = generation;
+            Store.VectorHlc[key] = hlc;
+        }
+
+        bool HeldWins(ChunkInSpace key, EmbeddingView held)
+        {
+            var byOrigin = (held.OriginSiteId == originSite ? 0 : 1).CompareTo(publisher == originSite ? 0 : 1);
+            var bySite = byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, publisher);
+            return bySite != 0 ? bySite < 0 : Store.VectorHlc[key] <= hlc;
         }
 
         // D-7: applied when it altered anything; the same set arriving again is a replay; one that lost G-4 altered nothing and is superseded.
@@ -669,11 +688,14 @@ internal sealed partial class SiteLogic
             DropGeneration(id, rewrittenOrdinals: payloadHash == row.OutputHash ? (record.Body["Chunks"] as JsonArray)?.Count ?? 0 : 0);
         }
 
+        // G-3, D-7 (decision 144): "The winner's chunks then take the place of those the site holds, with their token counts and coordinates, and the vectors on them stay", since the
+        // hash does not cover the token counts. This publication was applied, so it is the winner where the row has its coordinates.
         // G-6, D-4 step 6 (ruling of P0-17, finding 81): an applied publication stores the chunks it carries whatever the generation's rank; only collection removes them, after the minimum age.
         // Decision 51 (81), decision 52 (101): and whatever the state of its source (deleted, not current).
-        if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash)
+        if (row.Origin == record.Envelope.Coordinates)
         {
             Store.Chunks[id] = new HeldChunks(payloadHash, HeldChunk.ReadAll(record.Body["Chunks"])!);
+            Store.Want.Remove(id); // G-8: a site that holds the chunks under the recorded hash asks its peer for none.
             Store.DerivedOtherHash.Remove(id);
         }
     }
@@ -727,7 +749,7 @@ internal sealed partial class SiteLogic
         if (row is not null && row.OutputHash == hash && Store.Chunks.TryGetValue(generation.Id, out var held) && held.Hash == hash)
         {
             var vectors = ((JsonArray)body["Vectors"]!).Select(n => (new EntityId(Guid.Parse((string)n!["Chunk"]!)), ContentHash.Parse((string)n["Vector"]!)));
-            var stored = StoreVectors(rows, change.Coordinates, change.Coordinates.Origin, hash, generation.Id, space, source, vectors);
+            var stored = StoreVectors(rows, change.Coordinates, change.Hlc, change.Coordinates.Origin, hash, generation.Id, space, source, vectors);
             if (stored.Kind == DispositionKind.Applied)
             {
                 _sourcesOfGenerations.Add(source.Id);
@@ -759,6 +781,12 @@ internal sealed partial class SiteLogic
 
     /// <summary>D-4: the sources of which this transaction published, embedded or collected a generation, or came to hold the chunks of one, since the waiting sets were last judged.</summary>
     private readonly HashSet<EntityId> _sourcesOfGenerations = [];
+
+    /// <summary>
+    /// G-8: whether the site holds the chunks of a generation under the hash its row records. What it then derives once more or is sent it neither stores nor needs, and no waiting set
+    /// is judged for it: D-4 (decision 142) judges those where "the site comes to hold chunks of one that it did not hold".
+    /// </summary>
+    private bool HoldsChunksOf(GenerationView row) => Store.Chunks.TryGetValue(row.Generation.Id, out var held) && held.Hash == row.OutputHash;
 
     /// <summary>
     /// D-4 step 9: judges again the sets that wait for a generation and have had their turn in this part of a judging, and "every set buffered for a source ... whenever a generation of
@@ -1261,16 +1289,22 @@ internal sealed partial class SiteLogic
             var id = new EntityId(Guid.Parse(named));
             if (rows.Generations.TryGetValue(id, out var row) && HeldChunk.OutputHashOf(chunks) == row.OutputHash)
             {
+                if (HoldsChunksOf(row))
+                {
+                    continue; // G-8 (decision 144): a publication brought them or the site derived them meanwhile. "None of it is stored, the chunks held keep their token counts".
+                }
+
+                _sourcesOfGenerations.Add(row.Source.Id); // D-4 (decision 142): the site comes to hold chunks it did not hold.
                 Store.Chunks[id] = new HeldChunks(row.OutputHash, chunks);
                 Store.Want.Remove(id);
                 Store.Unsupplied.Remove(id);
                 Store.DerivedOtherHash.Remove(id);
-                _sourcesOfGenerations.Add(row.Source.Id); // D-4 step 9: the set waits for "the chunks of the lexically active generation not yet held here ... until that changes".
                 obtained.Add(row.Generation);
             }
         }
 
-        foreach (var id in wanted.Where(w => !obtained.Any(o => o.Id == w)))
+        // G-8 (decision 144): a generation whose chunks the site holds by now is reported "neither as obtained nor as one the peer has not supplied", whatever the peer answered for it.
+        foreach (var id in wanted.Where(w => !(rows.Generations.TryGetValue(w, out var row) && HoldsChunksOf(row))))
         {
             Store.Unsupplied.Add(id);
         }

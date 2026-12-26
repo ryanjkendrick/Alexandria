@@ -20,6 +20,8 @@ public sealed class WaitingSetModelTests
 
     private static readonly ChangeType s_pagePurge = new(EntityKind.Page, OperationKind.Purge);
 
+    private static readonly ChangeType s_set = new(EntityKind.EmbeddingSet, OperationKind.PublishEmbeddings);
+
     private static readonly ChangeType s_publication = new(EntityKind.DerivationGeneration, OperationKind.PublishGeneration);
 
     // D-5: "Each change has one turn in that order." The purge of a page waits as unknown, and after it in the order a set on the page's revision for its generation. B retires the
@@ -111,6 +113,33 @@ public sealed class WaitingSetModelTests
         {
             Assert.Equal(expected[i], await w.Disposition(w.B, inOrder[i]));
         }
+    }
+
+    // X-4, D-9: the same where B's new build no longer reads the set. It waits for its generation until its turn, which is in a part of its own, and as unknown from then on.
+    [RuleTheory("X-4", "D-5", "D-9")]
+    [InlineData(1, BufferReason.AwaitingGeneration)]
+    [InlineData(2, BufferReason.UnknownOperation)]
+    public async Task X4_a_set_that_the_build_no_longer_reads_waits_for_its_generation_until_its_turn_and_as_unknown_from_then_on(int purges, BufferReason reason)
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var (project, first, _) = await w.CreateProjectWithPageAssertCommitted(w.A, "other");
+        var third = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Third", "text"))).Value.Page;
+        await w.Settle();
+        await w.SetBuild(w.B, Unknown(s_pagePurge, s_publication));
+        ChangeRef[] inOrder = [await Purged(w, first), default!];
+        var published = await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Forging.ChunksOf("text"));
+        var set = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, published.Value.Generation, d.Space)).Changes[0];
+        inOrder[1] = await Purged(w, third);
+        await w.Pull(w.B, w.A);
+        await w.SetBuild(w.B, Unknown(s_publication, s_set));
+
+        await w.Act(new Interrupted<DeliveryReport>(
+            new Pull(w.B, w.A, new PullSelection.HandshakeOnly()), w.B, new Moment.Settled(inOrder[purges - 1]), new Interruption.Stop()));
+
+        await w.StartInstance(w.B);
+        Assert.Equal(purges == 1, await w.Disposition(w.B, inOrder[1]) is null);
+        (await w.Replication(w.B)).AssertBufferHolds(set, reason);
     }
 
     // D-4: "every set buffered for a source is judged again whenever a generation of that source is published, embedded or collected at the site". Of that source, and not of another. A
@@ -227,6 +256,27 @@ public sealed class WaitingSetModelTests
 
         Assert.Contains(generation, pulled.ChunkSetsObtained);
         pulled.FromBufferOf(set).AssertDisposition(ChangeDisposition.Applied, "the set, whose chunks are here");
+    }
+
+    // D-4: "... or that the site derived once more a generation whose chunks it holds judges it only when its turn comes". B retires the set's space, which would discard the set, and
+    // derives again a generation of the set's source that it published itself. At a build that no longer reads the set, it is not judged as unknown by it either.
+    [RuleTheory("D-4", "D-5", "G-8", "D-9")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task D4_a_derivation_of_a_generation_whose_chunks_are_held_judges_no_set(bool reads)
+    {
+        await using var w = await ModelWorld();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var set = await SetThatWaits(w, d, d.Revision, d.Page);
+        await Forging.PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Forging.ChunksOf("text"));
+        await AssertWaits(w, set);
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.B, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Retired));
+        await w.SetBuild(w.B, reads ? SiteBuild.Current : Unknown(s_set));
+
+        var again = await Forging.PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Forging.ChunksOf("text"));
+
+        Assert.Equal((0, false), (again.Changes.Count, again.Value.ChunksStored)); // G-8: "chunks it already holds stay as they are", and nothing is stored.
+        await AssertWaits(w, set);
     }
 
     // R-5, and the contract on SecondWrite: it writes "other content to the row the original created". What it gives keeps the form of the creation, and differs in one text that the

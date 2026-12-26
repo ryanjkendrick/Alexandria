@@ -131,7 +131,7 @@ internal sealed partial class SiteLogic
         }
 
         var counted = Counted();
-        var rows = Recomputation.Registers(counted, Store.BaseRows);
+        var rows = Recomputation.Registers(counted, Store.BaseRows, Store.BaseHidden);
         var projections = Projections.Of(rows);
         var set = Recomputation.PurgeSet(counted.Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
         var buffered = Buffered();
@@ -279,11 +279,12 @@ internal sealed partial class SiteLogic
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
-            Recomputation.Registers(Counted(), Store.BaseRows, removals, gone);
+            Recomputation.Registers(Counted(), Store.BaseRows, Store.BaseHidden, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
-            Store.BaseHidden = Hidden(Counted().Where(r => r.Own || r.Disposition is not null), Store.BaseHidden); // N-4 (round fourteen, M12): what the views do not show is kept as the rows are.
-            Store.BaseRows = Rows();
+            var rows = Rows();
+            Store.BaseHidden = HiddenNow(Counted(), rows); // N-4 (round fourteen, M12): what the views do not show is kept as the rows are.
+            Store.BaseRows = rows;
             foreach (var record in pruned)
             {
                 Store.Records.Remove(record);

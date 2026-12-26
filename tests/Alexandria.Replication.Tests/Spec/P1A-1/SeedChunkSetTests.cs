@@ -9,7 +9,7 @@ using static Alexandria.Replication.Tests.Spec.P1A_1.Forging;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
 
-// C-170 (G-8, decision 129): the load of a seed judges each chunk set it carries. The row of a generation whose
+// C-170 (G-8, decisions 129, 142 and 143): the load of a seed judges each chunk set it carries. The row of a generation whose
 // set is at fault is loaded, its chunks and the vectors on them are not, and the load names it. The restore of a
 // backup judges nothing of the kind. The clause on a text that R-9 refuses waits for the package of that rule: its
 // test is here, under a subject of its own.
@@ -148,6 +148,76 @@ public sealed class SeedChunkSetTests
 
         Assert.Equal(new ValueSet<EntityRef>([faulty.Published.Generation]), load.ChunkSetsAtFault);
         Assert.True((await w.Registers(load.Instance)).Generations.ContainsKey(collected.Published.Generation.Id));
+    }
+
+    // Every chunk that the seed carries of a generation is null as a whole. Such rows name no generation, so the load finds
+    // none of its chunks, as where the exporter held none (decision 142). Beside it stands one whose set is at fault.
+    // Catches: a load that fails on a set of nulls, or names it; vectors stored on chunks that are not there; the generation
+    // taken for one whose output is empty, whose chunks the site would hold and never ask for.
+    [CaseFact("C-170", "G-8", "G-6", Phase = "1A")]
+    public async Task C170_a_generation_of_which_every_chunk_is_null_is_not_named_and_is_held_as_one_whose_chunks_the_site_lacks()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var nulls = await Embedded(w, d, "nulls");
+        var faulty = await Embedded(w, d, "faulty");
+        var generation = nulls.Published.Generation;
+        var seed = await w.Act(new ForgeSeed(await w.ExportSeed(w.A), generation, new ValueList<ChunkContent>(nulls.Chunks.Select(_ => (ChunkContent)null!))));
+        seed = await w.Act(new ForgeSeed(seed, faulty.Published.Generation, faulty.Chunks.With(ChunkFault.NullChunk)));
+
+        var load = await w.SeedFrom(seed, w.B, stop: true);
+
+        Assert.Equal((RestoreStep.Adopted, new ValueSet<EntityRef>([faulty.Published.Generation])), (load.Step, load.ChunkSetsAtFault));
+        var seeded = load.Instance;
+        Assert.Equal((await w.Registers(w.A)).Generations[generation.Id], (await w.Registers(seeded)).Generations[generation.Id]);
+        await AssertChunksNotHeld(w, seeded, generation, "G-8: the seed carried none.");
+        Assert.Empty(await VectorsOf(w, seeded, d.Space, nulls.Published.OutputHash));
+
+        await w.CompleteAssertOpen(seeded, w.A);
+        await Forging.PublishAssertCommitted(w, seeded, nulls.Revision, nulls.Page, d.Configuration, ChunksOf("another derivation"));
+        await w.Pull(seeded, w.A);
+        await AssertHolds(w, seeded, generation, nulls.Chunks);
+    }
+
+    // Two generations whose rows record an empty output in the seed, which carries for the one two chunks that are there and
+    // for the other two that are null as a whole.
+    // Catches: either held as a generation whose chunks the site lacks, which it would then derive or ask its peer for; the
+    // first not named, though no chunk gives the hash of an empty output; the second named; a chunk stored under that hash.
+    [CaseFact("C-170", "G-8", "G-6", Phase = "1A")]
+    public async Task C170_a_generation_whose_recorded_output_is_empty_is_held_as_empty_whatever_chunks_the_seed_carries_for_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var chunks = await Embedded(w, d, "chunks");
+        var nulls = await Embedded(w, d, "nulls");
+        var ofNothing = GenerationOutput.OfChunks(ValueList<ChunkContent>.Empty);
+        var seed = await w.Act(new ForgeSeed(await w.ExportSeed(w.A), chunks.Published.Generation, chunks.Chunks) { RecordedHash = ofNothing });
+        seed = await w.Act(new ForgeSeed(
+            seed, nulls.Published.Generation, new ValueList<ChunkContent>(nulls.Chunks.Select(_ => (ChunkContent)null!)))
+        { RecordedHash = ofNothing });
+
+        var load = await w.SeedFrom(seed, w.B, stop: true);
+
+        Assert.Equal((RestoreStep.Adopted, new ValueSet<EntityRef>([chunks.Published.Generation])), (load.Step, load.ChunkSetsAtFault));
+        var seeded = load.Instance;
+        await AssertHeldAsEmpty();
+        Assert.Empty((await w.Derived(seeded)).Embeddings);
+
+        await w.CompleteAssertOpen(seeded, w.A);
+        var pull = await w.Pull(seeded, w.A);
+
+        Assert.Empty(pull.ChunkSetsObtained);
+        await AssertHeldAsEmpty();
+        (await w.Report(seeded)).AssertNoActiveAlert(AlertKind.NoChunksWithRecordedHash);
+
+        async Task AssertHeldAsEmpty()
+        {
+            foreach (var source in new[] { chunks, nulls })
+            {
+                Assert.Equal(ofNothing, (await w.Registers(seeded)).Generations[source.Published.Generation.Id].OutputHash);
+                await AssertHolds(w, seeded, source.Published.Generation, ValueList<ChunkContent>.Empty);
+            }
+        }
     }
 
     // The same faults in the rows a site holds when it is backed up, as far as a store can hold them: a null in a

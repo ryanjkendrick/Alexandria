@@ -3911,6 +3911,89 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreateLabelStep(6, "B", "l6", "six"),
             new ConvergeStep(7),
         ])),
+        // Decisions 142 and 143, K-4: what ends the alert of a refusal and leaves the fence, each where no exchange ends it in the same step. First an answered
+        // enabling that is refused at pruned history: B, restored isolated, is refused as deregistered, registered again, and enabled when A has pruned what it lacks.
+        ("d142-the-alert-ended-by-an-enabling-refused-at-pruned-history", new History(8125UL, true,
+        [
+            new TakeBackupStep(1, "B", "b1"),
+            new CreateLabelStep(2, "A", "l2", "pruned"),
+            new SettleStep(3, 20),
+            new ConfigurePeerStep(4, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(6, "A", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(7, "b1", false, false, true, false, null),
+            new RegisterPeerStep(8, "A", "B", "None"),
+            new EnableReplicationStep(9, "B", false),
+            new ConvergeStep(10),
+        ])),
+        // An answered completion: B's loaded rows hold the refusal, its load finds A out of reach, and A, put back to before it deregistered B, answers the
+        // completion; it holds nothing that B lacks, so B opens with no exchange.
+        ("d142-the-alert-ended-by-an-answered-completion", new History(8126UL, true,
+        [
+            new CreateLabelStep(1, "A", "l1", "one"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "a3"),
+            new ConfigurePeerStep(4, "A", "B", PeerAction.Deregister),
+            new PullStep(5, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new PutBackStep(7, "a3"),
+            new LinkStep(8, "A", "B", false),
+            new RestoreBackupStep(9, "b6", true, false, true, false, null),
+            new LinkStep(10, "A", "B", true),
+            new CompleteRestoreStep(11, "B"),
+            new ConvergeStep(12),
+        ])),
+        // The answered call of a load whose adoption is refused for the clock, whose logical counter a forged page has exhausted: two hours later a completion finds A out of
+        // reach and adopts.
+        ("d143-the-alert-ended-by-a-load-that-adopts-nothing", new History(8127UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ClockChangeStep(3, "A", "Elapse", 61L, false, 0L),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "ahead"),
+            new PullStep(5, "B", "A", "Through", ["c4.0"], 0, 0L, null, false, null),
+            new ForgeStep(6, "B", "c4.0", "MaximalCounter"),
+            new ClockChangeStep(7, null, "Elapse", 1L, false, 0L),
+            new SettleStep(8, 20),
+            new ConfigurePeerStep(9, "A", "B", PeerAction.Deregister),
+            new PullStep(10, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(11, "B", "b11"),
+            new RegisterPeerStep(12, "A", "B", "None"),
+            new RestoreBackupStep(13, "b11", false, false, true, false, null),
+            new LinkStep(14, "A", "B", false),
+            new ClockChangeStep(15, null, "Elapse", 7200L, false, 0L),
+            new CompleteRestoreStep(16, "B"),
+            new ConvergeStep(17),
+        ])),
+        // The stop as gone back, where the peer asked: B's last answer was a refusal as not registered. It is put back, and A, which has registered it since, asks it for what comes
+        // after a label that B no longer holds.
+        ("d143-the-alert-ended-by-the-stop-as-gone-back", new History(8128UL, true,
+        [
+            new RegisterPeerStep(1, "B", "A", "None"),
+            new PullStep(2, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(3, "B", "b3"),
+            new CreateLabelStep(4, "B", "l4", "lost at the put back"),
+            new RegisterPeerStep(5, "A", "B", "None"),
+            new PullStep(6, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(7, "b3"),
+            new CreateLabelStep(8, "B", "l8", "another"),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(10),
+        ]) { Unregistered = true }),
+        // N-2, N-3, D-7 (decision 143 (8)), seed 108,057 reduced: of two creations of one space by two incarnations of A the one with the lowest HLC wins, also at B, whose seed
+        // carried the later one. It was the model's fault: it kept no creation HLC for a row that a seed delivered.
+        ("n3-a-creation-before-the-one-a-seed-carried", new History(108057UL, true,
+        [
+            new TakeBackupStep(1, "A", "b1"),
+            new CreateEmbeddingSpaceStep(2, "A", "s2", ModelBackend.Builtin, "model-0", 8),
+            new SettleStep(3, 20),
+            new RestoreBackupStep(4, "b1", false, false, true, false, null),
+            new CreateEmbeddingSpaceStep(5, "A", "s5", ModelBackend.Builtin, "model-0", 8),
+            new ExportSeedStep(6, "A", "e6"),
+            new EnableReplicationStep(7, "A", false),
+            new SeedSiteStep(8, "e6", "B", false, null),
+            new ConvergeStep(9),
+        ])),
         // When a set that waits for its generation is judged (D-4, D-5): at its turn in the next exchange, and not when its source is superseded or
         // its space retired. B cannot read the publication, so the set waits.
         ("d5-a-waiting-set-whose-source-is-superseded", new History(8110UL, false,
@@ -4941,6 +5024,33 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(5, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.CorroboratedBefore("B")),
                     "pull RefusedRuleVersion: ; last corroborated 00:00:00 before the wall clock")],
+        },
+        ["n3-a-creation-before-the-one-a-seed-carried"] = new(9, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.Restore("B"), "mode Open, restore Open, high-water mark of 2 streams"),
+                (9, Fuzzing.Facts.Stored("B", "c2.0"), "c2.0 stored Whole")],
+        },
+        ["d142-the-alert-ended-by-an-enabling-refused-at-pruned-history"] = new(10, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.AlertsNaming("B")), "mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams; alerts DeregisteredByPeer naming none"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Restore("B")), "restore PrunedHistory; mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams")],
+        },
+        ["d142-the-alert-ended-by-an-answered-completion"] = new(12, 0)
+        {
+            Facts = [(5, Fuzzing.Facts.AlertsNaming("B"), "alerts DeregisteredByPeer naming none"),
+                (9, Fuzzing.Facts.Restore("B"), "mode Maintenance, restore Replaying, high-water mark of 0 streams"),
+                (11, Fuzzing.Facts.Restore("B"), "mode Open, restore Open, high-water mark of 2 streams")],
+        },
+        ["d143-the-alert-ended-by-a-load-that-adopts-nothing"] = new(17, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.AlertsNaming("B"), "alerts ChangeRejected naming A, DeregisteredByPeer naming none, LogicalCounterExhausted naming none"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Restore("B")), "restore Replaying, refused ReadOnly/LogicalCounterExhausted; mode Maintenance, restore Replaying, high-water mark of 0 streams"),
+                (16, Fuzzing.Facts.Restore("B"), "mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams")],
+        },
+        ["d143-the-alert-ended-by-the-stop-as-gone-back"] = new(10, 0)
+        {
+            Facts = [(2, Fuzzing.Facts.AlertsNaming("B"), "alerts PeerNotRegistered naming A"),
+                (9, Fuzzing.Facts.Outcome("A"), "pull Unreachable: ")],
         },
         ["d5-a-waiting-set-whose-source-is-superseded"] = new(19, 0)
         {

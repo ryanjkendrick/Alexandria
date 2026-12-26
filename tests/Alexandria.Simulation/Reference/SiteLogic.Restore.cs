@@ -285,6 +285,7 @@ internal sealed partial class SiteLogic
     {
         Store.BaseRows = seed.Rows;
         Store.BaseHidden = seed.Hidden;
+        Store.DirectoryPrincipals.UnionWith(seed.DirectoryPrincipals);
         foreach (var (stream, sequence) in seed.Cursors)
         {
             // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries; I-10: and the identifier of the change there.
@@ -304,10 +305,19 @@ internal sealed partial class SiteLogic
 
         // G-8 (decision 129): "The load of a seed judges the chunk set of each generation it carries in the same way: where a chunk has not the form of G-3, a text in it holds what
         // R-9 refuses, a null stands where a value must be, or the chunks do not give the hash the row records, the row is loaded, neither the chunks nor the vectors on them are
-        // stored, the load names the generation, and the site holds it as one whose chunks it lacks".
+        // stored, the load names the generation, and the site holds it as one whose chunks it lacks". Decision 142: "A chunk that is null as a whole names no generation. Where the seed
+        // carries no other chunk of its generation, the load treats the generation as one whose exporter did not hold the chunks, though vectors in the seed may show otherwise: it is
+        // not named, no vector on it is stored, and it is held as one whose chunks the site lacks".
         var atFault = new HashSet<EntityId>();
+        var notCarried = new HashSet<EntityId>();
         foreach (var held in seed.Chunks)
         {
+            if (held.Value.Chunks.Count != 0 && held.Value.Chunks.All(c => c is null))
+            {
+                notCarried.Add(held.Key);
+                continue;
+            }
+
             if (HeldChunk.Readable(held.Value.Chunks) is { } chunks && chunks.All(c => c.HasForm && !c.HoldsARefusedText)
                 && HeldChunk.OutputHashOf(chunks) == seed.Rows.Generations[held.Key].OutputHash)
             {
@@ -326,10 +336,11 @@ internal sealed partial class SiteLogic
             Store.Chunks.TryAdd(generation.Generation.Id, new HeldChunks(generation.OutputHash, []));
         }
 
-        foreach (var (key, (view, generation)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation)))
+        foreach (var (key, (view, generation, hlc)) in seed.Vectors.Where(v => !atFault.Contains(v.Value.Generation) && !notCarried.Contains(v.Value.Generation)))
         {
             Store.Vectors[key] = view;
             Store.VectorGeneration[key] = generation;
+            Store.VectorHlc[key] = hlc;
         }
 
         // K-2: rows that arrived in a seed count as stored at the import.
@@ -363,20 +374,14 @@ internal sealed partial class SiteLogic
 
         Store.Mode = SiteMode.Maintenance;
         Store.SeededFrom = seed.Exporter; // I-7 (decision 106).
+        Hear(peer, refusedAsDeregistered, seed.Exporter);
         NoteReport(peer); // I-10 (decision 98).
-        if (refusedAsDeregistered)
-        {
-            EndNotRegisteredFor(seed.Exporter); // K-4 (decision 82, M84).
-        }
-
         var refused = Adopt(peer, NewestOf(seed), true, seed.Exporter);
         if (refused is not null)
         {
-            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null, refusedAsDeregistered); // K-4: kept for the attempt that adopts.
+            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null);
         }
 
-        Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
-        Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || (refused is null && refusedAsDeregistered);
         return (refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation }) with
         {
             ChunkSetsAtFault = new ValueSet<EntityRef>(atFault.Select(g => seed.Rows.Generations[g].Generation)),
@@ -393,6 +398,8 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
         Store.EnableRefusedAsPruned = false;
+        Store.AdoptionRefused = false; // the backup may be of an instance whose own adoption was refused (T-5): this load attempts its own, and has nothing of that one's to attempt again.
+        Store.PendingAdoption = null;
         Store.AcknowledgedDegraded = restore.OpenDegradedIfUnreachable;
         Store.GoneBackFrom = null; // I-10: the instance the backup was taken of may have stopped for it; this one is judged afresh.
         Store.PeerToRegister = null;
@@ -405,6 +412,8 @@ internal sealed partial class SiteLogic
 
         Store.Rejoins = restore.Rejoin;
         Store.LastReportByOlder = false;
+
+        Hear(peer, refusedAsDeregistered, Store.RestorePeer);
 
         // I-10, decision 94: a restore whose loaded rows the answer to the incarnation call shows have gone back stops before its adoption, adopting nothing. The loaded
         // rows are compared by identifier alone: a peer that holds more of a stream than a backup is no evidence. The check comes first: the answer is merged by nothing
@@ -423,11 +432,6 @@ internal sealed partial class SiteLogic
             return StopAtThePrunedHistoryCheck(peer);
         }
 
-        if (refusedAsDeregistered && Store.RestorePeer is { } called)
-        {
-            EndNotRegisteredFor(called); // K-4 (decision 82, M84).
-        }
-
         // T-5, I-6 (decision 84, M89): the backup carries the last HLC of the instance it was taken from; the adoption HLCs its rows give for this site's own incarnations
         // raise it, whether or not the peer answers.
         var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null
@@ -436,12 +440,10 @@ internal sealed partial class SiteLogic
         var refused = Adopt(peer, lastLoaded, false, null, rejoins: restore.Rejoin);
         if (refused is not null)
         {
-            Store.PendingAdoption = new PendingAdoption(peer, lastLoaded, false, null, restore, refusedAsDeregistered); // K-4: kept for the attempt that adopts.
+            Store.PendingAdoption = new PendingAdoption(peer, lastLoaded, false, null, restore);
             return refused;
         }
 
-        Store.DeregisteredByPeer |= refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
-        Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || refusedAsDeregistered;
         var incarnation = Store.Incarnation;
 
         if (!restore.Rejoin)
@@ -561,11 +563,7 @@ internal sealed partial class SiteLogic
             return null; // NotAdopted, the pruned-history check's refusal, is never attempted again.
         }
 
-        var deregistered = pending.Deregistered || refusedAsDeregistered;
-        if (refusedAsDeregistered && Store.RestorePeer is { } called)
-        {
-            EndNotRegisteredFor(called); // K-4 (decision 82, M84): the read-only call refused as deregistered.
-        }
+        Hear(peer, refusedAsDeregistered, Store.RestorePeer ?? pending.Exporter);
 
         if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
         {
@@ -584,14 +582,11 @@ internal sealed partial class SiteLogic
 
         if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter, rejoins: pending.Restore is { Rejoin: true }) is { } again)
         {
-            Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
+            Store.PendingAdoption = pending with { Peer = peer };
             return again;
         }
 
-        // K-4: a load whose incarnation call met the refusal as deregistered, at the load or at an attempt, is fenced by it from the moment it opens (as at a completion).
         Store.PendingAdoption = null;
-        Store.DeregisteredByPeer |= deregistered;
-        Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || deregistered;
         if (pending.Restore is { Rejoin: false })
         {
             // I-6, I-7: an isolated restore asks its peer for no mark and captures none; its completion opens it isolated.
@@ -644,13 +639,13 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
         }
 
+        Hear(peer, false, null); // K-4: also where the enabling then finds pruned history, or that the instance has gone back.
+
         // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
         if (ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
         {
             return StopGoneBackAfterAdoption(peer.Peer);
         }
-
-        Store.LastAnswerDeregistered = false; // K-4: "a later answer of another kind ends the alert and lifts nothing".
 
         // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
         if (PrunedBeyond(peer))
@@ -762,6 +757,10 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.PrunedHistory);
         }
 
+        // K-4 (decision 142): "One whose call is answered ends the alert, whatever becomes of the restore, and leaves the fence"; one "so refused records the fence and the alert, leaves
+        // its mark pending, and answers as one whose peer is out of reach", whether or not the restore has adopted, and also where it has learned that it is retired.
+        Hear(askedAgain ? answer : markAnswer, refusedAsDeregistered, Store.RestorePeer ?? Store.PendingAdoption?.Exporter);
+
         if (Store.AdoptionRefused)
         {
             // A load that was refused as uncorroborated and not adopted: completing it attempts the adoption again with what it was given,
@@ -774,12 +773,6 @@ internal sealed partial class SiteLogic
             }
 
             var peer = askedAgain ? answer : pending.Peer;
-            var deregistered = pending.Deregistered || (askedAgain && refusedAsDeregistered);
-            if (askedAgain && refusedAsDeregistered && Store.RestorePeer is { } called)
-            {
-                EndNotRegisteredFor(called); // K-4 (decision 82, M84).
-            }
-
             if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
             {
                 return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, before the adoption attempted again.
@@ -798,14 +791,10 @@ internal sealed partial class SiteLogic
 
             if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter, rejoins: pending.Restore is { Rejoin: true }) is { } again)
             {
-                Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
+                Store.PendingAdoption = pending with { Peer = peer };
                 return Report(RestoreStep.Replaying, again.Refusal);
             }
 
-            // K-4: a load whose incarnation call met the refusal as deregistered, at the load or at a refused attempt, is fenced by it from the moment it opens; an
-            // answer of another kind at the attempt that adopts ends the alert and lifts nothing.
-            Store.DeregisteredByPeer |= deregistered;
-            Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || deregistered;
             Store.PendingAdoption = null;
             if (pending.Restore is { Rejoin: false })
             {

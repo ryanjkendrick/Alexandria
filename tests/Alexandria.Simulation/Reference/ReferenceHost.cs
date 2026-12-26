@@ -135,7 +135,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         // its peer over the instance's link and makes every check an adoption makes. One refused by the pruned-history check is not attempted again.
         if (Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
         {
-            var (asked, deregistered) = _pointedAt is { } link ? await CallIncarnations(link) : (null, false);
+            var (asked, deregistered, _) = _pointedAt is { } link ? await CallIncarnations(link) : (null, false, null);
             await Transact(l => l.AdoptAtStart(asked, deregistered), storesWhen: r => r is not null); // K-2 (decision 132): "an attempt at adoption that records why it was refused" stores.
         }
     }
@@ -550,26 +550,34 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     // ---- Restore and seed -----------------------------------------------------------------------------------------
 
-    /// <summary>I-6: the read-only incarnation call, which records nothing at the peer; a refusal as not registered, or a peer out of reach, is a peer it cannot reach.</summary>
-    private async Task<(PeerAnswer? Answer, bool Deregistered)> CallIncarnations(IPeerChannel peer)
+    /// <summary>
+    /// I-6: the read-only incarnation call, which records nothing at the peer; a refusal as not registered, or a peer out of reach, is a peer it cannot reach. Which of the two it
+    /// was, <c>Unreached</c> says (K-4, decision 143); it is null where the peer answered or refused the call as deregistered, and where none was made.
+    /// </summary>
+    private async Task<(PeerAnswer? Answer, bool Deregistered, ExchangeResult? Unreached)> CallIncarnations(IPeerChannel peer)
     {
         // K-4, I-6: a load asks nothing of a peer its loaded rows hold deregistered: for the load that site is not a peer.
         if (Observe(l => l.Store.Peers.TryGetValue(PeerSite(peer.Peer), out var held) && held.Status == PeerStatus.Deregistered))
         {
-            return (null, false);
+            return (null, false, null);
         }
 
         var answer = await peer.Send(Wire.Message(Observe(l => l.Request("Incarnations"))));
         if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
         {
-            return (null, answer is not null && Wire.Read(answer) is { } refusal && (string)refusal["Result"]! == "Deregistered");
+            return (answer is null ? null : (string?)Wire.Read(answer)["Result"]) switch
+            {
+                "Deregistered" => (null, true, null),
+                "NotRegistered" => (null, false, ExchangeResult.NotRegistered),
+                _ => (null, false, ExchangeResult.Unreachable), // no answer, or that of an instance that takes part in no exchange, which is none (I-10).
+            };
         }
 
         return (new PeerAnswer(
             SiteLogic.Known(((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))), // decision 104: a restore reads the answer as before (the alert is raised only in an exchange).
             new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero),
             PeerSite(peer.Peer))
-        { By = SiteLogic.ReadBy(json) }, false);
+        { By = SiteLogic.ReadBy(json) }, false, null);
     }
 
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
@@ -580,7 +588,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             l.SetBuild(context.Build); // a build is set for a site: the instance restored for it runs the build last set for it, and what the site does to what waits follows it (D-9, decision 74).
             return 0;
         });
-        var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
+        var (answer, deregistered, _) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
         _pointedAt = peer;
         return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).Restore(restore, answer, deregistered)); // K-2 (decision 132): the load stores, whatever becomes of its adoption.
     }
@@ -592,14 +600,14 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return Observe(l => l.EnableReplication(null)); // I-10 (decision 97): answered for having gone back before any other reason; it asks the peer nothing and stores nothing.
         }
 
-        var (answer, deregistered) = await CallIncarnations(peer);
+        var (answer, deregistered, unreached) = await CallIncarnations(peer);
         _pointedAt = peer;
 
         // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter, each time it is
         // refused so. "An enabling that is refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a refusal as deregistered is recorded as
         // K-4 says."
         var recordsTheRefusal = deregistered && Observe(l => l.Store.Mode == SiteMode.OpenIsolated);
-        return await Transact(
+        var report = await Transact(
             l =>
             {
                 if (recordsTheRefusal)
@@ -610,6 +618,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
                 return l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer);
             },
             rollsBackWhen: r => !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
+
+        // K-4 (decision 143): one whose peer is out of reach and one whose peer refuses it as not registered leave the instance alike, open isolated, and no alert tells them apart.
+        return report is { Step: RestoreStep.OpenIsolated, Refusal: null } ? report with { PeerCall = unreached } : report;
     }
 
     /// <summary>
@@ -633,17 +644,15 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         PeerAnswer? asked = null;
         var askedAgain = false;
         var deregistered = false;
-        SiteId? refusedMarkBy = null;
         if (_pointedAt is { } refusedLink && Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
         {
             // Decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
-            (asked, deregistered) = await CallIncarnations(refusedLink);
+            (asked, deregistered, _) = await CallIncarnations(refusedLink);
             askedAgain = true;
         }
         else if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
         {
-            (asked, var markDeregistered) = await CallIncarnations(link);
-            refusedMarkBy = markDeregistered ? PeerSite(link.Peer) : null;
+            (asked, deregistered, _) = await CallIncarnations(link);
         }
 
         // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
@@ -655,17 +664,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             l =>
             {
                 alreadyOpen = l.Store.Mode != SiteMode.Maintenance;
-                if (refusedMarkBy is { } refuser)
-                {
-                    l.EndNotRegisteredFor(refuser); // K-4 (decision 82, M84): the read-only call of the completion refused as deregistered.
-                }
-
-                if (askedAgain)
-                {
-                    return l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered);
-                }
-
-                return l.CompleteRestore(markAnswer: asked);
+                return askedAgain
+                    ? l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered)
+                    : l.CompleteRestore(refusedAsDeregistered: deregistered, markAnswer: asked);
             },
             rollsBackWhen: _ => alreadyOpen);
     }
@@ -676,7 +677,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         StartService();
         var payload = SeedPayload.FromFile(seed);
-        var (answer, deregistered) = await CallIncarnations(peer);
+        var (answer, deregistered, _) = await CallIncarnations(peer);
         _pointedAt = peer; // decision 61: a load whose adoption is refused asks its exporter again at each completion.
         return await Transact(l => l.LoadSeed(payload, answer, deregistered)); // K-2 (decision 132): the load stores, whatever becomes of its adoption.
     }

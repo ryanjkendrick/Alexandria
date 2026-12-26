@@ -241,17 +241,9 @@ internal sealed partial class SiteLogic
         // A change that arrived already in its redacted or blanked form is stored as such (X-7).
         foreach (var held in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Payload is not null))
         {
-            if (held.Body["Redacted"] is { } already && (bool)already)
-            {
-                held.Form = StoredForm.Redacted;
-            }
-            else if (held.Body["Blanked"] is { } blanked && (bool)blanked && held.Form == StoredForm.Whole)
-            {
-                held.Form = StoredForm.QuotedTextBlanked;
-            }
+            held.Form = ChangeRecord.FormOf(held.Envelope);
         }
 
-        var redactedMessages = Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Form == StoredForm.Redacted).Select(r => r.Envelope.EntityId).ToHashSet();
         var purges = Counted().Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
         var set = Recomputation.PurgeSet(purges, Store.BaseRows);
         if (set.Count == 0)
@@ -269,16 +261,17 @@ internal sealed partial class SiteLogic
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
             var joined = Store.Records.Where(r => r.Own || r.Disposition is not null);
-            Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
+            Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, Store.BaseHidden, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
         }
 
         foreach (var record in Store.Records)
         {
-            if (record.ForgedRow is { IsStub: false } forged && forged.PurgeScope.Entities.Any(purged.Contains))
+            // X-5, X-7: a row of the log that a test forged is given its form as any other, by the scope and, of a message's change, by the sources that it names itself.
+            if (record.ForgedRow is { IsStub: false } forged && forged.Operation != OperationKind.Purge)
             {
-                record.ForgedRow = StubOf(forged); // X-5 finds the rows of the log by the scope they name.
+                record.ForgedRow = forged.PurgeScope.Entities.Any(purged.Contains) ? StubOf(forged) : Formed(forged, purged, expunged);
             }
 
             var change = record.Envelope;
@@ -322,41 +315,8 @@ internal sealed partial class SiteLogic
 
             var acting = waits ? purged.Except(record.PassedPurged).ToHashSet() : purged;
             var actingExpunged = waits ? expunged.Except(record.PassedExpunged).ToHashSet() : expunged;
-            var body = record.Body;
-
-            var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
-            var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
-            var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
-            var redact = sources.Concat(cited).Any(actingExpunged.Contains) || redactedMessages.Contains(change.EntityId);
-            var blank = cited.Any(acting.Contains);
-            if (redact && record.Form != StoredForm.Redacted)
-            {
-                var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
-                copy.Remove("Content");
-                copy["Redacted"] = true;
-                foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
-                {
-                    citation["QuotedText"] = string.Empty;
-                }
-
-                record.Envelope = WithPayload(change, copy.ToJsonString());
-                record.Form = StoredForm.Redacted;
-            }
-            else if (!redact && blank && record.Form == StoredForm.Whole)
-            {
-                var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
-                copy["Blanked"] = true;
-                foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
-                {
-                    if (acting.Contains(Payload.Reference(citation, "Source")) || acting.Contains(Payload.Reference(citation, "Root")))
-                    {
-                        citation["QuotedText"] = string.Empty;
-                    }
-                }
-
-                record.Envelope = WithPayload(change, copy.ToJsonString());
-                record.Form = StoredForm.QuotedTextBlanked;
-            }
+            record.Envelope = Formed(change, acting, actingExpunged);
+            record.Form = ChangeRecord.FormOf(record.Envelope);
         }
 
         if (Store.BaseRows is { } rows)
@@ -369,6 +329,49 @@ internal sealed partial class SiteLogic
         }
 
         return left;
+    }
+
+    /// <summary>
+    /// X-5, X-7 (decision 144): a change of a message in the form that the purges give it, "judged by the prompt sources it names itself", whatever its operation and whatever the site
+    /// did with it, and not by the message: a change that came redacted redacts no other. An expunge of a prompt source, or of the page or document one belongs to, takes the
+    /// content and every quoted text; any purge of a cited source, or of what that belongs to, takes the quoted text of that citation. A change of anything else is as it was.
+    /// </summary>
+    private static ChangeEnvelope Formed(ChangeEnvelope change, HashSet<EntityRef> purged, HashSet<EntityRef> expunged)
+    {
+        if (change.EntityType != EntityKind.Message || change.Payload is null)
+        {
+            return change;
+        }
+
+        var body = (JsonObject)JsonNode.Parse(change.Payload)!;
+        if (body["Redacted"] is { } already && (bool)already)
+        {
+            return change;
+        }
+
+        var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        if (Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).Any(expunged.Contains))
+        {
+            body.Remove("Content");
+            body["Redacted"] = true;
+        }
+        else
+        {
+            citations.RemoveAll(c => !purged.Contains(Payload.Reference(c, "Source")) && !purged.Contains(Payload.Reference(c, "Root")));
+            if (citations.Count == 0 || (body["Blanked"] is { } blanked && (bool)blanked && citations.All(c => Payload.Str(c, "QuotedText").Length == 0)))
+            {
+                return change;
+            }
+
+            body["Blanked"] = true;
+        }
+
+        foreach (var citation in citations)
+        {
+            citation["QuotedText"] = string.Empty;
+        }
+
+        return WithPayload(change, body.ToJsonString());
     }
 
     /// <summary>X-6: keeps what an expunge of a removed row still needs, as the site recorded it when it removed the row.</summary>
@@ -775,7 +778,7 @@ internal sealed partial class SiteLogic
     {
         // X-8, round fourteen (F-36): a flag is computed from the rows and audit events the site holds, so pruning the log (K-1) changes no flag.
         var counted = Counted();
-        var rows = Recomputation.Registers(counted, Store.BaseRows);
+        var rows = Recomputation.Registers(counted, Store.BaseRows, Store.BaseHidden);
         var times = ConversationTimes(counted, rows);
         var details = HeldAuditDetails(counted);
         var flagged = new List<FlaggedConversation>();
@@ -810,7 +813,7 @@ internal sealed partial class SiteLogic
     {
         var found = new List<TextOccurrence>();
         var build = store.Build ?? SiteBuild.Current;
-        Scan(Recomputation.Registers(Recomputation.Counted(store.Records, store.BaseRows, build), store.BaseRows), "Row", marker, found);
+        Scan(Recomputation.Registers(Recomputation.Counted(store.Records, store.BaseRows, build), store.BaseRows, store.BaseHidden), "Row", marker, found);
         foreach (var record in store.Records)
         {
             if (record.LogRow.Payload is { } payload && payload.Contains(marker, StringComparison.Ordinal))

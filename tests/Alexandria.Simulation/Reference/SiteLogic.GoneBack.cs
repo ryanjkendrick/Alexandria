@@ -244,6 +244,8 @@ internal sealed partial class SiteLogic
     /// I-10: the instance has gone back and stops for good: it refuses every write as read-only (not adopted first, where it adopted nothing), takes part in no exchange,
     /// purges and prunes nothing, and raises an alert that names <paramref name="peer"/>. It tells the peer nothing, and its incarnation is not retired by this. A restore
     /// that stops for it shows its own step: before its adoption (<paramref name="beforeAdoption"/>, decision 94) it has adopted nothing, and in its replay it has.
+    /// K-4 (decision 143): it ends its alert of a refusal, as not registered or as deregistered, as it stops, whichever instance of the peer showed it and whichever side
+    /// asked: a registration no longer helps this instance, and no answer will come that could end it. The fence of a refusal as deregistered stands.
     /// </summary>
     public void StopGoneBack(SiteId peer, bool beforeAdoption = false)
     {
@@ -257,6 +259,12 @@ internal sealed partial class SiteLogic
 
         Store.Mode = SiteMode.GoneBack;
         Store.GoneBackFrom ??= peer;
+        Store.LastAnswerDeregistered = false;
+        foreach (var record in Store.Peers.Values)
+        {
+            record.RefusedAsNotRegistered = false;
+        }
+
         if (restoring)
         {
             Store.RestoreStep = RestoreStep.GoneBack;
@@ -269,7 +277,6 @@ internal sealed partial class SiteLogic
     /// </summary>
     private RestoreReport StopGoneBackBeforeAdoption(SiteId peer)
     {
-        Store.LastAnswerDeregistered = false; // K-4 (decision 102): the answer that shows it is one of another kind, and ends the alert of the refusal.
         StopGoneBack(peer, beforeAdoption: true);
         return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Refusal = new Refusal(RefusalKind.NotAdopted) };
     }
@@ -277,7 +284,6 @@ internal sealed partial class SiteLogic
     /// <summary>I-10, decision 94: a restore that finds it after its adoption, in its replay, has adopted, and refuses writes as gone back.</summary>
     private RestoreReport StopGoneBackAfterAdoption(SiteId peer)
     {
-        Store.LastAnswerDeregistered = false; // K-4 (decision 102): as before the adoption.
         StopGoneBack(peer);
         Store.RestoreStep = RestoreStep.GoneBack;
         return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };

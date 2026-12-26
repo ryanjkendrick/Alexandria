@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Simulation.Engine;
@@ -6,6 +7,7 @@ using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+using ChunkContent = Alexandria.Core.Storage.ChunkContent;
 
 namespace Alexandria.Replication.Tests.Model;
 
@@ -52,12 +54,15 @@ public sealed class JudgingInPartsModelTests
         Assert.Empty((await w.Replication(h.At)).Buffer);
     }
 
-    // D-5: one that waits as unknown "does not wait for that dependency yet": a set that this build cannot read stands between two released purges and has no part of its own, where one
-    // that waits for its generation has (decision 139).
+    // X-4: "An embedding set that waits for a generation counts as released where its turn comes, though it may go on waiting, or though the build can no longer read it and it waits as
+    // unknown from then on (D-9)": it has a part of its own between two released purges. One that was judged as unknown at an earlier exchange goes on waiting, and has none
+    // until a build reads it again.
     [RuleTheory("X-4", "D-5", "D-9")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task X4_a_set_between_two_purges_has_a_part_of_its_own_only_where_the_build_reads_it(bool reads)
+    [InlineData("read", 4)]
+    [InlineData("no longer read", 4)]
+    [InlineData("unknown already", 3)]
+    [InlineData("read again", 4)]
+    public async Task X4_a_set_between_two_purges_has_a_part_of_its_own_unless_it_was_unknown_before_its_turn(string set, int transactions)
     {
         var hosts = new WatchedHosts();
         await using var w = await World(hosts, "A");
@@ -69,21 +74,89 @@ public sealed class JudgingInPartsModelTests
         await w.SetBuild(w.B, SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([publication, new ChangeType(EntityKind.Page, OperationKind.Purge)]) });
         await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(first), Reason));
         var published = await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("text"));
-        var set = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, published.Value.Generation, d.Space)).Changes[0];
+        var waiting = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, published.Value.Generation, d.Space)).Changes[0];
         await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(second), Reason));
         await w.Pull(w.B, w.A);
-        await w.SetBuild(w.B, SiteBuild.Current with
+        var sets = new ChangeType(EntityKind.EmbeddingSet, OperationKind.PublishEmbeddings);
+        if (set is "unknown already" or "read again")
         {
-            UnknownChangeTypes = new ValueSet<ChangeType>(reads ? [publication] : [publication, new ChangeType(EntityKind.EmbeddingSet, OperationKind.PublishEmbeddings)]),
-        });
+            await w.SetBuild(w.B, SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([publication, sets, new ChangeType(EntityKind.Page, OperationKind.Purge)]) });
+            await w.Handshake(w.B, w.A);
+        }
+
+        await w.SetBuild(w.B, SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>(set is "read" or "read again" ? [publication] : [publication, sets]) });
+        (await w.Replication(w.B)).AssertBufferHolds(waiting, set is "unknown already" or "read again" ? BufferReason.UnknownOperation : BufferReason.AwaitingGeneration);
         var watch = hosts.Of(w.B);
         watch.Transactions = 0;
 
         await w.Handshake(w.B, w.A);
 
-        Assert.Equal(reads ? 4 : 3, watch.Transactions); // the handshake, the first purge, the set where it is judged, and the second purge.
-        (await w.Replication(w.B)).AssertBufferHolds(set, reads ? BufferReason.AwaitingGeneration : BufferReason.UnknownOperation);
+        Assert.Equal(transactions, watch.Transactions); // the handshake, the first purge, the set where its turn counts, and the second purge.
+        (await w.Replication(w.B)).AssertBufferHolds(waiting, set is "read" or "read again" ? BufferReason.AwaitingGeneration : BufferReason.UnknownOperation);
         Assert.DoesNotContain((await w.Registers(w.B)).Pages.Keys, p => p == first.Id || p == second.Id);
+    }
+
+    // D-4: a set is judged again where the site comes to hold chunks "that it did not hold, fetched from the peer or derived by the site". B#2 asks A for the chunks of a generation, derives
+    // them itself before the answer is there, and retires the space of a set that waits for another generation of the source. The answer gives it nothing it lacked, and judges no set.
+    [RuleTheory("D-4", "D-5", "G-8")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task D4_chunks_fetched_that_the_site_has_derived_meanwhile_judge_no_set(bool derivedMeanwhile)
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts);
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var chunks = Forging.ChunksOf("text");
+        var generation = (await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, chunks)).Value.Generation;
+        var set = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, generation, d.Space)).Changes[0];
+        var seed = await w.Act(new ForgeSeed(await w.ExportSeed(w.A), generation, chunks.With(ChunkFault.AnotherText)));
+        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+        await w.ActAssertCommitted(new SetEmbeddingRole(b2, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Active));
+        var higher = (await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, chunks, extractor: 9)).Value.Generation;
+        var other = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, higher, d.Space)).Changes[0];
+        await w.DeliverForged(b2, set, new Forgery.OtherCoordinates()); // it waits for the chunks, which makes the site ask for them.
+        var waiting = Assert.Single((await w.DeliverForged(b2, other, new Forgery.OtherCoordinates())).Delivered).AssertBuffered(BufferReason.AwaitingGeneration, "the set of the higher").Change;
+
+        var obtained = await hosts.HostOf(b2).PullChunkSets(new Channel(hosts.HostOf(w.A), (await w.Replication(b2)).Site, w.A)
+        {
+            Meanwhile = async () =>
+            {
+                if (derivedMeanwhile)
+                {
+                    await Forging.PublishAssertCommitted(w, b2, d.Revision, d.Page, d.Configuration, chunks);
+                }
+
+                await w.ActAssertCommitted(new SetEmbeddingRole(b2, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Retired));
+            },
+        });
+
+        Assert.Equal(derivedMeanwhile ? [] : [generation], obtained.Obtained); // G-8: what the site holds by then is not obtained.
+        Assert.Equal(derivedMeanwhile ? null : ChangeDisposition.Discarded(3), await w.Disposition(b2, waiting));
+    }
+
+    // G-8: a site whose derivation gave another hash asks its peer for the chunk set "unless it still holds chunks under the recorded hash". B#2 has a row of its own site's without the
+    // chunks, and derives another text; the publication of the source's origin then brings the chunks, before the site asks. It holds them, and asks for nothing.
+    [RuleFact("G-8", "G-3")]
+    public async Task G8_a_site_that_a_publication_has_given_the_chunks_it_lacked_asks_its_peer_for_none()
+    {
+        var hosts = new WatchedHosts();
+        await using var w = await World(hosts);
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var chunks = Forging.ChunksOf("text");
+        var generation = (await Forging.PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, chunks)).Value.Generation;
+        await w.Settle();
+        var seed = await w.Act(new ForgeSeed(await w.ExportSeed(w.A), generation, chunks.With(ChunkFault.AnotherText)));
+        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+        var other = (await PublishAssertCommitted(w, b2, d.Revision, d.Page, d.Configuration, Chunks("another text"))).Value;
+        AssertSetup(!other.ChunksStored, "the derivation at B#2 to give another hash, which it stores nothing of");
+        var published = Assert.Single((await Forging.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, chunks)).Changes);
+
+        var pulled = await w.Pull(b2, w.A);
+
+        pulled.Got(published).AssertDisposition(ChangeDisposition.Applied, "the origin's publication, which stores the chunks it carries");
+        Assert.Empty(pulled.ChunkSetsObtained);
+        await AssertChunksOnlyUnderRecordedHash(w, b2);
+        Assert.True((await w.Derived(b2)).Generations[generation.Id].ChunksPresent);
     }
 
     // C-176: "A second purge, of another page, that this build still does not know bounds nothing and goes on waiting." The page and its revision wait as above and nothing
@@ -900,7 +973,7 @@ public sealed class JudgingInPartsModelTests
     private sealed class StoppedHereException : Exception;
 
     /// <summary>One instance's transactions, counted as each begins, and its wall clock.</summary>
-    private sealed class Watch(TimeProvider wallClock, IInterleaving interleaving) : TimeProvider, IInterleaving
+    internal sealed class Watch(TimeProvider wallClock, IInterleaving interleaving) : TimeProvider, IInterleaving
     {
         private readonly Dictionary<int, Action> _before = [];
 
@@ -936,15 +1009,23 @@ public sealed class JudgingInPartsModelTests
     }
 
     /// <summary>What a site sends to a host directly, while the world is at another action.</summary>
-    private sealed class Channel(ISiteHost responder, SiteId caller, SiteRef peer) : IPeerChannel
+    internal sealed class Channel(ISiteHost responder, SiteId caller, SiteRef peer) : IPeerChannel
     {
         public SiteRef Peer => peer;
 
-        public async Task<ExchangeMessage?> Send(ExchangeMessage request) => await responder.Respond(caller, request);
+        /// <summary>What happens between the request and its answer.</summary>
+        public Func<Task>? Meanwhile { get; init; }
+
+        public async Task<ExchangeMessage?> Send(ExchangeMessage request)
+        {
+            var answer = await responder.Respond(caller, request);
+            await (Meanwhile?.Invoke() ?? Task.CompletedTask);
+            return answer;
+        }
     }
 
     /// <summary>The model, with a watch on each instance.</summary>
-    private sealed class WatchedHosts : ISiteProduct
+    internal sealed class WatchedHosts : ISiteProduct
     {
         private readonly ReferenceProduct _model = new();
         private readonly Dictionary<SiteRef, Watch> _watches = [];
@@ -963,6 +1044,8 @@ public sealed class JudgingInPartsModelTests
         public Task<ReplicatedModelDescription> Model() => _model.Model();
 
         public Task<SeedContents> DescribeSeed(SeedFile seed) => _model.DescribeSeed(seed);
+
+        public Task<SeedFile> ForgeSeed(SeedFile seed, EntityRef generation, ValueList<ChunkContent> chunks, ContentHash? recordedHash) => _model.ForgeSeed(seed, generation, chunks, recordedHash);
 
         public Task<TextOccurrences> FindText(SiteDatabase database, string marker) => _model.FindText(database, marker);
 

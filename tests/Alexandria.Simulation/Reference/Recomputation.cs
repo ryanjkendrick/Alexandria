@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
 
@@ -255,30 +256,38 @@ internal static class Recomputation
     /// <summary>The hash of the file a version or an attachment holds; a page revision has none (decision 115).</summary>
     private static ContentHash? BlobHashOf(JsonObject body) => Payload.StrOrNull(body, "BlobHash") is { } hash ? ContentHash.Parse(hash) : null;
 
-    private static Coordinates Contest(Dictionary<EntityRef, Hlc> originHlc, EntityRef entity, Coordinates held, Coordinates incoming, Hlc hlc)
-    {
-        var winner = LowerOrigin(held, originHlc.TryGetValue(entity, out var known) ? known : null, incoming, hlc);
-        if (winner == incoming)
-        {
-            originHlc[entity] = hlc;
-        }
-
-        return winner;
-    }
-
     /// <summary>R-1: a restore register keeps its maximum.</summary>
     private static Hlc? Latest(Hlc? current, Hlc hlc) => current is { } c && c >= hlc ? c : hlc;
 
-    /// <summary>N-2, N-3: of two creations of one row, the coordinates of the lowest site id are kept, and of two from one site (two incarnations) the one with the lowest HLC. A row the seed delivered has no known creation HLC and counts as the lowest.</summary>
-    private static Coordinates LowerOrigin(Coordinates a, Hlc? ha, Coordinates b, Hlc hb)
+    /// <summary>
+    /// N-2, N-3: of two creations of one row, the coordinates of the one from the lowest site id are kept, and of two from one site (two incarnations) those of the one with
+    /// the lowest HLC. <paramref name="creations"/> gives the HLC of every creation joined, and of the one each loaded row records (<see cref="HiddenRows.Creations"/>): a row
+    /// that a seed delivered, or that stayed when its change was pruned, contests as any other does.
+    /// </summary>
+    private static Coordinates Contest(Dictionary<Coordinates, Hlc> creations, Coordinates held, Coordinates incoming)
     {
-        var bySite = IdentifierOrder.Sites.Compare(a.Origin, b.Origin);
-        if (bySite != 0)
-        {
-            return bySite < 0 ? a : b;
-        }
+        var bySite = IdentifierOrder.Sites.Compare(held.Origin, incoming.Origin);
+        return (bySite != 0 ? bySite < 0 : creations[held] <= creations[incoming]) ? held : incoming;
+    }
 
-        return ha is { } held && held > hb ? b : a;
+    /// <summary>N-2: whether a change creates a row whose identifier two sites, or two incarnations of one, can each derive, and which shows its origin coordinates.</summary>
+    private static bool CreatesDerivedRow(ChangeEnvelope change) =>
+        CreatesRow(change.Operation) && (change.Operation != OperationKind.SetMember || SaysItCreated(change))
+        && change.EntityType.Name is "Label" or "Principal" or "ChunkingConfiguration" or "EmbeddingSpace" or "ProjectModelPolicy" or "DerivationGeneration"
+            or "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry";
+
+    /// <summary>N-3: the HLC of the creation whose coordinates each such row of <paramref name="rows"/> records, which is part of the row as the coordinates are.</summary>
+    public static ImmutableDictionary<Coordinates, Hlc> Creations(RegisterState rows, IEnumerable<ChangeRecord> counted, HiddenRows? baseHidden)
+    {
+        var joined = counted.Where(r => CreatesDerivedRow(r.Envelope)).ToDictionary(r => r.Envelope.Coordinates, r => r.Envelope.Hlc);
+        return rows.Labels.Values.Select(r => r.Origin)
+            .Concat(rows.Relations.Values.Select(r => r.Origin))
+            .Concat(rows.Principals.Values.Select(r => r.Origin))
+            .Concat(rows.ChunkingConfigurations.Values.Select(r => r.Origin))
+            .Concat(rows.EmbeddingSpaces.Values.Select(r => r.Origin))
+            .Concat(rows.ProjectModelPolicies.Values.Select(r => r.Origin))
+            .Concat(rows.Generations.Values.Select(r => r.Origin))
+            .ToImmutableDictionary(o => o, o => joined.TryGetValue(o, out var hlc) ? hlc : baseHidden!.Creations[o]);
     }
 
     /// <summary>
@@ -286,7 +295,8 @@ internal static class Recomputation
     /// order of their HLCs, which only makes the result easy to read: each register is the maximum
     /// over all of them, each set a union, and each creation contest the lowest site id.
     /// </summary>
-    public static RegisterState Registers(IReadOnlyList<ChangeRecord> counted, RegisterState? baseRows, List<RowRemoval>? removals = null, List<RemovedRow>? gone = null)
+    public static RegisterState Registers(
+        IReadOnlyList<ChangeRecord> counted, RegisterState? baseRows, HiddenRows? baseHidden, List<RowRemoval>? removals = null, List<RemovedRow>? gone = null)
     {
         var projects = Copy<ProjectView>(baseRows?.Projects);
         var pages = Copy<PageView>(baseRows?.Pages);
@@ -301,7 +311,7 @@ internal static class Recomputation
         var messages = Copy<MessageView>(baseRows?.Messages);
         var auditEvents = Copy<AuditEventView>(baseRows?.AuditEvents);
         var sites = new SiteRows(baseRows);
-        var originHlc = new Dictionary<EntityRef, Hlc>();
+        var creations = new Dictionary<Coordinates, Hlc>((baseHidden ?? HiddenRows.Empty).Creations); // N-3: the HLC of each creation a row may record.
         var provisional = new HashSet<EntityRef>(); // N-3: relation and policy rows a later write placed before any creation of them was joined (JoinRelation, M60).
         var earlyPrincipals = new Dictionary<EntityId, (Register<string> DisplayName, Register<bool> IsDisabled)>(); // the same for a directory principal (M63).
         var settings = baseRows is null ? [] : new Dictionary<string, Register<string>>(baseRows.Settings);
@@ -318,6 +328,11 @@ internal static class Recomputation
             var body = record.Body;
             var hlc = change.Hlc;
             var id = change.EntityId;
+            if (CreatesDerivedRow(change))
+            {
+                creations[change.Coordinates] = hlc;
+            }
+
             switch (change.EntityType.Name, change.Operation.Name)
             {
                 case ("Project", "Create"):
@@ -468,17 +483,9 @@ internal static class Recomputation
                     attachments[id] = attachments[id] with { RestoreHlc = Latest(attachments[id].RestoreHlc, hlc) };
                     break;
                 case ("Label", "Create"):
-                    var label = new LabelView(change.Entity, Payload.Str(body, "Name"), change.Coordinates);
-                    if (labels.TryGetValue(id, out var oldLabel))
-                    {
-                        labels[id] = oldLabel with { Origin = Contest(originHlc, change.Entity, oldLabel.Origin, change.Coordinates, hlc) };
-                    }
-                    else
-                    {
-                        labels[id] = label;
-                        originHlc[change.Entity] = hlc;
-                    }
-
+                    labels[id] = labels.TryGetValue(id, out var oldLabel)
+                        ? oldLabel with { Origin = Contest(creations, oldLabel.Origin, change.Coordinates) }
+                        : new LabelView(change.Entity, Payload.Str(body, "Name"), change.Coordinates);
                     break;
                 case ("ProjectModelPolicyEntry", "SetMember"):
                 case ("ModelProfileAccessEntry", "SetMember"):
@@ -486,7 +493,7 @@ internal static class Recomputation
                 case ("LocalGroupMembership", "SetMember"):
                 case ("LabelAssignment", "SetMember"):
                 case ("RoleAssignment", "SetMember"):
-                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc, provisional);
+                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, creations, provisional);
                     break;
                 case ("Principal", "Create"):
                     // R-2 (decision 130): the creation writes the registers it gives a value for, and the display name is the one it always gives. A register nobody has
@@ -511,7 +518,7 @@ internal static class Recomputation
                     {
                         // N-2 (decision 79, M75): of two creations of one directory principal, a field that is a register merges as a register (R-1), and every other
                         // field, its kind, follows the creation from the lowest site id, whose coordinates the row keeps (N-3), whatever order the creations join in.
-                        var origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc);
+                        var origin = Contest(creations, oldPrincipal!.Origin, change.Coordinates);
                         principals[id] = oldPrincipal with
                         {
                             Origin = origin,
@@ -523,11 +530,6 @@ internal static class Recomputation
                     else
                     {
                         principals[id] = created;
-                    }
-
-                    if (!hadPrincipal)
-                    {
-                        originHlc[change.Entity] = hlc;
                     }
 
                     break;
@@ -653,7 +655,7 @@ internal static class Recomputation
                 case ("ChunkingConfiguration", "Create"):
                     if (configurations.TryGetValue(id, out var heldConfiguration))
                     {
-                        configurations[id] = heldConfiguration with { Origin = Contest(originHlc, change.Entity, heldConfiguration.Origin, change.Coordinates, hlc) };
+                        configurations[id] = heldConfiguration with { Origin = Contest(creations, heldConfiguration.Origin, change.Coordinates) };
                     }
                     else
                     {
@@ -661,7 +663,6 @@ internal static class Recomputation
                             change.Entity,
                             new ChunkingSettings(Payload.Str(body, "Tokenizer"), (int)(long)body["TargetTokens"]!, (int)(long)body["TokenCap"]!, (int)(long)body["Overlap"]!),
                             change.Coordinates);
-                        originHlc[change.Entity] = hlc;
                     }
 
                     break;
@@ -676,12 +677,11 @@ internal static class Recomputation
                             ContentHash.Parse(Payload.Str(body, "Probe")));
                         if (spaces.TryGetValue(id, out var heldSpace))
                         {
-                            spaces[id] = Contest(originHlc, change.Entity, heldSpace.Origin, change.Coordinates, hlc) == change.Coordinates ? createdSpace : heldSpace;
+                            spaces[id] = Contest(creations, heldSpace.Origin, change.Coordinates) == change.Coordinates ? createdSpace : heldSpace;
                         }
                         else
                         {
                             spaces[id] = createdSpace;
-                            originHlc[change.Entity] = hlc;
                         }
 
                         break;
@@ -717,27 +717,15 @@ internal static class Recomputation
                         // the one set at the other site; a register nobody has written holds its default and has no HLC.
                         var isNew = !policies.TryGetValue(id, out var heldPolicy);
                         var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) { Origin = change.Coordinates } : heldPolicy!;
-                        if (isNew && change.Operation == OperationKind.Create)
-                        {
-                            originHlc[change.Entity] = hlc;
-                        }
-                        else if (isNew)
+                        if (isNew && change.Operation != OperationKind.Create)
                         {
                             // D-7, N-3 (M60): an update joined before the creation it follows (HLC order: the site's own creation of a row a received update
                             // waited for) holds the row's place until a creation is joined, which takes the coordinates whatever its site, as for a relation row.
                             provisional.Add(change.Entity);
                         }
-                        else if (change.Operation == OperationKind.Create)
+                        else if (!isNew && change.Operation == OperationKind.Create)
                         {
-                            if (provisional.Remove(change.Entity))
-                            {
-                                policy = policy with { Origin = change.Coordinates };
-                                originHlc[change.Entity] = hlc;
-                            }
-                            else
-                            {
-                                policy = policy with { Origin = Contest(originHlc, change.Entity, policy.Origin, change.Coordinates, hlc) }; // N-3: the lowest site identifier wins the coordinates.
-                            }
+                            policy = policy with { Origin = provisional.Remove(change.Entity) ? change.Coordinates : Contest(creations, policy.Origin, change.Coordinates) };
                         }
 
                         policies[id] = policy with
@@ -802,7 +790,7 @@ internal static class Recomputation
                 Unwritten = Unwritten((UnwrittenRegisters.IsRestricted, p.Value.IsRestricted.Hlc), (UnwrittenRegisters.DefaultProfileId, p.Value.DefaultProfile.Hlc)),
             }))),
             ModelProfileAccess = new(access),
-            Generations = ResolveGenerations(baseRows?.Generations, publications, revisions, attachments),
+            Generations = ResolveGenerations(baseRows?.Generations, publications, creations, revisions, attachments),
         };
         return RemovePurged(state, removals, gone);
     }
@@ -819,13 +807,14 @@ internal static class Recomputation
     private static ValueMap<EntityId, GenerationView> ResolveGenerations(
         ValueMap<EntityId, GenerationView>? held,
         List<ChangeRecord> publications,
+        Dictionary<Coordinates, Hlc> creations,
         Dictionary<EntityId, RevisionView> revisions,
         Dictionary<EntityId, AttachmentView> attachments)
     {
-        var candidates = new Dictionary<EntityId, List<(GenerationView View, Hlc? Hlc)>>();
+        var candidates = new Dictionary<EntityId, List<GenerationView>>();
         foreach (var row in held?.Values ?? [])
         {
-            candidates[row.Generation.Id] = [(row, null)];
+            candidates[row.Generation.Id] = [row];
         }
 
         foreach (var record in publications)
@@ -846,7 +835,7 @@ internal static class Recomputation
                 candidates[change.EntityId] = list = [];
             }
 
-            list.Add((view, change.Hlc));
+            list.Add(view);
         }
 
         SiteId? OriginOf(EntityRef source) =>
@@ -856,13 +845,13 @@ internal static class Recomputation
 
         return new ValueMap<EntityId, GenerationView>(candidates.Select(entry =>
         {
-            var origin = OriginOf(entry.Value[0].View.Source);
+            var origin = OriginOf(entry.Value[0].Source);
             var winner = entry.Value
-                .OrderBy(c => c.View.PublishedBySiteId == origin ? 0 : 1)
-                .ThenBy(c => c.View.PublishedBySiteId, IdentifierOrder.Sites)
-                .ThenBy(c => c.Hlc ?? default(Hlc))
+                .OrderBy(c => c.PublishedBySiteId == origin ? 0 : 1)
+                .ThenBy(c => c.PublishedBySiteId, IdentifierOrder.Sites)
+                .ThenBy(c => creations[c.Origin])
                 .First();
-            return KeyValuePair.Create(entry.Key, winner.View);
+            return KeyValuePair.Create(entry.Key, winner);
         }));
     }
 
@@ -958,8 +947,7 @@ internal static class Recomputation
     /// <summary>X-5, X-7: a message stored after, or before, the purge of what it cites: quoted text blank; redacted after an expunge of a source it drew on.</summary>
     private static MessageView Redact(MessageView message, HashSet<EntityRef> expunged, Func<EntityRef, bool> gone)
     {
-        var redacted = message.PromptSources.Any(p => expunged.Contains(p.Source) || expunged.Contains(p.Root))
-            || message.Citations.Any(c => expunged.Contains(c.Source) || expunged.Contains(c.Root));
+        var redacted = message.PromptSources.Any(p => expunged.Contains(p.Source) || expunged.Contains(p.Root));
         var citations = message.Citations.Select(c => redacted || gone(c.Source) || gone(c.Root) ? c with { QuotedText = string.Empty } : c);
         return message with
         {
@@ -994,7 +982,7 @@ internal static class Recomputation
             : [];
 
     /// <summary>R-3, N-2, R-8: one row per relation; its register holds the value with the highest HLC; its coordinates are the lowest site's creation.</summary>
-    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body, Dictionary<EntityRef, Hlc> originHlc, HashSet<EntityRef> provisional)
+    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body, Dictionary<Coordinates, Hlc> creations, HashSet<EntityRef> provisional)
     {
         var hlc = change.Hlc;
         var creates = Payload.Flag(body, "Created");
@@ -1011,27 +999,12 @@ internal static class Recomputation
         // coordinates hold the row's place only until a creation is joined, which takes them whatever its site.
         if (held is not null && creates)
         {
-            if (provisional.Remove(change.Entity))
-            {
-                view = view with { Origin = change.Coordinates };
-                originHlc[change.Entity] = hlc;
-            }
-            else
-            {
-                view = view with { Origin = Contest(originHlc, change.Entity, view.Origin, change.Coordinates, hlc) };
-            }
+            view = view with { Origin = provisional.Remove(change.Entity) ? change.Coordinates : Contest(creations, view.Origin, change.Coordinates) };
         }
 
-        if (held is null)
+        if (held is null && !creates)
         {
-            if (creates)
-            {
-                originHlc[change.Entity] = hlc;
-            }
-            else
-            {
-                provisional.Add(change.Entity);
-            }
+            provisional.Add(change.Entity);
         }
 
         if (Payload.Has(body, "Role"))

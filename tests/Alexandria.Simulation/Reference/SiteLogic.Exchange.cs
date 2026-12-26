@@ -76,7 +76,7 @@ internal sealed record SeedPayload(
     IReadOnlyList<(SiteId Site, IncarnationId Incarnation, Hlc Hlc)> Current,
     IReadOnlyList<(IncarnationId Incarnation, SiteId Site, Sequence Fence)> Retired,
     IReadOnlyDictionary<EntityId, HeldChunks> Chunks,
-    IReadOnlyDictionary<ChunkInSpace, (EmbeddingView View, EntityId Generation)> Vectors)
+    IReadOnlyDictionary<ChunkInSpace, (EmbeddingView View, EntityId Generation, Hlc Hlc)> Vectors)
 {
     /// <summary>The newest HLC the exporter holds: some rows (a label, say) show none, and the seeded site's adoption is stamped above it (T-5, R-1).</summary>
     public Hlc? Last { get; init; }
@@ -96,6 +96,9 @@ internal sealed record SeedPayload(
 
     /// <summary>N-3, D-7, N-4 (round fourteen, M12): what the rules read of the rows the seed carries that the rows of the contract do not show.</summary>
     public HiddenRows Hidden { get; init; } = HiddenRows.Empty;
+
+    /// <summary>N-2: which of the principals the seed carries are a directory's: their rows record what the identifier is derived from, which the contract's view does not show.</summary>
+    public IReadOnlyList<EntityId> DirectoryPrincipals { get; init; } = [];
 
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
@@ -549,6 +552,29 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// K-4 (decision 142): what the read-only call of a load, of a completion or of an enabling tells of where the site stands, recorded before anything else is made of it, and
+    /// whatever becomes of the step that made the call; an enabling that records nothing is rolled back whole. A refusal as deregistered fences the instance, "from the moment it
+    /// opens", with its alert, which takes the place of that of a refusal as not registered. "One whose call is answered ends the alert ... and leaves the fence", whichever instance
+    /// of the peer answers; where that is the peer's current incarnation, as this site knows it once the answer is merged, the answer ends the alert of a refusal as not registered
+    /// too; a site that holds no row of the peer's site takes no answer for such a one (K-1). A peer out of reach, or one that has not registered the site, has said nothing: the last answer the rows hold is the last the site has.
+    /// </summary>
+    public void Hear(PeerAnswer? answer, bool refusedAsDeregistered, SiteId? called)
+    {
+        if (answer is not null)
+        {
+            Store.LastAnswerDeregistered = false;
+            if (IsCurrentOnceMerged(answer.Peer, answer.By, answer.Entries))
+            {
+                EndNotRegisteredFor(answer.Peer);
+            }
+        }
+        else if (refusedAsDeregistered && called is { } site)
+        {
+            RefusedAsDeregisteredBy(site);
+        }
+    }
+
+    /// <summary>
     /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
     /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence. It runs the first part of the judging of the buffer (T-4, X-4), and
     /// leaves in <paramref name="judging"/> where that stands.
@@ -564,9 +590,6 @@ internal sealed partial class SiteLogic
         // an older instance, it goes on, and that instance serves it nothing of the stream, which it asks for from where it holds it.
         if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), Known(((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)))))
         {
-            // K-4 (decision 102, seed 101373): an answer of another kind ends the alert of the refusal as deregistered and lifts nothing, the answer that shows the site
-            // that it has gone back included.
-            Store.LastAnswerDeregistered = false;
             StopGoneBack(peerSite);
             return new PullHandshake(ExchangeResult.GoneBack);
         }
@@ -843,14 +866,15 @@ internal sealed partial class SiteLogic
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
             [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))],
             SeedChunks(),
-            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)))
+            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value, Store.VectorHlc[e.Key])))
         {
             Last = Store.LastHlc,
             CreatedAt = created,
             ReceivedIds = ids,
             AuditDetails = HeldAuditDetails(counted).Where(e => rows.AuditEvents.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value.ToJsonString()),
             MessagesWritten = HeldMessageTimes(counted).Where(e => rows.Messages.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value),
-            Hidden = Hidden(counted.Where(r => r.Own || r.Disposition is not null), Store.BaseHidden),
+            Hidden = HiddenNow(counted, rows),
+            DirectoryPrincipals = [.. rows.Principals.Keys.Where(IsDirectoryPrincipal)],
         };
     }
 
