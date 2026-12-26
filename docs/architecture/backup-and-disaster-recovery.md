@@ -352,7 +352,9 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    shows the warming state. It opens only once the peer's current incarnation has told it what it
    has received (rule I-10): an older instance of the peer, left running beside a newer one, is not
    enough, gives no high-water mark once the site knows it for one (rule I-6), and is best stopped
-   or cut off before the restore begins. If the peer is **unreachable**, or refuses the restore as
+   or cut off before the restore begins. Where the peer's current incarnation is lost for good, the
+   restore is made again with the acknowledgement that the peer is out of reach, or the peer is
+   restored and its new instance answers. If the peer is **unreachable**, or refuses the restore as
    not registered (rule K-4), the operator may open the site in **degraded** mode with replay
    pending: with a fresh incarnation and last-writer-wins this is equivalent to an ordinary
    partition and converges when the link returns, with the retired incarnation's fence rising at
@@ -390,11 +392,16 @@ While the peer cannot be reached, `alexandria replication enable` changes nothin
 nothing: the site stays open isolated and the command says so, and whether the peer was out of reach
 or has not registered the site, since no alert tells the second. It is not a refusal, since the
 check of step 3 has not run. A peer that has not registered the site counts here as one that cannot
-be reached (rule K-4), and the remedy is to have it register the site. **A known limit:** an
-isolated site serves nothing, so two sites that are both open isolated cannot be enabled, each
-needing the other to answer; and two sites that are both rejoining wait on each other in the same
-way. The way out is to restore one of them with `--rejoin` and the acknowledgement that its peer is
-out of reach. A restore that waits for its peer should say why; the restore tool is to report it.
+be reached (rule K-4), and the remedy is to have it register the site. So does a peer of which only
+an instance answers that the site knows to be an older one (rule I-6): stop that instance, or cut it
+off, and enable once the current one is in reach. Where the current one is lost for good, back the
+site up as it stands, since no earlier backup holds what was written while it was isolated, and
+restore that backup with `--rejoin` and the acknowledgement. The same is the way out for a site that
+was enabled and then waits for an instance that is lost. **A known limit:** an isolated site serves
+nothing, so two sites that are both open isolated cannot be enabled, each needing the other to
+answer; and two sites that are both rejoining wait on each other in the same way. The way out is to
+restore one of them with `--rejoin` and the acknowledgement that its peer is out of reach. A restore
+that waits for its peer should say why; the restore tool is to report it.
 
 A restore that could not reach its peer at step 2 adopted its incarnation without merging the peer's
 HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call. If the
