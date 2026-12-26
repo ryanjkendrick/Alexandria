@@ -4263,6 +4263,23 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // completion and an enabling leave it, and the next exchange brings it.
         ("d145-the-sites-own-incarnation-in-the-answer-to-a-completion", new History(8140UL, false, OwnIncarnationInTheAnswer(false))),
         ("d145-the-sites-own-incarnation-in-the-answer-to-an-enabling", new History(8141UL, false, OwnIncarnationInTheAnswer(true))),
+        // Decision 145 (10) (I-5, I-6): the same of the peer's incarnations where the completion is refused at its fresh adoption. B#2, restored since, answers it, and names A#2 as
+        // well, which adopted a minute ahead of A#3. A#3's clock is wrong, so it adopts nothing afresh; it learns of B#2 all the same, and nothing of A#2.
+        ("d145-the-peers-new-incarnation-learned-at-a-refused-fresh-adoption", new History(8142UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, 60L),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new StopInstanceStep(8, "B"),
+            new RestoreBackupStep(9, "b3", true, false, false, false, null),
+            new StartInstanceStep(10, "B"),
+            new ClockChangeStep(11, "A", "Reboot", 0L, false, 7200L),
+            new CompleteRestoreStep(12, "A"),
+        ])),
         // Decision 145 (9) (X-5): A purges the page a message cites before B has the message. B is served it with the quoted text blank and without the purge, and calls it whole
         // until the purge comes.
         ("d145-a-quoted-text-blank-before-its-purge", new History(8139UL, false,
@@ -5289,6 +5306,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A")), "restore Replaying; own incarnations 1 current, 1 retired, writes under the current one"),
                 (11, Fuzzing.Facts.Incarnations("A"), "own incarnations 1 current, 2 retired, writes under the current one")],
+        },
+        ["d145-the-peers-new-incarnation-learned-at-a-refused-fresh-adoption"] = new(12, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.KnownOf("A", "B"), "incarnations of B 1 current, 0 retired, the latest not current"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.KnownOf("A", "B")),
+                    "restore Replaying, refused ReadOnly/ClockUncorroborated; own incarnations 1 current, 1 retired, writes under the current one; incarnations of B 1 current, 1 retired, the latest current")],
         },
         ["d145-an-older-peer-instance-after-a-completion"] = new(19, 0)
         {
