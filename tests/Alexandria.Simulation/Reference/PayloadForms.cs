@@ -41,7 +41,7 @@ internal static class PayloadForms
         ["ModelProfileAccessEntry"] = "Subject Object Flag Created",
         ["AuditEvent"] = "Class Action Site Target? Principal LimitKind From To Text Named Purges Conversation Request",
         ["Conversation"] = "Owner Kind Title",
-        ["Message"] = "Conversation Role Content InReplyTo? Outcome PromptSources PromptRoots Citations Redacted Blanked",
+        ["Message"] = "Conversation Role Content InReplyTo? Outcome PromptSources PromptRoots Citations Redacted",
         ["Site"] = "Incarnation Retired Served",
         ["Setting"] = "Key Value",
         ["ChunkingConfiguration"] = "Tokenizer TargetTokens TokenCap Overlap",

@@ -79,6 +79,7 @@ internal sealed partial class SiteLogic
         }
 
         record.ForgedRow = InPlaceOf(Forged(original, forgery), held.Id, held.Coordinates, held.Hlc, held.CreatedAt);
+        record.ForgedForm = ChangeRecord.FormOf(record.ForgedRow, PurgedNow());
     }
 
     /// <summary>

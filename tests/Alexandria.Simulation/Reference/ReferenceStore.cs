@@ -293,11 +293,17 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>The row of the log: what is shown of it, served to a peer and searched for a text.</summary>
     public ChangeEnvelope LogRow => ForgedRow ?? Envelope;
 
-    /// <summary>The form of <see cref="LogRow"/>; that of a forged one is what the row itself says, since a purge gives it its form as it does every change in the log (X-5, X-7).</summary>
-    public StoredForm LogForm => ForgedRow is { } forged ? FormOf(forged) : Form;
+    /// <summary>The form of <see cref="LogRow"/>; that of a forged one is its own, since a purge gives it its form as it does every change in the log (X-5, X-7).</summary>
+    public StoredForm LogForm => ForgedRow is null ? Form : ForgedForm;
 
-    /// <summary>The form a stored change says it has: a stub, and of a message's change the redacted form (X-7) or the one whose quoted text is blank (X-5).</summary>
-    public static StoredForm FormOf(ChangeEnvelope change)
+    /// <summary>The form of <see cref="ForgedRow"/>.</summary>
+    public StoredForm ForgedForm { get; set; }
+
+    /// <summary>
+    /// The form of a stored change at a site whose purge set, as far as it acts on the change, is <paramref name="purged"/>. A stub, and a message's change in the redacted form
+    /// (X-7), say so themselves. A quoted text that is blank is not marked, and "counts as blanked by a purge only once the site holds that purge itself" (X-5, decision 145).
+    /// </summary>
+    public static StoredForm FormOf(ChangeEnvelope change, HashSet<EntityRef> purged)
     {
         if (change.IsStub)
         {
@@ -310,14 +316,19 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         }
 
         var body = (JsonObject)JsonNode.Parse(change.Payload)!;
-        return Says("Redacted") ? StoredForm.Redacted : Says("Blanked") ? StoredForm.QuotedTextBlanked : StoredForm.Whole;
+        if (body["Redacted"] is { } said && (bool)said)
+        {
+            return StoredForm.Redacted;
+        }
 
-        bool Says(string form) => body[form] is { } said && (bool)said;
+        return purged.Count != 0 && (body["Citations"] as JsonArray)?.OfType<JsonObject>().Any(c => Payload.Str(c, "QuotedText").Length == 0
+            && (purged.Contains(Payload.Reference(c, "Source")) || purged.Contains(Payload.Reference(c, "Root")))) == true ? StoredForm.QuotedTextBlanked : StoredForm.Whole;
     }
 
     public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime)
     {
         ForgedRow = ForgedRow,
+        ForgedForm = ForgedForm,
         Forged = Forged,
         Disposition = Disposition,
         Form = Form,
