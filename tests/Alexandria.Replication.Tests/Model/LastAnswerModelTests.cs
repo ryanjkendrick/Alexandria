@@ -331,6 +331,51 @@ public sealed class LastAnswerModelTests
         (await w.Report(second.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
     }
 
+    // K-4 (decision 143): the report of an enabling says whether its peer was out of reach or refused it as not registered, which leave the instance alike. An instance that has gone back
+    // takes part in no exchange, and is as one out of reach (I-10). Of a call that is answered, or refused as deregistered, which the alert tells, and of an enabling refused for
+    // something else, the report says nothing.
+    [RuleTheory("K-4", "I-6", "I-10")]
+    [InlineData("cut", RestoreStep.OpenIsolated, ExchangeResult.Unreachable)]
+    [InlineData("stopped", RestoreStep.OpenIsolated, ExchangeResult.Unreachable)]
+    [InlineData("gone back", RestoreStep.OpenIsolated, ExchangeResult.Unreachable)]
+    [InlineData("not registered", RestoreStep.OpenIsolated, ExchangeResult.NotRegistered)]
+    [InlineData("deregistered", RestoreStep.OpenIsolated, null)]
+    [InlineData("answers", RestoreStep.Adopted, null)]
+    [InlineData("not isolated", RestoreStep.Open, null)]
+    public async Task K4_the_report_of_an_enabling_says_what_kept_its_peer_from_answering(string peer, RestoreStep step, ExchangeResult? said)
+    {
+        await using var w = await ModelWorld(spec => spec with { RegisterPeers = peer != "not registered" });
+        await w.Settle();
+        if (peer == "gone back")
+        {
+            var copy = await w.TakeBackup(w.A);
+            await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "lost"));
+            (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+            await w.PutBack(copy);
+            (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.GoneBack);
+        }
+
+        var backup = await w.TakeBackup(w.B);
+        var isolated = peer == "not isolated" ? w.B : (await w.Restore(new RestoreBackup(backup))).Instance;
+        switch (peer)
+        {
+            case "cut" or "not isolated":
+                await w.Cut(w.A, isolated);
+                break;
+            case "stopped":
+                await w.StopInstance(w.A);
+                break;
+            case "deregistered":
+                await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+                break;
+        }
+
+        var report = await w.Act(new EnableReplication(isolated) { StopBeforeReplay = true });
+
+        Assert.Equal((step, said), (report.Step, report.PeerCall));
+        Assert.Equal(peer == "not isolated" ? RefusalKind.Invalid : null, report.Refusal?.Kind);
+    }
+
     private static async Task<(RestoreStep Step, ReadOnlyReason? Refused)> Completed(SpecWorld w, SiteRef instance)
     {
         var report = await w.Act(new CompleteRestore(instance));
