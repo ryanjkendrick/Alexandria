@@ -606,10 +606,14 @@ public sealed class RedactionTests
     }
 
     // R-5: "A payload that the build cannot read (D-9) [...] [is] kept as [it] came", and an expunge passes over it until a
-    // build that reads it judges it (X-5).
-    // Catches: an unreadable payload written in this build's spelling, which may drop what only a later build knows of it.
-    [Fact]
-    public async Task A_change_of_a_message_that_the_build_cannot_read_is_kept_as_it_came()
+    // build that reads it judges it (X-5). The page is named as this build writes it, so that the expunge finds the change.
+    // It waits for what its payload lacks, or for its type.
+    // Catches: an unreadable payload written in this build's spelling, which may drop what only a later build knows of it; the
+    // form of a change that waits unread taken from what this build makes of it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_change_of_a_message_that_the_build_cannot_read_is_kept_as_it_came(bool knowsTheType)
     {
         await using var a = await DirectSite.Create();
         var admin = (await a.Site.Initialise(Cancel)).Administrator;
@@ -618,10 +622,14 @@ public sealed class RedactionTests
         var (_, creation, _) = await AddMessage(a, admin, "answer", new PromptSourceRecord(revision, page), "quoted");
         var canonical = FromPeer(
             a, 1, new EntityRef(EntityKind.Message, new EntityId(Guid.CreateVersion7())), OperationKind.Create, PurgeScope.Empty,
-            Payload(await ChangeRow(a, creation)) with { Content = null }, ValueSet<EntityRef>.Empty, admin.Id);
-        var id = page.Id.Value.ToString("D");
-        var change = canonical.WithPayload(canonical.Payload!.Replace(id, id.ToUpperInvariant(), StringComparison.Ordinal).Replace("{", "{ ", StringComparison.Ordinal));
-        Assert.Contains(id.ToUpperInvariant(), change.Payload, StringComparison.Ordinal);
+            Payload(await ChangeRow(a, creation)) with { Content = knowsTheType ? null : "unread" }, ValueSet<EntityRef>.Empty, admin.Id);
+        if (!knowsTheType)
+        {
+            a.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Message, OperationKind.Create)]) });
+        }
+
+        var change = canonical.WithPayload(canonical.Payload!.Replace("{", "{ ", StringComparison.Ordinal));
+        Assert.NotEqual(canonical.Payload, change.Payload);
 
         Assert.Equal(BufferReason.UnknownOperation, Assert.Single((await a.Site.ReceiveOutOfStream(change, Cancel)).Received).Buffered);
 

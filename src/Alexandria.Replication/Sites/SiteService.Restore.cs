@@ -803,9 +803,8 @@ public sealed partial class SiteService
     /// <summary>
     /// Step 2 after a load, under the exclusion: once, and only after a load. An attempt that finds the site
     /// adopted by another adopts nothing, and what the peer answered its call is recorded all the same (K-4):
-    /// an answer as the answer to a completion's call is, which gives a pending mark (I-6), or, where no mark
-    /// is pending, as of an isolated restore, by merging what it says of the other sites' incarnations (I-5) and
-    /// ending the alert of a refusal; and a refusal as deregistered with its fence and its alert.
+    /// an answer as the answer to a completion's call is (<see cref="CaptureMarkTransaction"/>), whether or not a
+    /// mark is pending; and a refusal as deregistered with its fence and its alert.
     /// </summary>
     private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered) : ISiteTransaction<RestoreProgress>
     {
@@ -835,13 +834,6 @@ public sealed partial class SiteService
                 if (call is null)
                 {
                     return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
-                }
-
-                if (state is { MarkPending: false, GoneBack: false } && !StoppedAtPrunedHistory(state))
-                {
-                    await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
-                    await writer.Put(await EndAlertOfRefusal(writer, call, state, cancellationToken), cancellationToken);
-                    return TransactionEnd<RestoreProgress>.Committed(Progress(state, counter), null);
                 }
 
                 var captured = await new CaptureMarkTransaction(site, call).UnderExclusion(writer, counter, cancellationToken);
@@ -992,8 +984,9 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// The high-water mark of a restore whose peer was out of reach at its adoption, captured once
-    /// the peer answers, after the checks enabling makes: step 3, which stops the restore if the
+    /// What the peer answered the call of a completion that found the restore adopted: first of all compared with
+    /// this site's log (I-10). It gives the high-water mark of a restore whose peer was out of reach at its
+    /// adoption, captured once the peer answers, after the checks enabling makes: step 3, which stops the restore if the
     /// peer cannot serve it; and, where the peer now holds an incarnation of this site adopted above
     /// the one this restore adopted out of reach, a fresh adoption with the peer's HLCs merged, so
     /// that a restore that adopted on a slow clock does not lose the contest and fence itself
@@ -1002,7 +995,8 @@ public sealed partial class SiteService
     /// path (K-4; decision 142). Returns nothing where the open check is to say where the restore stands; and
     /// where the fresh adoption is refused, that it replays, with the refusal, its mark left pending, which
     /// is recorded with what the answer brought (I-6; decision 143). Where the answer does not stop it, what
-    /// it says of the other sites' incarnations is merged (I-5; decision 145).
+    /// it says of the other sites' incarnations is merged (I-5; decision 145). Where another attempt has left no
+    /// mark to capture while the call was on its way, the rest of this holds still (<see cref="WithoutMark"/>).
     /// </summary>
     private sealed class CaptureMarkTransaction(SiteService site, IncarnationCall call) : ISiteTransaction<RestoreProgress?>
     {
@@ -1011,7 +1005,7 @@ public sealed partial class SiteService
         public async Task<TransactionEnd<RestoreProgress?>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             var state = await writer.State(cancellationToken);
-            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, GoneBack: false, PrunedHistory: false } || counter?.Stream is not { } stream)
+            if (state is not { GoneBack: false } || counter?.Stream is not { } stream)
             {
                 return TransactionEnd<RestoreProgress?>.RolledBack(null);
             }
@@ -1025,11 +1019,16 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress?>.Committed(null, null);
             }
 
+            var peerClockAgrees = () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound);
+            var superseded = await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken);
+            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false })
+            {
+                return await WithoutMark(writer, counter, state, superseded, peerClockAgrees, cancellationToken);
+            }
+
             // Decision 98: the answer heard as at a restore's adoption.
             state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations, call.UnknownStreams);
 
-            var peerClockAgrees = () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound);
-            var superseded = await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken);
             if ((await Unservable(writer, counter, site._environment.Site, call, stream, cancellationToken)).Count != 0)
             {
                 // K-4: this is an answer of the peer, and the site may write until it has stopped, so it
@@ -1066,6 +1065,43 @@ public sealed partial class SiteService
             var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
             var (registered, captured) = await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
             await writer.Put(captured with { MarkPending = false, PrunedHistory = false, HighWaterMark = mark }, cancellationToken);
+            return TransactionEnd<RestoreProgress?>.Committed(null, registered);
+        }
+
+        /// <summary>
+        /// An answer that comes when no mark is to be captured: another attempt adopted an isolated restore, took the
+        /// mark from another answer, or opened the restore, while this one's call was with the peer. K-2 has the
+        /// completion of an instance that is open already, or that had stopped, ask nothing and record nothing; this
+        /// one had something to complete when it asked, and was answered. So the answer ends the alert of a refusal,
+        /// "whatever becomes of the restore" (K-4); it registers the peer that a restore which rejoins has yet to
+        /// register, but for an answer that names a later incarnation of the site; it stops a replay that still needs
+        /// what the peer has pruned (I-7); and where it does not, what it says of the other sites' incarnations is
+        /// merged (I-5). At a restore that had stopped at pruned history meanwhile it ends the alert alone. No mark
+        /// is raised, and the report in it is not kept: a report of a newer instance of the peer than the one that
+        /// gave the mark would open the restore on that mark, without what the newer one holds. The next exchange
+        /// brings the report again, with what it reports of (I-10).
+        /// </summary>
+        private async Task<TransactionEnd<RestoreProgress?>> WithoutMark(
+            ISiteWriter writer, SiteCounter counter, SiteStateRow state, bool superseded, Func<bool> peerClockAgrees, CancellationToken cancellationToken)
+        {
+            var self = site._environment.Site;
+            if (StoppedAtPrunedHistory(state))
+            {
+                await writer.Put(await EndAlertOfRefusal(writer, call, state, cancellationToken), cancellationToken);
+                return TransactionEnd<RestoreProgress?>.Committed(null, null);
+            }
+
+            var stops = await ReplayNeedsWhatIsPruned(writer, state, counter, self, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
+            if (!stops)
+            {
+                await MergeOtherSites(writer, counter, self, call, cancellationToken);
+            }
+
+            state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+            var (registered, next) = superseded || !state.Rejoin
+                ? (null, state)
+                : await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
+            await writer.Put(stops ? next with { PrunedHistory = true, PrunedHistoryPeer = call.Responder } : next, cancellationToken);
             return TransactionEnd<RestoreProgress?>.Committed(null, registered);
         }
     }

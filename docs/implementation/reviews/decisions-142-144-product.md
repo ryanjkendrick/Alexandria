@@ -127,8 +127,46 @@ And one thing that the review had not found, **what an answer says of incarnatio
   its report from a newer instance of its peer and did not know that instance, so the older one passed for the
   current one at the next pull, and could lower the mark (C-192).
 - **Done:** `MergeOtherSites`, which the adoption had in its own body, is called by `CaptureMarkTransaction`, also
-  where the fresh adoption is refused, by `EnableTransaction` where it enables, and by `AdoptTransaction` where
-  another attempt has adopted meanwhile and no mark is pending (R4), so that the order of the two attempts
-  decides nothing. A stop, a refused enabling and a load that adopts nothing do not call it.
+  where the fresh adoption is refused, by `EnableTransaction` where it enables, and where another attempt has left no
+  mark to capture (M1 and M2 below). A stop, a refused enabling and a load that adopts nothing do not call it.
 - **Tests:** `PeersIncarnationsOfAnAnswerTests`, on the rows, for each of these; and the history of C-192 through
   a completion and through an enabling.
+
+## The second reading
+
+The same reviewer read the mends and what was built for decision 145. Nothing stopped the merge. Two things
+were to mend, and one change of the product mends both.
+
+### M1. An answer that came after another attempt had adopted was used without being judged
+
+- **Found:** where a start adopted an isolated restore while the call of a completion was with the peer, the
+  answer was merged and ended the alert, and was never compared with the site's log (I-10). A restore whose
+  loaded rows had gone back so opened isolated and took writes until its enabling. Without the start the same
+  answer stops the load before it adopts.
+
+### M2. A completion dropped its answer where there was no mark to take
+
+- **Found:** where another completion had opened the restore degraded meanwhile, or had taken the mark from
+  another instance's answer, the answer was rolled back. The alert stood until the next exchange (K-4). A
+  newer instance of the peer stayed unknown, and the restore opened on the older one's word (I-5).
+- **Done, for both:** `CaptureMarkTransaction` compares every answer first, and stops an instance that has gone
+  back. Where there is no mark to take, the answer ends the alert, registers the peer that a restore which
+  rejoins has yet to register (K-4), stops a replay that still needs what the peer has pruned (I-7), and is
+  merged where it does not stop it. The branch of R4 that did a part of this is gone. At a restore that had
+  stopped at pruned history meanwhile the answer ends the alert alone.
+- **How K-2 is read:** the completion of an instance that is open already records nothing, because it asks
+  nothing. One that asked before the instance opened had something to complete, and its answer is recorded.
+- **Not recorded there:** the peer's report (I-10). That of a newer instance than the one that gave the mark
+  would open the restore on that mark, without what the newer one holds. The next exchange brings it.
+- **Tests:** the last part of `PeersIncarnationsOfAnAnswerTests`.
+
+Left alone:
+
+- For the architect: a mark can be taken from an instance known to be older after a newer one's report was
+  kept. The model does the same.
+- For the modeller: the model does not have R1 for a restore that stopped at pruned history.
+- For the architect, a wording: a start whose adoption another attempt has made merges its answer and takes a
+  mark, where the rules name a completion alone.
+- A change's form is derived from purges found by identifier alone (`PurgeForms.Stored`), while a purge finds
+  the changes by kind and identifier. Only a faulty build's change tells the two apart, and it is older than
+  this work.

@@ -93,6 +93,8 @@ public sealed class PeersIncarnationsOfAnAnswerTests
 
     // "One that the answer stops, an enabling that is refused and a load that adopts nothing merge neither."
     // Catches: an instance changed by an answer that it did not go on with, as by the word of a peer it is to be seeded from.
+    // The refused enabling is caught only where it commits: it rolls back all that it did, so nothing it leaves can show a merge
+    // made before the refusal, and none that is undone breaks the rule.
     [Theory]
     [InlineData(End.GoneBack, true)]
     [InlineData(End.GoneBack, false)]
@@ -204,15 +206,282 @@ public sealed class PeersIncarnationsOfAnAnswerTests
         Assert.NotNull(await restored.Read(r => r.Find<ProjectRow>(written.Id, Cancel)));
     }
 
+    // ---- An answer that comes after another attempt has left no mark to capture --------------------
+
+    /// <summary>What another attempt did while the call of a completion was with the peer.</summary>
+    public enum Before
+    {
+        /// <summary>A start that reached nobody adopted an isolated restore.</summary>
+        Adopted,
+
+        /// <summary>The same, and a completion that reached nobody opened it isolated.</summary>
+        OpenedIsolated,
+
+        /// <summary>A start adopted a restore that rejoins on the answer of an older instance of the peer, which gave the mark.</summary>
+        AdoptedOnAnOlderInstancesAnswer,
+
+        /// <summary>A completion that reached nobody opened a restore that rejoins degraded, on the operator's acknowledgement.</summary>
+        OpenedDegraded,
+    }
+
+    // I-10: "The comparison is made [...] before anything else the exchange brings is merged", and an instance that has gone back
+    // "stops for good". The answer shows another change at the head of the loaded stream; without the other attempt the load
+    // would have stopped on it before it adopted.
+    // Catches: the answer merged and the alert ended, and the restore opened, taking writes on rows that the peer has passed.
+    [Theory]
+    [InlineData(Before.Adopted)]
+    [InlineData(Before.OpenedIsolated)]
+    [InlineData(Before.AdoptedOnAnOlderInstancesAnswer)]
+    [InlineData(Before.OpenedDegraded)]
+    public async Task An_answer_that_shows_the_restore_has_gone_back_stops_it_though_another_attempt_came_first(Before before)
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        await a.PullFrom(b);
+        await b.PullFrom(a);
+        await using var restored = await a.Backup();
+        await Load(restored, rejoin: before is Before.AdoptedOnAnOlderInstancesAnswer or Before.OpenedDegraded, adopts: before == Before.OpenedDegraded, acknowledged: true);
+        var known = (await RowOf(restored, DirectSite.SiteB))!;
+        var mode = ServiceMode.Maintenance;
+        var link = new Meanwhile<IncarnationsRequest>(new DirectLink(b.Site, DirectSite.SiteA), async answer =>
+        {
+            await ComesFirst(restored, before, b);
+            mode = (await restored.Read(r => r.State(Cancel)))!.Mode;
+            return Rewritten(answer, x => x with
+            {
+                Incarnations =
+                [
+                    .. WithNewerPeer(x.Incarnations, known).Select(i => i.Site == DirectSite.SiteA ? i with { HeadChangeId = new ChangeId(Guid.CreateVersion7()) } : i),
+                    OfSiteC(b),
+                ],
+            });
+        });
+
+        var progress = await restored.Site.CompleteRestore(link, Cancel);
+
+        Assert.Equal((1, true, ReadOnlyCause.GoneBack), (link.Met, progress.GoneBack, progress.Refusal?.ReadOnly));
+        var state = (await restored.Read(r => r.State(Cancel)))!;
+        Assert.Equal((true, mode), (state.GoneBack, state.Mode));
+        Assert.Equal(known, await RowOf(restored, DirectSite.SiteB));
+        Assert.Empty(await restored.Read(r => r.PendingIncarnations(Cancel)));
+        Assert.Equal(ReadOnlyCause.GoneBack, (await restored.Site.CreateProject(administrator, "after", "After", Cancel)).Refusal?.ReadOnly);
+    }
+
+    // K-4: "One whose call is answered ends the alert, whatever becomes of the restore, and leaves the fence", and I-5. The
+    // completion began before the restore opened, and had something to complete when it asked (K-2).
+    // Catches: the answer dropped because the restore is open, its alert standing until the next exchange.
+    [Fact]
+    public async Task An_answer_that_comes_after_the_restore_opened_degraded_ends_the_alert_and_is_merged()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        await a.PullFrom(b);
+        (await b.Site.DeregisterPeer(administrator, DirectSite.SiteA, Cancel)).AssertCommitted();
+        Assert.Equal(ExchangeOutcome.RefusedDeregistered, (await a.PullFrom(b)).Outcome);
+        (await b.Site.RegisterPeer(administrator, DirectSite.SiteA, Cancel)).AssertCommitted();
+        await using var restored = await a.Backup();
+        await Load(restored, rejoin: true, adopts: true, acknowledged: true);
+        var known = (await RowOf(restored, DirectSite.SiteB))!;
+        var link = new Meanwhile<IncarnationsRequest>(new DirectLink(b.Site, DirectSite.SiteA), async answer =>
+        {
+            await ComesFirst(restored, Before.OpenedDegraded, b);
+            Assert.Equal(PeerError.Deregistered, Assert.Single(await restored.Read(r => r.Peers(Cancel))).LastError);
+            return Rewritten(answer, x => x with { Incarnations = [.. WithNewerPeer(x.Incarnations, known), OfSiteC(b)] });
+        });
+
+        var progress = await restored.Site.CompleteRestore(link, Cancel);
+
+        Assert.Equal((1, ServiceMode.OpenDegraded), (link.Met, progress.Mode));
+        var peer = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
+        Assert.Equal((null, true), (peer.LastError, peer.FencedAsDeregistered));
+        Assert.Equal(NewerOfB, (await RowOf(restored, DirectSite.SiteB))!.CurrentIncarnation);
+        Assert.Equal(SiteC, Assert.Single(await restored.Read(r => r.PendingIncarnations(Cancel))).Site);
+    }
+
+    // K-4: a restore that rejoins registers the peer it was pointed at "at the peer's first answer at which the site may write",
+    // that of a completion's call among them, and "one that names an incarnation of the site adopted above the restore's own
+    // registers the peer only in the fresh adoption made on it".
+    // Catches: a site that is open and holds no peer though its peer has answered it; one that registers under an incarnation
+    // that a later one has replaced.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_answer_that_comes_after_the_restore_opened_degraded_registers_the_peer_where_the_site_may_write(bool replaced)
+    {
+        await using var a = await DirectSite.Create();
+        await using var b = await DirectSite.Create(DirectSite.SiteB, "B", machine: 2);
+        var bootstrap = await a.Site.Initialise(Cancel);
+        await using var restored = await a.Backup();
+        (await a.Site.RegisterPeer(bootstrap.Administrator, DirectSite.SiteB, Cancel)).AssertCommitted();
+        await b.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        Assert.Equal(RestorePhase.Open, (await b.Site.CompleteRestore(Cancel)).Phase);
+        await restored.Site.RestoreBackup(new RestoreOptions(true, true, false) { Peer = DirectSite.SiteB }, null, Cancel);
+        var link = new Meanwhile<IncarnationsRequest>(new DirectLink(b.Site, DirectSite.SiteA), async answer =>
+        {
+            await ComesFirst(restored, Before.OpenedDegraded, b);
+            Assert.Empty(await restored.Read(r => r.Peers(Cancel)));
+            return replaced
+                ? (Assert.IsType<IncarnationsAnswer>(ReplicationMessage.FromBytes(answer!)) is var x ? x with { Incarnations = [.. WithAnotherOfSiteA(x.Incarnations, b, later: true)] } : x).ToBytes()
+                : answer;
+        });
+
+        var progress = await restored.Site.CompleteRestore(link, Cancel);
+
+        Assert.Equal((1, ServiceMode.OpenDegraded), (link.Met, progress.Mode));
+        Assert.Equal(replaced ? [] : [DirectSite.SiteB], (await restored.Read(r => r.Peers(Cancel))).Where(p => p.IsPeer).Select(p => p.Site));
+    }
+
+    // I-5, I-6: of two completions under way, the older instance of the peer, which passes for the current one, answers the one
+    // that commits first and gives the mark, and the newer instance answers the other.
+    // Catches: the newer instance left unknown because there is no mark to take, and the restore opened whole on the older one's
+    // word, without what the newer one has written.
+    [Fact]
+    public async Task A_restore_does_not_open_on_an_older_instances_word_where_the_newer_one_answered_the_completion_that_came_second()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        await a.PullFrom(b);
+        await using var restored = await a.Backup();
+        (await b.Site.CreateProject(administrator, "of-both", "Of both", Cancel)).AssertCommitted();
+        await using var newer = await b.Backup();
+        a.Clock.Advance(TimeSpan.FromMinutes(1));
+        b.Clock.Advance(TimeSpan.FromMinutes(1));
+        var toA = new DirectLink(a.Site, DirectSite.SiteB);
+        await newer.Site.RestoreBackup(new RestoreOptions(true, false, false), toA, Cancel);
+        await newer.PullFrom(a);
+        Assert.Equal(ServiceMode.Open, (await newer.Site.CompleteRestore(toA, Cancel)).Mode);
+        var written = (await newer.Site.CreateProject(administrator, "later", "Later", Cancel)).AssertCommitted();
+        await Load(restored, rejoin: true, adopts: true);
+        var toOlder = new DirectLink(b.Site, DirectSite.SiteA);
+        var link = new Meanwhile<IncarnationsRequest>(new DirectLink(newer.Site, DirectSite.SiteA), async answer =>
+        {
+            Assert.Equal(RestorePhase.Replaying, (await restored.Site.CompleteRestore(toOlder, Cancel)).Phase);
+            Assert.False((await restored.Read(r => r.State(Cancel)))!.MarkPending);
+            return answer;
+        });
+
+        Assert.Equal((RestorePhase.Replaying, 1), ((await restored.Site.CompleteRestore(link, Cancel)).Phase, link.Met));
+
+        Assert.Equal(ExchangeOutcome.Completed, (await restored.PullFrom(b)).Outcome);
+        var state = (await restored.Read(r => r.State(Cancel)))!;
+        var applied = (await restored.Read(r => r.Cursors(Cancel))).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
+        Assert.All(state.HighWaterMark, m => Assert.True(applied[m.Key] >= m.Value, $"The mark of {m.Key} is not reached."));
+        Assert.Equal(RestorePhase.Replaying, (await restored.Site.CompleteRestore(toOlder, Cancel)).Phase);
+
+        await restored.PullFrom(newer);
+
+        Assert.Equal(ServiceMode.Open, (await restored.Site.CompleteRestore(link, Cancel)).Mode);
+        Assert.NotNull(await restored.Read(r => r.Find<ProjectRow>(written.Id, Cancel)));
+    }
+
+    // I-7: a restore "stops only for what its replay still needs". The mark is the older instance's, and the answer that comes
+    // second is of a newer one that has pruned what lies below it.
+    // Catches: a replay that goes on, and takes in what the peer says that it is to be seeded from.
+    [Fact]
+    public async Task An_answer_that_shows_that_the_peer_pruned_what_the_replay_needs_stops_it_though_the_mark_was_taken_before()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        await a.PullFrom(b);
+        await using var restored = await a.Backup();
+        (await b.Site.CreateProject(administrator, "one", "One", Cancel)).AssertCommitted();
+        (await b.Site.CreateProject(administrator, "two", "Two", Cancel)).AssertCommitted();
+        await Load(restored, rejoin: true, adopts: true);
+        var known = (await RowOf(restored, DirectSite.SiteB))!;
+        var link = new Meanwhile<IncarnationsRequest>(new DirectLink(b.Site, DirectSite.SiteA), async answer =>
+        {
+            Assert.Equal(RestorePhase.Replaying, (await restored.Site.CompleteRestore(new DirectLink(b.Site, DirectSite.SiteA), Cancel)).Phase);
+            return Rewritten(answer, x => x with
+            {
+                Incarnations = [.. WithNewerPeer(x.Incarnations, known).Select(i => i.Incarnation == known.CurrentIncarnation ? i with { Lowest = i.Head } : i)],
+            });
+        });
+
+        var progress = await restored.Site.CompleteRestore(link, Cancel);
+
+        Assert.Equal((1, true), (link.Met, progress.PrunedHistory));
+        Assert.Equal(known, await RowOf(restored, DirectSite.SiteB));
+    }
+
+    // K-4, "whatever becomes of the restore": of three completions under way the first to commit is stopped at pruned history, the
+    // second is refused as deregistered, and the third is answered.
+    // Catches: the alert of the refusal left standing at a restore that asks its peer nothing any more; anything else of the
+    // answer taken in there.
+    [Fact]
+    public async Task An_answer_that_comes_after_the_restore_stopped_at_pruned_history_ends_the_alert_alone()
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        await a.PullFrom(b);
+        await using var restored = await a.Backup();
+        (await b.Site.CreateProject(administrator, "one", "One", Cancel)).AssertCommitted();
+        (await b.Site.CreateProject(administrator, "two", "Two", Cancel)).AssertCommitted();
+        await Load(restored, rejoin: true, adopts: true);
+        var known = (await RowOf(restored, DirectSite.SiteB))!;
+        var toB = new DirectLink(b.Site, DirectSite.SiteA);
+        var pruned = new Meanwhile<IncarnationsRequest>(toB, answer => Task.FromResult<byte[]?>(Rewritten(answer, x => x with
+        {
+            Incarnations = [.. WithNewerPeer(x.Incarnations, known).Select(i => i.Incarnation == known.CurrentIncarnation ? i with { Lowest = i.Head } : i)],
+        })));
+        var refused = new Meanwhile<IncarnationsRequest>(toB, async _ =>
+        {
+            Assert.True((await restored.Site.CompleteRestore(pruned, Cancel)).PrunedHistory);
+            return new RefusedAnswer(b.Clock.GetUtcNow(), RefusalReason.Deregistered).ToBytes();
+        });
+        var link = new Meanwhile<IncarnationsRequest>(toB, async answer =>
+        {
+            Assert.True((await restored.Site.CompleteRestore(refused, Cancel)).PrunedHistory);
+            Assert.Equal(PeerError.Deregistered, Assert.Single(await restored.Read(r => r.Peers(Cancel))).LastError);
+            return Rewritten(answer, x => x with { Incarnations = [.. WithNewerPeer(x.Incarnations, known), OfSiteC(b)] });
+        });
+
+        var progress = await restored.Site.CompleteRestore(link, Cancel);
+
+        Assert.Equal((1, true), (link.Met, progress.PrunedHistory));
+        var peer = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
+        Assert.Equal((null, true), (peer.LastError, peer.FencedAsDeregistered));
+        Assert.Equal(known, await RowOf(restored, DirectSite.SiteB));
+        Assert.Empty(await restored.Read(r => r.PendingIncarnations(Cancel)));
+    }
+
+    private static async Task ComesFirst(DirectSite restored, Before before, DirectSite older)
+    {
+        if (before != Before.OpenedDegraded)
+        {
+            await restored.Site.Start(before == Before.AdoptedOnAnOlderInstancesAnswer ? new DirectLink(older.Site, DirectSite.SiteA) : null, Cancel);
+        }
+
+        if (before is Before.OpenedIsolated or Before.OpenedDegraded)
+        {
+            await restored.Site.CompleteRestore(null, Cancel);
+        }
+
+        var state = (await restored.Read(r => r.State(Cancel)))!;
+        Assert.Equal(
+            before switch
+            {
+                Before.Adopted => (RestorePhase.Adopted, ServiceMode.Maintenance, false),
+                Before.OpenedIsolated => (RestorePhase.Open, ServiceMode.OpenIsolated, false),
+                Before.OpenedDegraded => (RestorePhase.Open, ServiceMode.OpenDegraded, true),
+                _ => (RestorePhase.Adopted, ServiceMode.Maintenance, false),
+            },
+            (state.RestorePhase, state.Mode, state.MarkPending));
+    }
+
     /// <summary>Loads the backup with its peer out of reach; where it is not to adopt yet, the clock refuses it and is right again after.</summary>
-    private static async Task Load(DirectSite restored, bool rejoin, bool adopts)
+    private static async Task Load(DirectSite restored, bool rejoin, bool adopts, bool acknowledged = false)
     {
         if (!adopts)
         {
             PutClockAhead(restored);
         }
 
-        var loaded = await restored.Site.RestoreBackup(new RestoreOptions(rejoin, false, false), null, Cancel);
+        var loaded = await restored.Site.RestoreBackup(new RestoreOptions(rejoin, acknowledged, false), null, Cancel);
         Assert.Equal(!adopts ? RestorePhase.Loaded : rejoin ? RestorePhase.Adopted : RestorePhase.Open, loaded.Phase);
         restored.Clock.IsSynchronised = true;
     }

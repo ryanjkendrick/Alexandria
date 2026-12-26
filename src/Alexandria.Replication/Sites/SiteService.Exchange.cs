@@ -439,6 +439,26 @@ public sealed partial class SiteService
     }
 
     /// <summary>
+    /// Whether a report shows that the peer has pruned what the replay of a restore still needs (I-7), so that the
+    /// restore is to stop: of an instance in its replay, of a stream still below its mark or, while the mark is
+    /// pending, of any, and not of one that this instance would not ask the reporter for (decision 100).
+    /// </summary>
+    private static async Task<bool> ReplayNeedsWhatIsPruned(
+        ISiteReader reader, SiteStateRow state, SiteCounter counter, SiteId self, SiteId? peer, IncarnationId? reporter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+    {
+        if (state is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false })
+        {
+            return false;
+        }
+
+        var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
+            .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))
+            .ToList();
+        return (await GoneBackCheck.Asked(reader, counter, self, peer, reporter, reported, needed, cancellationToken)).Count != 0;
+    }
+
+    /// <summary>
     /// Whether an instance that has adopted takes part in no exchange as a puller or a receiver: one
     /// opened isolated, until it is enabled; and a restore stopped by the pruned-history check,
     /// which can only be seeded or restored again (I-9, I-7; the lead's P6). As a responder, either
@@ -963,16 +983,12 @@ public sealed partial class SiteService
         private static async Task StopReplayAtPrunedHistory(
             ISiteWriter writer, SiteCounter counter, SiteId self, SiteId peer, IncarnationId? responder, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
         {
-            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state)
+            if (await writer.State(cancellationToken) is not { } state)
             {
                 return;
             }
 
-            var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
-            var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
-                .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))
-                .ToList();
-            if ((await GoneBackCheck.Asked(writer, counter, self, peer, responder, reported, needed, cancellationToken)).Count != 0)
+            if (await ReplayNeedsWhatIsPruned(writer, state, counter, self, peer, responder, reported, cancellationToken))
             {
                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = peer }, cancellationToken);
             }
