@@ -155,9 +155,11 @@ public sealed class LastAnswerDirectTests
     // Catches: the answer dropped because there is nothing left to adopt, so that the restore opens degraded on the operator's
     // acknowledgement though its peer has answered, under an alert that has ended; the refusal dropped in the same way.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task What_the_peer_answers_a_completion_is_taken_though_a_start_that_reached_nobody_adopted_meanwhile(bool answered)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task What_the_peer_answers_a_completion_is_taken_though_a_start_that_reached_nobody_adopted_meanwhile(bool answered, bool rejoins)
     {
         var (a, b, administrator) = await DirectSite.CreatePair();
         await using var first = a;
@@ -178,13 +180,13 @@ public sealed class LastAnswerDirectTests
 
         restored.Clock.IsSynchronised = false;
         restored.Clock.JumpWall(TimeSpan.FromHours(1));
-        Assert.Equal(RestorePhase.Loaded, (await restored.Site.RestoreBackup(new RestoreOptions(true, true, false), null, Cancel)).Phase);
+        Assert.Equal(RestorePhase.Loaded, (await restored.Site.RestoreBackup(new RestoreOptions(rejoins, true, false), null, Cancel)).Phase);
         restored.Clock.IsSynchronised = true;
         var link = new Meanwhile<IncarnationsRequest>(new DirectLink(b.Site, DirectSite.SiteA), async answer =>
         {
             await restored.Site.Start(null, Cancel);
             var adopted = (await restored.Read(r => r.State(Cancel)))!;
-            Assert.Equal((RestorePhase.Adopted, true), (adopted.RestorePhase, adopted.MarkPending));
+            Assert.Equal((RestorePhase.Adopted, rejoins), (adopted.RestorePhase, adopted.MarkPending));
             return answer;
         });
 
@@ -193,9 +195,11 @@ public sealed class LastAnswerDirectTests
         Assert.Equal((1, (WriteRefusal?)null), (link.Met, progress.Refusal));
         var state = (await restored.Read(r => r.State(Cancel)))!;
         var peer = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
-        Assert.Equal((!answered, answered ? ServiceMode.Maintenance : ServiceMode.OpenDegraded), (state.MarkPending, state.Mode));
+        Assert.Equal(
+            (rejoins && !answered, !rejoins ? ServiceMode.OpenIsolated : answered ? ServiceMode.Maintenance : ServiceMode.OpenDegraded),
+            (state.MarkPending, state.Mode));
         Assert.Equal((true, !answered), (peer.FencedAsDeregistered, peer.LastError == PeerError.Deregistered));
-        if (answered)
+        if (answered && rejoins)
         {
             await restored.PullFrom(b);
             Assert.Equal(ServiceMode.Open, (await restored.Site.CompleteRestore(link, Cancel)).Mode);

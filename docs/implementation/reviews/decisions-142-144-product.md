@@ -40,9 +40,10 @@ Read against decisions 142 to 144 and the rules they change, together with the s
   pending, and the restore could open degraded though its peer had answered (K-4, I-6). The branch is older
   than this work.
 - **Done:** `AdoptTransaction` goes on, in the same transaction, with what a completion does with an answer
-  while the mark is pending. A refusal as deregistered was dropped in the same branch, and is recorded now.
+  while the mark is pending. Where none is, as of an isolated restore, the answer ends the alert. A refusal
+  as deregistered was dropped in the same branch, and is recorded now.
 - **Test:** `LastAnswerDirectTests.What_the_peer_answers_a_completion_is_taken_though_a_start_that_reached_nobody_adopted_meanwhile`,
-  for the answer and for the refusal.
+  for the answer and for the refusal, and for an isolated restore.
 
 ### R5. A purge could undo its own stub
 

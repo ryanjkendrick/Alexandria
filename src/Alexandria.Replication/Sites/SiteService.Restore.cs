@@ -790,8 +790,9 @@ public sealed partial class SiteService
     /// <summary>
     /// Step 2 after a load, under the exclusion: once, and only after a load. An attempt that finds the site
     /// adopted by another adopts nothing, and what the peer answered its call is recorded all the same (K-4):
-    /// an answer as the answer to a completion's call is, which gives a pending mark (I-6), and a refusal as
-    /// deregistered with its fence and its alert.
+    /// an answer as the answer to a completion's call is, which gives a pending mark (I-6), or, where no mark
+    /// is pending, as of an isolated restore, by ending the alert of a refusal; and a refusal as deregistered
+    /// with its fence and its alert.
     /// </summary>
     private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered) : ISiteTransaction<RestoreProgress>
     {
@@ -821,6 +822,12 @@ public sealed partial class SiteService
                 if (call is null)
                 {
                     return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
+                }
+
+                if (state is { MarkPending: false, GoneBack: false } && !StoppedAtPrunedHistory(state))
+                {
+                    await writer.Put(await EndAlertOfRefusal(writer, call, state, cancellationToken), cancellationToken);
+                    return TransactionEnd<RestoreProgress>.Committed(Progress(state, counter), null);
                 }
 
                 var captured = await new CaptureMarkTransaction(site, call).UnderExclusion(writer, counter, cancellationToken);
