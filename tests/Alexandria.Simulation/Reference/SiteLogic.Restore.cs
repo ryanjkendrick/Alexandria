@@ -822,14 +822,15 @@ internal sealed partial class SiteLogic
             RegisterThePeerPointedAt(markAnswer.Peer);
         }
 
-        if (Store.HwmUnknown && markAnswer is not null && HoldsAHigherIncarnationOfThisSite(markAnswer))
+        if (Store.HwmUnknown && markAnswer is not null && !IsFenced && HoldsAHigherIncarnationOfThisSite(markAnswer))
         {
             // I-6 (M40): "A restore whose mark was pending because its peer was out of reach makes the same check when the peer answers, and adopts afresh where the peer
             // holds an incarnation of the site with a higher adoption HLC." The answer to this completion's call reports an incarnation of this site as current, other than
             // the one this instance writes under, adopted above the one this site holds current. As at an enabling, the pruned-history check comes first: where the peer
             // cannot serve what the replay needs, the restore stops there and adopts nothing. The fresh adoption is a write, judged by the guard as a write of a running site
-            // (T-5, decision 64), and it takes its mark from the same answer; one that is refused changes nothing, and the mark stays pending. A restore a pull has already
-            // told that its incarnation is retired holds that incarnation current from the merge, so the check finds nothing higher and it stays retired (I-8).
+            // (T-5, decision 64), and it takes its mark from the same answer; one that is refused changes nothing, and the mark stays pending. A restore that a pull has already
+            // told that its incarnation is retired "does not adopt afresh: it stays retired (I-8)". That is asked for itself, and not left to the comparison: the restore holds the
+            // incarnation that retired its own as the current one, and the peer may name by now one that was adopted above that.
             if (PrunedBeyond(markAnswer))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
