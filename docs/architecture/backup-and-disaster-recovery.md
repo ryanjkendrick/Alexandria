@@ -351,14 +351,16 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    opens for users and jobs resume; derived indexes rebuild in the background and the dashboard
    shows the warming state. It opens only once the peer's current incarnation has told it what it
    has received (rule I-10): an older instance of the peer, left running beside a newer one, is not
-   enough, and is best stopped or cut off before the restore begins. If the peer is **unreachable**, or refuses the restore as not registered
-   (rule K-4), the operator may open the site in **degraded** mode with replay pending: with a fresh
-   incarnation and last-writer-wins this is equivalent to an ordinary partition and converges when
-   the link returns, with the retired incarnation's fence rising at that point to cover what the
-   peer had received; only the pruned-history check (step 3) must still pass before replication
-   resumes. A restore that learns during its replay that its new incarnation is already retired,
-   because a later restore of the same site superseded it, does not open: it is fenced (rule I-8),
-   stays at its replay step refused as read-only, and completing it again answers the same.
+   enough, gives no high-water mark once the site knows it for one (rule I-6), and is best stopped
+   or cut off before the restore begins. If the peer is **unreachable**, or refuses the restore as
+   not registered (rule K-4), the operator may open the site in **degraded** mode with replay
+   pending: with a fresh incarnation and last-writer-wins this is equivalent to an ordinary
+   partition and converges when the link returns, with the retired incarnation's fence rising at
+   that point to cover what the peer had received; only the pruned-history check (step 3) must still
+   pass before replication resumes. A restore that learns during its replay that its new incarnation
+   is already retired, because a later restore of the same site superseded it, does not open: it is
+   fenced (rule I-8), stays at its replay step refused as read-only, and completing it again answers
+   the same.
 
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
 through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
