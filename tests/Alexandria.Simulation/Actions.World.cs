@@ -545,7 +545,9 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// <see cref="RestoreReport.PeerCall"/> says which of the two it was (K-4, decision 143). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
 /// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
-/// (K-4, decision 95). An instance that has gone back, isolated or not, answers an enabling for that,
+/// (K-4, decision 95), and only where it enables the instance: one that is refused, for whatever reason, registers nothing, and
+/// the instance waits on for the registration as it did from its load on, purging and pruning nothing by retention (K-4,
+/// decision 145). An instance that has gone back, isolated or not, answers an enabling for that,
 /// before any other reason: <see cref="RestoreStep.GoneBack"/> with the refusal its writes meet. An
 /// enabling that finds it of the loaded rows stops the instance, and reports and shows the same
 /// step, as a restore that rejoins does (I-10, decision 97). It opens as a restore that rejoins does,
