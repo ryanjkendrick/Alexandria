@@ -493,10 +493,11 @@ if tombstones have been purged by retention is a backup needed.
 
 A document shared by mistake cannot wait for retention. `alexandria content expunge --id <id>`
 (System Administrator, with a reason, audited) issues a replicated `Purge` at once, on a live or a
-deleted page, document, attachment or project, without waiting for the peer's acknowledgement or
-the minimum age ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). At every site that applies it
-the entity, its revisions or versions, attachments, chunks, vectors and rendered views are removed;
-citations to it lose their quoted text; every message whose prompt drew on it is redacted; the
+deleted page, document, attachment or project, without waiting for the peer's acknowledgement or the
+minimum age ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). At every site that applies it the
+entity, its revisions or versions, attachments, chunks, vectors and rendered views are removed;
+citations to it lose their quoted text; every message whose prompt drew on it is redacted, in its
+row and in every message change in the log that names the source, a rejected one included; the
 payloads of its change-log rows are replaced by stubs; and its blobs, where nothing else references
 them, are condemned and swept without the usual grace period once no running backup pins them.
 
