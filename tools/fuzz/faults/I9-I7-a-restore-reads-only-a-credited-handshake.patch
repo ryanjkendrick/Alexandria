@@ -1,8 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index c6a4ca0..21c66ee 100644
+index 71ed2e4..d1ad46a 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -823,7 +823,10 @@ public sealed partial class SiteService
+@@ -687,7 +687,10 @@ public sealed partial class SiteService
              await KeepWhereOlderInstanceServesFrom(writer, peer, answer.Reporter, answer.Incarnations, cancellationToken);
  
              var streams = await Select(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
@@ -13,4 +13,4 @@ index c6a4ca0..21c66ee 100644
 +            }
  
              var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
-             var (turns, released) = await receiver.Take(await receiver.TurnsOfAll(), alone: false);
+             var fromBuffer = await receiver.JudgeBufferAgain();

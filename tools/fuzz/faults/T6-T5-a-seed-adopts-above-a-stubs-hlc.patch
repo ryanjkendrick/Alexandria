@@ -1,8 +1,8 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Seed.cs b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
-index 9a9ef7e..f4a0f31 100644
+index 198c2bc..58a4027 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
-@@ -262,6 +262,21 @@ public sealed partial class SiteService
+@@ -217,6 +217,21 @@ public sealed partial class SiteService
              // wall clock at the load, and no one otherwise, until an event gives the site's HLC a
              // later physical time (T-8; decisions 52 and 53, the fuzzer's 108 and 115).
              var last = LoadedLastHlc(seed.Clock, seed.Rows.Sites.FirstOrDefault(s => s.Id == self));
@@ -21,6 +21,6 @@ index 9a9ef7e..f4a0f31 100644
 +                }
 +            }
 +
-             return TransactionEnd<ValueSet<EntityRef>>.Committed(atFault, new SiteCounter
+             return TransactionEnd<bool>.Committed(true, new SiteCounter
              {
                  Site = self,

@@ -1,17 +1,15 @@
-diff --git a/src/Alexandria.Replication/Sites/SiteService.Seed.cs b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
-index 9a9ef7e..878f871 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
-@@ -201,6 +201,8 @@ public sealed partial class SiteService
-             var now = site._environment.WallClock.GetUtcNow();
+@@ -156,6 +156,8 @@
              var runTime = site.CurrentRunTime();
+             var withChunks = seed.Rows.Chunks.Select(c => c.GenerationId).ToHashSet();
              var activity = new ActivityNotes();
 +            var lexicalConfiguration = await DerivedFacts.ActiveConfiguration(new ReaderReads(writer, cancellationToken));
 +            var lexical = seed.Rows.Generations.GroupBy(g => g.Source).Select(s => DerivedFacts.LexicallyActive([.. s], lexicalConfiguration)?.Id).ToHashSet();
              foreach (var generation in seed.Rows.Generations)
              {
                  await writer.Put(
-@@ -208,7 +210,7 @@ public sealed partial class SiteService
+@@ -163,7 +165,7 @@
                      {
                          GenerationId = generation.Id,
                          Source = generation.Source,

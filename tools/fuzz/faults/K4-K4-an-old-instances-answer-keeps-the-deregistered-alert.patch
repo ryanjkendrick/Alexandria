@@ -1,8 +1,19 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index c6a4ca0..6ecfb0b 100644
+index 71ed2e4..6863777 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -810,13 +810,6 @@ public sealed partial class SiteService
+@@ -603,10 +603,6 @@ public sealed partial class SiteService
+                         await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
+                     }
+                 }
+-                else
+-                {
+-                    await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+-                }
+ 
+                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
+             }
+@@ -674,13 +670,6 @@ public sealed partial class SiteService
  
                  await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
              }
@@ -17,10 +28,22 @@ index c6a4ca0..6ecfb0b 100644
              // K-1 (decision 102): where an older instance of the peer serves the stream it writes
              // under from, judged after the merge, beside the current incarnation's report.
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index b3e6952..a3e9c62 100644
+index ae9bb41..5e82cd3 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -275,6 +275,12 @@ public sealed partial class SiteService
+@@ -254,8 +254,9 @@ public sealed partial class SiteService
+     /// K-4 at a restore's or a seed's incarnation call, an isolated restore's included (contract step
+     /// 1): an answer is an answer of another kind than the deregistered refusal, so it ends that
+     /// refusal's alert, on the answering peer's row or, where none is held, on the state, and lifts
+-    /// no fence, which only a completed exchange lifts. As in an exchange, any instance's answer
+-    /// counts, an old instance's included (decision 58, finding 151). Returns the state to write.
++    /// no fence, which only a completed exchange lifts. As in an exchange, it counts only as the
++    /// answer of the peer's current incarnation, here the one the answer reports current for the
++    /// peer, judged once the answer is merged. Returns the state to write.
+     /// </summary>
+     private static async Task<SiteStateRow> EndDeregisteredAlert(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
+     {
+@@ -264,6 +265,12 @@ public sealed partial class SiteService
              return state;
          }
  

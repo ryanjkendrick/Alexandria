@@ -1,8 +1,6 @@
-diff --git a/src/Alexandria.Replication/Sites/StampedWriter.cs b/src/Alexandria.Replication/Sites/StampedWriter.cs
-index b314a26..7d2d873 100644
 --- a/src/Alexandria.Replication/Sites/StampedWriter.cs
 +++ b/src/Alexandria.Replication/Sites/StampedWriter.cs
-@@ -102,11 +102,12 @@ public sealed class StampedWriter
+@@ -102,11 +102,12 @@
              _apply.Activity.Note(source);
          }
  
@@ -12,8 +10,8 @@ index b314a26..7d2d873 100644
          {
              await Data.Flush(_apply.CancellationToken);
              var receiver = new Receiver(_apply, build, Environment.SkewBound, Stamp.WallClock, RunTime);
--            await receiver.JudgeSetsAgain();
-+            await receiver.JudgeWaitingAgain();
+-            await receiver.JudgeWaitingAgain();
++            await receiver.JudgeBufferAgain();
              await receiver.UpdateWatermarks();
          }
  

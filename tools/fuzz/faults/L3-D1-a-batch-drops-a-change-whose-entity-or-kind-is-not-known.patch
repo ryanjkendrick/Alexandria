@@ -1,11 +1,11 @@
 diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
-index ce58679..b64c8d1 100644
+index 93fdb08..e845bac 100644
 --- a/src/Alexandria.Replication/Apply/Receiver.cs
 +++ b/src/Alexandria.Replication/Apply/Receiver.cs
-@@ -150,6 +150,11 @@ internal sealed class Receiver
+@@ -123,6 +123,11 @@ internal sealed class Receiver
          // X-2 is stored as its stub, so that content purged before it arrived is not kept in the log.
          var stored = await PurgeForms.Stored(Data, change, _build, Cancel);
-         var verdict = await Judge(stored, waitedFor: null);
+         var verdict = await Judge(stored);
 +        if (verdict.Buffered is BufferReason.MissingDependencies or BufferReason.UnknownOperation)
 +        {
 +            return verdict; // Seeded fault L3: a change whose entity or kind is not known here is dropped from the batch, and the cursor passes it.
@@ -15,10 +15,10 @@ index ce58679..b64c8d1 100644
          Data.AddChange(ChangeRow.From(kept, _now, _runTime, verdict.Disposition));
          await Record(kept, verdict, firstBuffered: true);
 diff --git a/tests/Alexandria.Simulation/Reference/SiteLogic.cs b/tests/Alexandria.Simulation/Reference/SiteLogic.cs
-index 2e72386..7e2f5d0 100644
+index fb049dc..078b303 100644
 --- a/tests/Alexandria.Simulation/Reference/SiteLogic.cs
 +++ b/tests/Alexandria.Simulation/Reference/SiteLogic.cs
-@@ -366,7 +366,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore
+@@ -344,7 +344,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore
  
          // T-3: the clock moves with every change that passed the skew check, whatever becomes of it.
          AdvanceTo(change.Hlc);
