@@ -703,7 +703,7 @@ internal sealed partial class SiteLogic
         }
         else
         {
-            Learn(peer.Entries);
+            LearnOfOtherSites(peer);
             CaptureHighWaterMark(peer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
             AddLoadedMarks();
             Store.RestoreStep = RestoreStep.Adopted;
@@ -845,6 +845,10 @@ internal sealed partial class SiteLogic
                 Store.AdoptionRefused = false;
                 Store.Mode = SiteMode.Maintenance;
                 Store.RestoreStep = step;
+
+                // I-5 (decision 145): what the answer says of the peer's incarnations is merged all the same; what it says of the site's own is not, or the restore would be
+                // retired before it can adopt.
+                LearnOfOtherSites(markAnswer);
                 return Report(RestoreStep.Replaying, refusedAfresh.Refusal);
             }
         }
@@ -863,6 +867,7 @@ internal sealed partial class SiteLogic
             // instance's incarnation: the marks are shown, though the instance stays fenced and replaying. Decision 72 (M38): the answer is the one to this completion's call,
             // whoever of the peer gave it: every stream it reports is listed, one reported at nothing at nothing, each at the higher of the report and what the site has
             // received, the site's own current stream apart.
+            LearnOfOtherSites(markAnswer);
             CaptureHighWaterMark(markAnswer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
             AddLoadedMarks();
             foreach (var stream in Store.HighWaterMark.Keys.ToList())
