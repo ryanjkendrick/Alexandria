@@ -3,8 +3,10 @@ using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
+using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
 
 namespace Alexandria.Replication.Tests.Model;
 
@@ -105,6 +107,67 @@ public sealed class OutOfExchangeModelTests
         {
             Assert.Equal(before, await w.Replication(w.B));
         }
+    }
+
+    // An instance that the handshake of a pull has stopped at pruned history, or that has gone back since, sends no request for the stream that the handshake selected. The control is
+    // a restore in its replay.
+    [RuleTheory("I-9", "I-10", "I-7")]
+    [InlineData("pruned history")]
+    [InlineData("gone back")]
+    [InlineData("takes part")]
+    public async Task I9_an_instance_that_has_stopped_asks_for_no_changes(string how)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts, registered: true);
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var needed = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "needed", "Needed"))).Last();
+        await w.Settle();
+        if (how == "pruned history")
+        {
+            await w.Elapse(TimeSpan.FromDays(91));
+            await w.Settle();
+            AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Contains(needed), "B to prune the project");
+        }
+
+        var later = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "later", "Later"))).Last();
+        var a = w.A;
+        if (how == "gone back")
+        {
+            await w.PutBack(backup);
+        }
+        else
+        {
+            await w.Cut(w.A, w.B);
+            a = (await w.Restore(new RestoreBackup(backup) { Rejoin = true })).Instance;
+            await w.Heal(a, w.B);
+        }
+
+        var requests = 0;
+        var channel = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), (await w.Replication(a)).Site, w.B)
+        {
+            Meanwhile = () =>
+            {
+                requests++;
+                return Task.CompletedTask;
+            },
+        };
+        var handshake = await hosts.HostOf(a).OpenPull(channel);
+        var state = await w.Replication(a);
+        AssertSetup(how switch
+        {
+            "gone back" => state.Mode == SiteMode.GoneBack,
+            "pruned history" => state.RestoreStep == RestoreStep.PrunedHistory && handshake.Streams.Any(s => s.Stream == later.Coordinates.Stream),
+            _ => handshake.Result == ExchangeResult.Completed && state.RestoreStep != RestoreStep.PrunedHistory,
+        }, "the handshake to leave the instance as asked");
+        requests = 0;
+
+        var batch = await hosts.HostOf(a).PullChanges(channel, new StreamFetch(later.Coordinates.Stream, later.Coordinates.Sequence));
+
+        var takesPart = how == "takes part";
+        Assert.Equal((takesPart ? 1 : 0, takesPart ? ExchangeResult.Completed : ExchangeResult.Unreachable), (requests, batch.Result));
+        Assert.Equal(takesPart, batch.Delivered.Any(d => d.Change == later));
+        Assert.Equal(takesPart, (await w.Registers(a)).Projects.Values.Any(p => p.Origin == later.Coordinates));
     }
 
     private static async Task<SpecWorld> World(JudgingInPartsModelTests.WatchedHosts hosts, bool registered) =>
