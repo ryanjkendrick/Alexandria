@@ -244,6 +244,8 @@ internal sealed partial class SiteLogic
     /// I-10: the instance has gone back and stops for good: it refuses every write as read-only (not adopted first, where it adopted nothing), takes part in no exchange,
     /// purges and prunes nothing, and raises an alert that names <paramref name="peer"/>. It tells the peer nothing, and its incarnation is not retired by this. A restore
     /// that stops for it shows its own step: before its adoption (<paramref name="beforeAdoption"/>, decision 94) it has adopted nothing, and in its replay it has.
+    /// K-4 (decision 143): it ends its alert of a refusal, as not registered or as deregistered, as it stops, whichever instance of the peer showed it and whichever side
+    /// asked: a registration no longer helps this instance, and no answer will come that could end it. The fence of a refusal as deregistered stands.
     /// </summary>
     public void StopGoneBack(SiteId peer, bool beforeAdoption = false)
     {
@@ -257,6 +259,12 @@ internal sealed partial class SiteLogic
 
         Store.Mode = SiteMode.GoneBack;
         Store.GoneBackFrom ??= peer;
+        Store.LastAnswerDeregistered = false;
+        foreach (var record in Store.Peers.Values)
+        {
+            record.RefusedAsNotRegistered = false;
+        }
+
         if (restoring)
         {
             Store.RestoreStep = RestoreStep.GoneBack;

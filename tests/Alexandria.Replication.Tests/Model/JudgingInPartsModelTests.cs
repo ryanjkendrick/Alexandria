@@ -948,7 +948,7 @@ public sealed class JudgingInPartsModelTests
     private sealed class StoppedHereException : Exception;
 
     /// <summary>One instance's transactions, counted as each begins, and its wall clock.</summary>
-    private sealed class Watch(TimeProvider wallClock, IInterleaving interleaving) : TimeProvider, IInterleaving
+    internal sealed class Watch(TimeProvider wallClock, IInterleaving interleaving) : TimeProvider, IInterleaving
     {
         private readonly Dictionary<int, Action> _before = [];
 
@@ -984,7 +984,7 @@ public sealed class JudgingInPartsModelTests
     }
 
     /// <summary>What a site sends to a host directly, while the world is at another action.</summary>
-    private sealed class Channel(ISiteHost responder, SiteId caller, SiteRef peer) : IPeerChannel
+    internal sealed class Channel(ISiteHost responder, SiteId caller, SiteRef peer) : IPeerChannel
     {
         public SiteRef Peer => peer;
 
@@ -1000,7 +1000,7 @@ public sealed class JudgingInPartsModelTests
     }
 
     /// <summary>The model, with a watch on each instance.</summary>
-    private sealed class WatchedHosts : ISiteProduct
+    internal sealed class WatchedHosts : ISiteProduct
     {
         private readonly ReferenceProduct _model = new();
         private readonly Dictionary<SiteRef, Watch> _watches = [];

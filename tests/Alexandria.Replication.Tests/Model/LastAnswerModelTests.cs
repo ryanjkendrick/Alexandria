@@ -2,6 +2,7 @@ using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
@@ -202,6 +203,83 @@ public sealed class LastAnswerModelTests
         Assert.Equal(RestoreStep.GoneBack, (completes ? await w.Act(new CompleteRestore(restored)) : await w.Act(new EnableReplication(restored))).Step);
 
         (await w.Report(restored)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+    }
+
+    // K-4, I-10 (decision 143): an instance that stops as gone back ends its alert of a refusal as it stops, "whichever instance of the peer showed it". B, opened isolated, has written;
+    // an older instance of A has received that, once B was enabled, and B was then put back to before it wrote. The next enabling, which the older instance answers, shows it.
+    // That answer is credited with nothing, and does not end the alert of itself.
+    [RuleFact("K-4", "I-10", "K-1")]
+    public async Task K4_an_enabling_that_an_older_instance_of_the_peer_stops_as_gone_back_ends_the_alert_that_the_peer_has_not_registered_the_site()
+    {
+        await using var w = await ModelWorld(spec => spec with { RegisterPeers = false });
+        var later = await LaterInstanceThatHasNotRegisteredB(w);
+        (await w.Pull(w.B, later)).AssertExchange(ExchangeResult.NotRegistered);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var backup = await w.TakeBackup(w.B);
+        await w.Cut(later, w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup))).Instance;
+        var copy = await w.TakeBackup(b2);
+        await w.ActAssertCommitted(new CreateLabel(b2, w.Admin, "seen"));
+        await w.ActAssertCommitted(new ConfigurePeer(later, w.Admin, w.B, PeerAction.Register));
+        await w.Heal(later, b2);
+        AssertSetup((await w.Act(new EnableReplication(b2))).Step == RestoreStep.Open, "the first enabling to open B, answered by the current instance of A");
+        await w.StopInstance(later);
+        await w.Heal(w.A, b2);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.PutBack(copy);
+        (await w.Report(b2)).AssertAlertActive(AlertKind.PeerNotRegistered);
+
+        Assert.Equal(RestoreStep.GoneBack, (await w.Act(new EnableReplication(b2))).Step);
+
+        var report = await w.Report(b2);
+        report.AssertAlertActive(AlertKind.GoneBack);
+        report.AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+    }
+
+    // The same where the stop comes at a request for changes, after the handshake: this site's own, or the peer's. The one that answers holds another change than the one the other asks
+    // from. The alert ends, of either refusal; of the two the fence stands.
+    [RuleTheory("K-4", "I-10")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task K4_a_request_for_changes_that_shows_a_site_that_it_has_gone_back_ends_the_alert_of_either_refusal(bool theSiteAsks, bool deregistered)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider())
+            .CreateAsync(WorldSpec.TwoSites with { RegisterPeers = deregistered }, TestContext.Current.CancellationToken));
+        await w.Settle();
+        if (!deregistered)
+        {
+            (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.NotRegistered);
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        }
+
+        var copy = await w.TakeBackup(w.B);
+        var seen = Assert.Single((await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "seen"))).Changes);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await w.PutBack(copy);
+        var since = Assert.Single((await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "since"))).Changes);
+        AssertSetup(since.Coordinates == seen.Coordinates, "B to have given another change the coordinates of the one that A has");
+        if (deregistered)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+            (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        }
+
+        var alert = deregistered ? AlertKind.DeregisteredByPeer : AlertKind.PeerNotRegistered;
+        (await w.Report(w.B)).AssertAlertActive(alert);
+        var (puller, responder) = theSiteAsks ? (w.B, w.A) : (w.A, w.B);
+
+        var outcome = await hosts.HostOf(puller).PullChanges(
+            new JudgingInPartsModelTests.Channel(hosts.HostOf(responder), (await w.Replication(puller)).Site, responder), new StreamFetch(seen.Coordinates.Stream, new Sequence(seen.Coordinates.Sequence.Value + 1)));
+
+        Assert.Equal(theSiteAsks ? ExchangeResult.GoneBack : ExchangeResult.Unreachable, outcome.Result);
+        var report = await w.Report(w.B);
+        report.AssertAlertActive(AlertKind.GoneBack);
+        report.AssertNoActiveAlert(alert);
+        Assert.Equal((deregistered, false), await HeldOfTheLastAnswer(w, w.B, w.A, alert));
     }
 
     // And an older instance of the peer, answering a completion, "says nothing of whether the current one has registered this site": its answer ends the alert of the refusal as

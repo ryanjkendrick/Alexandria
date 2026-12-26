@@ -587,9 +587,6 @@ internal sealed partial class SiteLogic
         // an older instance, it goes on, and that instance serves it nothing of the stream, which it asks for from where it holds it.
         if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), Known(((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)))))
         {
-            // K-4 (decision 102, seed 101373): an answer of another kind ends the alert of the refusal as deregistered and lifts nothing, the answer that shows the site
-            // that it has gone back included.
-            Store.LastAnswerDeregistered = false;
             StopGoneBack(peerSite);
             return new PullHandshake(ExchangeResult.GoneBack);
         }
