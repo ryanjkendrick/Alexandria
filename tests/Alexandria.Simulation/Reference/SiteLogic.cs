@@ -539,8 +539,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
                 ?? (kind is "Setting" or "ModelProfileAccess" or "LocalCredential" or "Site" or "ModelProfile"
                     && Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var hiddenOrigin) ? hiddenOrigin.Origin : null);
             var derived = IsDerived(change, record.Body);
-            // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
-            var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted;
+            // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied. A replay has the coordinates the row records; X-7
+            // (decision 145): "a second creation at other coordinates (D-7), that is received in the redacted form is rejected as any other and redacts nothing".
+            var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted
+                && heldMessage.Origin == change.Coordinates;
             if (held is { } origin && isCreation && !derived && !redactsHeld)
             {
                 return origin == change.Coordinates

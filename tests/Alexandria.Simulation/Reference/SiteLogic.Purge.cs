@@ -78,14 +78,16 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// D-10: the messages held in the redacted form. A message's creation that waits in the buffer (for skew, or for anything else) is not held: it has not been applied. The bound of
-    /// the redaction's alert runs from when the creation was applied (K-2; decision 56, finding 144).
+    /// the redaction's alert runs from when the creation was applied (K-2; decision 56, finding 144). K-1 (decision 145): the creation is the one "that a message's row records
+    /// (N-3)"; another change that creates the message was rejected, and is owed no report and held for none.
     /// </summary>
     private List<RedactedMessage> RedactedMessages()
     {
         var found = new List<RedactedMessage>();
         var seen = new HashSet<EntityId>();
+        var messages = Rows().Messages;
         foreach (var record in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && r.Form == StoredForm.Redacted && r.Envelope.Payload is not null
-                && (r.Own || r.Disposition is not null))
+                && (r.Own || r.Disposition is not null) && messages.TryGetValue(r.Envelope.EntityId, out var row) && row.Origin == r.Envelope.Coordinates)
             .OrderBy(r => r.Arrival))
         {
             if (seen.Add(record.Envelope.EntityId))
@@ -95,7 +97,7 @@ internal sealed partial class SiteLogic
             }
         }
 
-        foreach (var message in Rows().Messages.Values.Where(m => m.IsRedacted && !seen.Contains(m.Message.Id) && Store.SeededRedacted.ContainsKey(m.Message.Id)))
+        foreach (var message in messages.Values.Where(m => m.IsRedacted && !seen.Contains(m.Message.Id) && Store.SeededRedacted.ContainsKey(m.Message.Id)))
         {
             found.Add(new RedactedMessage(message.Message.Id, message.PromptSources.Select(p => p.Source).ToList(), message.PromptSources.Select(p => p.Root).ToList(), null, Store.SeededRedacted[message.Message.Id]));
         }
