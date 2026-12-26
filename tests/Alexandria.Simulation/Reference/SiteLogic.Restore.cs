@@ -838,13 +838,12 @@ internal sealed partial class SiteLogic
                 return Report(RestoreStep.PrunedHistory);
             }
 
-            var step = Store.RestoreStep;
             // T-8 (seed 103213): as at an enabling, the fresh adoption loads nothing and names no one as a load does; its own stamp leaves the name as T-8 has it.
             if (Adopt(markAnswer, null, false, null, running: true) is { } refusedAfresh)
             {
+                // I-6: "the completion answers that the restore replays, with the refusal", and that is where the restore stands then, as the refusal has set it.
                 Store.AdoptionRefused = false;
                 Store.Mode = SiteMode.Maintenance;
-                Store.RestoreStep = step;
 
                 // I-5 (decision 145): what the answer says of the peer's incarnations is merged all the same; what it says of the site's own is not, or the restore would be
                 // retired before it can adopt.
