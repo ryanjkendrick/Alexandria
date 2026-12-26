@@ -119,6 +119,34 @@ public sealed class ChunksOutOfExchangeModelTests
         }
     }
 
+    // K-2: the counter is stored with every transaction that the site commits, and an answer of which nothing is recorded commits none. Ten minutes pass after the stop, before the answer.
+    [RuleTheory("K-2", "I-9", "I-10")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K2_an_answer_that_comes_to_an_instance_that_has_stopped_stores_no_running_time(bool stops)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var (backup, _) = await BackupThatLacksChunks(w);
+        if (stops)
+        {
+            await PruneWhatTheBackupLacks(w);
+        }
+
+        var a2 = await RestoredInReach(w, backup);
+        var stored = TimeSpan.Zero;
+
+        await hosts.HostOf(a2).PullChunkSets(await ChannelToB(w, hosts, a2, async () =>
+        {
+            await w.Handshake(a2, w.B);
+            stored = await StoppedRestoreTests.Stored(w, a2);
+            await w.Elapse(TimeSpan.FromMinutes(10));
+        }));
+
+        AssertSetup((await w.Replication(a2)).RestoreStep == RestoreStep.PrunedHistory == stops, "the handshake to stop the restore, or not");
+        Assert.Equal(stops ? TimeSpan.Zero : TimeSpan.FromMinutes(10), await StoppedRestoreTests.Stored(w, a2) - stored);
+    }
+
     // ---- Helpers ---------------------------------------------------------------------------------------------------------------------------
 
     private static async Task<SpecWorld> World(JudgingInPartsModelTests.WatchedHosts hosts) =>
