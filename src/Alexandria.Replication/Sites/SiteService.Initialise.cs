@@ -32,7 +32,7 @@ public sealed partial class SiteService
         await writer.Record(
             entity,
             OperationKind.Create,
-            new PrincipalPayload(PrincipalKind.User, displayName, null, null, null, IsDisabled: false),
+            new PrincipalPayload(PrincipalKind.User, displayName, null, null, null, IsDisabled: new(false)),
             actor: null);
         return entity;
     }
@@ -75,7 +75,7 @@ public sealed partial class SiteService
             await stamped.Record(
                 new EntityRef(EntityKind.LocalCredential, administrator.Id),
                 OperationKind.Create,
-                new LocalCredentialPayload(string.Empty, IsEnabled: true, IsBreakGlass: false, MustChangePassword: true, SignInName: null),
+                new LocalCredentialPayload(new(string.Empty), IsEnabled: new(true), IsBreakGlass: new(false), MustChangePassword: new(true), SignInName: null),
                 actor: null,
                 new ValueSet<EntityRef>([administrator]));
 

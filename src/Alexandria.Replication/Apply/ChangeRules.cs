@@ -38,7 +38,7 @@ public static class ChangeRules
             && type.Operation != creation
             && type.Operation != OperationKind.Purge
             && type.Operation.IsKnown
-                ? new SecondWriteRule(type)
+                ? new SecondWriteRule(type, s_rules[new ChangeType(type.Entity, creation)])
                 : null;
     }
 
@@ -56,10 +56,13 @@ public static class ChangeRules
     }
 
     /// <summary>A write to an existing row of user history that is not its creation: rejected and reported (R-5).</summary>
-    private sealed class SecondWriteRule(ChangeType type) : ChangeRule(type.Entity, type.Operation, ScopeRow.Empty)
+    private sealed class SecondWriteRule(ChangeType type, ChangeRule creation) : ChangeRule(type.Entity, type.Operation, ScopeRow.Empty)
     {
-        /// <summary>A second write is rejected by what it is, whatever its payload holds.</summary>
-        public override bool CanRead(ChangeEnvelope change) => true;
+        /// <summary>
+        /// A second write is rejected by what it is, once its payload can be read (D-7, D-9): the one form this build has
+        /// for a row of its kind is that of the row's creation. One it cannot read may be of a later build, and waits.
+        /// </summary>
+        public override bool CanRead(ChangeEnvelope change) => creation.CanRead(change);
 
         public override Task<ChangeDisposition> Apply(IRuleContext context, ChangeEnvelope change) =>
             Task.FromResult(ChangeDisposition.Rejected(RejectionReason.SecondWrite));

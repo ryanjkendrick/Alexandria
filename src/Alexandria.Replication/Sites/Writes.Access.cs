@@ -19,6 +19,9 @@ public sealed record PrincipalRequest(PrincipalKind Kind, string DisplayName)
 
     public string? ExternalId { get; init; }
 
+    /// <summary>Whether the directory has the principal disabled, as its entry says; null where the entry was not asked. A local principal is created enabled.</summary>
+    public bool? IsDisabled { get; init; }
+
     public bool IsDirectory => IdentityProvider is not null;
 }
 
@@ -60,10 +63,13 @@ public abstract record MemberRequest
 }
 
 /// <summary>
-/// Creates a principal. A directory principal this site holds already is not created again: the
-/// write returns it and writes what differs and nothing else. Created again with another display
-/// name, it is an update of that register, logged as the update it is and, as any update of a
-/// principal, without an audit event; created again with the same name, it logs nothing.
+/// Creates a principal. One of a directory is created with the register <c>IsDisabled</c> only where its
+/// entry says that it is disabled (R-2, decision 130). One this site holds already is not created again:
+/// the write returns it and writes what the entry says that differs from the held value, the name and
+/// the flag in one update, logged as the update it is and, as any update of a principal, without an audit
+/// event; where nothing differs it logs nothing. A flag nobody has written reads as "not disabled", so an
+/// entry that says so differs from nothing; and what an entry does not say is neither compared nor
+/// written (N-2, decision 140).
 /// </summary>
 public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, PrincipalRequest request)
     : LocalWrite<EntityRef>(environment, runTime)
@@ -73,7 +79,7 @@ public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<Runni
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (request.DisplayName is null || (request.IsDirectory && (request.Realm is null || request.ExternalId is null)))
+        if (request.DisplayName is null || (request.IsDirectory ? request.Realm is null || request.ExternalId is null : request.IsDisabled is not null))
         {
             return WriteRefusal.Invalid;
         }
@@ -96,16 +102,20 @@ public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<Runni
 
         if (_existing is null)
         {
+            FieldValue<bool>? disabled = !request.IsDirectory ? new(false) : request.IsDisabled == true ? new(true) : null;
             await writer.Record(
                 _principal,
                 OperationKind.Create,
-                new PrincipalPayload(request.Kind, request.DisplayName, request.IdentityProvider, request.Realm, request.ExternalId, IsDisabled: false),
+                new PrincipalPayload(request.Kind, request.DisplayName, request.IdentityProvider, request.Realm, request.ExternalId, disabled),
                 actor);
+            return _principal;
         }
-        else if (_existing.DisplayName != request.DisplayName)
+
+        FieldValue<string>? name = _existing.DisplayName != request.DisplayName ? new(request.DisplayName) : null;
+        FieldValue<bool>? flag = request.IsDisabled is { } says && says != _existing.IsDisabled ? new(says) : null;
+        if (name is not null || flag is not null)
         {
-            await writer.Record(
-                _principal, OperationKind.Update, new PrincipalUpdatePayload(new FieldValue<string>(request.DisplayName), null), actor);
+            await writer.Record(_principal, OperationKind.Update, new PrincipalUpdatePayload(name, flag), actor);
         }
 
         return _principal;
@@ -141,7 +151,9 @@ public sealed class UpdatePrincipalWrite(
 
 /// <summary>
 /// Writes a local credential's registers, each with its own HLC (R-2): its creation the first time
-/// for a principal, keyed by the principal (N-2), an update after. A password is stored hashed, with
+/// for a principal, keyed by the principal (N-2), an update after, either with the registers it was given
+/// a value for and no other: one the creation was not given has no HLC and reads as its default, and a
+/// write that gives none writes nothing (R-2, decision 130). A password is stored hashed, with
 /// a salt from the injected random source; disabling writes <c>IsEnabled</c> false (R-3). A sign-in name
 /// is refused as invalid where it is none by its form, or where another credential here holds it, enabled
 /// or not; one that leaves the register as it is, the name it holds already or none over none, is not
@@ -186,9 +198,10 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         var entity = new EntityRef(EntityKind.LocalCredential, principal);
-        if (_exists && _hash is null && _name is null && edit is { IsEnabled: null, IsBreakGlass: null, MustChangePassword: null })
+        if (_hash is null && _name is null && edit is { IsEnabled: null, IsBreakGlass: null, MustChangePassword: null })
         {
-            // An update that sets no field changes nothing and writes nothing (decision 47).
+            // A write that sets no field changes nothing and writes nothing, whether the row is there or
+            // not (decisions 47 and 130).
             return true;
         }
 
@@ -202,12 +215,7 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
             await writer.Record(
                 entity,
                 OperationKind.Create,
-                new LocalCredentialPayload(
-                    _hash?.Value ?? string.Empty,
-                    edit.IsEnabled?.Value ?? true,
-                    edit.IsBreakGlass?.Value ?? false,
-                    edit.MustChangePassword?.Value ?? false,
-                    _name?.Value),
+                new LocalCredentialPayload(_hash, edit.IsEnabled, edit.IsBreakGlass, edit.MustChangePassword, _name?.Value),
                 actor,
                 new ValueSet<EntityRef>([new EntityRef(EntityKind.Principal, principal)]));
         }

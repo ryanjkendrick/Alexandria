@@ -1074,21 +1074,17 @@ public static partial class Oracle
 
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
-        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model, IReadOnlyList<string> compared)
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
         {
             if (product.Count == 0 && model.Count == 0)
             {
                 return (product, model);
             }
 
-            var (p, m, excused) = KnownDisagreement.Apply(ModelAhead.Applying(options.Excuses, compared), product, model);
+            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
-                if (ModelAhead.All.Any(b => b.Key == name))
-                {
-                    report.Coverage.Count(name);
-                }
             }
 
             return (p, m);
@@ -1293,10 +1289,6 @@ public static partial class Oracle
                 else if (result.Skipped.Contains("F105", StringComparison.Ordinal))
                 {
                     coverage.Count("Excluded F105: an exchange or completion of an instance with no incarnation");
-                }
-                else if (ModelAhead.All.FirstOrDefault(b => result.Skipped.Contains(b.Key, StringComparison.Ordinal)) is { } awaited)
-                {
-                    coverage.Count(awaited.Key);
                 }
             }
 
@@ -3042,7 +3034,7 @@ public static partial class Oracle
                 }
 
                 var productState = await product.Observe.State(site);
-                var modelState = await WithStampedDefaults(await model.Observe.State(site), productState);
+                var modelState = await model.Observe.State(site);
                 var productTies = ConfigurationTies(productState);
                 var modelTies = ConfigurationTies(modelState);
                 CheckConfigurationTies(product, step.Id, site, productState, productTies);
@@ -3053,15 +3045,13 @@ public static partial class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
-                var modelShown = await WithoutAnsweringBelowMinimum(site, p.Outcome, productReplication, modelReplication);
-                var productReport = await product.Observe.Report(site);
-                CompareLines(step.Id, site, "Report", productReport, WithoutAcknowledged(site, productReport, await model.Observe.Report(site)));
-                CompareLines(step.Id, site, "Replication", productReplication, modelShown);
+                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
+                CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);
                     var modelLog = await model.Observe.Log(site);
-                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product, product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model, model)), preRendered: true);
+                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                     CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies, site, Implementation.Product), WithoutTies(await DerivedView(model, site), modelState, modelTies, site, Implementation.Model));
                     CompareLines(step.Id, site, "Removals",
                         Removals(WithoutTiedCollections(Implementation.Product, site, await product.Observe.Removals(site))),
@@ -3450,13 +3440,11 @@ public static partial class Oracle
         /// <summary>
         /// The log as compared: every row with its form, envelope and disposition. Since round fifteen (ruling F5) an
         /// exchange of several streams is compared like any other: R5's exception for streams whose order differed
-        /// between the worlds by construction is gone, the worlds' incarnations ordering as they were adopted. Since round
-        /// eighteen, part nine (seed 1213), the held form of a change a forged second write delivered prints as
-        /// "form-of-a-forgery": each world's adapter builds that change's payload its own way (the product's a payload of
-        /// its own, the model's the original's body with other content), and the form follows the payload; everything
-        /// else of its line is compared. Since P1A-1 the files a change names (K-5) are compared too.
+        /// between the worlds by construction is gone, the worlds' incarnations ordering as they were adopted. The held form of
+        /// a change that a forged second write delivered, left out from round eighteen on (seed 1213), is compared again: both
+        /// worlds forge it with the payload of its kind. Since P1A-1 the files a change names (K-5) are compared too.
         /// </summary>
-        private static List<string> LogView(ChangeLogState log, Names names, WorldRun world) =>
+        private static List<string> LogView(ChangeLogState log, Names names) =>
             [.. log.Changes.Select(c =>
             {
                 var id = Canon.Render(c.Envelope.Id, names);
@@ -3474,15 +3462,14 @@ public static partial class Oracle
                     "actor " + Canon.Render(e.ActorId, names), "graph " + Canon.Render(e.RevisionGraph, names), "removal " + Canon.Render(e.RemovalVersion, names),
                     "root " + Canon.Render(e.PurgeRoot, names), "purged " + Canon.Render(e.PurgedRevision, names), "payload " + (e.Payload is null ? "none" : "held"),
                     "blobs " + Canon.Render(e.BlobHashes, names)]);
-                var form = world.IsForgedSecondWrite(e.Id) ? "form-of-a-forgery" : c.Form.ToString();
-                return $"{envelope} {form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
+                return $"{envelope} {c.Form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
             })];
 
         private void CompareOutcome(int step, string what, object? p, object? m)
         {
             var po = Marked(_pairing.Product, () => OutcomeLines(p, _pairing.Product)).Where(l => !IsBuildDetail(l)).ToList();
             var mo = Marked(_pairing.Model, () => OutcomeLines(m, _pairing.Model)).Where(l => !IsBuildDetail(l)).ToList();
-            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight, mo);
+            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
@@ -3531,7 +3518,7 @@ public static partial class Oracle
             var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
             var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
-            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight, []);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 // R8 of the review: the finding keeps every differing line, which the reducer matches; the text

@@ -114,7 +114,7 @@ internal sealed class ExpungeAuditWrite(
 /// version) and,
 /// for a revision or version, the stub it carries (X-6). Read from the entity's row; where the row
 /// is gone, because the entity or its page or document is purged already, from its purge row or
-/// from its changes, which keep their scope, and for a revision or version its graph fields, HLC and
+/// from the change that created it, which keeps its scope, and for a revision or version its graph fields, HLC and
 /// coordinates, whole or as stubs (X-2, X-9). An entity of which this site holds no row, purge row
 /// or change was never here and cannot be purged. So a target the expunge's check accepted is still
 /// one when its purge is issued, whatever purge arrived meanwhile.
@@ -157,9 +157,12 @@ internal sealed record PurgeTarget(EntityRef Entity, EntityRef Root, RevisionStu
                 return new PurgeTarget(target, new EntityRef(EntityKind.Page, attachment.PageId), null);
             }
 
-            // Its row is gone, by its own purge or its page's: the scope of its changes names its page
-            // (X-9), and once they are pruned (K-1) the record of its row's removal does.
+            // Its row is gone, by its own purge or its page's, or was never here: the scope of its own
+            // creation, which a stub keeps, names its page (X-9), and once that is pruned (K-1) the
+            // record of its row's removal does. A publication or a set of it that waits may give a
+            // wrong page (D-7), so what those name is not asked (X-6: "a change that wrote it").
             var page = (await reader.ChangesInScope(target, cancellationToken))
+                .Where(c => c.EntityType == target.Kind && c.EntityId == target.Id && c.Operation == OperationKind.Create)
                 .SelectMany(c => CoreJson.Deserialize<ValueSet<EntityRef>>(c.PurgeScope))
                 .Where(e => e.Kind == EntityKind.Page)
                 .Select(e => (EntityRef?)e)

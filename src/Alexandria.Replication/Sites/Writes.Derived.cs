@@ -228,9 +228,11 @@ public sealed class PublishGenerationWrite(
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (chunks is null || !chunks.All(ChunkContent.IsWhole) || extractorVersion < 0 || chunkerVersion < 0
+        // R-9: a text the two databases cannot both keep is asked before the hash, which half a
+        // surrogate pair does not have.
+        if (chunks is null || !chunks.All(ChunkContent.IsWhole) || chunks.Any(RefusedText.IsIn) || extractorVersion < 0 || chunkerVersion < 0
             || await reader.Find<ChunkingConfigurationRow>(configuration, cancellationToken) is null
-            || await SourceRoot(reader, cancellationToken) != root)
+            || await SourceOrigin.RootOf(new ReaderReads(reader, cancellationToken), source) != root)
         {
             return WriteRefusal.Invalid;
         }
@@ -297,24 +299,6 @@ public sealed class PublishGenerationWrite(
     }
 
     protected override bool ShouldCommit(StampedWriter writer) => _stored;
-
-    /// <summary>The page or document the source belongs to, by its row; null when this site holds no row of it, or only a stub.</summary>
-    private async Task<EntityRef?> SourceRoot(ISiteReader reader, CancellationToken cancellationToken)
-    {
-        if (source.Kind == EntityKind.PageRevision)
-        {
-            return await reader.Find<PageRevisionRow>(source.Id, cancellationToken) is { IsStub: false } revision ? new EntityRef(EntityKind.Page, revision.PageId) : null;
-        }
-
-        if (source.Kind == EntityKind.DocumentVersion)
-        {
-            return await reader.Find<DocumentVersionRow>(source.Id, cancellationToken) is { IsStub: false } version ? new EntityRef(EntityKind.Document, version.DocumentId) : null;
-        }
-
-        return source.Kind == EntityKind.Attachment && await reader.Find<AttachmentRow>(source.Id, cancellationToken) is { } attachment
-            ? new EntityRef(EntityKind.Page, attachment.PageId)
-            : null;
-    }
 }
 
 /// <summary>
@@ -353,7 +337,8 @@ public sealed class PublishEmbeddingsWrite(
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         var rows = new ReaderReads(reader, cancellationToken);
-        if (await reader.Find<DerivationGenerationRow>(generation, cancellationToken) is not { } row || row.Source != source || row.SourceRoot != root
+        if (await reader.Find<DerivationGenerationRow>(generation, cancellationToken) is not { } row || row.Source != source
+            || await SourceOrigin.RootOf(rows, source) != root
             || await reader.Find<EmbeddingSpaceRow>(space, cancellationToken) is null
             || (await reader.SpaceRoles(cancellationToken)).FirstOrDefault(r => r.SpaceId == space && r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming) is not { } served
             || await reader.Find<ModelProfileRow>(served.ProfileId, cancellationToken) is not { } running
@@ -383,6 +368,7 @@ public sealed class PublishEmbeddingsWrite(
         var row = _row!;
         var set = new EmbeddingSetPayload(
             source,
+            root,
             generation,
             space,
             row.ExtractorVersion,

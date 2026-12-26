@@ -130,6 +130,12 @@ public sealed record RestoreProgress(RestorePhase Phase)
 
     /// <summary>The restore found that its loaded rows have gone back, and stopped where it stood (I-10).</summary>
     public bool GoneBack { get; init; }
+
+    /// <summary>
+    /// The generations whose chunk set the load of a seed did not store, because it was at fault (G-8): the
+    /// site holds each as one whose chunks it lacks. Given by the load itself, and by no later step.
+    /// </summary>
+    public ValueSet<EntityRef> ChunkSetsAtFault { get; init; } = ValueSet<EntityRef>.Empty;
 }
 
 /// <summary>An incarnation this site knows: the current one of a site with its adoption HLC, or a retired one with its fence.</summary>

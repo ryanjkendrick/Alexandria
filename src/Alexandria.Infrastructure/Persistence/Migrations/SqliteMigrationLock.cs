@@ -3,6 +3,7 @@ using Alexandria.Core.Storage;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Alexandria.Infrastructure.Persistence.Migrations;
 
@@ -87,14 +88,15 @@ internal sealed class SqliteDatabase(DbContextOptions<SqliteDatabase> options) :
     public static SiteDbContext Looking(SiteDatabaseSettings settings) => new SqliteMigrationContext(Reading<SqliteMigrationContext>(settings));
 
     /// <summary>
-    /// Whether the database has a table that somebody made: neither SQLite's own nor the framework's lock, which
-    /// it makes before anything else, so that alone it says only that a migration began.
+    /// Whether the database has a table that somebody made: neither SQLite's own nor one of the framework's, its lock
+    /// and its history, which it makes before anything else, so that alone they say only that a migration began.
     /// </summary>
     public static async Task<bool> HasTables(SiteDatabaseSettings settings, CancellationToken cancellationToken)
     {
         await using var context = new SqliteDatabase(Reading<SqliteDatabase>(settings));
         return await context.Schema.AnyAsync(
-            o => o.Type == "table" && o.Name != SqliteMigrationLock.Table && !o.Name.StartsWith("sqlite_"), cancellationToken);
+            o => o.Type == "table" && o.Name != SqliteMigrationLock.Table && o.Name != HistoryRepository.DefaultTableName && !o.Name.StartsWith("sqlite_"),
+            cancellationToken);
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

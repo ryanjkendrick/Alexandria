@@ -106,7 +106,7 @@ public sealed class StampedWriter
         {
             await Data.Flush(_apply.CancellationToken);
             var receiver = new Receiver(_apply, build, Environment.SkewBound, Stamp.WallClock, RunTime);
-            await receiver.JudgeWaitingAgain();
+            await receiver.JudgeSetsAgain();
             await receiver.UpdateWatermarks();
         }
 

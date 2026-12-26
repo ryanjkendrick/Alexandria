@@ -130,7 +130,7 @@ public sealed class FuzzerRound5Tests
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
         await w.Settle();
         var atA = await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }));
-        var atB = await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project)));
+        var atB = await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }));
         var hlcA = atA.Hlc!.Value;
         var hlcB = atB.Hlc!.Value;
         AssertSetup(hlcA.PhysicalMilliseconds == hlcB.PhysicalMilliseconds && hlcA.Logical == hlcB.Logical && hlcB > hlcA, "the creations equal in time and counter, B's the higher");

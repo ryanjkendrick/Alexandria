@@ -113,6 +113,53 @@ public sealed partial class ExchangeTests
         }
     }
 
+    // T-3, D-5: the change waits for a creation of a later sequence, which no origin writes, so that one transaction
+    // passes it, has it wait and releases it. On each route out of the skew buffer: a handshake judges the whole of it, a
+    // batch what its stream has deferred, and the override what it accepted.
+    [Theory]
+    [InlineData("handshake")]
+    [InlineData("batch")]
+    [InlineData("accept-skew")]
+    public async Task A_change_released_from_skew_deferral_that_waits_and_leaves_the_buffer_in_one_transaction_says_that_it_moved_the_clock(string route)
+    {
+        await using var pair = await Pair.Create();
+        var template = await UpdateAtAAndPullToB(pair);
+        var label = (await pair.A.Site.CreateLabel(pair.Administrator, "in the batch", Cancel)).Changes[0];
+        var made = await pair.A.Site.CreateProject(pair.Administrator, "later", "Later", Cancel);
+        var creation = made.Changes.Single(c => c.Entity == made.AssertCommitted());
+        var at = pair.B.Clock.GetUtcNow() + Ninety;
+        var waits = Ahead(template, at, 1, creation.Entity);
+        var later = Ahead(creation, at, 2);
+        var span = Assert.Single((await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel)).Streams, s => s.Stream.Site == SiteA);
+        await pair.B.Site.ReceiveOutOfStream(waits, Cancel);
+        await pair.B.Site.ReceiveOutOfStream(later, Cancel);
+        Assert.All(await pair.B.Read(r => r.Buffer(default)), e => Assert.Equal(BufferReason.ClockSkew, e.Reason));
+
+        var left = route switch
+        {
+            "handshake" => await ByAHandshake(),
+            "batch" => await ByABatch(),
+            _ => (await pair.B.Site.AcceptSkew(pair.Administrator, SiteA, Cancel)).AssertCommitted().FromBuffer,
+        };
+
+        Assert.Equal([(later.Id, true), (waits.Id, true)], left.Select(r => (r.Id, r.MovedClock)));
+        Assert.All(left, r => Assert.Equal(ChangeDisposition.Applied, r.Disposition));
+
+        async Task<IReadOnlyList<ReceivedChange>> ByAHandshake()
+        {
+            pair.B.Clock.Advance(Ninety);
+            return (await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel)).FromBuffer;
+        }
+
+        async Task<IReadOnlyList<ReceivedChange>> ByABatch()
+        {
+            pair.B.Clock.Advance(Ninety);
+            var batch = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, Cancel);
+            Assert.Equal(label.Id, Assert.Single(batch.Delivered).Id);
+            return batch.FromBuffer;
+        }
+    }
+
     [Fact]
     public async Task A_change_held_for_skew_is_judged_again_before_the_next_batch_of_its_stream_so_no_later_change_overtakes_it()
     {

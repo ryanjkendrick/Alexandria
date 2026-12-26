@@ -101,16 +101,23 @@ internal static class AssistantRules
         });
     }
 
-    /// <summary>A project's model policy, keyed by its project so that two creations are one row (N-2).</summary>
+    /// <summary>
+    /// A project's model policy, keyed by its project so that two creations are one row (N-2). A register
+    /// the creation was given no value for reads as its default and has no HLC, so that it takes nothing
+    /// from the other site's creation (R-2).
+    /// </summary>
     private static Task<ChangeDisposition> CreateProjectPolicy(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ProjectModelPolicyPayload>(change);
         var row = new ProjectModelPolicyRow
         {
             ProjectId = change.EntityId,
-            IsRestricted = p.IsRestricted,
-            DefaultProfileId = p.DefaultProfileId,
-            FieldHlcs = IdentityRules.Clocks(change.Hlc, nameof(ProjectModelPolicyRow.IsRestricted), nameof(ProjectModelPolicyRow.DefaultProfileId)),
+            IsRestricted = p.IsRestricted?.Value ?? false,
+            DefaultProfileId = p.DefaultProfileId?.Value,
+            FieldHlcs = IdentityRules.Clocks(
+                change.Hlc,
+                (nameof(ProjectModelPolicyRow.IsRestricted), p.IsRestricted is not null),
+                (nameof(ProjectModelPolicyRow.DefaultProfileId), p.DefaultProfileId is not null)),
             UpdatedHlc = change.Hlc,
             OriginHlc = change.Hlc,
             Origin = change.Coordinates,
@@ -120,7 +127,7 @@ internal static class AssistantRules
             change.EntityId,
             change,
             row,
-            (held, written) => MergePolicy(held, written.OriginHlc, new ProjectModelPolicyUpdatePayload(new(written.IsRestricted), new(written.DefaultProfileId))),
+            (held, written) => MergePolicy(held, written.OriginHlc, new ProjectModelPolicyUpdatePayload(p.IsRestricted, p.DefaultProfileId)),
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc });
     }
 

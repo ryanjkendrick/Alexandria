@@ -64,6 +64,7 @@ namespace Alexandria.Fuzzing;
 [JsonDerivedType(typeof(EnableReplicationStep), "EnableReplication")]
 [JsonDerivedType(typeof(CompleteRestoreStep), "CompleteRestore")]
 [JsonDerivedType(typeof(ExportSeedStep), "ExportSeed")]
+[JsonDerivedType(typeof(ForgeSeedStep), "ForgeSeed")]
 [JsonDerivedType(typeof(SeedSiteStep), "SeedSite")]
 [JsonDerivedType(typeof(StopInstanceStep), "StopInstance")]
 [JsonDerivedType(typeof(StartInstanceStep), "StartInstance")]
@@ -382,7 +383,11 @@ public sealed record SettleStep(int Id, int MaxRounds) : Step(Id)
     public override Family Family => Family.Exchange;
 }
 
-/// <summary>Forgery: Reused, Other, Second, MaximalCounter or Extra (with Dependency, an entity symbol that never arrives).</summary>
+/// <summary>
+/// Forgery: Reused, Other, Second, MaximalCounter or Extra (with Dependency, an entity symbol that never arrives); or, of a publication or an
+/// embedding set (decision 131), Scope (a purge scope that names nothing) or Identifier (one that is not what the values beside it give).
+/// No generator draws the last two.
+/// </summary>
 public sealed record ForgeStep(int Id, string Receiver, string Change, string Forgery) : Step(Id)
 {
     public override Family Family => Family.Exchange;
@@ -417,6 +422,15 @@ public sealed record CompleteRestoreStep(int Id, string Site) : Step(Id)
 }
 
 public sealed record ExportSeedStep(int Id, string Site, string Sym) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+/// <summary>
+/// Puts these texts in place of the chunks that a seed carries of a generation, the hash its row records left as it is (decision 129); the seed keeps
+/// its symbol. No generator draws it.
+/// </summary>
+public sealed record ForgeSeedStep(int Id, string Seed, string Generation, string[] Chunks) : Step(Id)
 {
     public override Family Family => Family.Restore;
 }
