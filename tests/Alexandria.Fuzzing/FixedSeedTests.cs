@@ -4259,6 +4259,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // mark, and B#1 the next pull. The mark does not fall, and the restore opens only with what B#2 holds.
         ("d145-an-older-peer-instance-after-a-completion", new History(8137UL, false, OlderPeerAfterTheAnswer(false))),
         ("d145-an-older-peer-instance-after-an-enabling", new History(8138UL, false, OlderPeerAfterTheAnswer(true))),
+        // Decision 145 (10) (I-5): the answer names an incarnation of A's own site that the backup does not know, adopted below the restore's own, so nothing is adopted afresh. A
+        // completion and an enabling leave it, and the next exchange brings it.
+        ("d145-the-sites-own-incarnation-in-the-answer-to-a-completion", new History(8140UL, false, OwnIncarnationInTheAnswer(false))),
+        ("d145-the-sites-own-incarnation-in-the-answer-to-an-enabling", new History(8141UL, false, OwnIncarnationInTheAnswer(true))),
         // Decision 145 (9) (X-5): A purges the page a message cites before B has the message. B is served it with the quoted text blank and without the purge, and calls it whole
         // until the purge comes.
         ("d145-a-quoted-text-blank-before-its-purge", new History(8139UL, false,
@@ -4436,6 +4440,25 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new SettleStep(8, 20),
         new SetEmbeddingRoleStep(9, "A", "s1", "f1", EmbeddingSpaceRole.Active),
         .. servedAtB ? [new SetEmbeddingRoleStep(10, "B", "s1", "f1", EmbeddingSpaceRole.Active), new SettleStep(11, 20)] : new Step[] { new SettleStep(10, 20) },
+    ];
+
+    /// <summary>
+    /// A#2 is restored beside A#1 and heard of by B; A#3, from the same backup and a minute later, with B out of reach; then B answers the completion, or the enabling, of A#3.
+    /// </summary>
+    private static Step[] OwnIncarnationInTheAnswer(bool enabling) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new RestoreBackupStep(4, "b3", true, false, false, false, null),
+        new SettleStep(5, 20),
+        new ClockChangeStep(6, null, "Elapse", 60L, false, 0L),
+        new StopInstanceStep(7, "B"),
+        new RestoreBackupStep(8, "b3", !enabling, false, false, false, null),
+        new StartInstanceStep(9, "B"),
+        enabling ? new EnableReplicationStep(10, "A", true) : new CompleteRestoreStep(10, "A"),
+        new PullStep(11, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+        new ConvergeStep(12),
     ];
 
     /// <summary>
@@ -5262,11 +5285,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(9, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 0 streams"), (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying, refused ReadOnly/ClockUncorroborated; mode Maintenance, restore Replaying, high-water mark of 0 streams")],
         },
+        ["d145-the-sites-own-incarnation-in-the-answer-to-a-completion"] = new(12, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A")), "restore Replaying; own incarnations 1 current, 1 retired, writes under the current one"),
+                (11, Fuzzing.Facts.Incarnations("A"), "own incarnations 1 current, 2 retired, writes under the current one")],
+        },
         ["d145-an-older-peer-instance-after-a-completion"] = new(19, 0)
         {
             Counters = [Oracle.OlderPeerAfterACompletion],
             Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.MarkReaches("A", "c6.0")), "restore Replaying; the mark reaches c6.0"),
                 (14, Fuzzing.Facts.MarkReaches("A", "c6.0"), "the mark reaches c6.0"), (15, Fuzzing.Facts.Outcome("A"), "restore Replaying"), (18, Fuzzing.Facts.Outcome("A"), "restore Open")],
+        },
+        ["d145-the-sites-own-incarnation-in-the-answer-to-an-enabling"] = new(12, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A")), "restore Adopted; own incarnations 1 current, 1 retired, writes under the current one"),
+                (11, Fuzzing.Facts.Incarnations("A"), "own incarnations 1 current, 2 retired, writes under the current one")],
         },
         ["d145-an-older-peer-instance-after-an-enabling"] = new(19, 0)
         {
