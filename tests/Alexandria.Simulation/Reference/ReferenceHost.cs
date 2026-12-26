@@ -303,7 +303,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var json = Wire.Read(answer);
         _handshakeBy = (responder.Peer, SiteLogic.ReadBy(json));
         var judging = new SiteLogic.JudgingProgress();
-        var handshake = await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, judging));
+        var handshake = await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, judging), rollsBackWhen: h => h.Result == ExchangeResult.Unreachable);
         return judging.Started ? handshake with { FromBuffer = new ValueList<DeliveredChange>([.. handshake.FromBuffer, .. await GoOnJudging(judging)]) } : handshake;
     }
 
