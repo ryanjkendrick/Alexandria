@@ -15,6 +15,13 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["E11 current incarnation compared"] = 1,  // round eighteen: held by the fixed history m46-pruned
+        // The model ahead of the product by decisions 142 and 143: while the product has not followed, the fixed set meets each of these. They go with ModelAhead.
+        [ModelAhead.EnablingsCallNotSaid.Key] = 1,
+        [ModelAhead.DeregisteredPastEnabling.Key] = 1,
+        [ModelAhead.DeregisteredPastCompletion.Key] = 1,
+        [ModelAhead.DeregisteredPastLoad.Key] = 1,
+        [ModelAhead.NotRegisteredPastCall.Key] = 1,
+        [ModelAhead.RefusalPastTheStop.Key] = 1,
         ["Field comment blank"] = 1,  // P1A-1: every "Field" counter is held by the fixed histories p10-one-name-at-two-sites and fields-of-files-and-texts
         ["Field comment given"] = 1,
         ["Field file of no bytes"] = 1,

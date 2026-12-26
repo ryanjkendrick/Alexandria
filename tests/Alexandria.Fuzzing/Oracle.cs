@@ -1712,6 +1712,10 @@ public static partial class Oracle
             {
                 world.Record(race.First, runs[^1].First);
                 world.Record(race.Second, runs[^1].Second);
+                foreach (var run in world.Calls is null ? [] : runs)
+                {
+                    await world.Calls!.After(first.Action, run.First, null); // a race may hold a pull; its other action is a purge.
+                }
             }
 
             return new StepResult(all);
@@ -2997,7 +3001,7 @@ public static partial class Oracle
             }
             else
             {
-                CompareOutcome(step.Id, "outcome", p.Outcome, m.Outcome);
+                CompareOutcome(step.Id, "outcome", p.Outcome, WithoutEnablingsCall(p.Action, p.Outcome, m.Outcome));
             }
 
             // What every instance holds and says.
@@ -3045,7 +3049,8 @@ public static partial class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
-                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
+                var modelReport = await model.Observe.Report(site);
+                CompareLines(step.Id, site, "Report", WithoutEndedAlerts(step.Id, site, await product.Observe.Report(site), modelReport, productReplication), modelReport);
                 CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {

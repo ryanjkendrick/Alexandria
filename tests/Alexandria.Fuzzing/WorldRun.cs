@@ -117,11 +117,19 @@ public sealed class WorldRun : IAsyncDisposable
             await world.Ledger.Start();
         }
 
+        if (implementation == Implementation.Product)
+        {
+            world.Calls = new PeerCalls(world);
+        }
+
         return world;
     }
 
     /// <summary>The harness's record of what was committed and where it went (P1A-0, part D), when the run keeps one.</summary>
     public Ledger? Ledger { get; private set; }
+
+    /// <summary>What <see cref="ModelAhead"/> allows for follows from these; the product's world has them. They go with that file.</summary>
+    public PeerCalls? Calls { get; private set; }
 
     public ValueTask DisposeAsync() => Sim.DisposeAsync();
 
@@ -656,8 +664,14 @@ public sealed class WorldRun : IAsyncDisposable
     private async Task<object?> Act<T>(SimulationAction<T> action)
     {
         var replaced = action is RestoreBackup { ReplaceInstance: true } restore ? Site(restore.Backup.Site.Name) : null;
+        var before = Calls is null ? null : await Calls.Before(action);
         var result = await Sim.Act(action);
         FollowTrueTime(action, result, replaced);
+        if (Calls is not null)
+        {
+            await Calls.After(action, result, before);
+        }
+
         if (Ledger is not null)
         {
             await Ledger.After(action, result);
