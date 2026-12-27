@@ -232,6 +232,8 @@ public sealed class AnswerToTheCallTests
     // ---- An enabling that is refused registers no peer -----------------------------------------------------
 
     // A holds no row of B when it is backed up. C-135 has the refusal at pruned history.
+    // Once the peer has registered the site again, an enabling that adopts nothing registers nobody either, under the fence;
+    // C-135 has the exchange that lifts it, and the enabling that adopts afresh.
     // Catches: the peer registered as soon as it answers, by an enabling that is then refused at its fresh adoption, or
     // because its refusal as deregistered is recorded.
     [SubjectTheory(Subjects.IncarnationsOfAnAnswerHeld, "K-4", "145")]
@@ -272,20 +274,13 @@ public sealed class AnswerToTheCallTests
         }
 
         Assert.Null((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Refusal);
-        if (deregistered)
-        {
-            // Nothing is registered under the fence, which the first exchange lifts; the second is an answer at which the site may write.
-            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
-            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
-        }
-
-        Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(ofB)?.Status);
+        Assert.Equal(deregistered ? null : PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(ofB)?.Status);
     }
 
     // ---- The setup -------------------------------------------------------------------------------------
 
     /// <summary>A new instance of a site restored beside it, with its peer in reach.</summary>
-    private static async Task<SiteRef> RestoredBesideAssertOpen(SpecWorld w, SiteRef site)
+    internal static async Task<SiteRef> RestoredBesideAssertOpen(SpecWorld w, SiteRef site)
     {
         var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(site)) { Rejoin = true, ReplaceInstance = false });
         AssertSetup(restored.Step == RestoreStep.Open, $"the restored {site} to open ({restored.Step})");

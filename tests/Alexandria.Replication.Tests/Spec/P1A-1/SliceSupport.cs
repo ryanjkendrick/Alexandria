@@ -99,6 +99,33 @@ internal static class Subjects
     public const string IncarnationsOfAnAnswerHeld = "P1A-1/incarnations-of-an-answer-held";
 
     /// <summary>
+    /// Of the follow-up (decision 146): the mark of a restore that an instance answers which the site knows, or learns by that
+    /// answer, to be an older one of its peer, where C-193 does not say.
+    /// </summary>
+    public const string MarkOfAnOlderInstance = "P1A-1/mark-of-an-older-instance";
+
+    /// <summary>
+    /// As <see cref="MarkOfAnOlderInstance"/>: an enabling that such an instance alone answers. Tests of C-138 and C-183 that
+    /// decision 146 changed are here, since the rest of those cases passes.
+    /// </summary>
+    public const string EnablingByAnOlderInstance = "P1A-1/enabling-by-an-older-instance";
+
+    /// <summary>As <see cref="MarkOfAnOlderInstance"/>: what such an instance has pruned, at a restore.</summary>
+    public const string PrunedByAnOlderInstance = "P1A-1/pruned-by-an-older-instance";
+
+    /// <summary>As <see cref="MarkOfAnOlderInstance"/>: what decision 146 leaves as it was, and both sides did already.</summary>
+    public const string OlderInstanceHeld = "P1A-1/older-instance-held";
+
+    /// <summary>
+    /// Of the follow-up (decision 146): a restore that has stopped at pruned history judges nothing more. The test of C-176
+    /// that the decision changed is here, since the rest of the case passes.
+    /// </summary>
+    public const string StoppedAtPrunedHistory = "P1A-1/stopped-at-pruned-history";
+
+    /// <summary>What C-135 says of the exchange that lifts the fence of a refusal as deregistered (decision 146); the rest of the case passes.</summary>
+    public const string RegisteredWhereTheFenceIsLifted = "P1A-1/registered-where-the-fence-is-lifted";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>

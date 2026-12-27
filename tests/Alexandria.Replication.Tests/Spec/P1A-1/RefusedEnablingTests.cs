@@ -187,8 +187,9 @@ public sealed class RefusedEnablingTests
 
     // B knows A's restored instance as the current one, and was refused by it. The earlier instance goes on running, has
     // registered B, and is the one that B's restored instance can reach.
+    // To an enabling its answer is none (decision 146).
     // Catches: the alert ended by an answer that says nothing of whether the peer's current instance has registered B.
-    [CaseFact("C-183", "K-4", Phase = "1A")]
+    [SubjectFact(Subjects.EnablingByAnOlderInstance, "K-4", "I-6", "146")]
     public async Task C183_an_enabling_that_only_an_older_instance_of_the_peer_answers_leaves_the_alert()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
@@ -202,9 +203,8 @@ public sealed class RefusedEnablingTests
         (await w.Report(b2)).AssertAlertActive(AlertKind.PeerNotRegistered);
         await w.Heal(w.A, b2);
 
-        var enabled = await w.Act(new EnableReplication(b2) { StopBeforeReplay = true });
+        await OlderInstanceTests.EnableAssertAnsweredByAnOlderInstanceAlone(w, b2);
 
-        Assert.Equal((RestoreStep.Adopted, null), (enabled.Step, enabled.Refusal));
         Assert.True((await HeldOfTheLastAnswer(w, b2, w.A, AlertKind.PeerNotRegistered)).Alert, "K-4: the alert stands.");
     }
 
