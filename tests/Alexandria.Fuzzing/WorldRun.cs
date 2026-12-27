@@ -123,11 +123,6 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>The harness's record of what was committed and where it went (P1A-0, part D), when the run keeps one.</summary>
     public Ledger? Ledger { get; private set; }
 
-    /// <summary>What <see cref="ModelAhead"/> allows for follows from these. They go with that file.</summary>
-    public PeerAnswers Answers => _answers ??= new PeerAnswers(this);
-
-    private PeerAnswers? _answers;
-
     public ValueTask DisposeAsync() => Sim.DisposeAsync();
 
     // ---- Resolution -----------------------------------------------------------------------------
@@ -375,14 +370,11 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>Performs a contract action whatever its result type.</summary>
     public async Task<object?> Perform(SimulationAction action)
     {
-        var before = await Answers.Before(action);
         var resultType = ResultType(action.GetType());
         var method = typeof(WorldRun).GetMethod(nameof(Act), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .MakeGenericMethod(resultType);
         var task = (Task<object?>)method.Invoke(this, [action])!;
         var result = await task;
-        await Answers.After(action, result, before);
-
         // Round fifteen (the shape enable-not-adopted): a command refused outright (invalid, or not adopted) changes
         // nothing, so it leaves what is known of the instance's adoption as it was.
         // P1A-0 (I-10, decision 94): a restore that stops before its adoption because its loaded rows have gone back reports its

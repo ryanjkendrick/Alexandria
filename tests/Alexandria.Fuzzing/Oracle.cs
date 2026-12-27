@@ -99,12 +99,6 @@ public sealed class RunReport
     /// <summary>The step after which product and model were no longer compared, and why (a race whose schedules differ, or a first disagreement).</summary>
     public string? CrossStopped { get; set; }
 
-    /// <summary>Where the two worlds parted because the product is behind the model (<see cref="ModelAhead"/>): no finding, and each world still held to its own checks to the end. It goes with that file.</summary>
-    public Parting? Parted { get; set; }
-
-    /// <summary>What the product reached where the two were compared, and after <see cref="Parted"/>, where each is held to its own checks alone.</summary>
-    public int Reached(string counter) => Coverage[counter] + (Parted is null ? 0 : UncomparedCoverage[counter]);
-
     /// <summary>Places where the pairing met an identifier already paired otherwise (R4), and the first of them.</summary>
     public int PairingConflicts { get; set; }
 
@@ -203,9 +197,6 @@ public sealed record OracleOptions
 
     /// <summary>The known disagreements excused, by name (see <see cref="KnownDisagreements"/>).</summary>
     public IReadOnlyList<KnownDisagreement> Excuses { get; init; } = KnownDisagreements.All;
-
-    /// <summary>Whether what <see cref="ModelAhead"/> lists is allowed for. Off only where a test shows what it is that is allowed. It goes with that file.</summary>
-    public bool AllowModelAhead { get; init; } = true;
 
     /// <summary>Stop at the first finding (the reducer and the seeded faults); otherwise collect up to a limit.</summary>
     public bool StopAtFirst { get; init; }
@@ -361,8 +352,11 @@ public static partial class Oracle
     /// <summary>What a site gone back was left beside, by the instance of the peer and its mode. Not an exclusion: GoneBackLeftKey counts it.</summary>
     public const string GoneBackLeftBesideKey = "Convergence I-10: a site gone back left beside ";
 
-    /// <summary>Decision 98: a restore completed with its mark reached that stays replaying, waiting for the peer's current incarnation.</summary>
-    public const string WaitingForThePeersCurrentKey = "Restore replaying with its mark reached, waiting for the peer's current incarnation";
+    /// <summary>
+    /// Decisions 98 and 146 (1): a restore completed beside an older instance of its peer that answers (whether the link to it is up is not looked at), and left replaying with its mark pending, waiting for the peer's current incarnation. Until
+    /// decision 146 this counted one left so with its mark reached, which no longer comes about: a mark that stands is the current incarnation's, given in the answer that also reported it.
+    /// </summary>
+    public const string WaitingForThePeersCurrentKey = "Restore replaying with its mark pending beside an older instance that answers, waiting for the peer's current incarnation";
 
     /// <summary>Decision 98: of those restored again, those beside an older instance of the peer that answers but cannot let it open.</summary>
     public const string RestoredAgainBesideAnOlderPeerKey = "Convergence I-6: a restore restored again beside a peer gone back and an older instance of it that answers";
@@ -768,7 +762,6 @@ public static partial class Oracle
                 ? (collecting, await product.Observe.Derived(collecting), (await product.Observe.Removals(collecting)).Count,
                     await model.Observe.Derived(collecting), (await model.Observe.Removals(collecting)).Count)
                 : null;
-            product.Answers.NextStep();
             var p = await Perform(product, step, coverage);
             await (_journalP?.Settle() ?? Task.CompletedTask);
             var m = model is null ? null : await Perform(model, step, modelCoverage);
@@ -796,12 +789,10 @@ public static partial class Oracle
             // differ at the step's seed, the model's world is replayed to this step and the race run again under
             // other seeds until one gives the product's outcome; then both worlds are in the same state and the
             // history goes on compared. Where none does, that is a finding of its own kind and the history ends.
-            var outcomesAgree = true;
             if (_cross && model is not null && step is RaceStep race && p.Error is null && m!.Error is null
                 && p.Outcome is RaceOutcome productRace && m.Outcome is RaceOutcome modelRace
                 && RaceText(productRace, _pairing.Product) != RaceText(modelRace, _pairing.Model))
             {
-                outcomesAgree = false;
                 var (found, tries, orders) = await SearchModelRace(race, productRace);
                 report.RacesReplayed++;
                 report.RaceSchedulesTried += tries;
@@ -820,6 +811,8 @@ public static partial class Oracle
                     return false;
                 }
 
+                // Decision 147's round: the schedule found has the product's outcome and may still have another state, as where the first request of a pull is refused and not a later one. The
+                // state is looked for below, as where the outcomes agree at the step's seed.
                 m = new StepResult(found);
                 if (Compare(Comparisons.Invariants))
                 {
@@ -844,7 +837,7 @@ public static partial class Oracle
             // trial that leaves no mark (pairing, findings, excuses, coverage) unless it is taken; the comparison of the step
             // below is then made once, against the world taken. A difference of outcome that R1's text of the runs does not
             // show (the outcome of one operation, say) means the outcomes do not agree: the step's comparison reports it.
-            if (outcomesAgree && _cross && model is not null && step is RaceStep stateRace && p.Error is null && m!.Error is null
+            if (_cross && model is not null && step is RaceStep stateRace && p.Error is null && m!.Error is null
                 && p.Outcome is RaceOutcome productOutcome && m.Outcome is RaceOutcome
                 && await TrialCompare(step, p, m, model) is { Count: > 0 } met
                 && !met.Any(f => f.Signature.StartsWith("outcome differs", StringComparison.Ordinal)))
@@ -1251,14 +1244,17 @@ public static partial class Oracle
                 case CompleteRestoreStep complete when outcome is RestoreReport { Step: RestoreStep.Replaying } && world.Site(complete.Site) is { } completed
                     && await world.IsRunning(completed):
                     {
-                        // Decision 98 (I-10, I-6): a restore that rejoins opens only after the peer's current incarnation has reported to
-                        // it. Completed with its mark reached, nothing buffered and its incarnation not retired, a restore that stays
-                        // replaying waits for that report.
                         var state = await world.Observe.Replication(completed);
-                        if (state.HighWaterMark.Count > 0 && state.Buffer.Count == 0 && state.ReadOnly is not ReadOnlyReason.IncarnationRetired
-                            && state.HighWaterMark.All(m => (state.Cursors.TryGetValue(m.Key, out var cursor) ? cursor.Applied : Sequence.Zero) >= m.Value))
+                        if (state.HighWaterMark.Count == 0)
                         {
-                            coverage.Count(WaitingForThePeersCurrentKey);
+                            foreach (var other in world.Sim.Sites.Where(s => s.Name != completed.Name))
+                            {
+                                if (await Answers(world, other) && OlderOnceMerged(state, await world.Observe.Replication(other)))
+                                {
+                                    coverage.Count(WaitingForThePeersCurrentKey);
+                                    break;
+                                }
+                            }
                         }
 
                         break;
@@ -1299,6 +1295,7 @@ public static partial class Oracle
         {
             var adoptionsAtAStart = world.AdoptionsAtAStart;
             var pending = await MarkPending(world, step);
+            var before = await PullerBefore(world, step);
             StepResult result;
             try
             {
@@ -1325,6 +1322,7 @@ public static partial class Oracle
                 await CountSecondWrite(world, result, coverage);
                 await CountFormsReceived(world, result, coverage);
                 await CountAnswerers(world, result, pending, coverage);
+                await CountStoppedAndOlder(world, result, before, coverage);
             }
 
             if (result.Skipped is not null)
@@ -1666,7 +1664,6 @@ public static partial class Oracle
             coverage.Add(report.Coverage);
             var cross = _cross;
             var stopped = report.CrossStopped;
-            var compared = _stepCompared;
             var seen = _conflictsSeen;
             _pairing = pairing.Copy();
             model = world;
@@ -1698,8 +1695,6 @@ public static partial class Oracle
                 report.Coverage.Add(coverage);
                 _cross = cross;
                 report.CrossStopped = stopped;
-                report.Parted = null; // a trial is made only while the two are compared.
-                _stepCompared = compared;
                 _conflictsSeen = seen;
                 _pairing = pairing;
                 model = modelWas;
@@ -1882,8 +1877,6 @@ public static partial class Oracle
 
             var method = typeof(Lockstep).GetMethod(nameof(RaceTyped), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
                 .MakeGenericMethod(WorldRun.ResultType(first.Action!.GetType()), WorldRun.ResultType(second.Action!.GetType()));
-            var beforeFirst = await world.Answers.Before(first.Action);
-            var beforeSecond = await world.Answers.Before(second.Action);
             var runs = new List<RaceOutcomeRun>();
             IEnumerable<(int Repetitions, ulong Seed)> schedule = seeds is null ? [(race.Repetitions, (ulong)race.Seed)] : seeds.Select(s => (1, s));
             foreach (var (repetitions, seed) in schedule)
@@ -1892,8 +1885,6 @@ public static partial class Oracle
                 runs.AddRange(outcome.Runs);
             }
 
-            await world.Answers.After(first.Action, runs[^1].First, beforeFirst);
-            await world.Answers.After(second.Action, runs[^1].Second, beforeSecond);
             var all = new RaceOutcome(new ValueList<RaceOutcomeRun>(runs));
             if (record)
             {
@@ -3154,12 +3145,6 @@ public static partial class Oracle
                 return;
             }
 
-            var modelled = await AsTheProductAnswers(p.Outcome, m.Outcome);
-            if (await PartsHere(step, p, m, modelled))
-            {
-                return;
-            }
-
             if (p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr)
             {
                 // Each implementation yields at its own transactions, so one seed schedules the two differently; the
@@ -3190,7 +3175,7 @@ public static partial class Oracle
             }
             else
             {
-                CompareOutcome(step.Id, "outcome", p.Outcome, modelled);
+                CompareOutcome(step.Id, "outcome", p.Outcome, m.Outcome);
             }
 
             // What every instance holds and says.
@@ -3239,8 +3224,7 @@ public static partial class Oracle
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
                 CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
-                var (productShown, modelShown) = WithoutWithdrawnMark(site, productReplication, modelReplication);
-                CompareLines(step.Id, site, "Replication", productShown, modelShown);
+                CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);
