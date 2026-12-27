@@ -440,16 +440,19 @@ degraded mode: degraded marks a restore that may lack its own site's later write
 adopts a fresh incarnation from the exporter's own state and lacks only what replication brings,
 which arrives once the exporter is reached (rule I-6). Where the exporter answers that call and is
 then lost for good, the site waits, since it has been told of changes that it lacks. The same seed,
-loaded again, then opens. A backup of the site as it stands, restored with `--rejoin` and the
-acknowledgement, opens degraded and keeps what the replay has brought. The seed's blobs are pinned
-at the exporter and transferred over the link or on removable media, resumably, and the site opens
-when they are all present and verified. A rebuilt site therefore loses its previous personal access
-tokens, user preferences, inference host registrations and rendered cache, and the tool reports
-this; local accounts and their passwords arrive with the export, since they replicate. After either
-a restore or a seed the site **re-asserts its own `Site` row** (served embedding spaces, address)
-from its local state with a fresh HLC, because the peer may hold a newer register value describing
-what the site served before it went back in time; where the loaded rows hold no row for the site, as
-at the first seed of a new site, the adoption creates it (rule I-9).
+loaded again, then opens, or, where blobs it references have not arrived, at the operator's request
+(`--open-before-blobs`), since the lost exporter can no longer send them. A backup of the site as it
+stands, restored with `--rejoin` and the acknowledgement, opens degraded and keeps what the replay
+has brought. (Whether a backup can complete at a site that still lacks blobs its rows reference is
+to be settled with the backup command in phase 1A.) The seed's blobs are pinned at the exporter and
+transferred over the link or on removable media, resumably, and the site opens when they are all
+present and verified. A rebuilt site therefore loses its previous personal access tokens, user
+preferences, inference host registrations and rendered cache, and the tool reports this; local
+accounts and their passwords arrive with the export, since they replicate. After either a restore or
+a seed the site **re-asserts its own `Site` row** (served embedding spaces, address) from its local
+state with a fresh HLC, because the peer may hold a newer register value describing what the site
+served before it went back in time; where the loaded rows hold no row for the site, as at the first
+seed of a new site, the adoption creates it (rule I-9).
 
 ## Restore scenarios
 
