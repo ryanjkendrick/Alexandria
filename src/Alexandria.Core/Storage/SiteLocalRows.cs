@@ -301,11 +301,21 @@ public sealed record SiteStateRow
     public bool KeepSiteCredentials { get; init; }
 
     /// <summary>
-    /// For a restore that rejoins: its peer could not be reached at the adoption, so no high-water
-    /// mark could be captured; the restore opens degraded on the acknowledgement, or captures the
-    /// mark when completing it reaches the peer.
+    /// For a restore that rejoins: no high-water mark could be captured, because its peer was out of reach
+    /// or answered only by an instance known to be an older one of it (I-6; decision 146); the restore
+    /// opens degraded on the acknowledgement, or captures the mark when completing it reaches the peer. It
+    /// is not the whole of it: at a restore that has not opened, a mark that <see cref="MarkGivenBy"/>
+    /// gave is pending as well once the peer's <c>Site</c> row shows that instance to be an older one,
+    /// whatever this says, so whoever asks whether the mark is pending asks for that too.
     /// </summary>
     public bool MarkPending { get; init; }
+
+    /// <summary>
+    /// The incarnation of the peer whose answer gave the high-water mark (I-6; decision 146); null while
+    /// the mark is pending, at an isolated restore, where no peer was asked, and where the answer named
+    /// none. Written together with the mark, by an adoption, an enabling and a completion.
+    /// </summary>
+    public IncarnationId? MarkGivenBy { get; init; }
 
     /// <summary>
     /// The pruned-history check (step 3) failed: the peer can no longer serve a stream from where
@@ -321,6 +331,10 @@ public sealed record SiteStateRow
     /// </summary>
     public SiteId? PrunedHistoryPeer { get; init; }
 
+    /// <summary>
+    /// The sequence per stream that the replay drains to (I-7), as the last answer that gave a mark had it,
+    /// but for what has fallen since. It counts only while the mark is not pending.
+    /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>

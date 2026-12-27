@@ -146,6 +146,19 @@ report, a request from another change or the answer "holds another", adds it to
 seed starts without. An isolated restore pointed at a peer its rows hold no row for keeps it as
 `PeerToRegister` from its load, as a rejoining restore does, and registers it only when enabled.
 
+Since decision 146 an instance known to be an older one of the peer gives a restore no mark, and what it
+has pruned stops no restore. `SiteState.MarkGivenBy` keeps which incarnation gave the mark, and every
+reader asks `SiteService.MarkIsPending` rather than the field `MarkPending`: at a restore that has not
+opened the mark is pending as well once the peer's row shows its giver retired, or would with the answer
+under judgement merged. The mark is not taken away when that is learned, since what tells the site may be
+the row that a batch brings; a restore that opens degraded then sets the field. To an enabling the
+answer of such an instance is none (`PeerCallFailure.OlderInstanceAlone`). `RestoreProgress.WaitsForCurrentInstance`
+is what the restore tool has to say of a restore that only an older instance answers. An instance that has
+stopped, gone back or at pruned history, applies nothing of an exchange that was under way
+(`StoppedInstance`, asked in every transaction of one), and a pull answers by how the instance stands when
+it ends (`SiteService.AsItStands`; decision 147). The direct tests are in `OlderInstanceMarkTests` and
+`StoppedInstanceTests`.
+
 Since decision 106 a report of how far a side has received a stream names with it the changes of the
 stream that side holds in the buffer for a missing dependency, each by its sequence and identifier
 (`Waiting`, on `ReportedIncarnation` and on `ReceivedStream`; I-10). `SiteState` keeps what the peer's

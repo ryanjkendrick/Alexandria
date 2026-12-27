@@ -835,6 +835,7 @@ does not wait. **What changes.** Nothing.
 | `SiteCounter` | `NextIndexSequence`; `WebInstanceId` (identifier, may be null) | P1A-10; P1A-12 |
 | `SiteState` | `KeepSiteCredentials` | P1A-14 |
 | `SiteState` | `LastReportedIncarnationsWithoutPeerRow` (may be null) | 1A, by decision 122 |
+| `SiteState` | `MarkGivenBy` (may be null) | 1A, by decision 146 |
 | `Receipt` | `AuditClass` | none; the gate gave it here |
 
 **In: behaviour.** The three parts of an SQLite file's opening, the queue, deferred consistent reads, the

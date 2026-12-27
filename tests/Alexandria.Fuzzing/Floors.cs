@@ -15,12 +15,6 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["E11 current incarnation compared"] = 1,  // round eighteen: held by the fixed history m46-pruned
-        // The model ahead of the product by decisions 146 and 147: while the product has not followed, the fixed set meets each of these. The clause of an enabling is met by no
-        // history of the set, and has its own in ModelAheadTests. They go with ModelAhead.
-        [ModelAhead.MarkOfAnOlderInstance.Key] = 20,
-        [ModelAhead.CompletionOnThatMark.Key] = 4,
-        [ModelAhead.StoppedByAnOlderInstance.Key] = 1,
-        [ModelAhead.PullOfAStoppedRestore.Key] = 2,
         // Decision 144: what a second write shows of X-7 is counted apart from what it cannot show, one forged from a redacted message having no text.
         [Oracle.SecondWriteOfAWholeMessage] = 4,
         [Oracle.SecondWriteRedacted] = 3,
@@ -157,6 +151,7 @@ public static class Floors
         [Oracle.RestoredAgainWithoutCurrentKey] = 1,
         // Seeds 104,295, 104,311 and 104,509: the three steps of the convergence point after the survey of 104,001 to 104,600, each
         // held by the fixed history that carries its seed's number.
+        // The first is held by i6-only-ever-seeded-and-no-current-instance since decision 146.
         [Oracle.SeededAgainWithoutCurrentKey] = 1,
         [Oracle.GoneBackBehindARetiredReplacedKey] = 1,
         // Seeds 105,382 and 105,038: held by s105382-gone-back-to-before-the-current-incarnation and
@@ -181,6 +176,15 @@ public static class Floors
         [Oracle.SeedOpenOverWaitingKey] = 4,
         [Ledger.StubWhosePurgeIsHeldOnlyPastAGap] = 1,
         [Oracle.WaitingForThePeersCurrentKey] = 1,
+        // Decision 146 (1) and (2): an older instance that answers an enabling alone, gives a mark that is pending again once it is known, and stops no restore by what it has pruned; decision 147 (3):
+        // a pull whose instance stops, or is refused, after its handshake. Held by the d146 and d147 histories.
+        [Oracle.EnabledByAnOlderInstanceAlone] = 1,
+        [Oracle.MarkPendingAgain] = 4,
+        [Oracle.NotStoppedByAnOlderInstance] = 1,
+        [Oracle.CompletedAtTheStopWithoutChanges] = 1,
+        [Oracle.CompletedAtTheStopWithoutChunks] = 1,
+        [Oracle.OutOfReachOnceGoneBack] = 1,
+        [Oracle.RefusedAfterTheHandshake] = 1,
         // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
         // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an
         // older one (held by m77).
@@ -189,7 +193,7 @@ public static class Floors
         // s104136-written-before-going-back-held-at-the-writers-site.
         [Ledger.BeforeGoingBackAtTheWritersSiteReported] = 1,
         [Oracle.CurrentPulledBeforeAnOlderKey] = 1,
-        // Seed 106,221: held by s106221-the-current-instance-behind-a-newest-gone-back.
+        // Seed 106,221: held by i10-a-seed-of-an-older-instance-behind-a-newest-open-isolated since decision 146.
         [Oracle.CurrentBehindANewerPulledKey] = 1,
         // Seeds 100,382, 101,200 and 101,468 (I-10, decision 98): a change held only by an older instance the newest may not ask,
         // reported by its writer's GoneBack (held by s100382-written-after-going-back-held-by-an-older-instance).

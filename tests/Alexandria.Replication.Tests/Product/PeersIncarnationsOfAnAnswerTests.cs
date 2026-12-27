@@ -333,10 +333,11 @@ public sealed class PeersIncarnationsOfAnAnswerTests
         Assert.Equal(replaced ? [] : [DirectSite.SiteB], (await restored.Read(r => r.Peers(Cancel))).Where(p => p.IsPeer).Select(p => p.Site));
     }
 
-    // I-5, I-6: of two completions under way, the older instance of the peer, which passes for the current one, answers the one
-    // that commits first and gives the mark, and the newer instance answers the other.
-    // Catches: the newer instance left unknown because there is no mark to take, and the restore opened whole on the older one's
-    // word, without what the newer one has written.
+    // I-5, I-6 (decision 146 (2)): of two completions under way, the older instance of the peer, which passes for the current one,
+    // answers the one that commits first and gives the mark, and the newer instance answers the other. That answer, judged as if
+    // merged, shows whose the mark is: it is pending, and is taken from the answer with its report.
+    // Catches: the older one's mark left standing because it is asked for before the answer is judged, and the restore opened
+    // whole on it, without what the newer one has written.
     [Fact]
     public async Task A_restore_does_not_open_on_an_older_instances_word_where_the_newer_one_answered_the_completion_that_came_second()
     {
@@ -367,8 +368,9 @@ public sealed class PeersIncarnationsOfAnAnswerTests
 
         Assert.Equal(ExchangeOutcome.Completed, (await restored.PullFrom(b)).Outcome);
         var state = (await restored.Read(r => r.State(Cancel)))!;
-        var applied = (await restored.Read(r => r.Cursors(Cancel))).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
-        Assert.All(state.HighWaterMark, m => Assert.True(applied[m.Key] >= m.Value, $"The mark of {m.Key} is not reached."));
+        var counter = (await newer.Read(r => r.Counter(Cancel)))!;
+        Assert.Equal((counter.Incarnation, counter.Incarnation, false), (state.MarkGivenBy, state.PeerReportedBy, state.MarkPending));
+        Assert.Equal(counter.Head, state.HighWaterMark[counter.Stream!.Value]);
         Assert.Equal(RestorePhase.Replaying, (await restored.Site.CompleteRestore(toOlder, Cancel)).Phase);
 
         await restored.PullFrom(newer);

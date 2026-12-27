@@ -106,7 +106,7 @@ public sealed record SeedExport(byte[]? Seed, WriteRefusal? Refusal)
     public bool IsExported => Refusal is null;
 }
 
-/// <summary>Why the read-only incarnation call of an enabling brought no answer (K-4, I-6).</summary>
+/// <summary>Why the read-only incarnation call of an enabling brought no answer that counts (K-4, I-6).</summary>
 public enum PeerCallFailure
 {
     /// <summary>The peer is out of reach: no answer came, or none that says anything of this site.</summary>
@@ -114,6 +114,13 @@ public enum PeerCallFailure
 
     /// <summary>The peer refuses this site as not registered. The remedy is to have it register the site.</summary>
     NotRegistered,
+
+    /// <summary>
+    /// The call was answered, by an instance that this site knows to be an older one of its peer, which to an
+    /// enabling is no answer (I-6; decision 146). The remedy is to stop that instance, or cut it off, and to enable
+    /// once the peer's current one is in reach.
+    /// </summary>
+    OlderInstanceAlone,
 }
 
 /// <summary>
@@ -143,10 +150,18 @@ public sealed record RestoreProgress(RestorePhase Phase)
 
     /// <summary>
     /// Set where an enabling left the site opened isolated because its peer gave no answer: whether the
-    /// peer was out of reach or has not registered the site. Nothing is recorded of either and no alert
-    /// tells the second, so the command that enables says it from here (K-4, decision 143).
+    /// peer was out of reach, has not registered the site, or was answered for only by an older instance
+    /// of it. Nothing is recorded of any of them and no alert tells the last two, so the command that
+    /// enables says it from here (K-4, I-6; decisions 143 and 146).
     /// </summary>
     public PeerCallFailure? PeerCall { get; init; }
+
+    /// <summary>
+    /// Set where a completion leaves the restore replaying because only an instance answered that the site
+    /// knows to be an older one of its peer: it waits for the peer's current instance, as for a peer out of
+    /// reach, and the restore tool says that it waits for that one (I-6, I-7; decision 146).
+    /// </summary>
+    public bool WaitsForCurrentInstance { get; init; }
 
     /// <summary>
     /// The generations whose chunk set the load of a seed did not store, because it was at fault (G-8): the

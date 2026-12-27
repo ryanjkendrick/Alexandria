@@ -51,7 +51,9 @@ public sealed partial class SiteService
                     RestorePhase = state?.RestorePhase,
                     PrunedHistory = state?.PrunedHistory ?? false,
                     GoneBack = state?.GoneBack ?? false,
-                    HighWaterMark = state?.HighWaterMark ?? ValueMap<OriginStream, Sequence>.Empty,
+                    HighWaterMark = state is not null && !await MarkIsPending(reader, state, null, [], cancellationToken)
+                        ? state.HighWaterMark
+                        : ValueMap<OriginStream, Sequence>.Empty,
                     Alerts = [.. RefusalAlerts(counter, state, peers, readOnly)],
                 };
             },
