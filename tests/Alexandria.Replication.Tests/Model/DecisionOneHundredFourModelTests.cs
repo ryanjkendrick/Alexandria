@@ -20,6 +20,7 @@ public sealed class DecisionOneHundredFourModelTests
     // older instance's answer moves nothing. C-143's history; A#3 is restored beside A#2 from a backup of it and opens degraded, so that A#2 is an older instance of A, and
     // B#3 hears A#3 in a handshake. A#2 answers B#3's replay that it holds another change of A's first stream: the mark stays at A's head, and the restore does not open.
     // A#3 then says the same, and the mark falls.
+    // Decision 146 (1) changed the set-up: the mark that A#1 gave is pending once B#3 knows A#3, so a completion takes another from A#3 before A#2 answers.
     [RuleFact("I-7", "I-10")]
     public async Task The_mark_does_not_move_when_an_older_instance_of_the_peer_says_it_holds_another_change()
     {
@@ -28,7 +29,7 @@ public sealed class DecisionOneHundredFourModelTests
         var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(h.RestoredA)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
         AssertSetup(restored.Step == RestoreStep.OpenDegraded, "A#3 to open degraded beside A#2");
         var a3 = restored.Instance;
-        (await w.Handshake(h.RestoredB, a3)).AssertExchange(ExchangeResult.Completed);
+        await TakeTheMarkFrom(w, h.RestoredB, a3);
 
         (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
 
@@ -75,11 +76,13 @@ public sealed class DecisionOneHundredFourModelTests
 
     // I-7, I-10: the fall is a restore's; "nothing more is made of it here". B#3, opened, pulls from A#2 again, which still holds no row of site B and says again that it
     // holds another change of A's first stream: the exchange completes, B#3 takes nothing of that stream, stays open with no alert, and writes.
+    // Decision 146 (1) changed the set-up: the mark that A#1 gave is pending once B#3 knows A#2, so a completion takes another from A#2, which then falls.
     [RuleFact("I-7", "I-10")]
     public async Task A_running_site_told_that_the_peer_holds_another_change_of_its_own_stream_concludes_nothing_of_itself()
     {
         await using var w = await SpecWorld.TwoSites();
         var h = await SeededThenPeerPutBackAndBothRestored(w);
+        await TakeTheMarkFrom(w, h.RestoredB, h.RestoredA);
         (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
         AssertSetup((await w.Act(new CompleteRestore(h.RestoredB))).Step == RestoreStep.Open, "B#3 to open");
 
@@ -337,13 +340,22 @@ public sealed class DecisionOneHundredFourModelTests
 
     // ---- Setups ------------------------------------------------------------------------------------
 
+    /// <summary>I-6 (decision 146): a completion that <paramref name="peer"/> answers gives the restore its mark, where the one before is an older instance's; it goes on replaying.</summary>
+    private static async Task TakeTheMarkFrom(SpecWorld w, SiteRef restored, SiteRef peer)
+    {
+        (await w.Handshake(restored, peer)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Replication(restored)).HighWaterMark.Count == 0, "the mark to be pending again");
+        AssertSetup((await w.Act(new CompleteRestore(restored))).Step == RestoreStep.Replaying && (await w.Replication(restored)).HighWaterMark.Count != 0, $"{peer} to give the mark");
+    }
+
     /// <summary>What <see cref="RestoreReceivedPastItsLoadedRows"/> leaves.</summary>
     private sealed record ReceivedHistory(SiteRef RestoredA, SiteRef RestoredB, OriginStream StreamA, Sequence Loaded, Sequence Received);
 
     /// <summary>
     /// A history of C-143's shape in which the restore of B receives part of A's stream before A is put back. A has never received anything of B; A writes a project; B
-    /// is seeded from A and backed up, and A is backed up. A writes a project, and a second one unless <paramref name="receivedPastTheMark"/>; B#3 is restored, rejoining,
-    /// from the backup of the seed, stopping before its replay, its mark of A's stream at A's head. B#3 pulls from A the next change of A's stream, short of its mark; or,
+    /// exports a seed and is backed up. A writes a project, and a second one unless <paramref name="receivedPastTheMark"/>; B is rebuilt from the seed (B#3), stopping before its
+    /// replay, its mark of A's stream at A's head. (Decision 146 (1) changed this: B#3 was restored from a backup, whose mark is pending once A#1, which gave it, is known to be an
+    /// older instance. "A seed's falls, whichever instance gave it.") B#3 pulls from A the next change of A's stream, short of its mark; or,
     /// where <paramref name="receivedPastTheMark"/>, A writes one more project and B#3 pulls the whole stream, past its mark. A is put back and writes past what B#3 has received; A#2 is restored, rejoining, from a backup of A, and opens degraded, B#3 being out of reach.
     /// </summary>
     private static async Task<ReceivedHistory> RestoreReceivedPastItsLoadedRows(SpecWorld w, bool receivedPastTheMark)
@@ -351,20 +363,18 @@ public sealed class DecisionOneHundredFourModelTests
         var siteB = (await w.Replication(w.B)).Site;
         var streamA = await w.CurrentStream(w.A);
         await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "seeded", "Seeded"));
-        var seeded = await w.SeedFrom(w.A, w.B);
-        AssertSetup(seeded.Step == RestoreStep.Open, "the seed of B to open");
-        var ofSeed = await w.TakeBackup(seeded.Instance);
+        var seed = await w.ExportSeed(w.A);
         var before = await w.TakeBackup(w.A);
-        var loaded = (await w.Replication(seeded.Instance)).CursorOf(streamA)?.Received ?? Sequence.Zero;
         await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "received", "Received"));
         if (!receivedPastTheMark)
         {
             await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "unreceived", "Not received"));
         }
 
-        var restoredB = await w.Restore(new RestoreBackup(ofSeed) { Rejoin = true, StopBeforeReplay = true });
+        var restoredB = await w.SeedFrom(seed, w.B, stop: true);
         AssertSetup(restoredB.Step == RestoreStep.Adopted, "B#3 to stop before its replay");
         var b3 = restoredB.Instance;
+        var loaded = (await w.Replication(b3)).CursorOf(streamA)?.Received ?? Sequence.Zero;
         if (receivedPastTheMark)
         {
             await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "pastthemark", "Past the mark"));

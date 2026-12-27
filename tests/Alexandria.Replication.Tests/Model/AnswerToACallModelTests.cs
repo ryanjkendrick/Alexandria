@@ -80,8 +80,8 @@ public sealed class AnswerToACallModelTests
         }
     }
 
-    // I-5: a completion that the answer does not stop merges what it says of the peer's incarnations, that of a retired restore too, which takes its mark from the answer and goes on
-    // being pulled into. An enabling that adopts nothing does the same. Of the site's own incarnations neither learns: the retired restore is named one later still, and the enabled one
+    // I-5: a completion that the answer does not stop merges what it says of the peer's incarnations, that of a retired restore too, which goes on being pulled into. (Decision 146 (1)
+    // changed what is expected of its mark: the instance that answers it is an older one of its peer by then, and gives none, where it gave one before.) An enabling that adopts nothing does the same. Of the site's own incarnations neither learns: the retired restore is named one later still, and the enabled one
     // an earlier one that it had not heard of.
     [RuleTheory("I-5", "I-8", "I-6")]
     [InlineData("a completion of a retired restore")]
@@ -133,7 +133,7 @@ public sealed class AnswerToACallModelTests
 
         Assert.Equal((enabling ? RestoreStep.Adopted : RestoreStep.Replaying, mine), (report.Step, report.Incarnation));
         var after = await w.Replication(a2);
-        Assert.NotEmpty(after.HighWaterMark);
+        Assert.Equal(enabling, after.HighWaterMark.Count != 0);
         Assert.True(after.IncarnationOf(b.CurrentIncarnation)?.IsCurrent);
         Assert.Equal((false, true), (after.IncarnationOf(older)?.IsCurrent, after.IncarnationOf(older)?.Fence is not null));
         Assert.Null(after.IncarnationOf(named!.Value));

@@ -298,7 +298,7 @@ internal sealed partial class SiteLogic
             RestoreStep = Store.RestoreStep,
             // I-6: while the mark is pending, nothing; the mark once captured. Decision 61: a mark is captured at an adoption, so a load whose adoption was refused shows none
             // (the backup's is the old instance's).
-            HighWaterMark = Store.HwmUnknown || Store.AdoptionRefused ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
+            HighWaterMark = MarkPending || Store.AdoptionRefused ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
         };
     }
 

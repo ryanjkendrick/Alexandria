@@ -14,24 +14,31 @@ public sealed class DecisionEightyModelTests
 {
     private static readonly TimeSpan NinetyOneDays = TimeSpan.FromSeconds(7862400);
 
-    // ---- M77: I-7, I-6 (decision 80), a restore's check is of the handshake in front of it -------------------------------------------------------
+    // ---- M77: I-7, I-6 (decisions 80 and 146), a restore's check is of the handshake in front of it -------------------------------------------------------
 
-    // I-7: "A restore whose peer has pruned, since the check at its adoption, what its replay still needs stops at that check and is seeded ... The check is made at every
-    // handshake and the restore stops at the handshake that shows it"; I-6: "whoever answers is a holder in reach". Seed 1385, made smaller: A is backed up; B writes a page
-    // and the sites settle; B is restored beside its running instance (B#2), and A is restored in place from its backup (A#2), stopped before its replay, so its mark needs
-    // B#1's page. A#2 learns from B#2's own stream that B#2 is B's current instance. 91 days on, B#1, an old instance, prunes the page; A#2 pulls B#1, whose answer shows
-    // the page pruned. The restore stops at pruned history. Since M73 the model read the record of the peer, which an old instance's answer does not write, and A#2 went on
-    // replaying.
+    // I-7: "Nor, at the adoption or in the replay, does what an older instance of the peer has pruned of a stream ..., nor, at a restore, what it has pruned of any stream: the
+    // peer's current incarnation may serve it, and shows it itself where it cannot. While only such an instance answers, the restore waits as for a peer out of reach." Seed 1385,
+    // made smaller: A is backed up; B writes a page and the sites settle; B is restored beside its running instance (B#2), and A is restored in place from its backup (A#2), stopped
+    // before its replay, so its mark needs B#1's page. A#2 learns from B#2's own stream that B#2 is B's current instance. 91 days on, B#1, an old instance, prunes the page; A#2
+    // pulls B#1, whose answer shows the page pruned. The restore goes on replaying, and opens once B#2, which holds the page, has answered it and served it.
+    // Decision 146 (1) changed what this test expects: under decision 80 the check was of whichever instance answered, and the restore stopped at pruned history.
     [RuleFact("I-7", "I-6", "X-3")]
-    public async Task M77_a_restore_stops_at_an_old_instances_handshake_that_shows_what_its_replay_needs_pruned()
+    public async Task M77_what_an_old_instance_shows_pruned_at_its_handshake_stops_no_restore()
     {
         await using var w = await ModelWorld();
-        var a2 = await RestoreAWhoseMarkNeedsAPagePrunedAtAnOldInstanceOfB(w);
+        var (a2, b2, page) = await RestoreAWhoseMarkNeedsAPagePrunedAtAnOldInstanceOfB(w);
 
         var pulled = await w.Pull(a2, w.B);
 
         AssertSetup(pulled.Result == ExchangeResult.Completed, "B#1 to answer A#2's pull");
-        Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new CompleteRestore(a2))).Step);
+        AssertSetup(!(await w.Registers(a2)).Pages.ContainsKey(page.Id), "A#2 to lack the page still");
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(a2))).Step);
+
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.Act(new CompleteRestore(a2)); // takes the mark from B#2.
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
+        Assert.True((await w.Registers(a2)).Pages.ContainsKey(page.Id), "B#2 serves the page B#1 pruned.");
     }
 
     // X-3: an answer from any other instance of the peer "still delivers its changes and records nothing of the peer" (M73, unchanged by decision 80). The sites settle; B writes a page A
@@ -336,7 +343,7 @@ public sealed class DecisionEightyModelTests
     /// A is backed up; B writes a page and the sites settle; B is restored beside its running instance (B#2); A is restored in place, stopped before its replay (A#2), and
     /// learns from B#2's own stream that B#2 is current; 91 days on, B#1 prunes the page A#2's mark still needs.
     /// </summary>
-    private static async Task<SiteRef> RestoreAWhoseMarkNeedsAPagePrunedAtAnOldInstanceOfB(SpecWorld w)
+    private static async Task<(SiteRef A, SiteRef CurrentB, EntityRef Page)> RestoreAWhoseMarkNeedsAPagePrunedAtAnOldInstanceOfB(SpecWorld w)
     {
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
         await w.Settle();
@@ -352,7 +359,7 @@ public sealed class DecisionEightyModelTests
         await w.Elapse(NinetyOneDays);
         var pruned = await w.RunJob(w.B, SiteJob.ChangeLogPruning);
         AssertSetup(pruned.ChangesPruned.Contains(page.Changes[0]), "B#1 to prune its page");
-        return a2;
+        return (a2, b2.Instance, page.Value.Page);
     }
 
     /// <summary><paramref name="puller"/> pulls the restored instance's own stream alone, and so holds its site row: it knows that instance as its site's current one.</summary>

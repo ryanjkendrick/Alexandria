@@ -136,7 +136,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         if (Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
         {
             var (asked, deregistered, _) = _pointedAt is { } link ? await CallIncarnations(link) : (null, false, null);
-            await Transact(l => l.AdoptAtStart(asked, deregistered), storesWhen: r => r is not null); // K-2 (decision 132): "an attempt at adoption that records why it was refused" stores.
+            await Transact(l => l.AdoptAtStart(asked, deregistered)); // K-2 (decision 132): "an attempt at adoption that records why it was refused" stores, and one that acts as a completion.
         }
     }
 
@@ -658,34 +658,24 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return Observe(l => l.CompleteRestore()); // K-2: "One that only answers that the restore has stopped so already records nothing and stores nothing."
         }
 
-        PeerAnswer? asked = null;
-        var askedAgain = false;
-        var deregistered = false;
-        if (_pointedAt is { } refusedLink && Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
+        // K-2 (decision 146): "the completion of a restore at an instance that is already open when the completion begins: it has nothing to complete, answers that the instance is
+        // open, and records nothing", nor stores the running-time counter, so its transaction is discarded. "One that began before, and whose call is answered after another attempt
+        // has opened the instance, records what the answer brings", and stores the counter, as any other completion does, whatever it answers: one of an instance that has adopted, the
+        // one at which the restore stops, gone back or at pruned history, and one that finds the instance retired among them; and an attempt at adoption, which records why it was
+        // refused (decision 132).
+        var (alreadyOpen, mayAsk, foundAMark) = Observe(l => l.Store.Mode != SiteMode.Maintenance
+            ? (true, false, false)
+            : l.Store.AdoptionRefused
+                ? (false, l.Store.PendingAdoption is not null, false) // decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
+                : (false, l.MarkPending && l.Store.RestorePeer is not null, !l.MarkPending));
+        var (answer, deregistered, asked) = ((PeerAnswer?)null, false, false);
+        if (mayAsk && _pointedAt is { } link)
         {
-            // Decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
-            (asked, deregistered, _) = await CallIncarnations(refusedLink);
-            askedAgain = true;
-        }
-        else if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
-        {
-            (asked, deregistered, _) = await CallIncarnations(link);
+            (answer, deregistered, _) = await CallIncarnations(link);
+            asked = true;
         }
 
-        // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
-        // records nothing, nor stores the running-time counter, so the transaction is discarded.
-        // Any other completion stores the counter, whatever it answers: one of an instance that has adopted, the one at which the restore stops, gone back or at pruned history, and one
-        // that finds the instance retired among them; and an attempt at adoption, which records why it was refused (decision 132).
-        var alreadyOpen = false;
-        return await Transact(
-            l =>
-            {
-                alreadyOpen = l.Store.Mode != SiteMode.Maintenance;
-                return askedAgain
-                    ? l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered)
-                    : l.CompleteRestore(refusedAsDeregistered: deregistered, markAnswer: asked);
-            },
-            rollsBackWhen: _ => alreadyOpen);
+        return await Transact(l => l.CompleteRestore(answer, deregistered, asked, foundAMark), rollsBackWhen: _ => alreadyOpen);
     }
 
     public Task<SeedFile> ExportSeed() => Task.FromResult(Observe(l => l.ExportSeed().ToFile()));

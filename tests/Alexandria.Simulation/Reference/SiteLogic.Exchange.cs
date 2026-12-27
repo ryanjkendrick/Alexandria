@@ -751,8 +751,8 @@ internal sealed partial class SiteLogic
             peer!.Pruned.Clear();
         }
 
-        // I-7, I-6, decision 80 (M77): the check of a restore is of the handshake in front of it, whichever instance of the peer answers ("whoever answers is a holder in
-        // reach"): what this handshake shows pruned is read for it, not the record of the peer above.
+        // I-7, I-6, decision 80 (M77): the check of a restore is of the handshake in front of it: what this handshake shows pruned is read for it, not the record of the peer
+        // above.
         var shownPruned = new List<OriginStream>();
         // Decision 58 (c60, n107): a pull of everything takes the streams the responder reports in ascending order of site identifier, then of incarnation identifier,
         // compared as bytes, each to its extent, batch by batch; a restore's replay, which pulls the same way, takes them in the same order.
@@ -793,7 +793,9 @@ internal sealed partial class SiteLogic
         // X-4 (decision 139): "needed" is read from what the site has received: the gap lies above that, so where the mark does not, what was pruned is above the mark, which "stops
         // nothing", whatever still waits in the buffer or for the parts of the judging that follow this one.
         // Decision 80 (M81): no rule asks for a peer row before a restore stops (I-6 takes the mark "whether or not the restore holds a row for it").
-        if (shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Received(s) < needed))
+        // Decision 146: nor does what an older instance has pruned stop a restore, whatever the stream: "the peer's current incarnation may serve it, and shows it itself where it
+        // cannot". A seed takes its exporter as it is.
+        if (!(fromOlder && Store.SeededFrom is null) && shownPruned.Any(s => MarkPending || (Store.HighWaterMark.TryGetValue(s, out var needed) && Received(s) < needed))
             && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;
@@ -820,7 +822,7 @@ internal sealed partial class SiteLogic
     private void LowerMarkTo(SiteId peerSite, IReadOnlyList<IncarnationEntry> entries)
     {
         // A load whose adoption was refused shows Replaying (round fourteen) but has captured no mark of its own: what it holds is the backup's, which nothing lowers.
-        if (Store.Mode != SiteMode.Maintenance || Store.AdoptionRefused || Store.RestoreStep is not (RestoreStep.Adopted or RestoreStep.Replaying) || Store.HighWaterMark.Count == 0)
+        if (Store.Mode != SiteMode.Maintenance || Store.AdoptionRefused || Store.RestoreStep is not (RestoreStep.Adopted or RestoreStep.Replaying) || MarkPending || Store.HighWaterMark.Count == 0)
         {
             return;
         }
