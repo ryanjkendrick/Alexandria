@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+index 4662bbd..8bd19c8 100644
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -425,7 +425,7 @@ internal static class GoneBackCheck
+     {
+         ArgumentNullException.ThrowIfNull(writer);
+         ArgumentNullException.ThrowIfNull(state);
+-        foreach (var row in (await writer.Peers(cancellationToken)).Where(p => p.LastError is PeerError.NotRegistered or PeerError.Deregistered))
++        foreach (var row in (await writer.Peers(cancellationToken)).Where(p => p.LastError is PeerError.Deregistered))
+         {
+             await writer.Put(row with { LastError = null }, cancellationToken);
+         }

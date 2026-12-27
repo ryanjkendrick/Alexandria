@@ -1,9 +1,9 @@
 diff --git a/src/Alexandria.Replication/Sites/Retention.cs b/src/Alexandria.Replication/Sites/Retention.cs
-index eaea662..e4149f6 100644
+index 76b43e0..af69908 100644
 --- a/src/Alexandria.Replication/Sites/Retention.cs
 +++ b/src/Alexandria.Replication/Sites/Retention.cs
-@@ -204,7 +204,7 @@ internal static class Pruning
-     {
+@@ -212,7 +212,7 @@ internal static class Pruning
+         ArgumentNullException.ThrowIfNull(reader);
          ArgumentNullException.ThrowIfNull(row);
          ArgumentNullException.ThrowIfNull(facts);
 -        if (buffered.Contains(row.Id) || !facts.AcknowledgedByEveryPeer(row.Coordinates))

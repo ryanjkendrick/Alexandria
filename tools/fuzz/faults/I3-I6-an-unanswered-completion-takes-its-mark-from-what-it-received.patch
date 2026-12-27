@@ -1,14 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 56443e0..0917bc6 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -123,6 +123,11 @@
+@@ -155,7 +155,7 @@ public sealed partial class SiteService
              {
-                 await _transactions.Run(new CaptureMarkTransaction(this, call), cancellationToken);
+                 await _transactions.Run(new DeregisteredRefusal(null), cancellationToken);
              }
-+            else
-+            {
-+                var now = _environment.WallClock.GetUtcNow();
-+                await _transactions.Run(new CaptureMarkTransaction(this, new IncarnationCall([], now, now)), cancellationToken);
-+            }
-         }
- 
-         return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);
+-            else if (asked.Answer is { } answer
++            else if ((asked.Answer ?? new IncarnationCall([], _environment.WallClock.GetUtcNow(), _environment.WallClock.GetUtcNow())) is { } answer
+                 && await _transactions.Run(new CaptureMarkTransaction(this, answer), cancellationToken) is { } refusedAfresh)
+             {
+                 return refusedAfresh;

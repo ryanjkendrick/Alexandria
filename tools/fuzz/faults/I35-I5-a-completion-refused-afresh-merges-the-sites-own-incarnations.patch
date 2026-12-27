@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d2fd89f..3177b9a 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1053,7 +1053,7 @@ public sealed partial class SiteService
+                 }
+ 
+                 // I-5 (decision 145): refused, it has adopted nothing and the answer has not stopped it.
+-                await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
++                await IncarnationMerge.Merge(new ApplyContext(writer, counter, cancellationToken), site._environment.Site, call.Incarnations);
+                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+                 var replaying = state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
+                 await writer.Put(replaying, cancellationToken);
