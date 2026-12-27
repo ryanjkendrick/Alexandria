@@ -435,7 +435,9 @@ internal sealed partial class SiteLogic
         Store.EnableRefusedAsPruned = false;
         Store.AdoptionRefused = false; // the backup may be of an instance whose own adoption was refused (T-5): this load attempts its own, and has nothing of that one's to attempt again.
         Store.PendingAdoption = null;
-        Store.AcknowledgedDegraded = restore.OpenDegradedIfUnreachable;
+
+        // I-6 (decision 148): "The acknowledgement is given with a load that rejoins. Given with one that does not, it counts for nothing, also once replication is enabled there."
+        Store.AcknowledgedDegraded = restore.Rejoin && restore.OpenDegradedIfUnreachable;
         Store.GoneBackFrom = null; // I-10: the instance the backup was taken of may have stopped for it; this one is judged afresh.
         Store.PeerToRegister = null;
         Store.MarkGivenBy = null; // I-6 (decision 146): what gave the backed-up instance its mark is nothing to this one.

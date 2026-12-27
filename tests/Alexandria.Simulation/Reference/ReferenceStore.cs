@@ -732,7 +732,7 @@ internal sealed class ReferenceStore
     /// <summary>G-3: the generations of which two publications of different text were held; read from what the site holds, so that pruning the change rows does not end the alert.</summary>
     public HashSet<EntityId> ContestedGenerations { get; private set; } = [];
 
-    /// <summary>I-6: the operator gave the acknowledgement to open degraded when the restore started.</summary>
+    /// <summary>I-6: the operator gave the acknowledgement to open degraded when the restore started, with a load that rejoins (decision 148).</summary>
     public bool AcknowledgedDegraded { get; set; }
 
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
