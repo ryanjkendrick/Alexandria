@@ -32,7 +32,13 @@ jobs:
           POSTGRES_DB: alexandria_test
         ports:
           - 5432:5432
+        # A container has 64 MB of shared memory unless told otherwise. The server keeps its statistics
+        # there once they outgrow their first room, and the tests make and drop some thousands of
+        # databases: a whole run of every project on a container with the default failed every statement
+        # after its fifty-eighth minute with "could not resize shared memory segment". This job runs fewer
+        # tests on PostgreSQL and has not met it; the room is given before it does.
         options: >-
+          --shm-size=1g
           --health-cmd "pg_isready -U alexandria -d alexandria_test"
           --health-interval 5s
           --health-timeout 5s

@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d2fd89f..c07c140 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1057,7 +1057,8 @@ public sealed partial class SiteService
+                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+                 var replaying = state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
+                 await writer.Put(replaying, cancellationToken);
+-                return TransactionEnd<RestoreProgress?>.Committed(Progress(replaying, counter) with { Refusal = refusal }, null);
++                _ = refusal; // Seeded fault: the open check answers, and opens degraded where that was acknowledged.
++                return TransactionEnd<RestoreProgress?>.Committed(null, null);
+             }
+ 
+             await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);

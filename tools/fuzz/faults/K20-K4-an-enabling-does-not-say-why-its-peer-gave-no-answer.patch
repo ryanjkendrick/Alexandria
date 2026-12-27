@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 56443e0..0d026c3 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -887,7 +887,7 @@ public sealed partial class SiteService
+             var reported = call?.Incarnations ?? [];
+             if (call is null && !NoPeerLeft(await writer.Peers(cancellationToken)))
+             {
+-                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = asked?.Failure });
++                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
+             }
+ 
+             // I-10: the answer to the enable's call is compared with this site's log before anything

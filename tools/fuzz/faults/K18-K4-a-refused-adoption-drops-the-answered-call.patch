@@ -1,0 +1,17 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 56443e0..9dd712a 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -451,12 +451,6 @@ public sealed partial class SiteService
+                 state = WithoutPeerRowDeregistered(state);
+             }
+ 
+-            // K-4 (decision 143): so is an answer, which ends the alert though nothing is adopted.
+-            if (call is not null)
+-            {
+-                state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+-            }
+-
+             // Nothing replicated is written; the refusal is kept, so the open check can answer it.
+             await writer.Put(state with { AdoptionRefusal = decision.Refusal }, cancellationToken);
+             return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { Refusal = refusal }, null);

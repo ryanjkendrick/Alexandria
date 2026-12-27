@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d2fd89f..f9d3b7e 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -954,7 +954,6 @@ public sealed partial class SiteService
+             // the next exchange.
+             if (call is not null)
+             {
+-                await MergeOtherSites(writer, counter, self, call, cancellationToken);
+                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+             }
+ 

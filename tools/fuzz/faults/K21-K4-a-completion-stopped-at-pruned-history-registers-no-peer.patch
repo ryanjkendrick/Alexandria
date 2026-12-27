@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 56443e0..1b5608f 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1018,7 +1018,7 @@ public sealed partial class SiteService
+                 // answer names an incarnation of the site adopted above this one, it may not: what it wrote now
+                 // would lie above its fence (I-2, I-6).
+                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+-                var (registeredFirst, stopping) = superseded
++                var (registeredFirst, stopping) = superseded || state.PrunedHistoryPeer is null
+                     ? (null, state)
+                     : await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
+                 await writer.Put(stopping with { PrunedHistory = true, PrunedHistoryPeer = call.Responder }, cancellationToken);

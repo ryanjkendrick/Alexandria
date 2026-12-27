@@ -1,11 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 3fc59ac..97612a6 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -727,7 +727,7 @@
-                 return TransactionEnd<bool>.Committed(false, null);
-             }
+@@ -1028,6 +1028,7 @@ public sealed partial class SiteService
  
--            if (await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken))
-+            if (await Superseded(writer, site._environment.Site, stream, [], cancellationToken))
+             // Decision 98: the answer heard as at a restore's adoption.
+             state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations, call.UnknownStreams);
++            superseded = false;
+ 
+             if ((await Unservable(writer, counter, site._environment.Site, call, stream, cancellationToken)).Count != 0)
              {
-                 var adopted = await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
-                 return new TransactionEnd<bool>(adopted.Result.Refusal is null, adopted.Commit, adopted.Counter);

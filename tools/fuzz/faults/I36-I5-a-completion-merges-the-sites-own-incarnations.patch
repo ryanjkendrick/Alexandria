@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d2fd89f..2b16e8c 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1060,7 +1060,7 @@ public sealed partial class SiteService
+                 return TransactionEnd<RestoreProgress?>.Committed(Progress(replaying, counter) with { Refusal = refusal }, null);
+             }
+ 
+-            await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
++            await IncarnationMerge.Merge(new ApplyContext(writer, counter, cancellationToken), site._environment.Site, call.Incarnations);
+             state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+ 
+             var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
