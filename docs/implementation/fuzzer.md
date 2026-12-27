@@ -2516,6 +2516,35 @@ exception planted at that place all of them stay clean. The fuzzer can reach it,
 product and model agree there. But the fault is not seen in that race: both calls bring the same answer, and the first to be used has left nothing for the second. Seeing it wants an answer that
 changes between the two calls, which a race of two steps does not give. Tests outside the fuzzer hold the mend.
 
+## A pull that stops its own puller while it wants a chunk set
+
+A survey of 600 seeds from 107,801 on the hosted runners, at the code of decision 145 with its mends, found three that differ, all as "outcome differs at exchange": 107,940 at step 87,
+108,064 at step 211 and 108,353 at step 156. The rest were clean. Run again here on SQLite, each differs at the same step. They are **one finding, and it is the product's**.
+
+| Seed | Step | The pull | The puller before | The puller after, on both sides | Product | Model |
+|---|---|---|---|---|---|---|
+| 107,940 | 87, a convergence point | B#2 from A | restored, replaying, below its mark | stopped at pruned history, with the alert | out of reach | completed |
+| 108,064 | 211, a convergence point | A#2 from B#4 | the same | the same | out of reach | completed |
+| 108,353 | 156, a convergence point | A#3 from B#2 | the same, put back to a backup at step 153 | the same, and fenced by the same pull | out of reach | completed |
+
+The handshake completes, and in it the restore learns that its peer has pruned what it needs, and stops. It selects no stream. The restore also wants a chunk set, its own derivation having given
+another text than the row records. The last part of the exchange (`PullChunkSets`) asks the peer for nothing, since the restore takes part in no exchange any more. That is right on both sides (I-9, G-8).
+But the product answers there that the peer is out of reach, and `Pull` gives that as the outcome of the whole exchange. The model answers as the handshake did. A restore stopped in the same way that
+wants no chunk set is answered with "completed" by the product too, so its outcome says what the site wants and not what became of the exchange.
+
+Decision 146 (6) (c) settles it for the model: a part left out because the restore has stopped at pruned history "does not turn a completed handshake into a peer out of reach". The state of the two
+sides is the same after the step; only the outcome differs. The product has answered so since the mends of the review of decisions 142 to 144, which gave `PullChunkSets` its question whether the site takes
+part; the model's four later commits do not change what it answers here. In a scratch copy in which
+that one answer is "completed", the three seeds and the history below are clean and compared to the end.
+
+**Known finding**: `d146-a-pull-that-stops-its-puller-while-it-wants-chunks` (18 steps), held in `KnownFindingTests` until the product is mended.
+
+*Why the earlier runs did not meet it.* It wants a restore that is still replaying when its peer prunes what it needs, and that wants a chunk set at the same time; no core seed, no fixed history and none
+of the 36 long seeds has both in one pull.
+
+*By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
+model's `PullEverything` answers "completed" whatever becomes of that request. It wants two requests that run beside each other.
+
 ## Phase 1A: the fields of P1A-1
 
 **No excuse stands.** While the model was ahead of the product, four known disagreements excused what P1A-1 (the schema) added: the
