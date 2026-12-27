@@ -508,10 +508,10 @@ found ends there and answers so (I-10), and any other finds the peer out of reac
 completed before and whatever its own answer shows, also where the peer refuses it. At a restore or
 seed load that the pruned-history check has stopped, by that handshake or by another exchange since,
 the pull answers as completed, whatever was not asked for, was dropped or got no answer: parts of
-the judging (X-4), changes or chunk sets (G-8); but a refusal that its peer gives it is recorded,
-and is its answer. A pull whose handshake is answered after that stop finds the peer out of reach,
-and so does every later one, which asks nothing: it is the instance that takes no part, and its step
-and its alert of pruned history say why. An instance opened isolated that the check refuses at its
+the judging (X-4), changes or chunk sets (G-8); but a refusal that its peer gives it is its answer,
+and is recorded as K-4 has it. A pull whose handshake is answered after either stop finds the peer
+out of reach, and so does every later one, which asks nothing: it is the instance that takes no
+part, and its step and its alert say why. An instance opened isolated that the check refuses at its
 enabling stays opened isolated, and may be enabled again (K-2). Between loading a backup or a seed
 and adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
 audit event, no credential. What a restore has to record is written afterwards, under the new
