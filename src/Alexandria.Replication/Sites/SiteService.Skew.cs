@@ -24,7 +24,8 @@ public sealed partial class SiteService
     /// of the store in a part is no refusal: the outcome then says how many are deferred still, which the next exchange
     /// judges, or the override run again. Refused as a write
     /// is refused (fenced, not adopted, deregistered, the clock guard), but not in maintenance once
-    /// the instance has adopted and is replaying, which lifts that refusal and no other; and refused
+    /// the instance has adopted and is replaying, which lifts that refusal and no other, and which a
+    /// restore or a seed load stopped at pruned history is not; and refused
     /// as invalid for an origin of which nothing is deferred for skew. The origin may be this site,
     /// for the stream of an incarnation of its own that it has retired (T-6, I-7).
     /// </summary>
@@ -111,14 +112,17 @@ public sealed partial class SiteService
             // of maintenance and no other: whatever would refuse a write were the instance open, a
             // fence of I-8 or K-4 among them, refuses the override for that cause (decision 63, the
             // fuzzer's 268). The check judges each cause as it would at an open instance, so a cause
-            // that ranks below maintenance is not passed over with it.
-            var replaying = (await writer.State(cancellationToken))?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying;
+            // that ranks below maintenance is not passed over with it. A restore or a seed load that the
+            // pruned-history check has stopped is not replaying: no exchange would come to judge what the
+            // override leaves, and it refuses as in maintenance (T-6, I-9; decision 146).
+            var state = await writer.State(cancellationToken);
+            var replaying = state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying && !StoppedAtPrunedHistory(state);
             if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken, liftMaintenance: replaying) is { } before)
             {
                 return Refuse(before);
             }
 
-            var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
+            var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), state);
             var now = environment.Now();
             var guard = Stamp.Decide(counter!, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
             if (guard.Refusal is { } refused)

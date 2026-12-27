@@ -17,7 +17,7 @@ public sealed record BatchResult(IReadOnlyList<ReceivedChange> Received, IReadOn
 {
     public static BatchResult Empty { get; } = new([], []);
 
-    /// <summary>The instance took no part: it had gone back when the batch came to be applied, and applied nothing (I-10).</summary>
+    /// <summary>The instance took no part: it had stopped when the batch came to be applied, and applied nothing (I-9, I-10).</summary>
     public bool TookNoPart { get; init; }
 
     /// <summary>
@@ -72,8 +72,9 @@ internal sealed class ReceiveTransaction(
         }
 
         // An instance that has gone back applies nothing of an exchange that was under way when it
-        // stopped (I-10, finding 162): the batch was asked for before it stopped, and answered after.
-        if ((await writer.State(cancellationToken))?.GoneBack == true)
+        // stopped (I-10, finding 162): the batch was asked for before it stopped, and answered after. No
+        // more does a restore or a seed load that the pruned-history check has stopped (I-9, decision 146).
+        if (StoppedInstance.Is(await writer.State(cancellationToken)))
         {
             return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty with { TookNoPart = true });
         }

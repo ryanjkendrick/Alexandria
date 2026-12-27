@@ -699,6 +699,7 @@ internal sealed class PostgreSqlBaseline : Migration
             "OpenDegradedIfUnreachable" boolean NOT NULL,
             "KeepSiteCredentials" boolean NOT NULL,
             "MarkPending" boolean NOT NULL,
+            "MarkGivenBy" uuid,
             "PrunedHistory" boolean NOT NULL,
             "PrunedHistoryPeer" uuid,
             "HighWaterMark" text NOT NULL,

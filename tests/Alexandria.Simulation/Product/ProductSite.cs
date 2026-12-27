@@ -400,6 +400,7 @@ public sealed partial class ProductSiteHost : ISiteHost
                 null => null,
                 PeerCallFailure.Unreachable => ExchangeResult.Unreachable,
                 PeerCallFailure.NotRegistered => ExchangeResult.NotRegistered,
+                PeerCallFailure.OlderInstanceAlone => ExchangeResult.OlderInstanceAlone,
                 var other => throw new ArgumentOutOfRangeException(nameof(progress), other, null),
             },
             ChunkSetsAtFault = progress.ChunkSetsAtFault,

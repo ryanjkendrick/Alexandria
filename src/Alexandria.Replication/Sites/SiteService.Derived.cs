@@ -272,7 +272,7 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<Result>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            if (counter?.Incarnation is null || (await writer.State(cancellationToken))?.GoneBack == true)
+            if (counter?.Incarnation is null || StoppedInstance.Is(await writer.State(cancellationToken)))
             {
                 return TransactionEnd<Result>.RolledBack(new Result([], [], TookNoPart: true));
             }

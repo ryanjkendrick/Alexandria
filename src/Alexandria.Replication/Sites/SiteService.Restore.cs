@@ -87,7 +87,9 @@ public sealed partial class SiteService
     /// that alert, and that of a refusal as not registered where the peer's current incarnation gives it,
     /// and leaves the fence, whether the site is enabled, stops at pruned history or has gone back. One
     /// refused at its fresh adoption records nothing, and neither does one whose peer has not registered the
-    /// site, which the answer tells apart from a peer out of reach (K-4, K-2; decisions 142 and 143).
+    /// site, nor one that only an instance answers which the site knows to be an older one of its peer, unless
+    /// that answer shows that the site has gone back; what is returned tells each from a peer out of reach (K-4,
+    /// K-2, I-6; decisions 142, 143 and 146).
     /// </summary>
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
@@ -123,11 +125,19 @@ public sealed partial class SiteService
     /// attempt: a refusal as deregistered with its fence and its alert, and any answer by ending the alert
     /// (K-4; decisions 142 and 143). Where the peer's answer asks for a fresh adoption and that is refused, the
     /// restore answers replaying, with the refusal, and does not open, degraded neither: its mark stays
-    /// pending, and the next completion asks again (I-6).
+    /// pending, and the next completion asks again (I-6). An instance known to be an older one of the peer gives no
+    /// mark, and a mark whose giver has turned out to be one is pending again (<see cref="MarkIsPending"/>; decision
+    /// 146): a completion that finds the mark standing asks nobody, and where it is pending by the end, answers that
+    /// the restore replays and does not open it degraded, since it has not found that the peer is out of reach.
     /// </summary>
     public async Task<RestoreProgress> CompleteRestore(IPeerLink? peer, CancellationToken cancellationToken = default)
     {
-        var (state, counter) = await _store.Read(async r => (await r.State(cancellationToken), await r.Counter(cancellationToken)), cancellationToken);
+        var (state, counter, pending) = await _store.Read(
+            async r => await r.State(cancellationToken) is { } s
+                ? (s, await r.Counter(cancellationToken), await MarkIsPending(r, s, null, [], cancellationToken))
+                : ((SiteStateRow?)null, await r.Counter(cancellationToken), false),
+            cancellationToken);
+        var markStood = !pending && state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying;
         if (state?.GoneBack == true)
         {
             // I-10: an instance that has gone back has stopped for good, and asks its peer nothing.
@@ -147,7 +157,7 @@ public sealed partial class SiteService
                 return adopted;
             }
         }
-        else if (state is { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } && peer is not null
+        else if (pending && state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying && peer is not null
             && !await LeftWithNoPeer(cancellationToken))
         {
             var asked = await AskIncarnations(peer, cancellationToken);
@@ -162,7 +172,28 @@ public sealed partial class SiteService
             }
         }
 
-        return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);
+        return await _transactions.Run(new OpenCheckTransaction(this) { MarkStood = markStood }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the high-water mark is pending (I-6; decision 146): none has been taken; or, at a restore that has not
+    /// opened, the instance that gave it is known by now to be an older one of the peer, which holds nothing for the
+    /// peer's current one. With the answer of <paramref name="responder"/> to the incarnation call it is judged as if
+    /// what that says of incarnations were merged (I-5), since an answer that stops the restore is not. Of a peer whose
+    /// <c>Site</c> row is not held no instance is known to be older, until the row is applied, and with it what was
+    /// kept of the answers before it. A seed's mark, and that of a restore that has opened, stay as they are.
+    /// </summary>
+    private static async Task<bool> MarkIsPending(
+        ISiteReader reader, SiteStateRow state, SiteId? responder, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+    {
+        if (state.MarkPending)
+        {
+            return true;
+        }
+
+        return state is { MarkGivenBy: { } giver, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, Loaded: not LoadKind.Seed }
+            && ((await reader.Sites(cancellationToken)).Any(s => s.Id != state.Site && s.RetiredIncarnations.ContainsKey(giver))
+                || (reported.Count != 0 && await GoneBackCheck.FromPeersOlder(reader, responder, giver, reported, cancellationToken)));
     }
 
     /// <summary>Whether step 3 has stopped a restore or a seed that has not opened (I-7). An instance opened isolated whose enabling was refused there has not stopped.</summary>
@@ -385,12 +416,16 @@ public sealed partial class SiteService
                 state with { PeerReportedWaiting = ValueList<WaitingChange>.Empty }, self, call.Reporter, verdict, reported, call.UnknownStreams);
         }
 
+        // I-6 (decision 146): an instance known to be an older one of the peer, judged as if its answer were
+        // merged, gives a restore no mark; its answer does all else that an answer does.
+        var givesNoMark = !isSeed && call is not null && await GoneBackCheck.FromPeersOlder(writer, call.Responder, call.Reporter, reported, cancellationToken);
+
         // Step 3 for a restore that rejoins, before it writes anything: a peer that cannot serve a
         // stream from where the loaded rows hold it cannot make the site coherent, so nothing is
         // adopted or replayed and the site is to be seeded instead. Once found, it stands: the adoption
         // is not attempted again (decision 140).
         if (!fresh && !isSeed && state.Rejoin
-            && call is not null && (await Unservable(writer, counter, self, call, null, cancellationToken)).Count != 0)
+            && call is not null && (await Unservable(writer, call, null, cancellationToken)).Count != 0)
         {
             state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
             await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder, AdoptionRefusal = null }, cancellationToken);
@@ -596,13 +631,14 @@ public sealed partial class SiteService
         }
 
         // The high-water mark the replay drains to, captured now (step 4). A restore that rejoins
-        // and could not reach its peer has none to capture; a seed whose exporter is out of reach
+        // and could not reach its peer, or only an older instance of it, has none to capture; a seed
+        // takes its exporter's, whichever instance gives it, and one whose exporter is out of reach
         // drains to what it loaded (I-6).
         // A site whose rows hold its peer deregistered asked it nothing and waits for no mark from it:
         // it restores as a site with no peer does, its mark what its loaded rows hold (decision 48).
         var newStream = new OriginStream(self, adopted);
         var rejoins = fresh || isSeed || state.Rejoin;
-        var pending = rejoins && !isSeed && call is null && !NoPeerLeft(await writer.Peers(cancellationToken));
+        var pending = rejoins && !isSeed && (givesNoMark || (call is null && !NoPeerLeft(await writer.Peers(cancellationToken))));
         var mark = rejoins && !pending
             ? await CaptureMark(writer, reported, newStream, cancellationToken)
             : ValueMap<OriginStream, Sequence>.Empty;
@@ -613,6 +649,7 @@ public sealed partial class SiteService
                 RestorePhase = RestorePhase.Adopted,
                 Rejoin = fresh || state.Rejoin,
                 MarkPending = pending,
+                MarkGivenBy = rejoins && !pending ? call?.Reporter : null,
                 PrunedHistory = false,
                 HighWaterMark = mark,
                 AdoptionRefusal = null,
@@ -670,16 +707,21 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// Step 3 against what the peer reported: the streams it cannot serve from where this site
-    /// holds them, by the received cursors this site keeps, its own current stream apart, and apart
-    /// from those it would not ask of the instance that answered (I-7, I-10, decision 100).
+    /// Step 3 of a restore against what the peer reported: the streams it cannot serve from where this site
+    /// holds them, by the received cursors this site keeps, its own current stream apart. None where the
+    /// instance that answered is known to be an older one of the peer: what that one has pruned stops no
+    /// restore, since the peer's current instance may serve it (I-7; decision 146).
     /// </summary>
     private static async Task<IReadOnlyList<OriginStream>> Unservable(
-        ISiteReader reader, SiteCounter? counter, SiteId self, IncarnationCall call, OriginStream? ownStream, CancellationToken cancellationToken)
+        ISiteReader reader, IncarnationCall call, OriginStream? ownStream, CancellationToken cancellationToken)
     {
+        if (await GoneBackCheck.FromPeersOlder(reader, call.Responder, call.Reporter, call.Incarnations, cancellationToken))
+        {
+            return [];
+        }
+
         var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
-        return await GoneBackCheck.Asked(
-            reader, counter, self, call.Responder, call.Reporter, call.Incarnations, PrunedHistoryCheck.Unservable(call.Incarnations, held, ownStream), cancellationToken);
+        return PrunedHistoryCheck.Unservable(call.Incarnations, held, ownStream);
     }
 
     /// <summary>Whether the peer reports an incarnation of this site current and adopted above the one this site writes under (I-6).</summary>
@@ -860,7 +902,8 @@ public sealed partial class SiteService
 
     /// <summary>
     /// <c>replication enable</c> under the exclusion: refused unless the site is opened isolated;
-    /// left isolated when the peer could not be asked; otherwise a fresh adoption where the peer
+    /// left isolated when the peer could not be asked, or only an instance known to be an older one of it
+    /// answered, which has not shown that the site has gone back; otherwise a fresh adoption where the peer
     /// holds a higher incarnation of this site, and in either case the high-water mark captured and
     /// the site back in maintenance for its replay. An enable that adopts nothing afresh accepts a
     /// time that awaits corroboration on the peer's clock in the call's answer, as the fresh
@@ -911,6 +954,13 @@ public sealed partial class SiteService
                     return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
                 }
 
+                // I-6 (decision 146): to an enabling, the answer of an instance known to be an older one of the
+                // peer is none. Nothing of it is recorded or taken in, and the site stays as it is.
+                if (verdict.FromOlder)
+                {
+                    return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = PeerCallFailure.OlderInstanceAlone });
+                }
+
                 // Decision 98: the answer heard as at a restore's adoption.
                 state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, reported, call.UnknownStreams);
             }
@@ -918,7 +968,7 @@ public sealed partial class SiteService
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
             // The site stays opened isolated, and the report of pruned history stands. A site whose
             // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
-            if (call is not null && (await Unservable(writer, counter, self, call, stream, cancellationToken)).Count != 0)
+            if (call is not null && (await Unservable(writer, call, stream, cancellationToken)).Count != 0)
             {
                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
                 var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder };
@@ -962,6 +1012,7 @@ public sealed partial class SiteService
                     RestorePhase = RestorePhase.Adopted,
                     Rejoin = true,
                     MarkPending = false,
+                    MarkGivenBy = call?.Reporter,
                     PrunedHistory = false,
                     HighWaterMark = mark,
                 },
@@ -995,8 +1046,11 @@ public sealed partial class SiteService
     /// path (K-4; decision 142). Returns nothing where the open check is to say where the restore stands; and
     /// where the fresh adoption is refused, that it replays, with the refusal, its mark left pending, which
     /// is recorded with what the answer brought (I-6; decision 143). Where the answer does not stop it, what
-    /// it says of the other sites' incarnations is merged (I-5; decision 145). Where another attempt has left no
-    /// mark to capture while the call was on its way, the rest of this holds still (<see cref="WithoutMark"/>).
+    /// it says of the other sites' incarnations is merged (I-5; decision 145). An instance known to be an older one
+    /// of the peer gives no mark, and its answer does all the rest (I-6; decision 146). Whether a mark is to be
+    /// captured is asked as if the answer were merged, which may show that the mark another attempt has taken
+    /// meanwhile is an older instance's: it is then pending, and taken from this answer. Where a mark stands, the
+    /// rest of this holds still (<see cref="WithoutMark"/>).
     /// </summary>
     private sealed class CaptureMarkTransaction(SiteService site, IncarnationCall call) : ISiteTransaction<RestoreProgress?>
     {
@@ -1021,7 +1075,8 @@ public sealed partial class SiteService
 
             var peerClockAgrees = () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound);
             var superseded = await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken);
-            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false })
+            if (state is not { RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false }
+                || !await MarkIsPending(writer, state, call.Responder, call.Incarnations, cancellationToken))
             {
                 return await WithoutMark(writer, counter, state, superseded, peerClockAgrees, cancellationToken);
             }
@@ -1029,7 +1084,7 @@ public sealed partial class SiteService
             // Decision 98: the answer heard as at a restore's adoption.
             state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations, call.UnknownStreams);
 
-            if ((await Unservable(writer, counter, site._environment.Site, call, stream, cancellationToken)).Count != 0)
+            if ((await Unservable(writer, call, stream, cancellationToken)).Count != 0)
             {
                 // K-4: this is an answer of the peer, and the site may write until it has stopped, so it
                 // registers the peer it was pointed at first, as a handshake does that stops here. Where the
@@ -1062,9 +1117,14 @@ public sealed partial class SiteService
             await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
             state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
 
-            var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
+            if (!verdict.FromOlder)
+            {
+                var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
+                state = state with { MarkPending = false, MarkGivenBy = call.Reporter, PrunedHistory = false, HighWaterMark = mark };
+            }
+
             var (registered, captured) = await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
-            await writer.Put(captured with { MarkPending = false, PrunedHistory = false, HighWaterMark = mark }, cancellationToken);
+            await writer.Put(captured, cancellationToken);
             return TransactionEnd<RestoreProgress?>.Committed(null, registered);
         }
 
@@ -1112,6 +1172,12 @@ public sealed partial class SiteService
     /// </summary>
     private sealed class OpenCheckTransaction(SiteService site) : ISiteTransaction<RestoreProgress>
     {
+        /// <summary>
+        /// The completion found a mark standing, and so asked nobody: where the mark is pending by now, it does not
+        /// open the restore degraded, since it has not found the peer out of reach (I-6; decision 146).
+        /// </summary>
+        public bool MarkStood { get; init; }
+
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public async Task<TransactionEnd<RestoreProgress>> UnderExclusion(
@@ -1159,15 +1225,18 @@ public sealed partial class SiteService
             }
 
             SiteStateRow next;
+            var waitsForCurrent = false;
             if (state.Loaded == LoadKind.Backup && !state.Rejoin)
             {
                 next = state with { Mode = ServiceMode.OpenIsolated, RestorePhase = RestorePhase.Open };
             }
-            else if (state.MarkPending)
+            else if (await MarkIsPending(writer, state, null, [], cancellationToken))
             {
-                next = state.OpenDegradedIfUnreachable
-                    ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open }
+                // One that opens so has taken no mark that stands, and says it from then on by the field alone.
+                next = state.OpenDegradedIfUnreachable && !MarkStood
+                    ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open, MarkPending = true, MarkGivenBy = null }
                     : state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
+                waitsForCurrent = state.OlderPeerAnswered;
             }
             else
             {
@@ -1189,13 +1258,15 @@ public sealed partial class SiteService
                     : !heard && state.OlderPeerAnswered && state.OpenDegradedIfUnreachable
                     ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open }
                     : state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
+                waitsForCurrent = !heard && state.OlderPeerAnswered;
             }
 
             await writer.Put(next, cancellationToken);
             var stored = next.Mode is ServiceMode.Open or ServiceMode.OpenDegraded && counter is not null
                 ? await OwnRowAgain(site, writer, counter, cancellationToken)
                 : null;
-            return TransactionEnd<RestoreProgress>.Committed(Progress(next, counter), stored);
+            return TransactionEnd<RestoreProgress>.Committed(
+                Progress(next, counter) with { WaitsForCurrentInstance = waitsForCurrent && next.RestorePhase == RestorePhase.Replaying }, stored);
         }
 
         /// <summary>

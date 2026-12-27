@@ -82,7 +82,7 @@ public sealed partial class ProductSiteHost
     {
         ArgumentNullException.ThrowIfNull(responder);
         var chunks = await _site.PullChunkSets(PeerOf(responder), new ChannelLink(responder));
-        return new ChunkSetOutcome(new ValueList<EntityRef>(chunks.ChunkSetsObtained)) { FromBuffer = Map(chunks.FromBuffer) };
+        return new ChunkSetOutcome(new ValueList<EntityRef>(chunks.ChunkSetsObtained)) { Result = Map(chunks.Outcome), FromBuffer = Map(chunks.FromBuffer) };
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)

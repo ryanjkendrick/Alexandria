@@ -654,6 +654,7 @@ internal sealed class SqliteBaseline : Migration
             "OpenDegradedIfUnreachable" INTEGER NOT NULL,
             "KeepSiteCredentials" INTEGER NOT NULL,
             "MarkPending" INTEGER NOT NULL,
+            "MarkGivenBy" TEXT NULL,
             "PrunedHistory" INTEGER NOT NULL,
             "PrunedHistoryPeer" TEXT NULL,
             "HighWaterMark" TEXT NOT NULL,

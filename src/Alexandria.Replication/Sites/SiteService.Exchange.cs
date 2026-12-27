@@ -87,6 +87,7 @@ public sealed partial class SiteService
     /// The product's own pull loop, which the background cycle uses: the handshake, then every
     /// selected stream batch by batch to the extent selected, then the chunk sets; built from the
     /// same steps as <see cref="OpenPull"/>, <see cref="PullChanges"/> and <see cref="PullChunkSets"/>.
+    /// Once its handshake is completed it answers by how the instance stands when it ends (<see cref="AsItStands"/>).
     /// </summary>
     public async Task<PullResult> Pull(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
     {
@@ -114,7 +115,7 @@ public sealed partial class SiteService
                 fromBuffer.AddRange(batch.FromBuffer);
                 if (batch.Outcome != ExchangeOutcome.Completed)
                 {
-                    return Result(batch.Outcome);
+                    return Result(await AsItStands(batch.Outcome, cancellationToken));
                 }
 
                 var highest = batch.Delivered.Where(d => d.Coordinates.Stream == span.Stream).Select(d => d.Coordinates.Sequence).DefaultIfEmpty(reached).Max();
@@ -129,7 +130,24 @@ public sealed partial class SiteService
 
         var chunks = await PullChunkSets(peer, link, cancellationToken);
         fromBuffer.AddRange(chunks.FromBuffer);
-        return Result(chunks.Outcome) with { ChunkSetsObtained = chunks.ChunkSetsObtained };
+        return Result(await AsItStands(chunks.Outcome, cancellationToken)) with { ChunkSetsObtained = chunks.ChunkSetsObtained };
+    }
+
+    /// <summary>
+    /// What a pull answers whose handshake was completed and whose last request came to <paramref name="last"/>, by
+    /// how this instance stands when the pull ends (I-9; decision 147). Whether it has gone back is asked first: the
+    /// pull that found it says so, and to any other the peer is out of reach, whatever was completed or refused. At a
+    /// restore or a seed load that the pruned-history check has stopped, by the handshake or by another exchange
+    /// since, the pull is completed, whatever was not asked for, was dropped or got no answer, since the restore's
+    /// step and its alert say why; but a refusal that the peer gave is its answer.
+    /// </summary>
+    private async Task<ExchangeOutcome> AsItStands(ExchangeOutcome last, CancellationToken cancellationToken)
+    {
+        var state = await _store.Read(reader => reader.State(cancellationToken), cancellationToken);
+        return state?.GoneBack == true
+            ? last == ExchangeOutcome.GoneBack ? last : ExchangeOutcome.Unreachable
+            : last == ExchangeOutcome.Unreachable && StoppedInstance.AtPrunedHistory(state) ? ExchangeOutcome.Completed
+            : last;
     }
 
     /// <summary>
@@ -195,7 +213,9 @@ public sealed partial class SiteService
     /// <summary>
     /// The parts of a handshake's judging after the one the handshake itself committed (X-4, D-5; decision
     /// 139), until every change that waited has had its turn. An instance that has gone back meanwhile judges no
-    /// more and takes no further part in the exchange (I-10).
+    /// more and takes no further part in the exchange (I-10). No more does a restore or a seed load that the
+    /// pruned-history check has stopped, by the handshake itself or since: what the parts left out would have judged
+    /// stays in the buffer, and the exchange answers as the handshake did (X-4, I-9; decision 146).
     /// </summary>
     private async Task<HandshakeResult> JudgeOn(HandshakeResult handshake, BufferTurns turns, CancellationToken cancellationToken)
     {
@@ -204,7 +224,7 @@ public sealed partial class SiteService
             var part = await JudgePart(turns, cancellationToken);
             if (part.TookNoPart)
             {
-                return handshake with { Outcome = ExchangeOutcome.Unreachable, Streams = [] };
+                return part.AtPrunedHistory ? handshake : handshake with { Outcome = ExchangeOutcome.Unreachable, Streams = [] };
             }
 
             handshake = handshake with { FromBuffer = [.. handshake.FromBuffer, .. part.FromBuffer] };
@@ -347,7 +367,7 @@ public sealed partial class SiteService
                     cancellationToken);
                 if (applied.TookNoPart)
                 {
-                    // I-10 (finding 162): the instance stopped while the batch was in flight.
+                    // I-10, I-9 (finding 162, decision 146): the instance stopped while the batch was in flight.
                     return new PullResult(ExchangeOutcome.Unreachable, received, fromBuffer);
                 }
 
@@ -378,8 +398,8 @@ public sealed partial class SiteService
     /// The last part of an exchange (G-8): this site asks its peer for the chunk sets it wants, and
     /// stores those served under the hash its rows record, recording each the peer could not supply.
     /// An exchange that wants none asks nothing. An instance that takes part in no exchange asks nothing
-    /// either, and one found gone back while the answer was on its way takes nothing of it (I-10): to
-    /// both the peer is out of reach.
+    /// either, and one that stopped while the answer was on its way, gone back or at pruned history, takes
+    /// nothing of it (I-10, I-9): to both the peer is out of reach.
     /// </summary>
     public async Task<PullResult> PullChunkSets(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
     {
@@ -441,7 +461,9 @@ public sealed partial class SiteService
     /// <summary>
     /// Whether a report shows that the peer has pruned what the replay of a restore still needs (I-7), so that the
     /// restore is to stop: of an instance in its replay, of a stream still below its mark or, while the mark is
-    /// pending, of any, and not of one that this instance would not ask the reporter for (decision 100).
+    /// pending, of any. What an instance known to be an older one of the peer has pruned stops no restore, whatever
+    /// the stream, since the peer's current one may serve it (decision 146); and no seed where this instance would not
+    /// ask it for the stream (decision 100).
     /// </summary>
     private static async Task<bool> ReplayNeedsWhatIsPruned(
         ISiteReader reader, SiteStateRow state, SiteCounter counter, SiteId self, SiteId? peer, IncarnationId? reporter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
@@ -451,9 +473,15 @@ public sealed partial class SiteService
             return false;
         }
 
+        if (state.Loaded != LoadKind.Seed && await GoneBackCheck.FromPeersOlder(reader, peer, reporter, reported, cancellationToken))
+        {
+            return false;
+        }
+
+        var pending = await MarkIsPending(reader, state, peer, reported, cancellationToken);
         var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
         var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
-            .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))
+            .Where(s => pending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))
             .ToList();
         return (await GoneBackCheck.Asked(reader, counter, self, peer, reporter, reported, needed, cancellationToken)).Count != 0;
     }
@@ -466,7 +494,7 @@ public sealed partial class SiteService
     /// for pruned history is opened isolated, and so out of reach either way.
     /// </summary>
     private static bool TakesNoPart(SiteStateRow? state) =>
-        state?.Mode == ServiceMode.OpenIsolated || state is { Mode: ServiceMode.Maintenance, PrunedHistory: true } || state?.GoneBack == true;
+        state?.Mode == ServiceMode.OpenIsolated || StoppedInstance.Is(state);
 
     /// <summary>
     /// I-10: the responder said that it holds another change than the one this site named, at the
@@ -515,7 +543,8 @@ public sealed partial class SiteService
     /// follow this site's own rows: the peer's part of a restore's mark of that stream is nothing, and
     /// the mark falls to what the restore itself has received, never below it, and never rising. Only
     /// a restore or a seed in its replay whose mark is taken; a pending mark falls at the next request
-    /// after it is taken. An older instance's word, or one that names no sender, moves nothing, and a
+    /// after it is taken, one whose giver this site knows by now to be an older instance among them
+    /// (<see cref="MarkIsPending"/>; decision 146). An older instance's word, or one that names no sender, moves nothing, and a
     /// running site concludes nothing of the peer here (I-10 finds it once the peer knows this site).
     /// </summary>
     private sealed class MarkFallsToReceived(SiteId peer, OriginStream stream, IncarnationId? responder) : ISiteTransaction<bool>
@@ -525,8 +554,9 @@ public sealed partial class SiteService
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             if (counter?.Incarnation is null
-                || await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, MarkPending: false } state
+                || await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } state
                 || TakesNoPart(state)
+                || await MarkIsPending(writer, state, null, [], cancellationToken)
                 || !state.HighWaterMark.TryGetValue(stream, out var asked)
                 || !await GoneBackCheck.FromPeersCurrent(writer, peer, responder, [], cancellationToken))
             {
@@ -569,7 +599,9 @@ public sealed partial class SiteService
     /// it has registered this site again, clears the record and lifts it, and the site writes on
     /// under the same incarnation. A site that holds no row for the peer records the deregistered
     /// refusal on its state, with the same fence and alert (decision 61, the fuzzer's l59). An instance found
-    /// gone back while the refusal was on its way records nothing of it, and its peer is out of reach (I-10).
+    /// gone back while the refusal was on its way records nothing of it, and its peer is out of reach (I-10). A
+    /// restore or a seed load that has stopped at pruned history meanwhile records it, and it is the answer (I-9;
+    /// decision 147).
     /// </summary>
     private async Task<ExchangeOutcome> Refused(SiteId peer, RefusedAnswer refused, CancellationToken cancellationToken)
     {
@@ -790,6 +822,15 @@ public sealed partial class SiteService
             // fence this site now holds, of a stream whose incarnation that instance does not know.
             await GoneBackCheck.RecordAboveFence(writer, environment.Site, peer, verdict, answer.UnknownStreams, cancellationToken);
 
+            // K-4: only an answer of the peer's current incarnation, the merge done, completes the exchange,
+            // and at a site that holds no row for the peer it lifts the fence of its refusal here, before
+            // the registration, which that fence would refuse (decision 146).
+            var completes = await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken);
+            if (completes && row is null)
+            {
+                await RecordAnswerWithoutPeerRow(writer, completed: true, cancellationToken);
+            }
+
             // K-4 (decisions 95 and 96): the peer's answer, its rule versions accepted and the time
             // corroborated by it, registers the peer this site's restore has yet to register, where
             // the site may write now, in this transaction, so that what the answer reports is recorded
@@ -813,7 +854,7 @@ public sealed partial class SiteService
             // only if the peer's current incarnation answered it, the merge done: a stale instance
             // of the peer, which may know nothing of what the current one holds, makes no peer
             // current, and its answer replaces nothing.
-            if (row is not null && await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
+            if (row is not null && completes)
             {
                 await writer.Put(
                     row with
@@ -831,13 +872,9 @@ public sealed partial class SiteService
                     },
                     cancellationToken);
             }
-            if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
-            {
-                if (row is null)
-                {
-                    await RecordAnswerWithoutPeerRow(writer, completed: true, cancellationToken);
-                }
 
+            if (completes)
+            {
                 await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
             }
             else
@@ -928,13 +965,15 @@ public sealed partial class SiteService
         /// mark is never below what it holds of the stream (its received cursor, which is what its
         /// loaded rows hold and what it has received since), which is reached already. The mark never
         /// rises here: it is captured once. Called only with an answer of the peer's current
-        /// incarnation, the merge done.
+        /// incarnation, the merge done. A mark that is pending does not fall, and at a restore one whose
+        /// giver that merge showed to be an older instance is pending (<see cref="MarkIsPending"/>).
         /// </summary>
         private static async Task LowerMarkToReport(
             ISiteWriter writer, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
         {
-            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, MarkPending: false } state
-                || state.HighWaterMark.Count == 0)
+            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } state
+                || state.HighWaterMark.Count == 0
+                || await MarkIsPending(writer, state, null, [], cancellationToken))
             {
                 return;
             }
@@ -977,8 +1016,7 @@ public sealed partial class SiteService
         /// It stops only for what the replay still needs (I-7): a stream still below its mark, or,
         /// while the mark is pending, any stream, since a pending mark names none yet and the mark
         /// the completion captures will ask for every stream the peer holds beyond the site
-        /// (finding 149). What an older instance of the peer has pruned of a stream this site does
-        /// not ask it for stops nothing (decision 100).
+        /// (finding 149). What an older instance of the peer has pruned stops no restore (decision 146).
         /// </summary>
         private static async Task StopReplayAtPrunedHistory(
             ISiteWriter writer, SiteCounter counter, SiteId self, SiteId peer, IncarnationId? responder, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
