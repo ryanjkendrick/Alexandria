@@ -356,16 +356,19 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    has received (rule I-10): an older instance of the peer, left running beside a newer one, is not
    enough, gives no high-water mark once the site knows it for one (rule I-6), and is best stopped
    or cut off before the restore begins. Where the peer's current incarnation is lost for good, the
-   restore is made again with the acknowledgement that the peer is out of reach, or the peer is
-   restored and its new instance answers. If the peer is **unreachable**, or refuses the restore as
-   not registered (rule K-4), the operator may open the site in **degraded** mode with replay
-   pending: with a fresh incarnation and last-writer-wins this is equivalent to an ordinary
-   partition and converges when the link returns, with the retired incarnation's fence rising at
-   that point to cover what the peer had received; only the pruned-history check (step 3) must still
-   pass before replication resumes. A restore that learns during its replay that its new incarnation
-   is already retired, because a later restore of the same site superseded it, does not open: it is
-   fenced (rule I-8), stays at its replay step refused as read-only, and completing it again answers
-   the same.
+   restore is made again, with the older instance stopped or cut off, and with the acknowledgement
+   that the peer is out of reach, or the peer is restored and its new instance answers. This holds
+   also for a restore that was given the acknowledgement: once the peer's current incarnation has
+   reported to it, it waits for that one and does not open degraded, unless it holds no row of the
+   peer's site and an older instance is the last to answer. If the peer is **unreachable**, or
+   refuses the restore as not registered (rule K-4), the operator may open the site in **degraded**
+   mode with replay pending: with a fresh incarnation and last-writer-wins this is equivalent to an
+   ordinary partition and converges when the link returns, with the retired incarnation's fence
+   rising at that point to cover what the peer had received; only the pruned-history check (step 3)
+   must still pass before replication resumes. A restore that learns during its replay that its new
+   incarnation is already retired, because a later restore of the same site superseded it, does not
+   open: it is fenced (rule I-8), stays at its replay step refused as read-only, and completing it
+   again answers the same.
 
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
 through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
@@ -402,8 +405,10 @@ to have it register the site. So does a peer of which only an instance answers t
 to be an older one (rule I-6): stop that instance, or cut it off, and enable once the current one is
 in reach. Where the current one is lost for good, back the site up as it stands, since no earlier
 backup holds what was written while it was isolated, and restore that backup with `--rejoin` and the
-acknowledgement. The same is the way out for a site that was enabled and then waits for an instance
-that is lost. **A known limit:** an isolated site serves nothing, so two sites that are both open
+acknowledgement. An acknowledgement given with a restore without `--rejoin` counts for nothing, also
+at a later enable (rule I-6). For a site that was enabled and then waits for an instance that is
+lost, the way out is the same: a backup of the site as it stands, restored with `--rejoin` and the
+acknowledgement. **A known limit:** an isolated site serves nothing, so two sites that are both open
 isolated cannot be enabled, each needing the other to answer; and two sites that are both rejoining
 wait on each other in the same way. The way out is to restore one of them with `--rejoin` and the
 acknowledgement that its peer is out of reach. A restore that waits for its peer should say why; the
