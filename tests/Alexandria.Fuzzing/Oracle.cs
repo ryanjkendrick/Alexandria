@@ -65,6 +65,9 @@ public sealed class RunReport
     /// <summary>What the product reached at steps after the comparison of product and model stopped: kept as a second figure, it meets no floor (R1).</summary>
     public Coverage UncomparedCoverage { get; } = new();
 
+    /// <summary>The same of the model, which goes on under its own checks: what excused a state there is read here.</summary>
+    public Coverage UncomparedModelCoverage { get; } = new();
+
     /// <summary>The steps at which product and model were compared.</summary>
     public int StepsCompared { get; set; }
 
@@ -741,6 +744,7 @@ public static partial class Oracle
                 else
                 {
                     report.UncomparedCoverage.Add(coverage);
+                    report.UncomparedModelCoverage.Add(modelCoverage);
                 }
 
                 if (_done.Count == 0 || !ReferenceEquals(_done[^1], step))
