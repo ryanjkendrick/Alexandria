@@ -224,6 +224,136 @@ public sealed class OlderInstanceTests
         Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
     }
 
+    // The backup knows nothing of the current instance, and neither does the older one, so its answer is one to the enabling.
+    // In the second history that answer names a later incarnation of A, and the mark is taken in the fresh adoption.
+    // Catches: the mark of an enabling left out of what is pending again, so that the restore opens whole on the older
+    // instance's mark and the current one's report, without what that one wrote.
+    [SubjectTheory(Subjects.MarkOfAnOlderInstance, "I-6", "I-5", "I-7", "146")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_mark_that_an_enabling_took_from_the_older_instance_is_pending_again_once_the_current_one_is_known(bool adoptsAfresh)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var ofBoth = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "both", "Both hold it"))).Last();
+        var (current, written) = await RestoredAndWriting(w);
+        await w.Cut(w.A, w.B);
+        await w.Cut(w.A, current);
+        var a2 = await IsolatedAssertOpen(w, backup);
+        var first = (await w.Replication(a2)).CurrentIncarnation;
+        if (adoptsAfresh)
+        {
+            await w.Elapse(TimeSpan.FromMinutes(1));
+            await InstanceBesideHeardOfBy(w, backup, w.B);
+        }
+
+        await w.Heal(a2, w.B);
+        var enabled = await w.Act(new EnableReplication(a2) { StopBeforeReplay = true });
+        Assert.Null(enabled.Refusal);
+        Assert.Equal(adoptsAfresh, (await w.Replication(a2)).CurrentIncarnation != first);
+        Assert.Equal(ofBoth.Coordinates.Sequence, (await w.Replication(a2)).HighWaterMark[ofBoth.Coordinates.Stream]);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.NotNull(await w.StoredChange(a2, ofBoth));
+
+        await HandshakeAlone(w, a2, current);
+
+        Assert.Empty((await w.Replication(a2)).HighWaterMark);
+        await CompleteAssertNotOpened(w, a2, written, acknowledged: false);
+        await OpensOnceTheCurrentInstanceHasServedIt(w, a2, current, written);
+    }
+
+    // The restore has all that the older instance's mark asks for, and the mark says nothing of the stream that the current
+    // one writes. That one has pruned what it wrote, which the lost A had acknowledged. Its handshake shows both that the mark
+    // is an older instance's and what it has pruned: what it says of incarnations is merged first, so the mark is pending when
+    // the restore asks what it needs, and it then needs any stream.
+    // Catches: the check made on the mark as it was given; a restore left to replay for good for what nobody can serve it.
+    [SubjectFact(Subjects.MarkOfAnOlderInstance, "I-7", "I-6", "I-5", "146")]
+    public async Task The_handshake_that_makes_the_mark_pending_again_stops_the_restore_for_what_the_current_instance_has_pruned_of_its_own_stream()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var ofBoth = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "both", "Both hold it"))).Last();
+        var (current, written) = await RestoredAndPruned(w);
+        var a2 = await RestoredAssertAdopted(w, backup, acknowledged: false);
+        await HeardOf(w, a2, w.B);
+        Assert.Equal((RestoreStep.Replaying, null), await Completed(w, a2));
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        var replayed = await w.Replication(a2);
+        Assert.Equal(ofBoth.Coordinates.Sequence, replayed.HighWaterMark[ofBoth.Coordinates.Stream]);
+        AssertSetup(
+            replayed.HighWaterMark.All(m => m.Value.Value == 0 || replayed.CursorOf(m.Key)?.Received >= m.Value), "the restore to have received everything up to its mark");
+        AssertSetup(!replayed.HighWaterMark.ContainsKey(written.Coordinates.Stream), "the mark to say nothing of the current instance's stream");
+
+        await HandshakeAlone(w, a2, current);
+
+        var stopped = await w.Replication(a2);
+        Assert.Equal((RestoreStep.PrunedHistory, SiteMode.Maintenance), (stopped.RestoreStep, stopped.Mode));
+        Assert.Empty(stopped.HighWaterMark);
+        (await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory);
+        Assert.Equal((RestoreStep.PrunedHistory, null), await Completed(w, a2));
+    }
+
+    /// <summary>How the seed stands to the instance that exported it, and what the peer's current one can serve.</summary>
+    public enum SeedOfAnOlderInstance
+    {
+        /// <summary>The site learns by the current instance's handshake that its exporter is the older one.</summary>
+        LearnedLater,
+
+        /// <summary>The exporter knows that it is retired, and says so in its answer to the load's call.</summary>
+        KnownAtTheLoad,
+
+        /// <summary>As <see cref="LearnedLater"/>, and the current instance has pruned what it wrote.</summary>
+        LearnedLaterWithHistoryPruned,
+    }
+
+    // The exporter wrote a project after the seed, so the mark is above what the seed holds. The current instance has written
+    // since, and is in reach of the completion: a mark that were pending would be taken from it, and would keep the seed closed.
+    // Catches: the rule of a restore read as one of a seed: the mark shown no more, asked for again at the completion, or
+    // taken as pending where the check asks what the replay needs, which stops the seed for a stream its mark says nothing of.
+    [SubjectTheory(Subjects.MarkOfAnOlderInstance, "I-6", "I-7", "146")]
+    [InlineData(SeedOfAnOlderInstance.LearnedLater)]
+    [InlineData(SeedOfAnOlderInstance.KnownAtTheLoad)]
+    [InlineData(SeedOfAnOlderInstance.LearnedLaterWithHistoryPruned)]
+    public async Task A_seed_keeps_the_mark_of_the_older_instance_that_exported_it_and_opens_on_it(SeedOfAnOlderInstance history)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var seed = await w.ExportSeed(w.B);
+        var ofBoth = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "both", "Both hold it"))).Last();
+        var (current, written) = history == SeedOfAnOlderInstance.LearnedLaterWithHistoryPruned ? await RestoredAndPruned(w) : await RestoredAndWriting(w);
+        if (history == SeedOfAnOlderInstance.KnownAtTheLoad)
+        {
+            await HandshakeAlone(w, w.A, current);
+            await TellsItThatItIsRetired(w, w.B);
+        }
+
+        await w.Cut(w.A, current);
+        await w.Heal(w.A, w.B);
+        var seeded = await w.SeedFrom(seed, w.A, stop: true);
+        var a2 = seeded.Instance;
+        AssertSetup(seeded.Step == RestoreStep.Adopted, $"the seed to stop before its replay ({seeded.Step})");
+        var ofTheCurrent = (await w.Replication(current)).CurrentIncarnation;
+        AssertSetup(
+            (await w.Replication(a2)).IncarnationOf(ofTheCurrent) is { IsCurrent: true } == (history == SeedOfAnOlderInstance.KnownAtTheLoad),
+            "the seeded site to know of the current instance only where the exporter told it");
+        var mark = (await w.Replication(a2)).HighWaterMark;
+        Assert.Equal(ofBoth.Coordinates.Sequence, mark[ofBoth.Coordinates.Stream]);
+        Assert.DoesNotContain(mark, m => m.Key == written.Coordinates.Stream && m.Value.Value > 0);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        await HeardOf(w, a2, current);
+
+        var after = await w.Replication(a2);
+        Assert.True(after.IncarnationOf(ofTheCurrent)?.IsCurrent);
+        Assert.NotEqual(RestoreStep.PrunedHistory, after.RestoreStep);
+        Assert.Equal(mark, after.HighWaterMark);
+        Assert.Equal((RestoreStep.Open, null), await Completed(w, a2));
+        Assert.Null(await w.StoredChange(a2, written));
+        Assert.Equal((SiteMode.Open, mark), ((await w.Replication(a2)).Mode, (await w.Replication(a2)).HighWaterMark));
+    }
+
     // ---- An enabling -----------------------------------------------------------------------------------
 
     // Catches: an enabling that the older instance's word lets go ahead; one that stays refused once the current instance
@@ -395,6 +525,32 @@ public sealed class OlderInstanceTests
         (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
     }
 
+    // The exporter has pruned a project that it wrote after the seed, and knows that it is retired, so its answer to the load's
+    // call says both. A seed's mark is the exporter's, whichever instance that is, and the exporter cannot serve what lies below it.
+    // Catches: the check of a seed passing over what an older instance has pruned, as a restore's does: the seed would replay
+    // for good.
+    [SubjectFact(Subjects.PrunedByAnOlderInstance, "I-7", "I-6", "146")]
+    public async Task What_the_older_instance_has_pruned_of_its_own_stream_stops_the_seed_that_it_exported()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var seed = await w.ExportSeed(w.B);
+        var pruned = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "pruned", "Pruned by the older instance"))).Last();
+        await w.Settle();
+        var current = await RestoredBesideAssertOpen(w, w.B);
+        await w.Elapse(PastTheAge);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == pruned.Id), "the older instance to prune the project");
+        await HandshakeAlone(w, w.A, current);
+        await TellsItThatItIsRetired(w, w.B);
+
+        var seeded = await w.SeedFrom(seed, w.A);
+
+        Assert.Equal(RestoreStep.PrunedHistory, seeded.Step);
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Replication(seeded.Instance)).RestoreStep);
+        (await w.Report(seeded.Instance)).AssertAlertActive(AlertKind.PrunedHistory);
+    }
+
     // ---- What stays as it was --------------------------------------------------------------------------
 
     // B knows that it is retired when it exports the seed, so the seed's own rows say which instance is the older one.
@@ -446,6 +602,25 @@ public sealed class OlderInstanceTests
     {
         var current = await RestoredBesideAssertOpen(w, w.B);
         return (current, (await w.ActAssertCommitted(new CreateProject(current, w.Admin, "since", "Since the backup"))).Last());
+    }
+
+    /// <summary>
+    /// As <see cref="RestoredAndWriting"/>. A, which goes on running, has acknowledged what the restored instance wrote, which has
+    /// then pruned it. B hears nothing of that one. A reaches neither of them from then on.
+    /// </summary>
+    private static async Task<(SiteRef Current, ChangeRef Written)> RestoredAndPruned(SpecWorld w)
+    {
+        var (current, written) = await RestoredAndWriting(w);
+        await w.Cut(w.A, w.B);
+        for (var i = 0; i < 2; i++)
+        {
+            (await w.Pull(w.A, current)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        await w.Elapse(PastTheAge);
+        AssertSetup((await w.RunJob(current, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == written.Id), "the current instance to prune what it wrote");
+        await w.Cut(w.A, current);
+        return (current, written);
     }
 
     /// <summary>A backup of A that knows the current instance of B, which is out of reach of A from then on. The older one is in reach.</summary>
