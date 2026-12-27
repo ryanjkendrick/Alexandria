@@ -1,10 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
-using Alexandria.Simulation.Hosting;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Sites;
-using Microsoft.Data.Sqlite;
-using Npgsql;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -38,7 +35,7 @@ public sealed class JudgingPartsTests
         Assert.All(await b.Read(r => r.Buffer(Cancel)), e => Assert.Equal(BufferReason.ClockSkew, e.Reason));
 
         // The transactions: the handshake's, or the one that raises the clock and the first part; and then the purge's.
-        b.Transactions.At(byTheOverride ? 3 : 2, () => HasGoneBack(b.ConnectionString));
+        b.Transactions.At(byTheOverride ? 3 : 2, b.HasGoneBack);
         if (byTheOverride)
         {
             var accepted = (await b.Site.AcceptSkew(admin, DirectSite.SiteA, Cancel)).AssertCommitted();
@@ -58,15 +55,34 @@ public sealed class JudgingPartsTests
         Assert.Contains(await b.Read(r => r.Buffer(Cancel)), e => e.Reason == BufferReason.ClockSkew);
     }
 
-    // As another transaction of the instance would record it, on a connection of its own.
-    private static void HasGoneBack(string connectionString)
+    // T-6 (decision 142): "A failure that is not of the store is a fault of the build and is not turned into that answer, and
+    // a cancellation or a stop is let out as it is; what is committed stands in each case." The shared contract makes no
+    // such failure. The next exchange judges what the override accepted, without another.
+    // Catches: every failure after the override's first transaction answered with "accepted", so that a fault of the build
+    // shows nowhere, or a stop goes on.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failure_after_the_overrides_acceptance_that_is_not_of_the_store_comes_out_as_it_is_and_what_is_committed_stands(bool aStop)
     {
-        using System.Data.Common.DbConnection connection = TestDatabases.OnPostgreSql
-            ? new NpgsqlConnection(connectionString)
-            : new SqliteConnection(connectionString);
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE \"SiteState\" SET \"GoneBack\" = TRUE";
-        Assert.Equal(1, command.ExecuteNonQuery());
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        a.Clock.Advance(TimeSpan.FromHours(1));
+        (await a.Site.CreateLabel(admin, "ahead", Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        Assert.NotEmpty(await b.Read(r => r.Buffer(Cancel)));
+        Exception thrown = aStop ? new OperationCanceledException("The site stops.") : new InvalidOperationException("A fault of the build.");
+        b.Transactions.At(2, () => throw thrown);
+
+        var came = await Record.ExceptionAsync(() => b.Site.AcceptSkew(admin, DirectSite.SiteA, Cancel));
+
+        Assert.Same(thrown, came);
+        Assert.NotEmpty(await b.Read(r => r.Buffer(Cancel)));
+        Assert.Contains((await b.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.SkewAccepted);
+
+        await b.PullFrom(a);
+
+        Assert.Empty(await b.Read(r => r.Buffer(Cancel)));
     }
 }

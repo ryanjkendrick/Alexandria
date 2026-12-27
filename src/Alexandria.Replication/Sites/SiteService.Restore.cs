@@ -83,7 +83,11 @@ public sealed partial class SiteService
     /// with no peer does, with nothing to replay. A site that is not opened isolated asks its peer
     /// nothing either: a refused enable changes nothing, so no answer, a deregistered refusal among
     /// them, is heard or recorded (the contract; finding 150). The check under the exclusion stays
-    /// the last word.
+    /// the last word. A refusal as deregistered fences the open site at once, with its alert. An answer ends
+    /// that alert, and that of a refusal as not registered where the peer's current incarnation gives it,
+    /// and leaves the fence, whether the site is enabled, stops at pruned history or has gone back. One
+    /// refused at its fresh adoption records nothing, and neither does one whose peer has not registered the
+    /// site, which the answer tells apart from a peer out of reach (K-4, K-2; decisions 142 and 143).
     /// </summary>
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
@@ -93,13 +97,13 @@ public sealed partial class SiteService
             return await _transactions.Run(new EnableTransaction(this, null), cancellationToken);
         }
 
-        var (call, deregistered) = await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
-        if (deregistered)
+        var asked = await LeftWithNoPeer(cancellationToken) ? PeerCall.NotMade : await AskIncarnations(peer, cancellationToken);
+        if (asked.Deregistered)
         {
             await _transactions.Run(new DeregisteredRefusal(null), cancellationToken);
         }
 
-        return await _transactions.Run(new EnableTransaction(this, call), cancellationToken);
+        return await _transactions.Run(new EnableTransaction(this, asked), cancellationToken);
     }
 
     /// <summary>The open check (step 5), with no peer to ask; see <see cref="CompleteRestore(IPeerLink?, CancellationToken)"/>.</summary>
@@ -115,7 +119,11 @@ public sealed partial class SiteService
     /// acknowledgement. An instance that learned during its replay that its incarnation is retired
     /// does not open: it answers replaying, refused as read-only for that reason, however often it is
     /// completed (I-8). One that has stopped, gone back or at pruned history, asks its peer nothing and stores
-    /// nothing (I-6, K-2; decision 140).
+    /// nothing (I-6, K-2; decision 140). What the peer answers the call is recorded whatever becomes of the
+    /// attempt: a refusal as deregistered with its fence and its alert, and any answer by ending the alert
+    /// (K-4; decisions 142 and 143). Where the peer's answer asks for a fresh adoption and that is refused, the
+    /// restore answers replaying, with the refusal, and does not open, degraded neither: its mark stays
+    /// pending, and the next completion asks again (I-6).
     /// </summary>
     public async Task<RestoreProgress> CompleteRestore(IPeerLink? peer, CancellationToken cancellationToken = default)
     {
@@ -142,14 +150,15 @@ public sealed partial class SiteService
         else if (state is { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } && peer is not null
             && !await LeftWithNoPeer(cancellationToken))
         {
-            var (call, deregistered) = await AskIncarnations(peer, cancellationToken);
-            if (deregistered)
+            var asked = await AskIncarnations(peer, cancellationToken);
+            if (asked.Deregistered)
             {
                 await _transactions.Run(new DeregisteredRefusal(null), cancellationToken);
             }
-            else if (call is not null)
+            else if (asked.Answer is { } answer
+                && await _transactions.Run(new CaptureMarkTransaction(this, answer), cancellationToken) is { } refusedAfresh)
             {
-                await _transactions.Run(new CaptureMarkTransaction(this, call), cancellationToken);
+                return refusedAfresh;
             }
         }
 
@@ -167,8 +176,8 @@ public sealed partial class SiteService
     /// </summary>
     private async Task<RestoreProgress> Adopt(IPeerLink? peer, CancellationToken cancellationToken)
     {
-        var (call, deregistered) = peer is null || await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
-        return await _transactions.Run(new AdoptTransaction(this, call, deregistered), cancellationToken);
+        var asked = peer is null || await LeftWithNoPeer(cancellationToken) ? PeerCall.NotMade : await AskIncarnations(peer, cancellationToken);
+        return await _transactions.Run(new AdoptTransaction(this, asked.Answer, asked.Deregistered), cancellationToken);
     }
 
     /// <summary>
@@ -188,31 +197,47 @@ public sealed partial class SiteService
     /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
     /// or the link or the answer fails, which is a transport's failure and so a peer out of reach
     /// (I-6). A refusal as deregistered is said apart: the load treats that peer as one it cannot
-    /// reach, and the site is fenced by the refusal from the moment it opens (K-4).
+    /// reach, and the site is fenced by the refusal from the moment it opens (K-4). So is one as not
+    /// registered, which is a peer out of reach to all but what an enabling tells its caller (K-4).
     /// </summary>
-    private async Task<(IncarnationCall? Call, bool Deregistered)> AskIncarnations(IPeerLink peer, CancellationToken cancellationToken)
+    private async Task<PeerCall> AskIncarnations(IPeerLink peer, CancellationToken cancellationToken)
     {
         try
         {
             var answer = await peer.Send(new IncarnationsRequest(_environment.WallClock.GetUtcNow()).ToBytes(), cancellationToken);
             return (answer is null ? null : ReplicationMessage.TryFromBytes(answer)) switch
             {
-                IncarnationsAnswer incarnations => (
-                    new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow())
+                IncarnationsAnswer incarnations => new PeerCall
+                {
+                    Answer = new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow())
                     {
                         Responder = incarnations.Responder,
                         Reporter = incarnations.Reporter,
                         UnknownStreams = incarnations.UnknownStreams,
                     },
-                    false),
-                RefusedAnswer { Reason: RefusalReason.Deregistered } => (null, true),
-                _ => (null, false),
+                },
+                RefusedAnswer { Reason: RefusalReason.Deregistered } => new PeerCall { Deregistered = true },
+                RefusedAnswer { Reason: RefusalReason.NotRegistered } => new PeerCall { Failure = PeerCallFailure.NotRegistered },
+                _ => new PeerCall { Failure = PeerCallFailure.Unreachable },
             };
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            return (null, false);
+            return new PeerCall { Failure = PeerCallFailure.Unreachable };
         }
+    }
+
+    /// <summary>What the read-only incarnation call came to: an answer, a refusal as deregistered, or a peer out of reach and why.</summary>
+    private sealed record PeerCall
+    {
+        /// <summary>No call: there was no peer to ask.</summary>
+        public static PeerCall NotMade { get; } = new();
+
+        public IncarnationCall? Answer { get; init; }
+
+        public bool Deregistered { get; init; }
+
+        public PeerCallFailure? Failure { get; init; }
     }
 
     /// <summary>
@@ -220,7 +245,8 @@ public sealed partial class SiteService
     /// the exclusion as for a refusal in an exchange: the site is fenced read-only from then on, or
     /// from the moment it opens, until an exchange with that peer completes. A restore's or an
     /// enable's peer is the one its call reached; phase 0 has one, so every registered peer is marked
-    /// (<paramref name="only"/> names one where it is known).
+    /// (<paramref name="only"/> names one where it is known). An instance found gone back while the refusal
+    /// was on its way records nothing of it, as in an exchange (K-4, I-10; decision 143).
     /// </summary>
     private sealed class DeregisteredRefusal(SiteId? only) : ISiteTransaction<bool>
     {
@@ -228,7 +254,13 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            if (!await MarkDeregistered(writer, only, cancellationToken) && await writer.State(cancellationToken) is { } state)
+            var state = await writer.State(cancellationToken);
+            if (state?.GoneBack == true)
+            {
+                return TransactionEnd<bool>.RolledBack(false);
+            }
+
+            if (!await MarkDeregistered(writer, only, cancellationToken) && state is not null)
             {
                 await writer.Put(WithoutPeerRowDeregistered(state), cancellationToken);
             }
@@ -262,13 +294,17 @@ public sealed partial class SiteService
         state with { FencedAsDeregisteredWithoutPeerRow = true, LastAnsweredDeregisteredWithoutPeerRow = true };
 
     /// <summary>
-    /// K-4 at a restore's or a seed's incarnation call, an isolated restore's included (contract step
-    /// 1): an answer is an answer of another kind than the deregistered refusal, so it ends that
-    /// refusal's alert, on the answering peer's row or, where none is held, on the state, and lifts
-    /// no fence, which only a completed exchange lifts. As in an exchange, any instance's answer
-    /// counts, an old instance's included (decision 58, finding 151). Returns the state to write.
+    /// K-4 at the read-only incarnation call, of a load, a completion, a start or an enabling: an answer
+    /// is an answer of another kind than a refusal. It ends the alert of a refusal as deregistered, on the
+    /// answering peer's row or, where none is held, on the state, and lifts no fence, which only a
+    /// completed exchange lifts. As in an exchange, any instance's answer counts there, an old instance's
+    /// included (decision 58, finding 151). The alert of a refusal as not registered ends only where the
+    /// answer is credited to the peer's current incarnation, as one in an exchange is (K-1; decision 142).
+    /// Returns the state to write. It is called on every path of an attempt whose call was answered,
+    /// before what became of the attempt is written, but for an enabling refused at its fresh adoption
+    /// (K-2; decision 143); the stop of an instance that has gone back ends both alerts for itself.
     /// </summary>
-    private static async Task<SiteStateRow> EndDeregisteredAlert(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
+    private static async Task<SiteStateRow> EndAlertOfRefusal(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
     {
         if (call.Responder is not { } responder)
         {
@@ -277,7 +313,8 @@ public sealed partial class SiteService
 
         if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == responder) is { } row)
         {
-            if (row.LastError == PeerError.Deregistered)
+            if (row.LastError == PeerError.Deregistered
+                || (row.LastError == PeerError.NotRegistered && await Credited(writer, call, responder, cancellationToken)))
             {
                 await writer.Put(row with { LastError = null }, cancellationToken);
             }
@@ -287,6 +324,17 @@ public sealed partial class SiteService
 
         return state with { LastAnsweredDeregisteredWithoutPeerRow = false };
     }
+
+    /// <summary>
+    /// Whether the answer to the call is credited to the peer's current incarnation, as this site knows it
+    /// with what the answer says merged: as <see cref="CreditedToCurrent"/>, for an answer of which nothing
+    /// may have been merged yet. Of a peer whose site row is not held, no incarnation is known and any
+    /// named one counts.
+    /// </summary>
+    private static async Task<bool> Credited(ISiteReader reader, IncarnationCall call, SiteId responder, CancellationToken cancellationToken) =>
+        call.Reporter is not null
+        && (await reader.Find<SiteRow>(new EntityId(responder.Value), cancellationToken) is null
+            || await GoneBackCheck.FromPeersCurrent(reader, responder, call.Reporter, call.Incarnations, cancellationToken));
 
     /// <summary>What the incarnation call brought: the peer's incarnations, and its wall clock beside this site's when it arrived.</summary>
     private sealed record IncarnationCall(IReadOnlyList<ReportedIncarnation> Incarnations, DateTimeOffset PeerWallClock, DateTimeOffset OwnWallClock)
@@ -323,7 +371,7 @@ public sealed partial class SiteService
             var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken);
             if (verdict.GoneBack)
             {
-                var stopped = state with { GoneBack = true, GoneBackPeer = call.Responder, AdoptionRefusal = null };
+                var stopped = await GoneBackCheck.Stopped(writer, state with { AdoptionRefusal = null }, call.Responder, cancellationToken);
                 await writer.Put(stopped, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stopped, counter), null);
             }
@@ -344,6 +392,7 @@ public sealed partial class SiteService
         if (!fresh && !isSeed && state.Rejoin
             && call is not null && (await Unservable(writer, counter, self, call, null, cancellationToken)).Count != 0)
         {
+            state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
             await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder, AdoptionRefusal = null }, cancellationToken);
             return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true }, null);
         }
@@ -388,6 +437,7 @@ public sealed partial class SiteService
             var refusal = SiteRules.RefusalOf(decision.Refusal!.Value);
             if (fresh)
             {
+                // Nothing is written: an enabling records nothing of it, and a completion what it says itself.
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = refusal });
             }
 
@@ -399,6 +449,12 @@ public sealed partial class SiteService
             if (deregistered && !await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
             {
                 state = WithoutPeerRowDeregistered(state);
+            }
+
+            // K-4 (decision 143): so is an answer, which ends the alert though nothing is adopted.
+            if (call is not null)
+            {
+                state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
             }
 
             // Nothing replicated is written; the refusal is kept, so the open check can answer it.
@@ -535,8 +591,8 @@ public sealed partial class SiteService
         // site whose row it does not hold teaches it nothing until the row arrives.
         if (call is not null)
         {
-            await IncarnationMerge.Merge(new ApplyContext(writer, candidate, cancellationToken), self, reported.Where(i => i.Site != self));
-            state = await EndDeregisteredAlert(writer, call, state, cancellationToken);
+            await MergeOtherSites(writer, candidate, self, call, cancellationToken);
+            state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
         }
 
         // The high-water mark the replay drains to, captured now (step 4). A restore that rejoins
@@ -566,6 +622,19 @@ public sealed partial class SiteService
             new RestoreProgress(RestorePhase.Adopted) { Incarnation = adopted },
             stamp.Complete(runTime));
     }
+
+    /// <summary>
+    /// I-5 (decision 145): what the answer to the read-only incarnation call says of the incarnations of
+    /// every site but this one, merged as an exchange merges it, or kept where this site holds no row of
+    /// that site: by an adoption made on the answer, by a completion that the answer does not stop, one
+    /// refused at its fresh adoption included, and by an enabling that is not refused. So this site knows
+    /// from then on which instance of its peer gave the mark and the report it kept, and an older one that
+    /// answers later is known as that (I-10). What the answer says of this site's own incarnations only an
+    /// adoption made on it takes in; anything else judges it as if it were merged, and learns it at its next
+    /// exchange.
+    /// </summary>
+    private static Task<bool> MergeOtherSites(ISiteWriter writer, SiteCounter counter, SiteId self, IncarnationCall call, CancellationToken cancellationToken) =>
+        IncarnationMerge.Merge(new ApplyContext(writer, counter, cancellationToken), self, call.Incarnations.Where(i => i.Site != self));
 
     /// <summary>
     /// The high-water mark of a replay (step 4, I-7): every stream to the highest sequence some
@@ -731,7 +800,12 @@ public sealed partial class SiteService
     private static Hlc? LoadedLastHlc(Hlc? taken, SiteRow? own) =>
         own is { CurrentIncarnationHlc: var adoption } && (taken is not { } last || adoption > last) ? adoption : taken;
 
-    /// <summary>Step 2 after a load, under the exclusion: once, and only after a load.</summary>
+    /// <summary>
+    /// Step 2 after a load, under the exclusion: once, and only after a load. An attempt that finds the site
+    /// adopted by another adopts nothing, and what the peer answered its call is recorded all the same (K-4):
+    /// an answer as the answer to a completion's call is (<see cref="CaptureMarkTransaction"/>), whether or not a
+    /// mark is pending; and a refusal as deregistered with its fence and its alert.
+    /// </summary>
     private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered) : ISiteTransaction<RestoreProgress>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -747,10 +821,27 @@ public sealed partial class SiteService
 
             // Starting the service and completing the restore each read that the site is loaded, before the
             // exclusion, and each attempts the adoption; the one that comes second finds it adopted here, and
-            // adopts nothing: it reports where the site stands, and its caller goes on from there.
+            // adopts nothing: it reports where the site stands, and its caller goes on from there. The one that
+            // came first may have reached nobody, so what the peer answered this one's call is not dropped.
             if (counter.Incarnation is not null || state?.RestorePhase != RestorePhase.Loaded)
             {
-                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
+                if (deregistered)
+                {
+                    var recorded = await new DeregisteredRefusal(null).UnderExclusion(writer, counter, cancellationToken);
+                    return new TransactionEnd<RestoreProgress>(Progress(state, counter), recorded.Commit, recorded.Counter);
+                }
+
+                if (call is null)
+                {
+                    return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
+                }
+
+                var captured = await new CaptureMarkTransaction(site, call).UnderExclusion(writer, counter, cancellationToken);
+                await writer.Flush(cancellationToken);
+                var stands = await writer.State(cancellationToken);
+                var progress = captured.Result
+                    ?? (stands?.GoneBack == true ? GoneBackProgress(stands, counter) : Progress(stands, captured.Counter ?? counter) with { PrunedHistory = StoppedAtPrunedHistory(stands) });
+                return new TransactionEnd<RestoreProgress>(progress, captured.Commit, captured.Counter);
             }
 
             if (state.GoneBack)
@@ -775,7 +866,7 @@ public sealed partial class SiteService
     /// time that awaits corroboration on the peer's clock in the call's answer, as the fresh
     /// adoption's guard does (T-5, decisions 84 and 85).
     /// </summary>
-    private sealed class EnableTransaction(SiteService site, IncarnationCall? call) : ISiteTransaction<RestoreProgress>
+    private sealed class EnableTransaction(SiteService site, PeerCall? asked) : ISiteTransaction<RestoreProgress>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -798,10 +889,11 @@ public sealed partial class SiteService
                     Progress(state, counter) with { Refusal = WriteRefusal.Invalid, PrunedHistory = stoppedAtPrunedHistory });
             }
 
+            var call = asked?.Answer;
             var reported = call?.Incarnations ?? [];
             if (call is null && !NoPeerLeft(await writer.Peers(cancellationToken)))
             {
-                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
+                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = asked?.Failure });
             }
 
             // I-10: the answer to the enable's call is compared with this site's log before anything
@@ -814,7 +906,7 @@ public sealed partial class SiteService
                 var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken);
                 if (verdict.GoneBack)
                 {
-                    var stoppedGoneBack = state with { GoneBack = true, GoneBackPeer = call.Responder, RestorePhase = RestorePhase.Replaying };
+                    var stoppedGoneBack = await GoneBackCheck.Stopped(writer, state with { RestorePhase = RestorePhase.Replaying }, call.Responder, cancellationToken);
                     await writer.Put(stoppedGoneBack, cancellationToken);
                     return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
                 }
@@ -828,6 +920,7 @@ public sealed partial class SiteService
             // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
             if (call is not null && (await Unservable(writer, counter, self, call, stream, cancellationToken)).Count != 0)
             {
+                state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
                 var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder };
                 await writer.Put(stopped, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(Progress(stopped, counter) with { PrunedHistory = true }, null);
@@ -846,6 +939,15 @@ public sealed partial class SiteService
             if (call is not null && await Superseded(writer, self, stream, call.Incarnations, cancellationToken))
             {
                 return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
+            }
+
+            // I-5 (decision 145): an enabling that is not refused merges what the answer says of the other
+            // sites' incarnations, as the adoption above does; what it says of this site's own it leaves to
+            // the next exchange.
+            if (call is not null)
+            {
+                await MergeOtherSites(writer, counter, self, call, cancellationToken);
+                state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
             }
 
             var mark = await CaptureMark(writer, reported, stream, cancellationToken);
@@ -882,23 +984,30 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// The high-water mark of a restore whose peer was out of reach at its adoption, captured once
-    /// the peer answers, after the checks enabling makes: step 3, which stops the restore if the
+    /// What the peer answered the call of a completion that found the restore adopted: first of all compared with
+    /// this site's log (I-10). It gives the high-water mark of a restore whose peer was out of reach at its
+    /// adoption, captured once the peer answers, after the checks enabling makes: step 3, which stops the restore if the
     /// peer cannot serve it; and, where the peer now holds an incarnation of this site adopted above
     /// the one this restore adopted out of reach, a fresh adoption with the peer's HLCs merged, so
     /// that a restore that adopted on a slow clock does not lose the contest and fence itself
-    /// before it opens (I-5, I-6; lead's ruling).
+    /// before it opens (I-5, I-6; lead's ruling). One that a pull has told that it is retired adopts
+    /// nothing afresh and stays retired (I-6, I-8). The end of the alert of a refusal is recorded on every
+    /// path (K-4; decision 142). Returns nothing where the open check is to say where the restore stands; and
+    /// where the fresh adoption is refused, that it replays, with the refusal, its mark left pending, which
+    /// is recorded with what the answer brought (I-6; decision 143). Where the answer does not stop it, what
+    /// it says of the other sites' incarnations is merged (I-5; decision 145). Where another attempt has left no
+    /// mark to capture while the call was on its way, the rest of this holds still (<see cref="WithoutMark"/>).
     /// </summary>
-    private sealed class CaptureMarkTransaction(SiteService site, IncarnationCall call) : ISiteTransaction<bool>
+    private sealed class CaptureMarkTransaction(SiteService site, IncarnationCall call) : ISiteTransaction<RestoreProgress?>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        public async Task<TransactionEnd<RestoreProgress?>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             var state = await writer.State(cancellationToken);
-            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, GoneBack: false, PrunedHistory: false } || counter?.Stream is not { } stream)
+            if (state is not { GoneBack: false } || counter?.Stream is not { } stream)
             {
-                return TransactionEnd<bool>.RolledBack(false);
+                return TransactionEnd<RestoreProgress?>.RolledBack(null);
             }
 
             // I-10: the answer is compared with this site's log before anything else it brings is
@@ -906,8 +1015,15 @@ public sealed partial class SiteService
             var verdict = await GoneBackCheck.Judge(writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
             if (verdict.GoneBack)
             {
-                await writer.Put(state with { GoneBack = true, GoneBackPeer = call.Responder }, cancellationToken);
-                return TransactionEnd<bool>.Committed(false, null);
+                await writer.Put(await GoneBackCheck.Stopped(writer, state, call.Responder, cancellationToken), cancellationToken);
+                return TransactionEnd<RestoreProgress?>.Committed(null, null);
+            }
+
+            var peerClockAgrees = () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound);
+            var superseded = await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken);
+            if (state is not { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false })
+            {
+                return await WithoutMark(writer, counter, state, superseded, peerClockAgrees, cancellationToken);
             }
 
             // Decision 98: the answer heard as at a restore's adoption.
@@ -915,21 +1031,78 @@ public sealed partial class SiteService
 
             if ((await Unservable(writer, counter, site._environment.Site, call, stream, cancellationToken)).Count != 0)
             {
-                await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder }, cancellationToken);
-                return TransactionEnd<bool>.Committed(false, null);
+                // K-4: this is an answer of the peer, and the site may write until it has stopped, so it
+                // registers the peer it was pointed at first, as a handshake does that stops here. Where the
+                // answer names an incarnation of the site adopted above this one, it may not: what it wrote now
+                // would lie above its fence (I-2, I-6).
+                state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+                var (registeredFirst, stopping) = superseded
+                    ? (null, state)
+                    : await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
+                await writer.Put(stopping with { PrunedHistory = true, PrunedHistoryPeer = call.Responder }, cancellationToken);
+                return TransactionEnd<RestoreProgress?>.Committed(null, registeredFirst);
             }
 
-            if (await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken))
+            if (superseded && !await IncarnationMerge.IsFenced(writer, counter, site._environment.Site, cancellationToken))
             {
                 var adopted = await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
-                return new TransactionEnd<bool>(adopted.Result.Refusal is null, adopted.Commit, adopted.Counter);
+                if (adopted.Result.Refusal is not { } refusal)
+                {
+                    return new TransactionEnd<RestoreProgress?>(null, adopted.Commit, adopted.Counter);
+                }
+
+                // I-5 (decision 145): refused, it has adopted nothing and the answer has not stopped it.
+                await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
+                state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+                var replaying = state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
+                await writer.Put(replaying, cancellationToken);
+                return TransactionEnd<RestoreProgress?>.Committed(Progress(replaying, counter) with { Refusal = refusal }, null);
             }
 
+            await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
+            state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+
             var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
-            var (registered, captured) = await RegisterPendingPeer(
-                site, writer, counter, state, () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound), cancellationToken);
+            var (registered, captured) = await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
             await writer.Put(captured with { MarkPending = false, PrunedHistory = false, HighWaterMark = mark }, cancellationToken);
-            return TransactionEnd<bool>.Committed(true, registered);
+            return TransactionEnd<RestoreProgress?>.Committed(null, registered);
+        }
+
+        /// <summary>
+        /// An answer that comes when no mark is to be captured: another attempt adopted an isolated restore, took the
+        /// mark from another answer, or opened the restore, while this one's call was with the peer. K-2 has the
+        /// completion of an instance that is open already, or that had stopped, ask nothing and record nothing; this
+        /// one had something to complete when it asked, and was answered. So the answer ends the alert of a refusal,
+        /// "whatever becomes of the restore" (K-4); it registers the peer that a restore which rejoins has yet to
+        /// register, but for an answer that names a later incarnation of the site; it stops a replay that still needs
+        /// what the peer has pruned (I-7); and where it does not, what it says of the other sites' incarnations is
+        /// merged (I-5). At a restore that had stopped at pruned history meanwhile it ends the alert alone. No mark
+        /// is raised, and the report in it is not kept: a report of a newer instance of the peer than the one that
+        /// gave the mark would open the restore on that mark, without what the newer one holds. The next exchange
+        /// brings the report again, with what it reports of (I-10).
+        /// </summary>
+        private async Task<TransactionEnd<RestoreProgress?>> WithoutMark(
+            ISiteWriter writer, SiteCounter counter, SiteStateRow state, bool superseded, Func<bool> peerClockAgrees, CancellationToken cancellationToken)
+        {
+            var self = site._environment.Site;
+            if (StoppedAtPrunedHistory(state))
+            {
+                await writer.Put(await EndAlertOfRefusal(writer, call, state, cancellationToken), cancellationToken);
+                return TransactionEnd<RestoreProgress?>.Committed(null, null);
+            }
+
+            var stops = await ReplayNeedsWhatIsPruned(writer, state, counter, self, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
+            if (!stops)
+            {
+                await MergeOtherSites(writer, counter, self, call, cancellationToken);
+            }
+
+            state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+            var (registered, next) = superseded || !state.Rejoin
+                ? (null, state)
+                : await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
+            await writer.Put(stops ? next with { PrunedHistory = true, PrunedHistoryPeer = call.Responder } : next, cancellationToken);
+            return TransactionEnd<RestoreProgress?>.Committed(null, registered);
         }
     }
 

@@ -468,6 +468,210 @@ public sealed class RedactionTests
         Assert.Empty(await a.Store.FindText(content, Cancel));
     }
 
+    // X-5, X-7, D-9 (decision 144): a second write to a message is given the form that an expunge gives, judged by what it
+    // names itself. "Only a change that waits and that the site's build cannot read is passed over, until a build that
+    // reads it judges it"; one that was judged is given its form "whether or not that build knows the change's type". The
+    // second write names page p, which the message does not, so the message stays whole.
+    // Catches: a rejected change that keeps the text because the build was changed since; a waiting one that keeps it once
+    // it is judged; a message, or its creation, redacted on the word of a faulty change.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_expunge_reaches_a_second_write_that_the_build_does_not_know_at_once_where_it_was_judged_and_when_it_is_judged_where_it_waits(bool judged)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var text = Marker.Of("second-write-of-an-unknown-type-" + judged);
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var (other, otherRevision) = (await a.Site.CreatePage(admin, project.Id, "Other", "Text", null, null, Cancel)).AssertCommitted();
+        var (message, creation, row) = await AddMessage(a, admin, "answer", new PromptSourceRecord(otherRevision, other), "quoted");
+        await b.PullFrom(a);
+        var payload = Payload(await ChangeRow(a, creation));
+        var second = FromPeer(
+            b, 1, message, OperationKind.Update, PurgeScope.Empty,
+            payload with { Content = text, PromptSources = new ValueList<PromptSourceRecord>([new PromptSourceRecord(revision, page)]), Citations = ValueList<CitationRecord>.Empty },
+            ValueSet<EntityRef>.Empty, admin.Id);
+        var unknown = BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Message, OperationKind.Update)]) };
+        if (!judged)
+        {
+            b.Site.SetBuild(unknown);
+        }
+
+        var received = Assert.Single((await b.Site.ReceiveOutOfStream(second, Cancel)).Received);
+        Assert.Equal(judged ? ChangeDisposition.Rejected(RejectionReason.SecondWrite) : null, received.Disposition);
+        Assert.Equal(judged ? null : BufferReason.UnknownOperation, received.Buffered);
+        b.Site.SetBuild(unknown);
+
+        (await b.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+
+        Assert.Equal(judged ? StoredChangeForm.Redacted : StoredChangeForm.Whole, await FormOf(b, second));
+        b.Site.SetBuild(BuildProfile.Current);
+        await b.PullFrom(a);
+        Assert.Equal(StoredChangeForm.Redacted, await FormOf(b, second));
+        Assert.Equal(CoreJson.Serialize(ChangeDisposition.Rejected(RejectionReason.SecondWrite)), (await ChangeRow(b, second)).Disposition);
+        Assert.Empty(await b.Store.FindText(text, Cancel));
+        Assert.Equal(StoredChangeForm.Whole, await FormOf(b, creation));
+        Assert.Equal(row, await MessageRow(b, message));
+    }
+
+    // X-5: a change with the purged entity in its purge scope is a stub, "so no peer or seed is sent the content again". A
+    // message's change names in its scope its conversation, and one of a faulty build names there a page that it draws on too.
+    // Catches: the stub replaced by the redacted form of what it was made from, which is no stub; the same of a change that
+    // waited, and that has left the buffer.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_change_of_a_message_that_names_the_purged_page_in_its_scope_as_well_as_in_its_sources_stays_a_stub(bool waits)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var (message, creation, _) = await AddMessage(a, admin, "answer", new PromptSourceRecord(revision, page), "quoted");
+        var payload = Payload(await ChangeRow(a, creation));
+        var missing = new EntityRef(EntityKind.Conversation, new EntityId(Guid.CreateVersion7()));
+        var faulty = waits
+            ? FromPeer(
+                a, 1, new EntityRef(EntityKind.Message, new EntityId(Guid.CreateVersion7())), OperationKind.Create, new PurgeScope([page, missing]),
+                payload with { ConversationId = missing.Id }, new ValueSet<EntityRef>([missing]), admin.Id)
+            : FromPeer(a, 1, message, OperationKind.Update, new PurgeScope([page]), payload, ValueSet<EntityRef>.Empty, admin.Id);
+        var received = Assert.Single((await a.Site.ReceiveOutOfStream(faulty, Cancel)).Received);
+        Assert.Equal(waits ? BufferReason.MissingDependencies : null, received.Buffered);
+        Assert.Equal(StoredChangeForm.Whole, await FormOf(a, faulty));
+
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+
+        var row = await ChangeRow(a, faulty);
+        Assert.Equal((true, null), (row.IsStub, row.Payload));
+        Assert.Equal(StoredChangeForm.Stub, await FormOf(a, faulty));
+        Assert.Empty(await a.Read(r => r.Buffer(Cancel)));
+    }
+
+    // X-5, X-7: a purge finds the changes of a message by the entities they name, and the reader takes a UUID in every form it
+    // is written in, and any character of a JSON string as an escape. No build of the product writes another form than its own.
+    // Catches: a change read, judged and kept whose text a later expunge leaves in the log, and serves, because the change
+    // spelled the source in another way.
+    [Theory]
+    [InlineData("capitals", true)]
+    [InlineData("capitals", false)]
+    [InlineData("no hyphens", true)]
+    [InlineData("no hyphens", false)]
+    [InlineData("braces", true)]
+    [InlineData("hexadecimal", true)]
+    [InlineData("hexadecimal", false)]
+    [InlineData("escaped", true)]
+    [InlineData("escaped", false)]
+    public async Task An_expunge_reaches_a_change_of_a_message_however_it_spells_the_page_it_names(string spelling, bool aSecondWrite)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var text = Marker.Of($"spelled-{spelling.Replace(' ', '-')}-{aSecondWrite}");
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var (other, otherRevision) = (await a.Site.CreatePage(admin, project.Id, "Other", "Text", null, null, Cancel)).AssertCommitted();
+        var (held, creation, _) = await AddMessage(a, admin, "answer", new PromptSourceRecord(otherRevision, other), "quoted");
+        var message = aSecondWrite ? held : new EntityRef(EntityKind.Message, new EntityId(Guid.CreateVersion7()));
+        var id = page.Id.Value;
+        var spelled = spelling switch
+        {
+            "capitals" => id.ToString("D").ToUpperInvariant(),
+            "no hyphens" => id.ToString("N"),
+            "braces" => id.ToString("B"),
+            "hexadecimal" => id.ToString("X"),
+            _ => string.Concat(id.ToString("D").Select(c => $"\\u{(int)c:x4}")),
+        };
+        var canonical = FromPeer(
+            a, 1, message, aSecondWrite ? OperationKind.Update : OperationKind.Create, PurgeScope.Empty,
+            Payload(await ChangeRow(a, creation)) with
+            {
+                Content = text,
+                PromptSources = new ValueList<PromptSourceRecord>([new PromptSourceRecord(revision, page)]),
+                Citations = ValueList<CitationRecord>.Empty,
+            },
+            ValueSet<EntityRef>.Empty, admin.Id);
+        var change = canonical.WithPayload(canonical.Payload!.Replace(id.ToString("D"), spelled, StringComparison.Ordinal));
+        Assert.NotEqual(canonical.Payload, change.Payload);
+        var received = Assert.Single((await a.Site.ReceiveOutOfStream(change, Cancel)).Received);
+        Assert.Equal(aSecondWrite ? ChangeDisposition.Rejected(RejectionReason.SecondWrite) : ChangeDisposition.Applied, received.Disposition);
+        Assert.Equal((StoredChangeForm.Whole, canonical.Payload), (await FormOf(a, change), (await ChangeRow(a, change)).Payload));
+
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+
+        Assert.Equal(StoredChangeForm.Redacted, await FormOf(a, change));
+        Assert.Empty(await a.Store.FindText(text, Cancel));
+    }
+
+    // R-5: "A payload that the build cannot read (D-9) [...] [is] kept as [it] came", and an expunge passes over it until a
+    // build that reads it judges it (X-5). The page is named as this build writes it, so that the expunge finds the change.
+    // It waits for what its payload lacks, or for its type.
+    // Catches: an unreadable payload written in this build's spelling, which may drop what only a later build knows of it; the
+    // form of a change that waits unread taken from what this build makes of it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_change_of_a_message_that_the_build_cannot_read_is_kept_as_it_came(bool knowsTheType)
+    {
+        await using var a = await DirectSite.Create();
+        var admin = (await a.Site.Initialise(Cancel)).Administrator;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var (_, creation, _) = await AddMessage(a, admin, "answer", new PromptSourceRecord(revision, page), "quoted");
+        var canonical = FromPeer(
+            a, 1, new EntityRef(EntityKind.Message, new EntityId(Guid.CreateVersion7())), OperationKind.Create, PurgeScope.Empty,
+            Payload(await ChangeRow(a, creation)) with { Content = knowsTheType ? null : "unread" }, ValueSet<EntityRef>.Empty, admin.Id);
+        if (!knowsTheType)
+        {
+            a.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Message, OperationKind.Create)]) });
+        }
+
+        var change = canonical.WithPayload(canonical.Payload!.Replace("{", "{ ", StringComparison.Ordinal));
+        Assert.NotEqual(canonical.Payload, change.Payload);
+
+        Assert.Equal(BufferReason.UnknownOperation, Assert.Single((await a.Site.ReceiveOutOfStream(change, Cancel)).Received).Buffered);
+
+        Assert.Equal(change.Payload, (await ChangeRow(a, change)).Payload);
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+        Assert.Equal(change.Payload, (await ChangeRow(a, change)).Payload);
+    }
+
+    // ---- A second creation that comes redacted (X-7, K-1) ----------------------------------------
+
+    // X-7: "a second creation at other coordinates (D-7), that is received in the redacted form is rejected as any other and
+    // redacts nothing"; K-1 holds the creation "that a message's row records (N-3), in the redacted form". Both kinds stand here
+    // in one stream, no expunge accounting for either, and the one that the row records is the later.
+    // Catches: the pruning of a stream held for good by a faulty change under no report, or under one that names a message which
+    // is whole; and the hold gone from the creation that the report does name.
+    [Fact]
+    public async Task A_second_creation_of_a_message_that_comes_redacted_redacts_nothing_and_holds_no_pruning_and_the_recorded_one_does()
+    {
+        await using var a = await DirectSite.Create();
+        var admin = (await a.Site.Initialise(Cancel)).Administrator;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var (message, creation, row) = await AddMessage(a, admin, "answer", new PromptSourceRecord(revision, page), "quoted");
+        var redacted = Payload(await ChangeRow(a, creation)).AsRedacted();
+        var second = FromPeer(a, 1, message, OperationKind.Create, PurgeScope.Empty, redacted, ValueSet<EntityRef>.Empty, admin.Id);
+        var other = new EntityRef(EntityKind.Message, new EntityId(Guid.CreateVersion7()));
+        var recorded = FromPeer(a, 2, other, OperationKind.Create, PurgeScope.Empty, redacted, ValueSet<EntityRef>.Empty, admin.Id);
+
+        Assert.Equal(ChangeDisposition.Rejected(RejectionReason.Fault), Assert.Single((await a.Site.ReceiveOutOfStream(second, Cancel)).Received).Disposition);
+        Assert.Equal(ChangeDisposition.Applied, Assert.Single((await a.Site.ReceiveOutOfStream(recorded, Cancel)).Received).Disposition);
+
+        Assert.Equal(row, await MessageRow(a, message));
+        Assert.Equal((StoredChangeForm.Whole, StoredChangeForm.Redacted), (await FormOf(a, creation), await FormOf(a, second)));
+        a.Clock.Advance(TimeSpan.FromDays(91));
+        var alert = Assert.Single((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
+        Assert.Equal((recorded.Id, true, false), (Assert.Single(alert.Changes).Id, alert.Subjects.Contains(other), alert.Subjects.Contains(message)));
+        Assert.Equal(second.Id, Assert.Single((await a.Site.PruneChangeLog(Cancel)).Pruned, c => c.Coordinates.Stream == second.Coordinates.Stream).Id);
+
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+        Assert.Equal(recorded.Id, Assert.Single((await a.Site.PruneChangeLog(Cancel)).Pruned, c => c.Coordinates.Stream == second.Coordinates.Stream).Id);
+    }
+
     // ---- The redacted form keeps everything else (X-7) -----------------------------------------
 
     // An answer in reply to a question in conversation c drew on page p. During a partition A writes

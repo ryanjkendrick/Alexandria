@@ -377,22 +377,35 @@ public sealed partial class SiteService
     /// <summary>
     /// The last part of an exchange (G-8): this site asks its peer for the chunk sets it wants, and
     /// stores those served under the hash its rows record, recording each the peer could not supply.
-    /// An exchange that wants none asks nothing.
+    /// An exchange that wants none asks nothing. An instance that takes part in no exchange asks nothing
+    /// either, and one found gone back while the answer was on its way takes nothing of it (I-10): to
+    /// both the peer is out of reach.
     /// </summary>
     public async Task<PullResult> PullChunkSets(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(link);
-        var wanted = await _store.ReadConsistent(reader => WantedChunkSets(reader, cancellationToken), cancellationToken);
+        var (wanted, takesPart) = await _store.ReadConsistent(
+            async reader => (
+                await WantedChunkSets(reader, cancellationToken),
+                await reader.Counter(cancellationToken) is { Incarnation: not null } && !TakesNoPart(await reader.State(cancellationToken))),
+            cancellationToken);
         if (wanted.Count == 0)
         {
             return PullResult.Of(ExchangeOutcome.Completed);
         }
 
+        if (!takesPart)
+        {
+            return PullResult.Of(ExchangeOutcome.Unreachable);
+        }
+
         switch (await Ask(link, new ChunkSetsRequest(_environment.WallClock.GetUtcNow(), wanted), cancellationToken))
         {
             case ChunkSetsAnswer answer:
-                var (obtained, fromBuffer) = await _transactions.Run(new ObtainChunkSets(this, wanted, answer.Served ?? []), cancellationToken);
-                return new PullResult(ExchangeOutcome.Completed, [], fromBuffer) { ChunkSetsObtained = obtained };
+                var stored = await _transactions.Run(new ObtainChunkSets(this, wanted, answer.Served ?? []), cancellationToken);
+                return stored.TookNoPart
+                    ? PullResult.Of(ExchangeOutcome.Unreachable)
+                    : new PullResult(ExchangeOutcome.Completed, [], stored.FromBuffer) { ChunkSetsObtained = stored.Obtained };
             case RefusedAnswer refused:
                 return PullResult.Of(await Refused(peer, refused, cancellationToken));
             default:
@@ -423,6 +436,26 @@ public sealed partial class SiteService
             new ReceiveTransaction([change], null, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, null),
             cancellationToken);
         return new OutOfStreamResult(batch.TookNoPart ? ExchangeOutcome.Unreachable : ExchangeOutcome.Completed, batch.Received, batch.FromBuffer);
+    }
+
+    /// <summary>
+    /// Whether a report shows that the peer has pruned what the replay of a restore still needs (I-7), so that the
+    /// restore is to stop: of an instance in its replay, of a stream still below its mark or, while the mark is
+    /// pending, of any, and not of one that this instance would not ask the reporter for (decision 100).
+    /// </summary>
+    private static async Task<bool> ReplayNeedsWhatIsPruned(
+        ISiteReader reader, SiteStateRow state, SiteCounter counter, SiteId self, SiteId? peer, IncarnationId? reporter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+    {
+        if (state is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false })
+        {
+            return false;
+        }
+
+        var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
+            .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))
+            .ToList();
+        return (await GoneBackCheck.Asked(reader, counter, self, peer, reporter, reported, needed, cancellationToken)).Count != 0;
     }
 
     /// <summary>
@@ -471,7 +504,6 @@ public sealed partial class SiteService
             }
 
             await GoneBackCheck.Stop(writer, peer, cancellationToken);
-            await PullerHandshake.EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
             return TransactionEnd<ExchangeOutcome>.Committed(ExchangeOutcome.GoneBack, null);
         }
     }
@@ -536,7 +568,8 @@ public sealed partial class SiteService
     /// retirement of I-8: the next completed exchange with the peer, which the peer allows only once
     /// it has registered this site again, clears the record and lifts it, and the site writes on
     /// under the same incarnation. A site that holds no row for the peer records the deregistered
-    /// refusal on its state, with the same fence and alert (decision 61, the fuzzer's l59).
+    /// refusal on its state, with the same fence and alert (decision 61, the fuzzer's l59). An instance found
+    /// gone back while the refusal was on its way records nothing of it, and its peer is out of reach (I-10).
     /// </summary>
     private async Task<ExchangeOutcome> Refused(SiteId peer, RefusedAnswer refused, CancellationToken cancellationToken)
     {
@@ -547,9 +580,9 @@ public sealed partial class SiteService
             RefusalReason.RuleVersion => (ExchangeOutcome.RefusedRuleVersion, PeerError.RuleVersion),
             _ => (ExchangeOutcome.Unreachable, (PeerError?)null),
         };
-        if (error is { } recorded)
+        if (error is { } recorded && !await _transactions.Run(new RefusalRecord(peer, recorded), cancellationToken))
         {
-            await _transactions.Run(new RefusalRecord(peer, recorded), cancellationToken);
+            return ExchangeOutcome.Unreachable;
         }
 
         return outcome;
@@ -715,10 +748,7 @@ public sealed partial class SiteService
             var verdict = await GoneBackCheck.Judge(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
             if (verdict.GoneBack)
             {
-                // K-4 (decision 102): the answer that shows this site that it has gone back is an
-                // answer of another kind than the refusal as deregistered, and ends its alert.
                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
-                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
                 return TransactionEnd<(HandshakeResult, BufferTurns)>.Committed((new HandshakeResult(ExchangeOutcome.GoneBack), BufferTurns.None), null);
             }
 
@@ -846,7 +876,7 @@ public sealed partial class SiteService
         /// instance's included, and lifts no fence. The record of a refusal as not registered is left:
         /// its alert ends only at an answer credited to the peer's current incarnation (decision 58).
         /// </summary>
-        internal static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
+        private static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
         {
             if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
             {
@@ -953,16 +983,12 @@ public sealed partial class SiteService
         private static async Task StopReplayAtPrunedHistory(
             ISiteWriter writer, SiteCounter counter, SiteId self, SiteId peer, IncarnationId? responder, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
         {
-            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state)
+            if (await writer.State(cancellationToken) is not { } state)
             {
                 return;
             }
 
-            var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
-            var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
-                .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))
-                .ToList();
-            if ((await GoneBackCheck.Asked(writer, counter, self, peer, responder, reported, needed, cancellationToken)).Count != 0)
+            if (await ReplayNeedsWhatIsPruned(writer, state, counter, self, peer, responder, reported, cancellationToken))
             {
                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = peer }, cancellationToken);
             }
@@ -1019,11 +1045,12 @@ public sealed partial class SiteService
         }
     }
 
-    /// <summary>A transaction that rewrites one peer row, if this site holds it.</summary>
     /// <summary>
     /// A refusal recorded by the puller, under the exclusion: on the peer row where it is held; where
     /// it is not, only a refusal as deregistered is kept, on the state, and any other refusal ends
-    /// the alert of one (K-4; decision 61, the fuzzer's l59).
+    /// the alert of one (K-4; decision 61, the fuzzer's l59). An instance that has gone back ended the alert
+    /// of either refusal as it stopped, and nothing could end one recorded after that, so it records none
+    /// (K-4, I-10; decision 143). Returns whether the instance still takes part.
     /// </summary>
     private sealed class RefusalRecord(SiteId peer, PeerError error) : ISiteTransaction<bool>
     {
@@ -1031,13 +1058,18 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
+            if ((await writer.State(cancellationToken))?.GoneBack == true)
+            {
+                return TransactionEnd<bool>.RolledBack(false);
+            }
+
             // An instance whose restore or seed load is not yet open treats "not registered" as a
             // peer it cannot reach, whichever request met it, its replay's pull included: it is no
             // answer, so it records nothing, and what the loaded rows hold of the peer's last answer
             // stands, the fence and the alert alike (K-4, I-6; the lead's ruling on shape s3).
             if (error == PeerError.NotRegistered && await writer.State(cancellationToken) is { RestorePhase: RestorePhase.Loaded or RestorePhase.Adopted or RestorePhase.Replaying })
             {
-                return TransactionEnd<bool>.Committed(false, null);
+                return TransactionEnd<bool>.Committed(true, null);
             }
 
             var deregistered = error == PeerError.Deregistered;
@@ -1062,7 +1094,7 @@ public sealed partial class SiteService
                 }
             }
 
-            return TransactionEnd<bool>.Committed(false, null);
+            return TransactionEnd<bool>.Committed(true, null);
         }
     }
 

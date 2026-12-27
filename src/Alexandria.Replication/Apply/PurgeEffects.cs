@@ -15,7 +15,10 @@ namespace Alexandria.Replication.Apply;
 /// entity loses that citation's quoted text; and once the entity's purge row carries the expunged
 /// flag, the payload of every message change with a prompt source that is the entity or belongs to
 /// it is replaced by its redacted form, a buffered one included, so that the site serves, seeds and
-/// applies the message redacted.
+/// applies the message redacted. A message change is any change of a message that carries a message's
+/// payload, whatever its operation and whatever became of it: a second write that was rejected (R-5) stays
+/// in the log and is served from it (decision 144). Each is judged by the sources and citations it names
+/// itself, and keeps its disposition.
 /// </summary>
 internal static class PurgeLog
 {
@@ -23,7 +26,7 @@ internal static class PurgeLog
     /// Carries out X-5 and X-7 on the log and the buffer for <paramref name="purge"/>; returns the
     /// buffered changes that left. A message change waiting in the buffer as one <paramref name="build"/>
     /// cannot read (D-9) is not rewritten: its form is derived when it is judged again. Every other
-    /// message change is, its row having been rewritten by the purge's rule.
+    /// message change is, one already judged whether or not the build knows its type.
     /// </summary>
     public static async Task<IReadOnlyList<ReceivedChange>> Apply(ISiteWriter data, ChangeEnvelope purge, BuildProfile build, CancellationToken cancellationToken)
     {
@@ -58,6 +61,10 @@ internal static class PurgeLog
             data.ReplaceChange(stub);
         }
 
+        // Written before the messages are read: a change whose scope and payload both name the entity is a
+        // stub by now, and is to stay one.
+        await data.Flush(cancellationToken);
+
         // The flag as the purge row holds it now, after the rule merged this purge in: whichever
         // purge of the entity set it, its effects follow it (X-7).
         var expunged = (await data.Find<PurgedEntityRow>(entity.Id, cancellationToken))?.Expunged == true;
@@ -83,8 +90,9 @@ internal static class PurgeLog
 }
 
 /// <summary>
-/// The form a message's change is stored in at a site, and applied from, whenever it arrives and
-/// whoever writes it. Under X-7, a message with a prompt source whose purge row here carries the
+/// The form a change of a message is stored in at a site, and judged from, whenever it arrives, whoever
+/// writes it, whatever its operation and whatever becomes of it (decision 144); it goes by the sources and
+/// citations the change names itself, and not by the message. Under X-7, a message with a prompt source whose purge row here carries the
 /// expunged flag, or whose source's page or document does, is in the redacted form: no content and
 /// no quoted text, everything else kept; and a change received already in the redacted form, as a
 /// restored or seeded site receives one before the purge, is taken as it is and never undone. Under
@@ -93,7 +101,8 @@ internal static class PurgeLog
 /// with the purge set as it stands, so no purge commits between the decision and the write (X-2).
 /// Only a build that can read the change decides its form: one it cannot read (D-9) is kept as it
 /// came until it is judged again by a build that can, which derives its form then, from the purge
-/// set as it stands then.
+/// set as it stands then. A change whose form is decided is stored as this build writes its payload,
+/// whatever spelling it came in, so that a purge finds it by the identifiers it names (X-5, X-7).
 /// </summary>
 internal static class PurgeForms
 {
@@ -123,10 +132,14 @@ internal static class PurgeForms
             }
         }
 
+        // Written again even where the purge set changes nothing of it: the reader takes other spellings of
+        // an identifier than the one this build writes (capitals, another form of the UUID, an escape), and a
+        // later purge finds the changes that name its entity by that one spelling (MessageChangesNaming).
         var stored = payload.IsRedacted || Redaction.DrawsOnAny(payload.PromptSources, e => purged.GetValueOrDefault(e))
             ? payload.AsRedacted()
             : payload with { Citations = Blank(payload.Citations, c => purged.ContainsKey(c.Source) || purged.ContainsKey(c.Root)) };
-        return stored.Equals(payload) ? change : change.WithPayload(CoreJson.Serialize(stored));
+        var written = CoreJson.Serialize(stored);
+        return written == change.Payload ? change : change.WithPayload(written);
     }
 
     /// <summary>
@@ -193,8 +206,14 @@ internal static class PurgeForms
         return cited.Count != 0 && cited.All(c => c.QuotedText.Length == 0);
     }
 
+    /// <summary>
+    /// Whether the change is one of a message, with a payload that may be a message's: its creation, or any
+    /// other, a second write among them (R-5), which carries the text as the creation does. The reports of D-10
+    /// and the hold of K-1 ask for the creation that the message's row records, and for no other
+    /// (<see cref="LostHistory.UnaccountedRedaction"/>).
+    /// </summary>
     private static bool IsMessage(ChangeEnvelope change) =>
-        !change.IsStub && change.EntityType == EntityKind.Message && change.Operation == OperationKind.Create && change.Payload is not null;
+        !change.IsStub && change.EntityType == EntityKind.Message && change.Operation != OperationKind.Purge && change.Payload is not null;
 }
 
 /// <summary>

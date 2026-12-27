@@ -149,6 +149,79 @@ public sealed class MessageFormsModelTests
         Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.B, second))?.Form);
     }
 
+    // X-7: "A second write, or a second creation at other coordinates (D-7), that is received in the redacted form is rejected as any other and redacts nothing." D-10, K-1: what is owed
+    // the report is the creation that the message's row records, and that alone, whether it came whole or redacted. B lacks the expunge that A's creation is redacted for.
+    [RuleTheory("X-7", "D-7", "D-10", "K-1")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task X7_a_second_creation_that_comes_redacted_is_rejected_redacts_nothing_and_is_owed_no_report(bool cameRedacted)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var m = await Written(w, reached: !cameRedacted);
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(m.Prompt), Reason));
+        var redacted = (await w.StoredChange(w.A, m.Creation))!;
+        if (cameRedacted)
+        {
+            (await w.PullThrough(w.B, w.A, m.Creation)).Got(m.Creation).AssertDisposition(ChangeDisposition.Applied, "the creation, redacted at A");
+        }
+
+        await w.Cut(w.A, w.B);
+        var before = (await w.Registers(w.B)).Messages[m.Message.Id];
+        AssertSetup(before.IsRedacted == cameRedacted, "B to hold the message as its creation came");
+
+        var second = Assert.Single((await hosts.HostOf(w.B).ReceiveForged(redacted.Envelope, new Forgery.OtherCoordinates())).Delivered);
+
+        second.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault), "the redacted second creation");
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.B, second.Change))?.Form);
+        Assert.Equal(cameRedacted ? StoredForm.Redacted : StoredForm.Whole, (await w.StoredChange(w.B, m.Creation))?.Form);
+        Assert.Equal(before, (await w.Registers(w.B)).Messages[m.Message.Id]);
+
+        await w.Elapse(TimeSpan.FromDays(8));
+
+        Assert.Equal(cameRedacted ? 1 : 0, (await w.Report(w.B)).Alerts.Count(a => a.Kind == AlertKind.RedactionWithoutExpunge && a.IsActive));
+    }
+
+    // X-5: "A quoted text that arrives blank already, from a site that holds the purge, is stored as it came. Nothing marks it, so it counts as blanked by a purge only once the site
+    // holds that purge itself." B is given a message whose quoted text is blank, and holds an expunge of another page, which says nothing of it. The same holds of a change that a
+    // test put in the log.
+    [RuleTheory("X-5")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task X5_a_quoted_text_that_came_blank_counts_as_blanked_once_the_site_holds_the_purge_of_what_is_cited(bool purgedFirst)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var m = await Written(w, reached: false);
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Unrelated), Reason));
+        var blank = WithBody((await w.StoredChange(w.A, m.Creation))!.Envelope, body =>
+        {
+            body["PromptSources"]!.AsArray().RemoveAt(1);
+            body["PromptRoots"]!.AsArray().RemoveAt(1);
+            body["Citations"]![0]!["QuotedText"] = string.Empty;
+        });
+        if (purgedFirst)
+        {
+            await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Cited), Reason));
+        }
+
+        var given = Assert.Single((await hosts.HostOf(w.B).ReceiveForged(blank, new Forgery.OtherCoordinates())).Delivered);
+
+        given.AssertDisposition(ChangeDisposition.Applied, "the message");
+        if (!purgedFirst)
+        {
+            Assert.Equal(StoredForm.Whole, (await w.StoredChange(w.B, given.Change))?.Form);
+            var inTheLog = (await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "in its place"))).Last();
+            await w.Act(new ForgeInLog(w.B, inTheLog, given.Change, new Forgery.SecondWrite()));
+            Assert.Equal(StoredForm.Whole, (await w.StoredChange(w.B, inTheLog))?.Form);
+            await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Cited), Reason));
+            Assert.Equal(StoredForm.QuotedTextBlanked, (await w.StoredChange(w.B, inTheLog))?.Form);
+        }
+
+        var stored = (await w.StoredChange(w.B, given.Change))!;
+        Assert.Equal((StoredForm.QuotedTextBlanked, blank.Payload), (stored.Form, stored.Envelope.Payload));
+    }
+
     // ---- Helpers ---------------------------------------------------------------------------------------------------------------------------
 
     private static async Task<SpecWorld> World(JudgingInPartsModelTests.WatchedHosts hosts) =>
@@ -178,6 +251,15 @@ public sealed class MessageFormsModelTests
         }
 
         return new Answer(prompt, cited.Page, unrelated, message.Value, message.Last(), content, quote, otherQuote);
+    }
+
+    private static ChangeEnvelope WithBody(ChangeEnvelope original, Action<JsonObject> alter)
+    {
+        var body = (JsonObject)JsonNode.Parse(original.Payload!)!;
+        alter(body);
+        return new ChangeEnvelope(
+            original.Id, original.Coordinates, original.Hlc, original.CreatedAt, original.EntityType, original.EntityId, original.PurgeScope, original.Operation, body.ToJsonString(),
+            original.Dependencies, original.ActorId, original.BlobHashes, original.IsStub, original.RevisionGraph);
     }
 
     /// <summary>A second write to the message in the place of the newest change of A's own stream.</summary>

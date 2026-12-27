@@ -260,19 +260,21 @@ public sealed partial class SiteService
     /// chunks may be held under the hash the row here records (<see cref="GenerationOutput.IsOf"/>), and only while this site still lacks the
     /// chunks; each other asked for is recorded as one the peer could not supply, which the alert of
     /// G-8 reads. The sets waiting for a generation of a source whose chunks arrived are judged again
-    /// (D-4).
+    /// (D-4). An instance that has adopted nothing, or that was found gone back while the answer was on its
+    /// way, takes no part: it stores nothing and judges nothing (I-9, I-10).
     /// </summary>
     private sealed class ObtainChunkSets(SiteService site, IReadOnlyList<RequestedChunkSet> wanted, IReadOnlyList<ServedChunkSet?> served)
-        : ISiteTransaction<(IReadOnlyList<EntityRef> Obtained, IReadOnlyList<ReceivedChange> FromBuffer)>
+        : ISiteTransaction<ObtainChunkSets.Result>
     {
+        public sealed record Result(IReadOnlyList<EntityRef> Obtained, IReadOnlyList<ReceivedChange> FromBuffer, bool TookNoPart);
+
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<(IReadOnlyList<EntityRef> Obtained, IReadOnlyList<ReceivedChange> FromBuffer)>> UnderExclusion(
-            ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        public async Task<TransactionEnd<Result>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            if (counter?.Incarnation is null)
+            if (counter?.Incarnation is null || (await writer.State(cancellationToken))?.GoneBack == true)
             {
-                return TransactionEnd<(IReadOnlyList<EntityRef>, IReadOnlyList<ReceivedChange>)>.RolledBack(([], []));
+                return TransactionEnd<Result>.RolledBack(new Result([], [], TookNoPart: true));
             }
 
             var (context, receiver) = site.DerivedTransaction(writer, counter, cancellationToken);
@@ -304,7 +306,7 @@ public sealed partial class SiteService
             }
 
             var fromBuffer = await site.SettleDerived(context, receiver, cancellationToken);
-            return TransactionEnd<(IReadOnlyList<EntityRef>, IReadOnlyList<ReceivedChange>)>.Committed((obtained, fromBuffer), Moved(counter, context));
+            return TransactionEnd<Result>.Committed(new Result(obtained, fromBuffer, TookNoPart: false), Moved(counter, context));
         }
     }
 

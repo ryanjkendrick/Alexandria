@@ -271,6 +271,13 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// I-5 (decision 145): what the answer to a read-only incarnation call says of another site's incarnations "is merged as from an exchange, or kept where the site holds no row
+    /// of that site", by a completion the answer does not stop and by an enabling that is not refused, where they adopt nothing on it. What it says of this site's own
+    /// "is taken in only by an adoption made on it"; the next exchange says it again.
+    /// </summary>
+    private void LearnOfOtherSites(PeerAnswer answer) => Learn(answer.Entries.Where(e => e.Site != Site));
+
+    /// <summary>
     /// I-5, in its fixed order: (1) merge the incoming retired map into the local one, each fence the
     /// maximum of the reported one and this site's received sequence (I-3); (2) remove every retired key
     /// from the candidates; (3) the highest remaining candidate is current, and every other is retired
@@ -592,6 +599,13 @@ internal sealed partial class SiteLogic
         {
             StopGoneBack(peerSite);
             return new PullHandshake(ExchangeResult.GoneBack);
+        }
+
+        if (HasGoneBack)
+        {
+            // I-10, K-2 (decision 145): an instance that has gone back since it sent the request "applies and records nothing of one that was under way when it stopped, a refusal
+            // included"; to it the peer is out of reach. The caller discards the transaction, so that no counter is stored.
+            return new PullHandshake(ExchangeResult.Unreachable);
         }
 
         Store.Peers.TryGetValue(peerSite, out var peer);

@@ -78,14 +78,16 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// D-10: the messages held in the redacted form. A message's creation that waits in the buffer (for skew, or for anything else) is not held: it has not been applied. The bound of
-    /// the redaction's alert runs from when the creation was applied (K-2; decision 56, finding 144).
+    /// the redaction's alert runs from when the creation was applied (K-2; decision 56, finding 144). K-1 (decision 145): the creation is the one "that a message's row records
+    /// (N-3)"; another change that creates the message was rejected, and is owed no report and held for none.
     /// </summary>
     private List<RedactedMessage> RedactedMessages()
     {
         var found = new List<RedactedMessage>();
         var seen = new HashSet<EntityId>();
+        var messages = Rows().Messages;
         foreach (var record in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && r.Form == StoredForm.Redacted && r.Envelope.Payload is not null
-                && (r.Own || r.Disposition is not null))
+                && (r.Own || r.Disposition is not null) && messages.TryGetValue(r.Envelope.EntityId, out var row) && row.Origin == r.Envelope.Coordinates)
             .OrderBy(r => r.Arrival))
         {
             if (seen.Add(record.Envelope.EntityId))
@@ -95,7 +97,7 @@ internal sealed partial class SiteLogic
             }
         }
 
-        foreach (var message in Rows().Messages.Values.Where(m => m.IsRedacted && !seen.Contains(m.Message.Id) && Store.SeededRedacted.ContainsKey(m.Message.Id)))
+        foreach (var message in messages.Values.Where(m => m.IsRedacted && !seen.Contains(m.Message.Id) && Store.SeededRedacted.ContainsKey(m.Message.Id)))
         {
             found.Add(new RedactedMessage(message.Message.Id, message.PromptSources.Select(p => p.Source).ToList(), message.PromptSources.Select(p => p.Root).ToList(), null, Store.SeededRedacted[message.Message.Id]));
         }
@@ -238,10 +240,10 @@ internal sealed partial class SiteLogic
     public List<DeliveredChange> Scrub(HashSet<ChangeRecord>? movedClock = null)
     {
         var left = new List<DeliveredChange>();
-        // A change that arrived already in its redacted or blanked form is stored as such (X-7).
+        // A change that arrived already in its redacted form is stored as such (X-7).
         foreach (var held in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Payload is not null))
         {
-            held.Form = ChangeRecord.FormOf(held.Envelope);
+            GiveForm(held, []);
         }
 
         var purges = Counted().Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
@@ -272,6 +274,7 @@ internal sealed partial class SiteLogic
             if (record.ForgedRow is { IsStub: false } forged && forged.Operation != OperationKind.Purge)
             {
                 record.ForgedRow = forged.PurgeScope.Entities.Any(purged.Contains) ? StubOf(forged) : Formed(forged, purged, expunged);
+                record.ForgedForm = ChangeRecord.FormOf(record.ForgedRow, purged);
             }
 
             var change = record.Envelope;
@@ -316,7 +319,7 @@ internal sealed partial class SiteLogic
             var acting = waits ? purged.Except(record.PassedPurged).ToHashSet() : purged;
             var actingExpunged = waits ? expunged.Except(record.PassedExpunged).ToHashSet() : expunged;
             record.Envelope = Formed(change, acting, actingExpunged);
-            record.Form = ChangeRecord.FormOf(record.Envelope);
+            GiveForm(record, acting);
         }
 
         if (Store.BaseRows is { } rows)
@@ -329,6 +332,15 @@ internal sealed partial class SiteLogic
         }
 
         return left;
+    }
+
+    /// <summary>The form a change has by what it says and the purges that act on it now. One that an earlier purge gave it stays: the purge set only grows.</summary>
+    private static void GiveForm(ChangeRecord record, HashSet<EntityRef> acting)
+    {
+        if (ChangeRecord.FormOf(record.Envelope, acting) is var form && form != StoredForm.Whole)
+        {
+            record.Form = form;
+        }
     }
 
     /// <summary>
@@ -358,12 +370,10 @@ internal sealed partial class SiteLogic
         else
         {
             citations.RemoveAll(c => !purged.Contains(Payload.Reference(c, "Source")) && !purged.Contains(Payload.Reference(c, "Root")));
-            if (citations.Count == 0 || (body["Blanked"] is { } blanked && (bool)blanked && citations.All(c => Payload.Str(c, "QuotedText").Length == 0)))
+            if (citations.All(c => Payload.Str(c, "QuotedText").Length == 0))
             {
                 return change;
             }
-
-            body["Blanked"] = true;
         }
 
         foreach (var citation in citations)

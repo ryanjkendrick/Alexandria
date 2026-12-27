@@ -106,6 +106,16 @@ public sealed record SeedExport(byte[]? Seed, WriteRefusal? Refusal)
     public bool IsExported => Refusal is null;
 }
 
+/// <summary>Why the read-only incarnation call of an enabling brought no answer (K-4, I-6).</summary>
+public enum PeerCallFailure
+{
+    /// <summary>The peer is out of reach: no answer came, or none that says anything of this site.</summary>
+    Unreachable,
+
+    /// <summary>The peer refuses this site as not registered. The remedy is to have it register the site.</summary>
+    NotRegistered,
+}
+
 /// <summary>
 /// Where a restore or seed stands after a step of it, with the mode it left the instance in: an
 /// ended restore is open, opened isolated or opened degraded. An adoption refused after a load
@@ -130,6 +140,13 @@ public sealed record RestoreProgress(RestorePhase Phase)
 
     /// <summary>The restore found that its loaded rows have gone back, and stopped where it stood (I-10).</summary>
     public bool GoneBack { get; init; }
+
+    /// <summary>
+    /// Set where an enabling left the site opened isolated because its peer gave no answer: whether the
+    /// peer was out of reach or has not registered the site. Nothing is recorded of either and no alert
+    /// tells the second, so the command that enables says it from here (K-4, decision 143).
+    /// </summary>
+    public PeerCallFailure? PeerCall { get; init; }
 
     /// <summary>
     /// The generations whose chunk set the load of a seed did not store, because it was at fault (G-8): the

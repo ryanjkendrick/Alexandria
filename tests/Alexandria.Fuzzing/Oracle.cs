@@ -258,6 +258,36 @@ public static partial class Oracle
     /// </summary>
     public const string ReplayHeldForCounterKey = "Excluded F-9: a restore left replaying whose mark needs only what it holds for skew, its acceptance refused for the logical counter";
 
+    /// <summary>X-7 (decision 144): a rejected second write of a message, forged from a whole copy of its creation, so that it has a text for a purge to take out.</summary>
+    public const string SecondWriteOfAWholeMessage = "X-7 second write of a message forged from a whole copy";
+
+    /// <summary>R-5 alone: a second write of a message of which no whole copy is left. It has no text, and is no proof of X-7.</summary>
+    public const string SecondWriteOfAMessageWithoutItsText = "R-5 second write of a message forged without its text";
+
+    /// <summary>R-5: a second write of a revision, a version or an audit event, or of the stub of one.</summary>
+    public const string SecondWriteOfOtherHistory = "R-5 second write of other user history";
+
+    /// <summary>X-7: such a second write, forged whole, held in the redacted form at an instance of the product where product and model compared the logs.</summary>
+    public const string SecondWriteRedacted = "X-7 second write forged whole, redacted by an expunge";
+
+    /// <summary>X-7, D-7 (decision 145): a second creation of a message, at other coordinates, that came redacted and was rejected, at a site that holds the message whole.</summary>
+    public const string RedactedSecondCreationOfAWholeMessage = "X-7 redacted second creation of a message held whole";
+
+    /// <summary>The same where the site holds the message redacted, or not at all.</summary>
+    public const string RedactedSecondCreationOfAnother = "X-7 redacted second creation of a message not held whole";
+
+    /// <summary>X-5 (decision 145): a message whose creation came with its quoted text blank, at a site that does not hold the purge yet.</summary>
+    public const string BlankBeforeThePurge = "X-5 quoted text received blank before the purge";
+
+    /// <summary>I-5, I-10 (decision 145, C-192): a completion took a restore's mark from an instance of the peer, and an older instance of it answered the restore's next pull.</summary>
+    public const string OlderPeerAfterACompletion = "I-10 older peer instance pulled from after a newer one answered a completion";
+
+    /// <summary>The same where an enabling took it.</summary>
+    public const string OlderPeerAfterAnEnabling = "I-10 older peer instance pulled from after a newer one answered an enabling";
+
+    /// <summary>X-5: the same, with its quoted text blank and its content kept.</summary>
+    public const string SecondWriteBlanked = "X-5 second write forged whole, its quoted text blanked by a purge";
+
     /// <summary>
     /// Decision 102 (3), D-10 (seeds 101,109 and 101,467): a restore left replaying whose mark is unreached only because of changes
     /// buffered for missing dependencies that no running instance of either site holds (as a change of that entity not itself
@@ -1246,6 +1276,7 @@ public static partial class Oracle
         private async Task<StepResult> Perform(WorldRun world, Step step, Coverage coverage)
         {
             var adoptionsAtAStart = world.AdoptionsAtAStart;
+            var pending = await MarkPending(world, step);
             StepResult result;
             try
             {
@@ -1269,6 +1300,9 @@ public static partial class Oracle
                 coverage.Fields(step, result.Outcome);
                 await CarryTies(world, step, result.Outcome);
                 NoteForgedCoordinates(world, result);
+                await CountSecondWrite(world, result, coverage);
+                await CountFormsReceived(world, result, coverage);
+                await CountAnswerers(world, result, pending, coverage);
             }
 
             if (result.Skipped is not null)
@@ -1301,6 +1335,130 @@ public static partial class Oracle
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// X-7 (decision 144): a second write that was rejected, by what it was forged from. The harness takes a whole copy where an instance has one. A message of which
+        /// only the redacted form is left gives a second write with no text, which shows nothing of what a purge does to a second write: it counts for R-5 alone.
+        /// </summary>
+        private async Task CountSecondWrite(WorldRun world, StepResult result, Coverage coverage)
+        {
+            if (result is not { Action: DeliverForged { Forgery: Forgery.SecondWrite } forged, Outcome: DeliveryReport { Delivered: [{ Disposition: { Kind: DispositionKind.Rejected } } written, ..] } })
+            {
+                return;
+            }
+
+            var copies = new List<StoredChange>();
+            foreach (var site in world.Sim.Sites)
+            {
+                copies.AddRange((await world.Observe.Log(site)).Changes.Where(c => c.Envelope.Id == forged.Original.Id));
+            }
+
+            if (copies.Count == 0 || copies[0].Envelope.EntityType != EntityKind.Message)
+            {
+                coverage.Count(SecondWriteOfOtherHistory);
+            }
+            else if (copies.Any(c => c.Form == StoredForm.Whole))
+            {
+                coverage.Count(SecondWriteOfAWholeMessage);
+                _writtenAgainWhole.Add((world.Implementation, written.Change.Id));
+            }
+            else
+            {
+                coverage.Count(SecondWriteOfAMessageWithoutItsText);
+            }
+        }
+
+        /// <summary>
+        /// X-5, X-7 (decision 145): what one delivery brought of messages in a form that a purge elsewhere gave them: a redacted second creation, rejected, and a creation whose
+        /// quoted text is blank while the site's log still calls it whole. A blank inside a settle or a convergence is not looked for.
+        /// </summary>
+        private static async Task CountFormsReceived(WorldRun world, StepResult result, Coverage coverage)
+        {
+            if (result.Outcome is not DeliveryReport delivery || !delivery.Delivered.Any(IsMessageCreation))
+            {
+                return;
+            }
+
+            var log = (await world.Observe.Log(delivery.Puller)).Changes.ToDictionary(c => c.Envelope.Id);
+            var messages = (await world.Observe.State(delivery.Puller)).Registers.Messages;
+            foreach (var delivered in delivery.Delivered.Where(IsMessageCreation))
+            {
+                if (!log.TryGetValue(delivered.Change.Id, out var stored))
+                {
+                    continue;
+                }
+
+                var held = messages.GetValueOrDefault(stored.Envelope.EntityId);
+                if (delivered.Disposition == ChangeDisposition.Rejected(RejectionReason.Fault) && stored.Form == StoredForm.Redacted)
+                {
+                    coverage.Count(held is { IsRedacted: false } ? RedactedSecondCreationOfAWholeMessage : RedactedSecondCreationOfAnother);
+                }
+                else if (delivered.Disposition is { Kind: DispositionKind.Applied } && stored.Form == StoredForm.Whole && held is { IsRedacted: false } && held.Citations.Any(c => c.QuotedText.Length == 0))
+                {
+                    coverage.Count(BlankBeforeThePurge);
+                }
+            }
+        }
+
+        private static bool IsMessageCreation(DeliveredChange change) => change.Type.Entity == EntityKind.Message && change.Type.Operation == OperationKind.Create;
+
+        /// <summary>Whether the mark of the instance a completion or an enabling is of is pending before it; null for any other step.</summary>
+        private static async Task<bool?> MarkPending(WorldRun world, Step step) =>
+            (step switch { CompleteRestoreStep s => s.Site, EnableReplicationStep s => s.Site, _ => null }) is { } name && world.Site(name) is { } site
+                ? (await world.Observe.Replication(site)).HighWaterMark.Count == 0 : null;
+
+        private readonly Dictionary<(Implementation, SiteRef), (SiteRef Responder, bool Enabling)> _markFrom = [];
+
+        /// <summary>
+        /// C-192 (decision 145): which instance of the peer gave a restore its mark, and an older one that answers a pull of the restore after it, while it replays. The one that
+        /// answers a call is the latest of the peer's instances that runs, is open and has a link up, as the engine chooses it.
+        /// </summary>
+        private async Task CountAnswerers(WorldRun world, StepResult result, bool? pending, Coverage coverage)
+        {
+            if (result is { Action: CompleteRestore or EnableReplication, Outcome: RestoreReport { Step: RestoreStep.Adopted or RestoreStep.Replaying } } && pending == true)
+            {
+                var enabling = result.Action as EnableReplication;
+                var site = enabling?.Site ?? ((CompleteRestore)result.Action).Site;
+                if ((await world.Observe.Replication(site)).HighWaterMark.Count > 0 && await LatestThatAnswers(world, site) is { } responder)
+                {
+                    _markFrom[(world.Implementation, site)] = (responder, enabling is not null);
+                }
+            }
+            else if (result is { Action: Pull, Outcome: DeliveryReport { Result: ExchangeResult.Completed } pulled }
+                && _markFrom.Remove((world.Implementation, pulled.Puller), out var mark) && pulled.Responder.Instance < mark.Responder.Instance)
+            {
+                coverage.Count(mark.Enabling ? OlderPeerAfterAnEnabling : OlderPeerAfterACompletion);
+            }
+        }
+
+        private static async Task<SiteRef?> LatestThatAnswers(WorldRun world, SiteRef site)
+        {
+            foreach (var other in world.Sim.Sites.Where(s => s.Name != site.Name).OrderByDescending(s => s.Instance))
+            {
+                if ((await world.Observe.Replication(other)).Mode is SiteMode.Open or SiteMode.OpenDegraded)
+                {
+                    return other;
+                }
+            }
+
+            return null;
+        }
+
+        private readonly HashSet<(Implementation, ChangeId)> _writtenAgainWhole = [];
+        private readonly HashSet<(SiteRef, ChangeId, StoredForm)> _writtenAgainAndPurged = [];
+
+        /// <summary>X-5, X-7: a second write of a message, forged from a whole copy, that the product's log holds without the text a purge has taken out; once an instance and form.</summary>
+        private void CountPurgedSecondWrites(SiteRef site, ChangeLogState log)
+        {
+            foreach (var stored in log.Changes)
+            {
+                if (stored.Form is StoredForm.Redacted or StoredForm.QuotedTextBlanked && _writtenAgainWhole.Contains((Implementation.Product, stored.Envelope.Id))
+                    && _writtenAgainAndPurged.Add((site, stored.Envelope.Id, stored.Form)))
+                {
+                    report.Coverage.Count(stored.Form == StoredForm.Redacted ? SecondWriteRedacted : SecondWriteBlanked);
+                }
+            }
         }
 
         private static void CountOutcome(Coverage coverage, object? outcome)
@@ -1712,10 +1870,6 @@ public static partial class Oracle
             {
                 world.Record(race.First, runs[^1].First);
                 world.Record(race.Second, runs[^1].Second);
-                foreach (var run in world.Calls is null ? [] : runs)
-                {
-                    await world.Calls!.After(first.Action, run.First, null); // a race may hold a pull; its other action is a purge.
-                }
             }
 
             return new StepResult(all);
@@ -3001,7 +3155,7 @@ public static partial class Oracle
             }
             else
             {
-                CompareOutcome(step.Id, "outcome", p.Outcome, WithoutEnablingsCall(p.Action, p.Outcome, m.Outcome));
+                CompareOutcome(step.Id, "outcome", p.Outcome, m.Outcome);
             }
 
             // What every instance holds and says.
@@ -3049,18 +3203,25 @@ public static partial class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
-                var modelReport = await model.Observe.Report(site);
-                CompareLines(step.Id, site, "Report", WithoutEndedAlerts(step.Id, site, await product.Observe.Report(site), modelReport, productReplication), modelReport);
+                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
                 CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     var productLog = await product.Observe.Log(site);
                     var modelLog = await model.Observe.Log(site);
+                    CountPurgedSecondWrites(site, productLog);
                     CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                     CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies, site, Implementation.Product), WithoutTies(await DerivedView(model, site), modelState, modelTies, site, Implementation.Model));
                     CompareLines(step.Id, site, "Removals",
                         Removals(WithoutTiedCollections(Implementation.Product, site, await product.Observe.Removals(site))),
                         Removals(WithoutTiedCollections(Implementation.Model, site, await model.Observe.Removals(site))));
+                }
+                else if (p.Outcome is DeliveryReport delivery && delivery.Puller == site && delivery.Delivered.Any(IsMessageCreation))
+                {
+                    // Decision 145: the form a message's change is shown in before the purge comes is gone by the end, so the log is compared at the step that brings one.
+                    var productLog = await product.Observe.Log(site);
+                    var modelLog = await model.Observe.Log(site);
+                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                 }
             }
         }

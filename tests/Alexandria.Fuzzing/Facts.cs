@@ -222,6 +222,39 @@ public static class Facts
         return $"{change} stored " + (stored is null ? "nowhere" : stored.Form.ToString());
     };
 
+    /// <summary>The message in the site's rows (X-5, X-7): not held, whole, redacted, or with every quoted text blank. Decision 145.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Message(string site, string message) => async (world, _) =>
+    {
+        var held = (await world.Observe.State(world.Site(site)!)).Registers.Messages;
+        return $"{message} " + (world.Entity(message) is not { } entity || !held.TryGetValue(entity.Id, out var view) ? "not held"
+            : view.IsRedacted ? "redacted" : view.Citations.Count > 0 && view.Citations.All(c => c.QuotedText.Length == 0) ? "with its quoted text blank" : "whole");
+    };
+
+    /// <summary>What the site knows of the incarnations of its peer's site (I-5), and whether the latest instance of that site writes under one it knows. Decision 145.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> KnownOf(string site, string peer) => async (world, _) =>
+    {
+        var known = (await world.Observe.Replication(world.Site(site)!)).Incarnations;
+        var latest = await world.Observe.Replication(world.Site(peer)!);
+        var of = known.Where(i => i.Site == latest.Site).ToList();
+        return $"incarnations of {peer} {of.Count(i => i.IsCurrent)} current, {of.Count(i => !i.IsCurrent)} retired, the latest {(of.Any(i => i.IsCurrent && i.Incarnation == latest.CurrentIncarnation) ? "current" : "not current")}";
+    };
+
+    /// <summary>Whether the mark the site's restore drains to reaches a change (I-6, I-7), by its symbol. Decision 145.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> MarkReaches(string site, string change) => async (world, _) =>
+    {
+        var mark = (await world.Observe.Replication(world.Site(site)!)).HighWaterMark;
+        return $"the mark {(world.Change(change) is { } named && mark.TryGetValue(named.Coordinates.Stream, out var at) && at.Value >= named.Coordinates.Sequence.Value ? "reaches" : "does not reach")} {change}";
+    };
+
+    /// <summary>The form of each rejected second write of a message in the site's log (X-5, X-7), in order. Decision 144.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> SecondWrites(string site) => async (world, _) =>
+    {
+        var forms = (await world.Observe.Log(world.Site(site)!)).Changes
+            .Where(c => c.Envelope.EntityType == EntityKind.Message && c.Envelope.Operation == OperationKind.Update && c.Disposition is { Kind: DispositionKind.Rejected })
+            .OrderBy(c => c.Envelope.Coordinates.Sequence.Value).Select(c => c.Form.ToString()).ToList();
+        return forms.Count == 0 ? "no second write" : "second writes " + string.Join(", ", forms);
+    };
+
     /// <summary>
     /// A race of a creation against a purge, run by run in the order the race ran them: how many entities the second
     /// step purged, and whether the entity the first created was among them (X-8, decision 73: a request for a principal's

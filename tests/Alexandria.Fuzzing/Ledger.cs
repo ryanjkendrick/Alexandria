@@ -210,6 +210,16 @@ public sealed class Ledger
 
                 await Look([forged.Receiver]);
                 return;
+            case ForgeInLog forged:
+                // The change is no longer what was committed: like any forgery it is followed nowhere. No generator draws one.
+                if (_noted.Remove(forged.Change.Id, out var replaced))
+                {
+                    _at[replaced.Envelope.Coordinates].Remove(forged.Change.Id);
+                }
+
+                _forged.Add(forged.Change.Id);
+                await Look([forged.Site]);
+                return;
             case TakeBackup taken when outcome is BackupRef backup:
                 await Look([taken.Site]);
                 _backups[backup] = HoldingOf(taken.Site).Copy();

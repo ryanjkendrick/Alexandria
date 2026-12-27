@@ -3965,6 +3965,48 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(16, "B"),
             new ConvergeStep(17),
         ])),
+        // K-4 (decision 82): a pull refused as deregistered ends the alert of an earlier refusal as not registered. What m84 was built for, which an
+        // answered call now ends before its pull (decision 142 (8)).
+        ("k4-a-refusal-as-deregistered-after-one-as-not-registered", new History(8134UL, true,
+        [
+            new PullStep(1, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new RegisterPeerStep(2, "A", "B", "None"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Deregister),
+            new PullStep(4, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        ]) { Unregistered = true }),
+        // K-4, I-7: a completion that the peer's answer stops at pruned history has had an answer at which the site may write, so it registers the peer its loaded rows lack before it stops.
+        ("k4-a-completion-stopped-at-pruned-history-registers-its-peer", new History(8133UL, true,
+        [
+            new TakeBackupStep(1, "A", "b1"),
+            new RegisterPeerStep(2, "A", "B", "None"),
+            new RegisterPeerStep(3, "B", "A", "None"),
+            new CreateLabelStep(4, "B", "l4", "pruned"),
+            new SettleStep(5, 20),
+            new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(7, 20),
+            new RunJobStep(8, "B", SiteJob.ChangeLogPruning),
+            new LinkStep(9, "A", "B", false),
+            new RestoreBackupStep(10, "b1", true, false, true, false, null),
+            new LinkStep(11, "A", "B", true),
+            new CompleteRestoreStep(12, "A"),
+            new ConvergeStep(13),
+        ]) { Unregistered = true }),
+        // I-6, K-4 (decision 143 (1)): a completion whose fresh adoption is refused for the clock. A's machine has rebooted two hours ahead, which its peer's clock
+        // does not bear out. The restore replays, with the refusal. (Stopped before its replay, with opening degraded acknowledged: `KnownFindingTests`.)
+        ("d143-a-completion-whose-fresh-adoption-is-refused", new History(8131UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, 60L),
+            new SettleStep(5, 20),
+            new StopInstanceStep(6, "B"),
+            new RestoreBackupStep(7, "b3", true, false, false, false, null),
+            new StartInstanceStep(8, "B"),
+            new ClockChangeStep(9, "A", "Reboot", 0L, false, 7200L),
+            new CompleteRestoreStep(10, "A"),
+            new ConvergeStep(11),
+        ])),
         // The stop as gone back, where the peer asked: B's last answer was a refusal as not registered. It is put back, and A, which has registered it since, asks it for what comes
         // after a label that B no longer holds.
         ("d143-the-alert-ended-by-the-stop-as-gone-back", new History(8128UL, true,
@@ -4104,6 +4146,159 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ForgeStep(16, "B", "c7.0", "Second"),
             new ForgeStep(18, "A", "c8.1", "Second"),
             new ConvergeStep(19),
+        ])),
+        // X-7, X-5 (decision 144): a rejected second write of a message is a change of it, and an expunge of a source it names takes its text out in the log too.
+        ("x7-a-second-write-of-a-message-whose-source-is-expunged", new History(8123UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreateConversationStep(3, "A", "c3", ConversationKind.General, null),
+            new AddMessageStep(4, "A", "x4", "c3", MessageRole.Assistant, "message 4", ["r2|g2"], [], null, null),
+            new SettleStep(5, 20),
+            new ForgeStep(6, "B", "c4.0", "Second"),
+            new ExpungeStep(7, "B", ["g2"]),
+            new ConvergeStep(8),
+        ])),
+        // R-5: a second write of a message of which only the redacted form was ever written. It has no text, so it is redacted whatever a site does: nothing of X-7 is shown here.
+        ("r5-a-second-write-of-a-redacted-message", new History(8124UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreateConversationStep(3, "A", "c3", ConversationKind.General, null),
+            new ExpungeStep(4, "A", ["g2"]),
+            new AddMessageStep(5, "A", "x5", "c3", MessageRole.Assistant, "message 5", ["r2|g2"], [], null, null),
+            new SettleStep(6, 20),
+            new ForgeStep(7, "B", "c5.0", "Second"),
+            new ConvergeStep(8),
+        ])),
+        // X-5, X-7: two sources in turn. Retention purges the page the message cites, which blanks the quoted text of the second write and leaves its content; then the page it
+        // drew on is expunged.
+        ("x7-two-sources-of-a-second-write-purged-in-turn", new History(8129UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "drawn on"),
+            new CreatePageStep(3, "A", "g3", "r3", "p1", null, "cited"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new PublishGenerationStep(5, "A", "n5", "r3", "g3", 1, 1, "k4", ["cited"]),
+            new CreateConversationStep(6, "A", "c6", ConversationKind.General, null),
+            new AddMessageStep(7, "A", "x7", "c6", MessageRole.Assistant, "message 7", ["r2|g2"], ["r3|g3|n5|0"], null, null),
+            new SettleStep(8, 20),
+            new ForgeStep(9, "B", "c7.0", "Second"),
+            new DeleteStep(10, "B", "g3"),
+            new SettleStep(11, 20),
+            new ClockChangeStep(12, null, "Elapse", 91 * 86400, false, 0),
+            new SettleStep(13, 20),
+            new RunJobStep(14, "B", SiteJob.Retention),
+            new ConvergeStep(15),
+            new ExpungeStep(16, "B", ["g2"]),
+            new ConvergeStep(17),
+        ])),
+        // X-7, X-2: a second write that arrives whole, from the copy A still holds, after the expunge has been applied at B.
+        ("x7-a-second-write-that-arrives-after-the-expunge", new History(8130UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreateConversationStep(3, "A", "c3", ConversationKind.General, null),
+            new AddMessageStep(4, "A", "x4", "c3", MessageRole.Assistant, "message 4", ["r2|g2"], [], null, null),
+            new SettleStep(5, 20),
+            new ExpungeStep(6, "B", ["g2"]),
+            new ForgeStep(7, "B", "c4.0", "Second"),
+            new ConvergeStep(8),
+        ])),
+        // Decision 145 (1) (K-1, X-7, D-7): B is seeded while A holds the message whole, so B has its row and no copy of its creation; A expunges the page it drew on, and
+        // only A's redacted copy is left to forge from. The second creation is rejected, redacts nothing and is owed no report.
+        ("d145-a-redacted-second-creation-of-a-message-held-whole", new History(8135UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreateConversationStep(3, "A", "c3", ConversationKind.General, null),
+            new AddMessageStep(4, "A", "x4", "c3", MessageRole.Assistant, "message 4", ["r2|g2"], [], null, null),
+            new ExportSeedStep(5, "A", "e5"),
+            new SeedSiteStep(6, "e5", "B", false, null),
+            new ExpungeStep(7, "A", ["g2"]),
+            new ForgeStep(8, "B", "c4.0", "Other"),
+            new ClockChangeStep(9, null, "Elapse", 8 * 86400, false, 0),
+            new ConvergeStep(10),
+        ])),
+        // The same second creation with a place in a stream: A's log says it where A had logged a new title, which a later title makes of no account. B receives it without the
+        // expunge, and prunes it with the rest once it is old: the hold of K-1 is of the creation that the message's row records.
+        ("d145-a-redacted-second-creation-holds-no-pruning", new History(8136UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreateConversationStep(3, "A", "c3", ConversationKind.General, null),
+            new AddMessageStep(4, "A", "x4", "c3", MessageRole.Assistant, "message 4", ["r2|g2"], [], null, null),
+            new ExportSeedStep(5, "A", "e5"),
+            new SeedSiteStep(6, "e5", "B", false, null),
+            new UpdateProjectStep(7, "A", "p1", null, "a title that does not last", null, null),
+            new UpdateProjectStep(8, "A", "p1", null, "the title", null, null),
+            new ExpungeStep(9, "A", ["g2"]),
+            new ForgeInLogStep(10, "A", "c7.0", "c4.0"),
+            new PullStep(11, "B", "A", "Through", ["c8.0"], 0, 0L, null, false, null),
+            new ClockChangeStep(12, null, "Elapse", 91 * 86400, false, 0),
+            new PullStep(13, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new RunJobStep(14, "B", SiteJob.ChangeLogPruning),
+            new ConvergeStep(15),
+        ])),
+        // I-6, decision 143 (1): the same as d143-a-completion-whose-fresh-adoption-is-refused, of a restore stopped before its replay, with opening degraded acknowledged. It stands at
+        // the replay from then on (from the known findings: the model showed the step it had before).
+        ("d143-a-refused-fresh-adoption-of-a-restore-stopped-before-its-replay", new History(8132UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, 60L),
+            new SettleStep(5, 20),
+            new StopInstanceStep(6, "B"),
+            new RestoreBackupStep(7, "b3", true, true, false, true, null),
+            new StartInstanceStep(8, "B"),
+            new ClockChangeStep(9, "A", "Reboot", 0L, false, 7200L),
+            new CompleteRestoreStep(10, "A"),
+        ])),
+        // C-192 (I-5, I-6, I-7, I-10; decision 145 (10)): B#2, restored after A's backup, has written since; B#1 still runs. B#2 answers the completion that gives A's restore its
+        // mark, and B#1 the next pull. The mark does not fall, and the restore opens only with what B#2 holds.
+        ("d145-an-older-peer-instance-after-a-completion", new History(8137UL, false, OlderPeerAfterTheAnswer(false))),
+        ("d145-an-older-peer-instance-after-an-enabling", new History(8138UL, false, OlderPeerAfterTheAnswer(true))),
+        // Decision 145 (10) (I-5): the answer names an incarnation of A's own site that the backup does not know, adopted below the restore's own, so nothing is adopted afresh. A
+        // completion and an enabling leave it, and the next exchange brings it.
+        ("d145-the-sites-own-incarnation-in-the-answer-to-a-completion", new History(8140UL, false, OwnIncarnationInTheAnswer(false))),
+        ("d145-the-sites-own-incarnation-in-the-answer-to-an-enabling", new History(8141UL, false, OwnIncarnationInTheAnswer(true))),
+        // Decision 145 (10) (I-5, I-6): the same of the peer's incarnations where the completion is refused at its fresh adoption. B#2, restored since, answers it, and names A#2 as
+        // well, which adopted a minute ahead of A#3. A#3's clock is wrong, so it adopts nothing afresh; it learns of B#2 all the same, and nothing of A#2.
+        ("d145-the-peers-new-incarnation-learned-at-a-refused-fresh-adoption", new History(8142UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, 60L),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new StopInstanceStep(8, "B"),
+            new RestoreBackupStep(9, "b3", true, false, false, false, null),
+            new StartInstanceStep(10, "B"),
+            new ClockChangeStep(11, "A", "Reboot", 0L, false, 7200L),
+            new CompleteRestoreStep(12, "A"),
+        ])),
+        // Decision 145 (9) (X-5): A purges the page a message cites before B has the message. B is served it with the quoted text blank and without the purge, and calls it whole
+        // until the purge comes.
+        ("d145-a-quoted-text-blank-before-its-purge", new History(8139UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "drawn on"),
+            new CreatePageStep(3, "A", "g3", "r3", "p1", null, "cited"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new PublishGenerationStep(5, "A", "n5", "r3", "g3", 1, 1, "k4", ["cited"]),
+            new CreateConversationStep(6, "A", "c6", ConversationKind.General, null),
+            new DeleteStep(7, "A", "g3"),
+            new SettleStep(8, 20),
+            new AddMessageStep(9, "A", "x9", "c6", MessageRole.Assistant, "message 9", ["r2|g2"], ["r3|g3|n5|0"], null, null),
+            new ClockChangeStep(10, null, "Elapse", 91 * 86400, false, 0),
+            new PullStep(11, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new RunJobStep(12, "A", SiteJob.Retention),
+            new PullStep(13, "B", "A", "InOrder", ["c9.0"], 0, 0L, null, false, null),
+            new PullStep(14, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(15),
         ])),
         ("s106817-a-jumped-clock-behind-maintenance", new History(106817UL, true,
         [
@@ -4262,6 +4457,52 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new SettleStep(8, 20),
         new SetEmbeddingRoleStep(9, "A", "s1", "f1", EmbeddingSpaceRole.Active),
         .. servedAtB ? [new SetEmbeddingRoleStep(10, "B", "s1", "f1", EmbeddingSpaceRole.Active), new SettleStep(11, 20)] : new Step[] { new SettleStep(10, 20) },
+    ];
+
+    /// <summary>
+    /// A#2 is restored beside A#1 and heard of by B; A#3, from the same backup and a minute later, with B out of reach; then B answers the completion, or the enabling, of A#3.
+    /// </summary>
+    private static Step[] OwnIncarnationInTheAnswer(bool enabling) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new RestoreBackupStep(4, "b3", true, false, false, false, null),
+        new SettleStep(5, 20),
+        new ClockChangeStep(6, null, "Elapse", 60L, false, 0L),
+        new StopInstanceStep(7, "B"),
+        new RestoreBackupStep(8, "b3", !enabling, false, false, false, null),
+        new StartInstanceStep(9, "B"),
+        enabling ? new EnableReplicationStep(10, "A", true) : new CompleteRestoreStep(10, "A"),
+        new PullStep(11, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+        new ConvergeStep(12),
+    ];
+
+    /// <summary>
+    /// C-192: B#2 is restored beside B#1 from a backup taken before A's own restore, and writes; A is restored with both out of reach, and rejoins or is
+    /// enabled; B#2 alone answers that call, B#1 alone the next pull, and then both run.
+    /// </summary>
+    private static Step[] OlderPeerAfterTheAnswer(bool enabling) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new TakeBackupStep(4, "B", "b4"),
+        new RestoreBackupStep(5, "b4", true, false, false, false, 60L),
+        new CreateProjectStep(6, "B", "p6", "since"),
+        new StopInstanceStep(7, "B"),
+        new StopInstanceStep(8, "B#1"),
+        new RestoreBackupStep(9, "b3", !enabling, false, true, false, null),
+        new StartInstanceStep(10, "B"),
+        enabling ? new EnableReplicationStep(11, "A", true) : new CompleteRestoreStep(11, "A"),
+        new StopInstanceStep(12, "B"),
+        new StartInstanceStep(13, "B#1"),
+        new PullStep(14, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(15, "A"),
+        new StartInstanceStep(16, "B"),
+        new PullStep(17, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(18, "A"),
+        new ConvergeStep(19),
     ];
 
     /// <summary>
@@ -5025,6 +5266,77 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(5, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.CorroboratedBefore("B")),
                     "pull RefusedRuleVersion: ; last corroborated 00:00:00 before the wall clock")],
         },
+        ["x7-a-second-write-of-a-message-whose-source-is-expunged"] = new(8, 0)
+        {
+            Counters = [Oracle.SecondWriteOfAWholeMessage, Oracle.SecondWriteRedacted],
+            Facts = [(6, Fuzzing.Facts.SecondWrites("B"), "second writes Whole"), (7, Fuzzing.Facts.SecondWrites("B"), "second writes Redacted")],
+        },
+        ["r5-a-second-write-of-a-redacted-message"] = new(8, 0)
+        {
+            Counters = [Oracle.SecondWriteOfAMessageWithoutItsText],
+            Facts = [(7, Fuzzing.Facts.SecondWrites("B"), "second writes Redacted")],
+        },
+        ["x7-two-sources-of-a-second-write-purged-in-turn"] = new(17, 0)
+        {
+            Counters = [Oracle.SecondWriteOfAWholeMessage, Oracle.SecondWriteBlanked, Oracle.SecondWriteRedacted],
+            Facts = [(9, Fuzzing.Facts.SecondWrites("B"), "second writes Whole"), (14, Fuzzing.Facts.SecondWrites("B"), "second writes QuotedTextBlanked"),
+                (16, Fuzzing.Facts.SecondWrites("B"), "second writes Redacted")],
+        },
+        ["x7-a-second-write-that-arrives-after-the-expunge"] = new(8, 0)
+        {
+            Counters = [Oracle.SecondWriteOfAWholeMessage, Oracle.SecondWriteRedacted],
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.SecondWrites("B")), "pull Completed: Message.Update Rejected(SecondWrite); second writes Redacted")],
+        },
+        ["d145-a-redacted-second-creation-of-a-message-held-whole"] = new(10, 0)
+        {
+            Counters = [Oracle.RedactedSecondCreationOfAWholeMessage],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Message("B", "x4")), "pull Completed: Message.Create Rejected(Fault); x4 whole"), (9, Fuzzing.Facts.Alerts("B"), "alerts ChangeRejected of 1")],
+        },
+        ["d145-a-redacted-second-creation-holds-no-pruning"] = new(15, 0)
+        {
+            Counters = [Oracle.RedactedSecondCreationOfAWholeMessage],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Stored("B", "c7.0"), Fuzzing.Facts.Message("B", "x4")), "pull Completed: Message.Create Rejected(Fault), Project.Update Applied; c7.0 stored Redacted; x4 whole"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Stored("B", "c7.0"), Fuzzing.Facts.Alerts("B")), "job ChangeLogPruning: 0 purged, 2 pruned, 0 collected, 0 vectors removed, 0 queued; c7.0 stored nowhere; alerts ChangeRejected of 1")],
+        },
+        ["d143-a-refused-fresh-adoption-of-a-restore-stopped-before-its-replay"] = new(10, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 0 streams"), (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying, refused ReadOnly/ClockUncorroborated; mode Maintenance, restore Replaying, high-water mark of 0 streams")],
+        },
+        ["d145-the-sites-own-incarnation-in-the-answer-to-a-completion"] = new(12, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A")), "restore Replaying; own incarnations 1 current, 1 retired, writes under the current one"),
+                (11, Fuzzing.Facts.Incarnations("A"), "own incarnations 1 current, 2 retired, writes under the current one")],
+        },
+        ["d145-the-peers-new-incarnation-learned-at-a-refused-fresh-adoption"] = new(12, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.KnownOf("A", "B"), "incarnations of B 1 current, 0 retired, the latest not current"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.KnownOf("A", "B")),
+                    "restore Replaying, refused ReadOnly/ClockUncorroborated; own incarnations 1 current, 1 retired, writes under the current one; incarnations of B 1 current, 1 retired, the latest current")],
+        },
+        ["d145-an-older-peer-instance-after-a-completion"] = new(19, 0)
+        {
+            Counters = [Oracle.OlderPeerAfterACompletion],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.MarkReaches("A", "c6.0")), "restore Replaying; the mark reaches c6.0"),
+                (14, Fuzzing.Facts.MarkReaches("A", "c6.0"), "the mark reaches c6.0"), (15, Fuzzing.Facts.Outcome("A"), "restore Replaying"), (18, Fuzzing.Facts.Outcome("A"), "restore Open")],
+        },
+        ["d145-the-sites-own-incarnation-in-the-answer-to-an-enabling"] = new(12, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A")), "restore Adopted; own incarnations 1 current, 1 retired, writes under the current one"),
+                (11, Fuzzing.Facts.Incarnations("A"), "own incarnations 1 current, 2 retired, writes under the current one")],
+        },
+        ["d145-an-older-peer-instance-after-an-enabling"] = new(19, 0)
+        {
+            Counters = [Oracle.OlderPeerAfterAnEnabling],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.MarkReaches("A", "c6.0")), "restore Adopted; the mark reaches c6.0"),
+                (14, Fuzzing.Facts.MarkReaches("A", "c6.0"), "the mark reaches c6.0"), (15, Fuzzing.Facts.Outcome("A"), "restore Replaying"), (18, Fuzzing.Facts.Outcome("A"), "restore Open")],
+        },
+        ["d145-a-quoted-text-blank-before-its-purge"] = new(15, 0)
+        {
+            Counters = [Oracle.BlankBeforeThePurge],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c9.0")), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; c9.0 stored QuotedTextBlanked"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Stored("B", "c9.0"), Fuzzing.Facts.Message("B", "x9"), Fuzzing.Facts.InPurgeSet("B", "g3")), "c9.0 stored Whole; x9 with its quoted text blank; g3 not purged"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Stored("B", "c9.0"), Fuzzing.Facts.InPurgeSet("B", "g3")), "c9.0 stored QuotedTextBlanked; g3 purged")],
+        },
         ["n3-a-creation-before-the-one-a-seed-carried"] = new(9, 0)
         {
             Facts = [(8, Fuzzing.Facts.Restore("B"), "mode Open, restore Open, high-water mark of 2 streams"),
@@ -5046,6 +5358,20 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(10, Fuzzing.Facts.AlertsNaming("B"), "alerts ChangeRejected naming A, DeregisteredByPeer naming none, LogicalCounterExhausted naming none"),
                 (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Restore("B")), "restore Replaying, refused ReadOnly/LogicalCounterExhausted; mode Maintenance, restore Replaying, high-water mark of 0 streams"),
                 (16, Fuzzing.Facts.Restore("B"), "mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams")],
+        },
+        ["k4-a-refusal-as-deregistered-after-one-as-not-registered"] = new(4, 0)
+        {
+            Facts = [(1, Fuzzing.Facts.Alerts("B"), "alerts PeerNotRegistered of 0"), (4, Fuzzing.Facts.Alerts("B"), "alerts DeregisteredByPeer of 0")],
+        },
+        ["k4-a-completion-stopped-at-pruned-history-registers-its-peer"] = new(13, 0)
+        {
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Peers("A")),
+                "restore PrunedHistory; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams; peers B Enabled")],
+        },
+        ["d143-a-completion-whose-fresh-adoption-is-refused"] = new(11, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Incarnations("A")),
+                "restore Replaying, refused ReadOnly/ClockUncorroborated; mode Maintenance, restore Replaying, high-water mark of 0 streams; own incarnations 1 current, 1 retired, writes under the current one")],
         },
         ["d143-the-alert-ended-by-the-stop-as-gone-back"] = new(10, 0)
         {

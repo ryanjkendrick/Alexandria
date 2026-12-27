@@ -17,7 +17,10 @@ public sealed record ChunkingSettingsRequest(string Tokenizer, int TargetTokens,
 /// <summary>An embedding space's identity and settings (N-2), and its dimensions.</summary>
 public sealed record EmbeddingSpaceRequest(ModelBackend Backend, string ModelIdentity, string Settings, int Dimensions);
 
-/// <summary>What a derivation did: the generation, the output hash of this derivation, and whether chunks are held under the generation from it.</summary>
+/// <summary>
+/// What a derivation did: the generation, the output hash of this derivation, and whether this write stored
+/// its chunks: not where they give another hash than the row's, nor where the site holds them already (G-8).
+/// </summary>
 public sealed record GenerationPublication(EntityRef Generation, ContentHash OutputHash, bool ChunksStored);
 
 /// <summary>
@@ -278,7 +281,8 @@ public sealed class PublishGenerationWrite(
             return new GenerationPublication(_generation, _hash, false);
         }
 
-        if (!record.ChunksPresent)
+        var lacking = !record.ChunksPresent;
+        if (lacking)
         {
             foreach (var (chunk, ordinal) in chunks.Select((chunk, ordinal) => (chunk, ordinal)))
             {
@@ -295,7 +299,7 @@ public sealed class PublishGenerationWrite(
             _stored = true;
         }
 
-        return new GenerationPublication(_generation, _hash, true);
+        return new GenerationPublication(_generation, _hash, lacking);
     }
 
     protected override bool ShouldCommit(StampedWriter writer) => _stored;

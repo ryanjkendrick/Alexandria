@@ -395,6 +395,13 @@ public sealed partial class ProductSiteHost : ISiteHost
         {
             Incarnation = progress.Phase == RestorePhase.Loaded ? null : progress.Incarnation,
             Refusal = progress.Refusal is { } refusal ? Map(refusal) : null,
+            PeerCall = progress.PeerCall switch
+            {
+                null => null,
+                PeerCallFailure.Unreachable => ExchangeResult.Unreachable,
+                PeerCallFailure.NotRegistered => ExchangeResult.NotRegistered,
+                var other => throw new ArgumentOutOfRangeException(nameof(progress), other, null),
+            },
             ChunkSetsAtFault = progress.ChunkSetsAtFault,
         };
 

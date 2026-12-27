@@ -403,15 +403,33 @@ internal static class GoneBackCheck
     }
 
     /// <summary>
-    /// Stops this instance for good (I-10): its state says it has gone back, and names the peer that
-    /// showed it. Nothing else is changed.
+    /// Stops this instance for good (I-10), as <see cref="Stopped"/> says. Nothing else is changed.
     /// </summary>
     public static async Task Stop(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(writer);
         if (await writer.State(cancellationToken) is { } state)
         {
-            await writer.Put(state with { GoneBack = true, GoneBackPeer = peer }, cancellationToken);
+            await writer.Put(await Stopped(writer, state, peer, cancellationToken), cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// The state of an instance that stops for good (I-10), for the caller to write: it says that the
+    /// instance has gone back, and names the peer that showed it. With it ends the alert of a refusal, as
+    /// not registered or as deregistered, on the peers' rows, written here, or on the state (K-4, decision
+    /// 143): whichever instance of the peer showed it and whichever side asked, since no registration helps
+    /// this instance any more. The fence of a refusal as deregistered stands. Every stop goes through here.
+    /// </summary>
+    public static async Task<SiteStateRow> Stopped(ISiteWriter writer, SiteStateRow state, SiteId? peer, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(state);
+        foreach (var row in (await writer.Peers(cancellationToken)).Where(p => p.LastError is PeerError.NotRegistered or PeerError.Deregistered))
+        {
+            await writer.Put(row with { LastError = null }, cancellationToken);
+        }
+
+        return state with { GoneBack = true, GoneBackPeer = peer, LastAnsweredDeregisteredWithoutPeerRow = false };
     }
 }

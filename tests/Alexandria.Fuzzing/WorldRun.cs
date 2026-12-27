@@ -117,19 +117,11 @@ public sealed class WorldRun : IAsyncDisposable
             await world.Ledger.Start();
         }
 
-        if (implementation == Implementation.Product)
-        {
-            world.Calls = new PeerCalls(world);
-        }
-
         return world;
     }
 
     /// <summary>The harness's record of what was committed and where it went (P1A-0, part D), when the run keeps one.</summary>
     public Ledger? Ledger { get; private set; }
-
-    /// <summary>What <see cref="ModelAhead"/> allows for follows from these; the product's world has them. They go with that file.</summary>
-    public PeerCalls? Calls { get; private set; }
 
     public ValueTask DisposeAsync() => Sim.DisposeAsync();
 
@@ -664,14 +656,8 @@ public sealed class WorldRun : IAsyncDisposable
     private async Task<object?> Act<T>(SimulationAction<T> action)
     {
         var replaced = action is RestoreBackup { ReplaceInstance: true } restore ? Site(restore.Backup.Site.Name) : null;
-        var before = Calls is null ? null : await Calls.Before(action);
         var result = await Sim.Act(action);
         FollowTrueTime(action, result, replaced);
-        if (Calls is not null)
-        {
-            await Calls.After(action, result, before);
-        }
-
         if (Ledger is not null)
         {
             await Ledger.After(action, result);
@@ -950,6 +936,7 @@ public sealed class WorldRun : IAsyncDisposable
                     _ => new Forgery.ExtraDependency(NeverArrives),
                 })
                 : null,
+            ForgeInLogStep s => Change(s.Change) is { } place && Change(s.Original) is { } content ? new ForgeInLog(At(s.Site), place, content, new Forgery.OtherCoordinates()) : null,
             TakeBackupStep s => new TakeBackup(At(s.Site)),
             PutBackStep s => _backups.TryGetValue(s.Backup, out var putBack) ? new PutBack(putBack) : null,
             RestoreBackupStep s => _backups.TryGetValue(s.Backup, out var backup)
@@ -1030,6 +1017,10 @@ public sealed class WorldRun : IAsyncDisposable
                 return "seed of itself";
             case DeliverForged forged when !await AnyHolds(forged.Original):
                 return "no instance holds the original";
+            case DeliverForged { Forgery: Forgery.OtherCoordinates or Forgery.SecondWrite } forged when await HoldsTheMessageOf(forged.Receiver, forged.Original):
+                // Decision 145: a seeded site holds the message and no copy of its creation. The row says which creation made it, so the forgery is judged as at one that has both,
+                // and only there can it come redacted to a site that holds the message whole.
+                return null;
             case DeliverForged forged when !(await Observe.Log(forged.Receiver)).Changes.Any(c => c.Envelope.Id == forged.Original.Id):
                 // A forgery of a change its receiver has not received yet creates the row there under
                 // the forged coordinates, and the genuine creation is then the fault: the two sites
@@ -1047,6 +1038,10 @@ public sealed class WorldRun : IAsyncDisposable
                 return null;
         }
     }
+
+    /// <summary>Whether the original is a message's creation and the receiver's row of the message records it as such (N-3).</summary>
+    private async Task<bool> HoldsTheMessageOf(SiteRef receiver, ChangeRef original) =>
+        (await Observe.State(receiver)).Registers.Messages.Values.Any(m => m.Origin == original.Coordinates);
 
     /// <summary>
     /// Decision 95: whether the receiver has received the original's stream through it: its writer, holding it in the stream it
