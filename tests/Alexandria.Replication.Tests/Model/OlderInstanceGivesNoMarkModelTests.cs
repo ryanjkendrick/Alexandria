@@ -175,6 +175,7 @@ public sealed class OlderInstanceGivesNoMarkModelTests
         var enabled = await w.Act(new EnableReplication(a2) { StopBeforeReplay = true });
 
         Assert.Equal((RestoreStep.OpenIsolated, state.CurrentIncarnation, null), (enabled.Step, enabled.Incarnation, enabled.Refusal));
+        Assert.Equal(ExchangeResult.OlderInstanceAlone, enabled.PeerCall);
         Assert.Equal(state, await w.Replication(a2));
         Assert.Equal(report.Alerts, (await w.Report(a2)).Alerts);
         Assert.Equal(stored, await StoppedRestoreTests.Stored(w, a2));
@@ -185,6 +186,71 @@ public sealed class OlderInstanceGivesNoMarkModelTests
         var after = await w.Replication(a2);
         Assert.NotEmpty(after.HighWaterMark);
         Assert.Equal(PeerStatus.Enabled, after.PeerOf(h.SiteB)?.Status);
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+    }
+
+    // K-4, K-2, P-9: a refusal names no sender, so that the site cannot know it for an older instance's: B#1 refuses the enabling as deregistered, and that is recorded as from any instance.
+    // The site is fenced and raises the alert, stays open isolated, registers nothing, takes in nothing, and stores the counter. The report does not say that an older instance answered.
+    [RuleFact("K-4", "K-2")]
+    public async Task K4_a_refusal_as_deregistered_by_an_older_instance_is_recorded_at_an_enabling()
+    {
+        await using var w = await World();
+        var h = await TwoInstancesOfB(w, knownToA: true);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        var a2 = (await w.Restore(new RestoreBackup(h.OfA) { Rejoin = false })).Instance;
+        await w.Heal(a2, w.B);
+        var before = await w.Replication(a2);
+        var stored = await StoppedRestoreTests.Stored(w, a2);
+        await w.Elapse(TimeSpan.FromMinutes(10));
+
+        var enabled = await w.Act(new EnableReplication(a2) { StopBeforeReplay = true });
+
+        var after = await w.Replication(a2);
+        Assert.Equal((RestoreStep.OpenIsolated, SiteMode.OpenIsolated, ReadOnlyReason.DeregisteredByPeer), (enabled.Step, after.Mode, after.ReadOnly));
+        Assert.Null(enabled.PeerCall);
+        (await w.Report(a2)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        Assert.Equal((before.Peers, before.Incarnations), (after.Peers, after.Incarnations));
+        Assert.Equal(TimeSpan.FromMinutes(10), await StoppedRestoreTests.Stored(w, a2) - stored);
+    }
+
+    // K-2, I-10: an instance that has gone back by the time the refusal comes, by an enabling beside it, records nothing of it: no fence, no alert, and no counter.
+    [RuleFact("K-2", "I-10", "K-4")]
+    public async Task K2_a_refusal_that_comes_to_an_enabling_whose_instance_has_gone_back_beside_it_is_not_recorded()
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider())
+            .CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "one", "One of A"));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.PutBack(backup);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "two", "Another in its place"));
+        await w.Cut(w.A, w.B); // the load is not told.
+        var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = false })).Instance;
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        var host = hosts.HostOf(a2);
+        var before = await w.Replication(a2);
+        AssertSetup(before.Mode == SiteMode.OpenIsolated, $"A#2 to be open isolated ({before.Mode})");
+        var stored = TimeSpan.Zero;
+        var channel = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), before.Site, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+                var beside = await host.EnableReplication(new EnableReplication(a2) { StopBeforeReplay = true }, new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), before.Site, w.B));
+                AssertSetup(beside.Step == RestoreStep.GoneBack, $"B to show the enabling beside that A#2 has gone back ({beside.Step})");
+                stored = await StoppedRestoreTests.Stored(w, a2);
+                await w.Elapse(TimeSpan.FromMinutes(10));
+                before = await w.Replication(a2);
+            },
+        };
+
+        var enabled = await host.EnableReplication(new EnableReplication(a2) { StopBeforeReplay = true }, channel);
+
+        Assert.Equal(RestoreStep.GoneBack, enabled.Step);
+        Assert.Equal(before, await w.Replication(a2));
+        Assert.Equal(stored, await StoppedRestoreTests.Stored(w, a2));
         (await w.Report(a2)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
     }
 

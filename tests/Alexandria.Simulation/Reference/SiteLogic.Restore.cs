@@ -686,8 +686,9 @@ internal sealed partial class SiteLogic
         if (KnownAsOlder(peer.Peer, peer.By, peer.Entries))
         {
             // I-6, K-4, I-5 (decision 146): "To an enabling after an isolated restore its answer is no answer: unless it shows that the site has gone back (I-10), the enabling records
-            // nothing and the site stays open isolated, as where its peer is out of reach (K-2)": no alert ends, nothing is merged and nobody is registered.
-            return new RestoreReport(Context.Instance, RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
+            // nothing and the site stays open isolated, as where its peer is out of reach (K-2)": no alert ends, nothing is merged and nobody is registered. That is said of an answer: a
+            // refusal as deregistered names no sender (P-9), and is recorded whichever instance of the peer gives it.
+            return new RestoreReport(Context.Instance, RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation, PeerCall = ExchangeResult.OlderInstanceAlone };
         }
 
         Hear(peer, false, null); // K-4: also where the enabling then finds pruned history. An instance that has gone back ends its alerts as it stops.

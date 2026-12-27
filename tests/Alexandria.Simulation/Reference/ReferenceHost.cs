@@ -636,11 +636,14 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter, each time it is
         // refused so. "An enabling that is refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a refusal as deregistered is recorded as
-        // K-4 says."
-        var recordsTheRefusal = deregistered && Observe(l => l.Store.Mode == SiteMode.OpenIsolated);
+        // K-4 says." I-10: one that finds the instance gone back by then, by another enabling beside it, records nothing of its answer, a refusal included.
+        var recordsTheRefusal = false;
+        var stopped = false;
         var report = await Transact(
             l =>
             {
+                stopped = l.HasGoneBack;
+                recordsTheRefusal = deregistered && l.Store.Mode == SiteMode.OpenIsolated;
                 if (recordsTheRefusal)
                 {
                     l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));
@@ -648,10 +651,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
                 return l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer);
             },
-            rollsBackWhen: r => !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
+            rollsBackWhen: r => stopped || !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
 
-        // K-4 (decision 143): one whose peer is out of reach and one whose peer refuses it as not registered leave the instance alike, open isolated, and no alert tells them apart.
-        return report is { Step: RestoreStep.OpenIsolated, Refusal: null } ? report with { PeerCall = unreached } : report;
+        // K-4 (decision 143): one whose peer is out of reach and one whose peer refuses it as not registered leave the instance alike, open isolated, and no alert tells them apart. Nor
+        // does one from an enabling that only an older instance of the peer answered, which the report says itself (decision 146).
+        return report is { Step: RestoreStep.OpenIsolated, Refusal: null, PeerCall: null } ? report with { PeerCall = unreached } : report;
     }
 
     /// <summary>
@@ -663,7 +667,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     /// <summary>
     /// Step 5. I-6, K-4 (decision 72, M38): while the mark is pending the completion asks the peer over the instance's link, whether or not the site holds a row for it,
-    /// and the restore takes its mark from that answer alone, whichever instance of the peer gave it. An exchange gives no mark.
+    /// and the restore takes its mark from that answer alone, unless an instance gave it that the site knows to be an older one of the peer (decision 146). An exchange gives no mark.
     /// </summary>
     public async Task<RestoreReport> CompleteRestore()
     {
