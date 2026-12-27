@@ -483,8 +483,10 @@
 //    of the exporter's registration.
 // 3. **Pruned-history check**, with `Rejoin` and the peer reachable; on failure the report says
 //    `PrunedHistory` and nothing is replayed.
-// 4. **Replay** to the high-water mark captured at the start of this step. With `StopBeforeReplay`
-//    the mark is captured and the action returns (`RestoreStep.Adopted`): the instance is in
+// 4. **Replay** to the high-water mark captured at the start of this step. An instance that the site knows
+//    to be an older one of its peer gives a restore no mark, and one that it gave before the site knew it is
+//    pending again; a seed takes its exporter's, whichever instance gives it (I-6, decision 146).
+//    With `StopBeforeReplay` the mark is captured and the action returns (`RestoreStep.Adopted`): the instance is in
 //    maintenance, refuses writes as `ReadOnly` (`Maintenance`), and the test replays with explicit
 //    pulls. A site that the exporter had deregistered should be registered again there before the
 //    seed is loaded; if it is not, the read-only incarnation call meets the deregistered refusal,

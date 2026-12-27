@@ -254,6 +254,7 @@ public static class OutcomeAssertions
         ExchangeResult.NotRegistered => "the responder has not registered the puller's site",
         ExchangeResult.PullerStopped => "the puller stopped mid-batch",
         ExchangeResult.GoneBack => "the puller found it has gone back and stopped (I-10)",
+        ExchangeResult.OlderInstanceAlone => "only an older instance of the peer answered an enabling (I-6)",
         _ => "?",
     };
 }

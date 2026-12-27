@@ -51,9 +51,13 @@ public sealed record ReplicationState(
 
     /// <summary>
     /// The high-water mark a restore's replay drains to, captured when the replay began. While the mark
-    /// is pending because the peer was out of reach (I-6) it shows nothing; it shows the mark once
-    /// captured. An isolated restore captures none (ruling of P0-17, findings 60 and 66). Once the peer
-    /// answers, the marks are what its answer said, whether or not the same answer retires the instance's
+    /// is pending (I-6) it shows nothing: because the peer was out of reach, because only an instance answered that
+    /// the site knows to be an older one of its peer, or because the instance that gave the mark is known to be one
+    /// since; a mark shown before is then shown no more, from the moment the site learns it, until another is captured.
+    /// That last holds only at a restore, and only until it has opened; a seed shows the mark its exporter gave,
+    /// whichever instance that was (decision 146). It shows the mark once captured. An isolated
+    /// restore captures none (ruling of P0-17, findings 60 and 66). Once an answer gives the marks,
+    /// they are what it said, whether or not the same answer retires the instance's
     /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).
     /// A captured mark names every stream the site then keeps a cursor for; a stream of which nothing
     /// was received is named at zero.
