@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 216 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 225 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 216 fixed histories first without any fault (they must find nothing), then each of the 138 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 225 fixed histories first without any fault (they must find nothing), then each of the 138 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -2401,14 +2401,15 @@ rows count for X-5 and X-7. The table is of the 15 core seeds and the fixed hist
 The ceiling of `Excluded ledger: a change held only at an instance that no exchange reaches at rest` goes from 18 to 20: the two changes that the restore of
 `d143-a-completion-...` wrote as it first adopted, held only by it while it stays replaying.
 
-**Known findings**, two, neither excused in any other run.
+**Known findings**, two at the time, neither excused in any other run.
 
 - `d143-a-refused-fresh-adoption-of-a-restore-stopped-before-its-replay`, new, 11 steps, at step 10. A restore stopped before its replay is completed,
   the peer answers with a later incarnation of the site, and the fresh adoption is refused. Both sides answer `Replaying` with the refusal. The step the
   instance then shows (`Replication.RestoreStep`) is `Replaying` in the product and `Adopted` in the model, which puts back the step it had. Read as the
   model's fault: I-6 has "the completion answers that the restore replays, with the refusal", and the contract has `RestoreStep` of a load whose adoption was
   refused show "`Replaying`, as its report does, until an adoption succeeds". Neither sentence is of this case by name, so it wants a ruling. Nothing
-  is allowed for it, so a drawn seed that meets it is reported; none of the 36 below did.
+  is allowed for it, so a drawn seed that meets it is reported; none of the 36 below did. Decision 145 has the model show `Replaying`, and the history is in the
+  fixed set since ("Decision 145").
 - `s105422-two-histories-joined-past-a-pruned-stream`: a limit of I-10 from before decision 122, on both sides alike, as before.
 
 *Runs, on SQLite.* The whole fuzzing project: 633 passed in 1,096 s. The long seeds, under the long weights and with no allowance, 36 clean and compared to the end in 1,719 s:
@@ -2448,6 +2449,101 @@ New faults, each tried alone in a scratch copy against the history written for i
 Forty-four faults that touch the files the product's work changed, and whose patches apply, were tried too, each against the histories its line names, `OF3-...` over the fixed
 set: all are found. Two of their lines want another history: `K6-K4-...` is found by `k4-a-refusal-as-deregistered-after-one-as-not-registered` and no longer by
 `m84`, and `I13-I7-...` by a core seed and no longer by `m87`. The other 85 were not tried, and the faults script was not run.
+
+## Decision 145
+
+Product and model both keep it, and nothing was allowed for on the way. With the tests as they stood before it, the whole project passed over both: 633 in 1,570 s.
+`d143-a-refused-fresh-adoption-of-a-restore-stopped-before-its-replay` came out clean and moved from the known findings to the fixed set. One known finding is left,
+`s105422-...`.
+
+**Whether the fuzzer draws what the decision rules.** Four situations have a counter each. No core seed and no earlier history meets any of them: each
+count over the fixed set is of the histories written for it, and each has its floor there. None of the 36 long seeds met one either.
+
+| Situation | Could it be drawn | Counted in the fixed set | Held by |
+|---|---|---|---|
+| A second creation of a message that comes redacted, at a site that holds the message whole (1) | no: a forgery was delivered only where the receiver's log holds the original, and there the whole copy is what is forged. A forgery of a message at other coordinates, or a second write of one, now goes also to a site whose row records that creation, as a seeded one's does | 2 | `d145-a-redacted-second-creation-of-a-message-held-whole` |
+| The same with a place in a stream, so that it could hold the pruning (1) | no. `ForgeInLogStep` puts it in a log; no generator draws that step, and the ledger follows such a change nowhere, as any forgery | in the row above | `d145-a-redacted-second-creation-holds-no-pruning` |
+| A restore answered by a newer instance of its peer and then by an older one, C-192 (10) | yes, by the steps the generator has | completion 1, enabling 1 | `d145-an-older-peer-instance-after-a-completion`, `...-after-an-enabling` |
+| A quoted text served blank before its purge (9) | yes, by a pull that takes the message alone; not one inside a settle, which brings the purge in the same step | 1 | `d145-a-quoted-text-blank-before-its-purge` |
+| What an answer says of the site's own incarnations (10) | yes; not counted | - | `d145-the-sites-own-incarnation-in-the-answer-to-a-completion`, `...-to-an-enabling` |
+| What a completion refused at its fresh adoption learns of the peer's incarnations (10) | yes; not counted | - | `d145-the-peers-new-incarnation-learned-at-a-refused-fresh-adoption` |
+
+*The log is compared more often.* It was compared at a convergence point and at the last step alone, by which time a blank quoted text has its purge and both sides
+show it alike. It is now compared also at each pull or forgery that brings a creation of a message, at the instance that takes it.
+
+**Runs**, on SQLite. The nine histories (eight new, one moved in) are clean, compared to the end, and end as their facts say in the product and in the model.
+
+| Run | Result |
+|---|---|
+| The 36 long seeds of the section above, with the forgery's wider guard and the new counters; the last three histories were added after it, and nothing else of the runs changed | 36 clean, 36 compared to the end, in 2,410 s |
+| The whole fuzzing project, 225 fixed histories | 650 passed, none failed, in 1,058 s |
+
+**Seeded faults.** Each was tried alone in a scratch copy, against the history named.
+
+| Fault | Rule | Found by |
+|---|---|---|
+| `X13-K1-any-redacted-creation-holds-the-pruning` | K-1, X-7 (1) | `d145-a-redacted-second-creation-holds-no-pruning`, step 14 |
+| `I31-I5-a-completion-merges-nothing-of-other-sites` | I-5, I-10 (10) | `d145-an-older-peer-instance-after-a-completion`, step 11 |
+| `I33-I5-an-enabling-merges-nothing-of-other-sites` | I-5, I-10 (10) | `d145-an-older-peer-instance-after-an-enabling`, step 11 |
+| `I34-I5-a-completion-refused-afresh-merges-nothing-of-other-sites` | I-5, I-6 (10) | `d145-the-peers-new-incarnation-learned-at-a-refused-fresh-adoption`, step 12; the two `d143-...` histories of a refused fresh adoption do not find it, their peer having no new incarnation |
+| `I36-I5-a-completion-merges-the-sites-own-incarnations` | I-5 (10) | `d145-the-sites-own-incarnation-in-the-answer-to-a-completion`, step 10 |
+| `I32-I5-an-enabling-merges-the-sites-own-incarnations` | I-5 (10) | `d145-the-sites-own-incarnation-in-the-answer-to-an-enabling`, step 10 |
+| `I35-I5-a-completion-refused-afresh-merges-the-sites-own-incarnations` | I-5, I-6, I-8 (10) | `d143-a-completion-whose-fresh-adoption-is-refused`, step 10 |
+
+Of the nineteen patches of the section above, sixteen apply as they are; `I30-I6-...`, `K17-K4-...` and `X11-X7-...` were remade, the lines beside them having moved, and so were
+`K-pruning-before-the-minimum-age` and `K2-pruning-without-acknowledgement`. All are found at this code but `G21-I10-...`, which was not run again: a pull asks for chunk sets only after
+its own exchange has ended as completed, and a stopped instance's does not. By reading, finding it wants a race of two pulls in which one stops the instance after the other has begun,
+the other's own handshake not showing that the instance has gone back. No fixed history has such a race, and none was written. Twenty-eight more of the list, those that touch a file decision 145 changed and still apply, were tried too, and all are found. The rest of the list was not
+tried, and the faults script was not run.
+
+**After the second review's mend.** The product now judges every answer to a completion's call first, and uses it also where it finds no mark to take, another attempt having
+adopted or opened meanwhile; the model records nothing of an exchange at an instance that takes part in none. Runs at that code, on SQLite, the tests unchanged:
+
+| Run | Result |
+|---|---|
+| The whole fuzzing project, 225 fixed histories | 650 passed, none failed, in 1,059 s |
+| Eight of the long seeds (107801, 107872, 108010, 108057, 108080, 108099, 108324, 108365) | 8 clean, 8 compared to the end, in 420 s |
+
+So the model's new answers "out of reach" differ from the product's nowhere in these. Whether they are met there was not counted.
+
+Three patches no longer applied and were remade; each is found by the history its line names: `I4-I6-...` by `fresh-adoption`, `I6-I7-...` by `f149`, `I11-I7-...` by
+`i11-first-restore-retired-at-its-first-pull`. None plants its fault in more places than its line says. The check that stops a replay at pruned history is one method for a handshake
+and for an answer with no mark to take. `I11-I7-...` is planted in the handshake's part alone; `I6-I7-...` is planted in the shared method, but its condition is of a pending mark, which
+the second caller never has; `I4-I6-...` is planted after that answer has gone its own way.
+
+*An answer that finds no mark to take, dropped* (the product before the mend) is **not found**, and is not in the list. No core seed and no fixed history reaches such an answer: with an
+exception planted at that place all of them stay clean. The fuzzer can reach it, by a `RaceStep` of two completions of a restore adopted while its peer was stopped; tried by hand,
+product and model agree there. But the fault is not seen in that race: both calls bring the same answer, and the first to be used has left nothing for the second. Seeing it wants an answer that
+changes between the two calls, which a race of two steps does not give. Tests outside the fuzzer hold the mend.
+
+## A pull that stops its own puller while it wants a chunk set
+
+A survey of 600 seeds from 107,801 on the hosted runners, at the code of decision 145 with its mends, found three that differ, all as "outcome differs at exchange": 107,940 at step 87,
+108,064 at step 211 and 108,353 at step 156. The rest were clean. Run again here on SQLite, each differs at the same step. They are **one finding, and it is the product's**.
+
+| Seed | Step | The pull | The puller before | The puller after, on both sides | Product | Model |
+|---|---|---|---|---|---|---|
+| 107,940 | 87, a convergence point | B#2 from A | restored, replaying, below its mark | stopped at pruned history, with the alert | out of reach | completed |
+| 108,064 | 211, a convergence point | A#2 from B#4 | the same | the same | out of reach | completed |
+| 108,353 | 156, a convergence point | A#3 from B#2 | the same, put back to a backup at step 153 | the same, and fenced by the same pull | out of reach | completed |
+
+The handshake completes, and in it the restore learns that its peer has pruned what it needs, and stops. It selects no stream. The restore also wants a chunk set, its own derivation having given
+another text than the row records. The last part of the exchange (`PullChunkSets`) asks the peer for nothing, since the restore takes part in no exchange any more. That is right on both sides (I-9, G-8).
+But the product answers there that the peer is out of reach, and `Pull` gives that as the outcome of the whole exchange. The model answers as the handshake did. A restore stopped in the same way that
+wants no chunk set is answered with "completed" by the product too, so its outcome says what the site wants and not what became of the exchange.
+
+Decision 146 (6) (c) settles it for the model: a part left out because the restore has stopped at pruned history "does not turn a completed handshake into a peer out of reach". The state of the two
+sides is the same after the step; only the outcome differs. The product has answered so since the mends of the review of decisions 142 to 144, which gave `PullChunkSets` its question whether the site takes
+part; the model's four later commits do not change what it answers here. In a scratch copy in which
+that one answer is "completed", the three seeds and the history below are clean and compared to the end.
+
+**Known finding**: `d146-a-pull-that-stops-its-puller-while-it-wants-chunks` (18 steps), held in `KnownFindingTests` until the product is mended.
+
+*Why the earlier runs did not meet it.* It wants a restore that is still replaying when its peer prunes what it needs, and that wants a chunk set at the same time; no core seed, no fixed history and none
+of the 36 long seeds has both in one pull.
+
+*By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
+model's `PullEverything` answers "completed" whatever becomes of that request. It wants two requests that run beside each other.
 
 ## Phase 1A: the fields of P1A-1
 

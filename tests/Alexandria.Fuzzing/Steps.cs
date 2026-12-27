@@ -65,6 +65,7 @@ namespace Alexandria.Fuzzing;
 [JsonDerivedType(typeof(CompleteRestoreStep), "CompleteRestore")]
 [JsonDerivedType(typeof(ExportSeedStep), "ExportSeed")]
 [JsonDerivedType(typeof(ForgeSeedStep), "ForgeSeed")]
+[JsonDerivedType(typeof(ForgeInLogStep), "ForgeInLog")]
 [JsonDerivedType(typeof(SeedSiteStep), "SeedSite")]
 [JsonDerivedType(typeof(StopInstanceStep), "StopInstance")]
 [JsonDerivedType(typeof(StartInstanceStep), "StartInstance")]
@@ -389,6 +390,15 @@ public sealed record SettleStep(int Id, int MaxRounds) : Step(Id)
 /// No generator draws the last two.
 /// </summary>
 public sealed record ForgeStep(int Id, string Receiver, string Change, string Forgery) : Step(Id)
+{
+    public override Family Family => Family.Exchange;
+}
+
+/// <summary>
+/// Gives a change in an instance's log the content of another as it stands, at the place it has (<see cref="ForgeInLog"/> with
+/// <see cref="Forgery.OtherCoordinates"/>): a second creation that has a place in a stream, which a forgery delivered has not. No generator draws it.
+/// </summary>
+public sealed record ForgeInLogStep(int Id, string Site, string Change, string Original) : Step(Id)
 {
     public override Family Family => Family.Exchange;
 }

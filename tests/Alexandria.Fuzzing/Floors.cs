@@ -21,6 +21,11 @@ public static class Floors
         [Oracle.SecondWriteBlanked] = 1,
         [Oracle.SecondWriteOfAMessageWithoutItsText] = 1,
         [Oracle.SecondWriteOfOtherHistory] = 4,
+        // Decision 145: what no core seed draws; held by the histories named d145.
+        [Oracle.RedactedSecondCreationOfAWholeMessage] = 2,
+        [Oracle.BlankBeforeThePurge] = 1,
+        [Oracle.OlderPeerAfterACompletion] = 1,
+        [Oracle.OlderPeerAfterAnEnabling] = 1,
         ["Field comment blank"] = 1,  // P1A-1: every "Field" counter is held by the fixed histories p10-one-name-at-two-sites and fields-of-files-and-texts
         ["Field comment given"] = 1,
         ["Field file of no bytes"] = 1,
