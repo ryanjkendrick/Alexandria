@@ -383,7 +383,7 @@ that the restore replays. A restore that has opened stays as it is. A seed takes
 answer to its load's call, whichever instance gives it, and it is not pending again; it falls as I-7
 says. A start of the service attempts an adoption as a completion does (T-5); where it finds the
 restore adopted meanwhile, the answer to its call counts as that to a completion's, here as in I-5,
-I-10, K-2 and K-4. An exchange gives no mark: what a pull brings while the mark is pending is
+I-7, I-10, K-2 and K-4. An exchange gives no mark: what a pull brings while the mark is pending is
 applied, and the next completion still asks, unless that pull stopped the restore (I-7, I-10). A
 completion whose call is not answered leaves the mark pending, whatever an exchange has brought
 since. A restore that a pull has told that its incarnation is retired does not adopt afresh, though
@@ -463,29 +463,29 @@ pruned of a stream that it is asked for: the site has written nothing since that
 another seed is the remedy. A seed is checked at its handshakes alone: where the answer to its
 load's call shows already that its exporter has pruned what it needs, it adopts all the same. A
 completion asks nobody once the seed has adopted, and answers that it replays until a handshake
-shows it. Nor does the answer to a call that finds the seed adopted meanwhile (I-6) stop it. The
-peer's part of a mark is what the peer's current incarnation reports, and it falls with that report:
-where the peer reports less of any stream than the mark asks for, its own current one included, or
-no longer reports a stream at all, that part is what it now reports. The peer was seeded since, or
-was put back to an earlier state (I-10), and the changes above what it reports existed only in what
-it lost: no exchange with it can bring them. A peer whose own stream falls so has gone back, and
-nothing more is made of it here: where nobody received what it lost, what it writes there next parts
-from nothing. At a restore, a mark whose giver the site has since learned to be an older instance
-does not fall: it is pending (I-6), and the next completion takes another. A seed's falls, whichever
-instance gave it. The fall is of that part alone: a mark never falls below what the site itself has
-received of the stream, the loaded rows and what it has received since, which it holds already and
-has nothing to wait for. Nor does it ever raise one: a site that has received more of a stream than
-its mark asks for, some of it still waiting in its buffer, keeps the mark it has. The peer's part of
-the mark of a stream of the peer's own site is nothing where the peer's current incarnation answers
-a request for that stream that it holds another change at the sequence asked from (I-10): what it
-reports of the stream is of another history than the site holds, no exchange with it can bring what
-would follow the site's own rows, and the mark is what the site itself has received. Said while the
-mark is pending, it moves none: the replay asks again once a completion has taken the mark. That
-peer has gone back, and nothing more is made of it here: it is found as I-10 says once it knows this
-site's current incarnation, which a restore that went on waiting could never show it. Where the same
-handshake shows the instance retired, pruned history is the end that is shown, since a seed answers
-both; the retirement is reported beside it. It is not forwarding between three live sites, which is
-out of scope.
+shows it. Nor does the answer to a call that finds the seed adopted meanwhile (I-6) stop it for what
+the exporter has pruned. The peer's part of a mark is what the peer's current incarnation reports,
+and it falls with that report: where the peer reports less of any stream than the mark asks for, its
+own current one included, or no longer reports a stream at all, that part is what it now reports.
+The peer was seeded since, or was put back to an earlier state (I-10), and the changes above what it
+reports existed only in what it lost: no exchange with it can bring them. A peer whose own stream
+falls so has gone back, and nothing more is made of it here: where nobody received what it lost,
+what it writes there next parts from nothing. At a restore, a mark whose giver the site has since
+learned to be an older instance does not fall: it is pending (I-6), and the next completion takes
+another. A seed's falls, whichever instance gave it. The fall is of that part alone: a mark never
+falls below what the site itself has received of the stream, the loaded rows and what it has
+received since, which it holds already and has nothing to wait for. Nor does it ever raise one: a
+site that has received more of a stream than its mark asks for, some of it still waiting in its
+buffer, keeps the mark it has. The peer's part of the mark of a stream of the peer's own site is
+nothing where the peer's current incarnation answers a request for that stream that it holds another
+change at the sequence asked from (I-10): what it reports of the stream is of another history than
+the site holds, no exchange with it can bring what would follow the site's own rows, and the mark is
+what the site itself has received. Said while the mark is pending, it moves none: the replay asks
+again once a completion has taken the mark. That peer has gone back, and nothing more is made of it
+here: it is found as I-10 says once it knows this site's current incarnation, which a restore that
+went on waiting could never show it. Where the same handshake shows the instance retired, pruned
+history is the end that is shown, since a seed answers both; the retirement is reported beside it.
+It is not forwarding between three live sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
