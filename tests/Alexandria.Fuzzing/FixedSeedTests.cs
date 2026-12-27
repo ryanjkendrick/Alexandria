@@ -4585,6 +4585,51 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Unregistered = true,
         }),
+        // I-7 (decision 148 (4)): a seed is stopped by what an older instance has pruned of a stream that it is asked for. B#1 exports a seed (3), writes a label (4), and gives A's load a mark that asks for it
+        // (11). It prunes the label (12), and is an older instance to A once B#2 has answered (14). The streams of B's site may be asked of B#1, so its answer stops the seed (15).
+        ("d148-what-an-older-exporter-has-pruned-of-its-own-stream-stops-its-seed", new History(8166UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ExportSeedStep(3, "B", "e3"),
+            new CreateLabelStep(4, "B", "l4", "of the older B, after the export"),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, false, false, null),
+            new SettleStep(8, 20),
+            new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+            new StopInstanceStep(10, "B"),
+            new SeedSiteStep(11, "e3", "A", true, null),
+            new RunJobStep(12, "B#1", SiteJob.ChangeLogPruning),
+            new StartInstanceStep(13, "B"),
+            new PullStep(14, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new PullStep(15, "A", "B#1", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(16),
+        ])),
+        // The other half (I-7, I-10): the older B#1, retired by now, exports a seed (6). A's label (7), of its old stream, is what the mark asks for (11). B#2 holds it as well, and has said so (14), so that
+        // B#1 is not asked for it. That B#1 has pruned it (12) stops nothing (15), and the seed takes it from B#2 (17) and opens (18).
+        ("d148-what-an-older-exporter-has-pruned-and-is-not-asked-for-stops-no-seed", new History(8167UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            new SettleStep(5, 20),
+            new ExportSeedStep(6, "B#1", "e6"),
+            new CreateLabelStep(7, "A", "l7", "received by both instances of B"),
+            new SettleStep(8, 20),
+            new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+            new StopInstanceStep(10, "B"),
+            new SeedSiteStep(11, "e6", "A", true, null),
+            new RunJobStep(12, "B#1", SiteJob.ChangeLogPruning),
+            new StartInstanceStep(13, "B"),
+            new PullStep(14, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new PullStep(15, "A", "B#1", "Handshake", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(16, "A"),
+            new PullStep(17, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(18, "A"),
+            new ConvergeStep(19),
+        ])),
         // I-9, K-4 (decision 147 (3)): B deregisters A while A's pull is under way. The refusal of a later request is the pull's answer, and is recorded (9).
         ("d147-a-later-request-of-a-pull-refused", new History(8150UL, false, RefusedMeanwhile(5L))),
         // The same, the first request after the handshake refused: the pull has brought nothing, as one refused at its handshake, and only what A recorded of the handshake tells the two apart. The harness
@@ -5639,6 +5684,23 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
                 (16, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 3 streams"),
                 (19, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["d148-what-an-older-exporter-has-pruned-of-its-own-stream-stops-its-seed"] = new(16, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
+                (12, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 7 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 3 streams; alerts PrunedHistory of 0")],
+        },
+        ["d148-what-an-older-exporter-has-pruned-and-is-not-asked-for-stops-no-seed"] = new(19, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
+                (12, Fuzzing.Facts.Outcome("B#1"), "job ChangeLogPruning: 0 purged, 7 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams; no alert"),
+                (17, Fuzzing.Facts.Outcome("A"), "pull Completed: Label.Create Applied"),
+                (18, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
         },
         ["d147-a-later-request-of-a-pull-refused"] = new(8, 0)
         {
