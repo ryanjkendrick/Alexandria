@@ -4392,25 +4392,145 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(14, "B", "A", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(15),
         ])),
-        // I-9, I-10 (decision 147 (3)): A has gone back (8), which the older B#1 can show and B#2 cannot. A's pull of B#2, a change at a time, is under way when its pull of B#1 finds it: the first is
-        // answered as out of reach, with what it had brought (14).
-        ("d147-a-pull-under-way-when-another-finds-its-instance-gone-back", new History(8149UL, false,
+        // C-193 (I-6; decision 146 (1)): the same mark, given in the answer to a completion's call (13), after a load that nobody answered.
+        ("d146-the-mark-of-an-older-instance-pending-again-after-a-completion", new History(8154UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
             new SettleStep(2, 20),
-            new TakeBackupStep(3, "B", "b3"),
-            new RestoreBackupStep(4, "b3", true, false, false, false, null),
-            new TakeBackupStep(5, "A", "b5"),
-            new CreateLabelStep(6, "A", "l6", "received by the older B"),
-            new PullStep(7, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
-            new PutBackStep(8, "b5"),
-            new CreateLabelStep(9, "B", "l9", "nine"),
-            new CreateLabelStep(10, "B", "l10", "ten"),
-            new CreateLabelStep(11, "B", "l11", "eleven"),
-            new RaceStep(14, new PullStep(12, "A", "B", "Everything", [], 0, 0L, 1, false, null), new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, 5L),
-            new ConvergeStep(15),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreateLabelStep(4, "B", "l4", "what the mark asks for"),
+            new TakeBackupStep(5, "B", "b5"),
+            new RestoreBackupStep(6, "b5", true, false, false, false, 60L),
+            new CreateProjectStep(7, "B", "p7", "since"),
+            new StopInstanceStep(8, "B"),
+            new StopInstanceStep(9, "B#1"),
+            new RestoreBackupStep(10, "b3", true, true, true, false, null),
+            new StartInstanceStep(11, "B#1"),
+            new PullStep(12, "A", "B#1", "Handshake", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(13, "A"),
+            new PullStep(14, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+            new StopInstanceStep(15, "B#1"),
+            new StartInstanceStep(16, "B"),
+            new PullStep(17, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new StopInstanceStep(18, "B"),
+            new CompleteRestoreStep(19, "A"),
+            new StartInstanceStep(20, "B"),
+            new CompleteRestoreStep(21, "A"),
+            new PullStep(22, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(23, "A"),
+            new ConvergeStep(24),
         ])),
-        // I-9, K-4 (decision 147 (3)): B deregisters A while A's pull is under way. The refusal of a later request is the pull's answer, and is recorded (8).
+        // I-6 (decision 146 (1)): the mark is pending again (13), nobody answers the completion (15), and the restore opens degraded on the acknowledgement, with no mark.
+        ("d146-a-degraded-opening-once-the-mark-is-pending-again", new History(8155UL, false,
+        [
+            .. DegradedOnAnOlderMark(),
+            new PullStep(13, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new StopInstanceStep(14, "B"),
+            new CompleteRestoreStep(15, "A"),
+            new StartInstanceStep(16, "B"),
+            new ConvergeStep(17),
+        ])),
+        // I-6 (decision 146 (1)): the completion finds a mark standing and so asks nobody; before its open check a handshake with B#2 shows whose mark it was. It has not found the peer out of reach, and
+        // replays, the acknowledgement notwithstanding (15).
+        ("d146-a-mark-pending-again-while-a-completion-is-under-way", new History(8156UL, false,
+        [
+            .. DegradedOnAnOlderMark(),
+            new RaceStep(15, new CompleteRestoreStep(13, "A"), new PullStep(14, "A", "B", "Handshake", [], 0, 0L, null, false, null), 1, 21L),
+            new ConvergeStep(16),
+        ])),
+        // I-7 (decision 146 (1)): the older B#1 gives a mark that asks for nothing of B#2, of which A knows nothing (14). B#2, the current instance, has pruned a label it wrote (11), and its handshake
+        // shows both: the mark is pending, as if the answer were merged, so the restore needs the label, and stops (16).
+        ("d146-the-current-instance-has-pruned-what-an-older-mark-leaves-out", new History(8157UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new TakeBackupStep(4, "B", "b4"),
+            new StopInstanceStep(5, "B"),
+            new RestoreBackupStep(6, "b4", true, false, false, false, 60L),
+            new CreateLabelStep(7, "B", "l7", "pruned by the current B"),
+            new SettleStep(8, 20),
+            new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(10, 20),
+            new RunJobStep(11, "B", SiteJob.ChangeLogPruning),
+            new StopInstanceStep(12, "B"),
+            new StartInstanceStep(13, "B#1"),
+            new RestoreBackupStep(14, "b3", true, true, true, false, null),
+            new StartInstanceStep(15, "B"),
+            new PullStep(16, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(17),
+        ])),
+        // X-4, I-9 (decision 146 (6)): B's backup holds a purge that its build did not know. The build knows it now, and the pull whose handshake stops the restore at pruned history leaves it in the
+        // buffer, and is completed (19).
+        ("d146-a-judging-left-out-at-the-stop", new History(8158UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new CreatePageStep(3, "A", "g3", "r3", "p1", null, "purged"),
+            new SettleStep(4, 20),
+            new SetBuildStep(5, "B", "Unknown:Page.Purge"),
+            new ExpungeStep(6, "A", ["g3"]),
+            new CreateLabelStep(7, "A", "l7", "after the purge"),
+            new PullStep(8, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(9, "B", "b9"),
+            new SetBuildStep(10, "B", "Current"),
+            new CreateLabelStep(11, "A", "l11", "pruned"),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(14, 20),
+            new RunJobStep(15, "A", SiteJob.ChangeLogPruning),
+            new StopInstanceStep(16, "A"),
+            new RestoreBackupStep(17, "b9", true, true, true, false, null),
+            new StartInstanceStep(18, "A"),
+            new PullStep(19, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(20),
+        ])),
+        // T-6, I-9 (decision 146 (6)): B's backup holds a label for its clock skew. Stopped at pruned history (17), the restore refuses the acceptance of the skew as in maintenance (18).
+        ("d146-the-override-at-a-restore-stopped-at-pruned-history", new History(8159UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ClockChangeStep(3, "A", "Elapse", 7200L, false, 0L),
+            new CreateLabelStep(4, "A", "l4", "two hours ahead"),
+            new PullStep(5, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new AcceptSkewStep(7, "B", "A"),
+            new CreateLabelStep(8, "A", "l8", "pruned"),
+            new PullStep(9, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new AcceptSkewStep(10, "B", "A"),
+            new ClockChangeStep(11, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(12, 20),
+            new RunJobStep(13, "A", SiteJob.ChangeLogPruning),
+            new StopInstanceStep(14, "A"),
+            new RestoreBackupStep(15, "b6", true, true, true, false, -7862400L),
+            new StartInstanceStep(16, "A"),
+            new PullStep(17, "B", "A", "Handshake", [], 0, 0L, null, false, null),
+            new AcceptSkewStep(18, "B", "A"),
+            new ConvergeStep(19),
+        ])),
+        // K-4 (decision 146 (5)): A is restored from before it registered B, which has deregistered it, and opens degraded, fenced, with B to register. B registers it again, and one handshake lifts the
+        // fence and registers B (9).
+        ("d146-a-peer-registered-in-the-exchange-that-lifts-the-fence", new History(8160UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new TakeBackupStep(2, "A", "b2"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Register),
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Register),
+            new SettleStep(5, 20),
+            new ConfigurePeerStep(6, "B", "A", PeerAction.Deregister),
+            new RestoreBackupStep(7, "b2", true, false, true, true, null),
+            new ConfigurePeerStep(8, "B", "A", PeerAction.Register),
+            new PullStep(9, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(11),
+        ])
+        {
+            Unregistered = true,
+        }),
+        // I-9, I-10 (decision 147 (3)): A has gone back (10), which the older B#1 can show and B#2 cannot. A's pull of B#2 has brought one of two streams when its pull of B#1 finds it: the first is
+        // answered as out of reach, with what it had brought (14).
+        ("d147-a-pull-under-way-when-another-finds-its-instance-gone-back", new History(8149UL, false, GoneBackMeanwhile(5L))),
+        // I-9, K-4 (decision 147 (3)): B deregisters A while A's pull is under way. The refusal of a later request is the pull's answer, and is recorded (9).
         ("d147-a-later-request-of-a-pull-refused", new History(8150UL, false, RefusedMeanwhile(5L))),
         // The same, the first request after the handshake refused: the pull has brought nothing, as one refused at its handshake, and only what A recorded of the handshake tells the two apart. The harness
         // looks for the model's schedule by the outcome first and then by the state.
@@ -4658,15 +4778,48 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new ConvergeStep(20),
     ];
 
+    private static Step[] DegradedOnAnOlderMark() =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new TakeBackupStep(4, "B", "b4"),
+        new RestoreBackupStep(5, "b4", true, false, false, false, 60L),
+        new CreateProjectStep(6, "B", "p6", "since"),
+        new StopInstanceStep(7, "B"),
+        new RestoreBackupStep(8, "b3", true, true, true, true, null),
+        new PullStep(9, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+        new StopInstanceStep(10, "B#1"),
+        new StartInstanceStep(11, "B"),
+    ];
+
+    private static Step[] GoneBackMeanwhile(long seed) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new CreateLabelStep(3, "B", "l3", "of the older incarnation"),
+        new TakeBackupStep(4, "B", "b4"),
+        new RestoreBackupStep(5, "b4", true, true, false, false, null),
+        new CompleteRestoreStep(6, "B"),
+        new TakeBackupStep(7, "A", "b7"),
+        new CreateLabelStep(8, "A", "l8", "received by the older B"),
+        new PullStep(9, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+        new PutBackStep(10, "b7"),
+        new CreateLabelStep(11, "B", "l11", "of the current incarnation"),
+        new RaceStep(14, new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null), new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, seed),
+        new ConvergeStep(15),
+    ];
+
     private static Step[] RefusedMeanwhile(long seed) =>
     [
         new CreateProjectStep(1, "A", "p1", "ops"),
         new SettleStep(2, 20),
-        new CreateLabelStep(3, "B", "l3", "three"),
-        new CreateLabelStep(4, "B", "l4", "four"),
-        new CreateLabelStep(5, "B", "l5", "five"),
-        new RaceStep(8, new PullStep(6, "A", "B", "Everything", [], 0, 0L, 1, false, null), new ConfigurePeerStep(7, "B", "A", PeerAction.Deregister), 1, seed),
-        new ConvergeStep(9),
+        new CreateLabelStep(3, "B", "l3", "of the older incarnation"),
+        new TakeBackupStep(4, "B", "b4"),
+        new RestoreBackupStep(5, "b4", true, false, true, false, null),
+        new CreateLabelStep(6, "B", "l6", "of the current incarnation"),
+        new RaceStep(9, new PullStep(7, "A", "B", "Everything", [], 0, 0L, null, false, null), new ConfigurePeerStep(8, "B", "A", PeerAction.Deregister), 1, seed),
+        new ConvergeStep(10),
     ];
 
     private static Step[] OlderPeerAfterTheAnswer(bool enabling) =>
@@ -5357,6 +5510,47 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (17, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 0 streams"),
                 (19, Fuzzing.Facts.Outcome("A"), "restore Open")],
         },
+        ["d146-the-mark-of-an-older-instance-pending-again-after-a-completion"] = new(24, 0)
+        {
+            Counters = [Oracle.MarkPendingAgain],
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams"),
+                (17, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 0 streams"),
+                (19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 0 streams"),
+                (21, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 3 streams"),
+                (23, Fuzzing.Facts.Outcome("A"), "restore Open")],
+        },
+        ["d146-a-degraded-opening-once-the-mark-is-pending-again"] = new(16, 0)
+        {
+            Counters = [Oracle.MarkPendingAgain],
+            Facts = [(9, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 2 streams"),
+                (13, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 0 streams"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams")],
+        },
+        ["d146-a-mark-pending-again-while-a-completion-is-under-way"] = new(13, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 2 streams"),
+                (15, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Replaying, high-water mark of 0 streams")],
+        },
+        ["d146-the-current-instance-has-pruned-what-an-older-mark-leaves-out"] = new(17, 0)
+        {
+            Facts = [(14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 2 streams"),
+                (16, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")],
+        },
+        ["d146-a-judging-left-out-at-the-stop"] = new(20, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.Restore("B"), "mode Maintenance, restore Adopted, high-water mark of 0 streams"),
+                (19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Buffer("B")), "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams; buffer Page.Purge UnknownOperation")],
+        },
+        ["d146-the-override-at-a-restore-stopped-at-pruned-history"] = new(19, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Buffer("B")), "mode Maintenance, restore PrunedHistory, high-water mark of 0 streams; buffer Label.Create ClockSkew"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Buffer("B")), "refused ReadOnly/Maintenance, nothing logged; buffer Label.Create ClockSkew")],
+        },
+        ["d146-a-peer-registered-in-the-exchange-that-lifts-the-fence"] = new(11, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, read-only DeregisteredByPeer, B Open; no peer"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, B Open; peers B Enabled")],
+        },
         ["d147-a-pull-completed-at-the-stop-with-changes-left-behind"] = new(15, 0)
         {
             Counters = [Oracle.CompletedAtTheStopWithoutChanges],
@@ -5366,16 +5560,16 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["d147-a-pull-under-way-when-another-finds-its-instance-gone-back"] = new(13, 0)
         {
             Counters = [Oracle.OutOfReachOnceGoneBack],
-            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")), "A GoneBack, B Open, read-only IncarnationRetired, B#2 Open; alerts GoneBack of 0")],
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")), "A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
         },
-        ["d147-a-later-request-of-a-pull-refused"] = new(7, 0)
+        ["d147-a-later-request-of-a-pull-refused"] = new(8, 0)
         {
             Counters = [Oracle.RefusedAfterTheHandshake],
-            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.ReportedHeads("A", "B")), "A Open, read-only DeregisteredByPeer, B Open; alerts DeregisteredByPeer of 0; heads reported 6, 8")],
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.ReportedHeads("A", "B")), "A Open, read-only DeregisteredByPeer, B Stopped, B#2 Open; alerts DeregisteredByPeer of 0; heads reported 3, 4, 8")],
         },
-        ["r1-a-race-whose-outcome-and-then-whose-state-want-another-schedule"] = new(7, 0)
+        ["r1-a-race-whose-outcome-and-then-whose-state-want-another-schedule"] = new(8, 0)
         {
-            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.ReportedHeads("A", "B")), "alerts DeregisteredByPeer of 0; heads reported 6, 8")],
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.ReportedHeads("A", "B")), "alerts DeregisteredByPeer of 0; heads reported 3, 4, 8")],
         },
         ["i6-only-ever-seeded-and-no-current-instance"] = new(10, 0)
         {

@@ -179,7 +179,7 @@ public static class Floors
         // Decision 146 (1) and (2): an older instance that answers an enabling alone, gives a mark that is pending again once it is known, and stops no restore by what it has pruned; decision 147 (3):
         // a pull whose instance stops, or is refused, after its handshake. Held by the d146 and d147 histories.
         [Oracle.EnabledByAnOlderInstanceAlone] = 1,
-        [Oracle.MarkPendingAgain] = 2,
+        [Oracle.MarkPendingAgain] = 4,
         [Oracle.NotStoppedByAnOlderInstance] = 1,
         [Oracle.CompletedAtTheStopWithoutChanges] = 1,
         [Oracle.CompletedAtTheStopWithoutChunks] = 1,
