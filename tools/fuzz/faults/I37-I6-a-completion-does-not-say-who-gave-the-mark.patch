@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..2f43b2f 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1120,7 +1120,7 @@ public sealed partial class SiteService
+             if (!verdict.FromOlder)
+             {
+                 var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
+-                state = state with { MarkPending = false, MarkGivenBy = call.Reporter, PrunedHistory = false, HighWaterMark = mark };
++                state = state with { MarkPending = false, MarkGivenBy = null, PrunedHistory = false, HighWaterMark = mark };
+             }
+ 
+             var (registered, captured) = await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);

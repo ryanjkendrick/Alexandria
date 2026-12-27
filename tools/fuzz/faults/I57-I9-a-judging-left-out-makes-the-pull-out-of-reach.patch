@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 8deecfc..9a8259c 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -224,7 +224,7 @@ public sealed partial class SiteService
+             var part = await JudgePart(turns, cancellationToken);
+             if (part.TookNoPart)
+             {
+-                return part.AtPrunedHistory ? handshake : handshake with { Outcome = ExchangeOutcome.Unreachable, Streams = [] };
++                return handshake with { Outcome = ExchangeOutcome.Unreachable, Streams = [] };
+             }
+ 
+             handshake = handshake with { FromBuffer = [.. handshake.FromBuffer, .. part.FromBuffer] };
