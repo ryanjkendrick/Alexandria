@@ -5,6 +5,13 @@
 > to be mended before the verify (R1 and R2): the specification tests of both decisions are still skipped on
 > this branch, and two parts of the change are held by no test. The other five are for a ruling, for the
 > package of decision 122, or small. Nothing is mended here.
+>
+> **What followed.** R1: the lines of both decisions came off the pending list on this branch. R2: the author
+> of the specification tests wrote four tests, named under the finding; the reviewer undid each part again,
+> and each now fails one of the four. One claim of R2 was wrong and is corrected in place. R3 goes with the
+> package of decision 122, as decision 148 (1) has it. Decision 148 rules R4 and R5: the rules stand. R6 is
+> owed to the package that builds the restore tool. R7: the fuzzer's second round moved the history to its
+> fixed set, where it is compared to the end.
 
 Read against decisions 146 and 147 and the rules they change, together with the specification tests, the
 contract and the model. The parts of the change were then undone one at a time, by a switch in the product that is
@@ -42,9 +49,19 @@ which passes as the product is and fails with the part undone.
   asks nothing. The restore stops at that handshake (I-7). With the stored field asked instead it does not.
 - **How sure:** certain, both were run. The product is right in both; what is missing is a test.
 
-Two more that no test holds, for which I ran no history: the exemption of seeds in `AdoptUnderExclusion` and in
-`ReplayNeedsWhatIsPruned`. By reading, a seed exported by an instance that is fenced as retired would show the
-first, since `ExportSeed` refuses only one that has gone back. The exemption in `MarkIsPending` has its test.
+One more that no test holds, for which I ran no history: the exemption of seeds in `ReplayNeedsWhatIsPruned`.
+The exemption in `MarkIsPending` has its test.
+
+*Corrected after the review.* This paragraph first named the exemption of seeds in `AdoptUnderExclusion` as
+well. That was wrong: the condition stands twice there, and with both undone
+`A_seed_takes_its_mark_from_the_older_instance_that_exported_it_and_keeps_it` fails, so a test did hold it.
+
+*Written since, for this finding,* in `OlderInstanceTests`:
+`A_mark_that_an_enabling_took_from_the_older_instance_is_pending_again_once_the_current_one_is_known`,
+`The_handshake_that_makes_the_mark_pending_again_stops_the_restore_for_what_the_current_instance_has_pruned_of_its_own_stream`,
+`A_seed_keeps_the_mark_of_the_older_instance_that_exported_it_and_opens_on_it` and
+`What_the_older_instance_has_pruned_of_its_own_stream_stops_the_seed_that_it_exported`. With each part of this
+finding undone again, one of the four fails.
 
 Not counted, since no history tells them apart from the product as it is:
 
@@ -156,8 +173,8 @@ undone. On the branch as it stands every test named for them is skipped (R1).
 | No mark from an older instance at a completion | two of `OlderInstanceMarkTests` |
 | `MarkStood` | `A_completion_that_asked_nobody_does_not_open_the_restore_degraded_on_a_mark_that_became_pending_meanwhile` |
 | The stored mark withdrawn at a degraded opening | that test and two of C-193 |
-| The giver written at an adoption; at a completion; at an enabling | 4; 9; none (R2) |
-| The derived sense in the pruned-history check; the exemption of seeds there and in an adoption | none (R2) |
+| The giver written at an adoption; at a completion; at an enabling | 4; 9; none at the review (R2), one of the four tests written since |
+| The derived sense in the pruned-history check; the exemption of seeds there and in an adoption | none at the review (R2), but for the exemption in an adoption, which the seed's test above held; each fails one of the four tests written since |
 | The fall of a stream that the peer no longer reports | `Finding_n101` of `FuzzerRound12Tests` alone |
 
 ## The points asked
