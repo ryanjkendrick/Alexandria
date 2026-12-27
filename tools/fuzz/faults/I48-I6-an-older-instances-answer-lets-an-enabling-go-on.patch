@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..f5a4dab 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -956,7 +956,7 @@ public sealed partial class SiteService
+ 
+                 // I-6 (decision 146): to an enabling, the answer of an instance known to be an older one of the
+                 // peer is none. Nothing of it is recorded or taken in, and the site stays as it is.
+-                if (verdict.FromOlder)
++                if (verdict.FromOlder && verdict.GoneBack)
+                 {
+                     return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = PeerCallFailure.OlderInstanceAlone });
+                 }

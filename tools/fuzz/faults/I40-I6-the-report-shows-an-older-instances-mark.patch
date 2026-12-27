@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+index 4bfa950..ad68bd3 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+@@ -51,7 +51,7 @@ public sealed partial class SiteService
+                     RestorePhase = state?.RestorePhase,
+                     PrunedHistory = state?.PrunedHistory ?? false,
+                     GoneBack = state?.GoneBack ?? false,
+-                    HighWaterMark = state is not null && !await MarkIsPending(reader, state, null, [], cancellationToken)
++                    HighWaterMark = state is { MarkPending: false }
+                         ? state.HighWaterMark
+                         : ValueMap<OriginStream, Sequence>.Empty,
+                     Alerts = [.. RefusalAlerts(counter, state, peers, readOnly)],

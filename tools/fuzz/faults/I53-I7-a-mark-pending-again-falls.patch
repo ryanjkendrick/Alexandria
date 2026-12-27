@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 8deecfc..608dd25 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -972,8 +972,7 @@ public sealed partial class SiteService
+             ISiteWriter writer, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+         {
+             if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } state
+-                || state.HighWaterMark.Count == 0
+-                || await MarkIsPending(writer, state, null, [], cancellationToken))
++                || state.HighWaterMark.Count == 0 || state.MarkPending)
+             {
+                 return;
+             }

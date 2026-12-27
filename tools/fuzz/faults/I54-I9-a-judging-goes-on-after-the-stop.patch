@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/JudgingPart.cs b/src/Alexandria.Replication/Apply/JudgingPart.cs
+index 90ceb75..63e2855 100644
+--- a/src/Alexandria.Replication/Apply/JudgingPart.cs
++++ b/src/Alexandria.Replication/Apply/JudgingPart.cs
+@@ -27,7 +27,7 @@ internal sealed class JudgingPart(BufferTurns turns, BuildProfile build, TimeSpa
+     public async Task<TransactionEnd<Result>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+     {
+         var state = await writer.State(cancellationToken);
+-        if (counter?.Incarnation is null || StoppedInstance.Is(state))
++        if (counter?.Incarnation is null || state?.GoneBack == true)
+         {
+             return TransactionEnd<Result>.RolledBack(
+                 new Result(turns, [], TookNoPart: true) { AtPrunedHistory = state is { GoneBack: false } && StoppedInstance.AtPrunedHistory(state) });

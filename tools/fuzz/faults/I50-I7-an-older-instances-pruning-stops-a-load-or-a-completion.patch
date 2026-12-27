@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..0a601af 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -715,11 +715,6 @@ public sealed partial class SiteService
+     private static async Task<IReadOnlyList<OriginStream>> Unservable(
+         ISiteReader reader, IncarnationCall call, OriginStream? ownStream, CancellationToken cancellationToken)
+     {
+-        if (await GoneBackCheck.FromPeersOlder(reader, call.Responder, call.Reporter, call.Incarnations, cancellationToken))
+-        {
+-            return [];
+-        }
+-
+         var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+         return PrunedHistoryCheck.Unservable(call.Incarnations, held, ownStream);
+     }

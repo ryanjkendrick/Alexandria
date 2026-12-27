@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..dcf1ad9 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -191,7 +191,7 @@ public sealed partial class SiteService
+             return true;
+         }
+ 
+-        return state is { MarkGivenBy: { } giver, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, Loaded: not LoadKind.Seed }
++        return state is { MarkGivenBy: { } giver, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying }
+             && ((await reader.Sites(cancellationToken)).Any(s => s.Id != state.Site && s.RetiredIncarnations.ContainsKey(giver))
+                 || (reported.Count != 0 && await GoneBackCheck.FromPeersOlder(reader, responder, giver, reported, cancellationToken)));
+     }
