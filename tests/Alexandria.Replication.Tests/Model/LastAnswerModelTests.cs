@@ -284,10 +284,13 @@ public sealed class LastAnswerModelTests
 
     // And an older instance of the peer, answering a completion, "says nothing of whether the current one has registered this site": its answer ends the alert of the refusal as
     // deregistered, which any answer does, and leaves the other.
+    // Decision 146 (1) changed the set-up: that the older instance has answered was read off the mark, which it does not give any more; its answers are counted.
     [RuleFact("K-4", "K-1", "I-10")]
     public async Task K4_a_completion_that_only_an_older_instance_of_the_peer_answers_leaves_the_alert_that_the_peer_has_not_registered_the_site()
     {
-        await using var w = await ModelWorld(spec => spec with { RegisterPeers = false });
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider())
+            .CreateAsync(WorldSpec.TwoSites with { RegisterPeers = false }, TestContext.Current.CancellationToken));
         var later = await LaterInstanceThatHasNotRegisteredB(w);
         (await w.Pull(w.B, later)).AssertExchange(ExchangeResult.NotRegistered);
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
@@ -297,12 +300,21 @@ public sealed class LastAnswerModelTests
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         AssertSetup(restored.Step == RestoreStep.Adopted, $"the restore to adopt ({restored.Step})");
         await w.Heal(w.A, restored.Instance);
-        await w.Handshake(restored.Instance, w.A); // from here the instance's link is to this one.
-        AssertSetup((await w.Replication(restored.Instance)).HighWaterMark.Count == 0, "the mark to be pending still");
+        var answers = 0;
+        await hosts.HostOf(restored.Instance).OpenPull(new JudgingInPartsModelTests.Channel(hosts.HostOf(w.A), (await w.Replication(restored.Instance)).Site, w.A)
+        {
+            Meanwhile = () =>
+            {
+                answers++;
+                return Task.CompletedTask;
+            },
+        }); // from here the instance's link is to this one.
+        AssertSetup(answers == 1 && (await w.Replication(restored.Instance)).HighWaterMark.Count == 0, "the mark to be pending still");
 
         await w.Act(new CompleteRestore(restored.Instance));
 
-        AssertSetup((await w.Replication(restored.Instance)).HighWaterMark.Count != 0, "the older instance to have answered");
+        AssertSetup(answers == 2, "the older instance to have answered the completion");
+        Assert.Empty((await w.Replication(restored.Instance)).HighWaterMark);
         Assert.True((await HeldOfTheLastAnswer(w, restored.Instance, w.A, AlertKind.PeerNotRegistered)).Alert);
     }
 

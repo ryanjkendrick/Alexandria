@@ -629,6 +629,13 @@ internal sealed class ReferenceStore
     /// <summary>A rejoining restore that could not reach its peer: the high-water mark is not known yet.</summary>
     public bool HwmUnknown { get; set; }
 
+    /// <summary>
+    /// I-6 (decision 146): the peer and the incarnation of it whose answer gave this restore its mark, kept also where the site holds no row of the peer's site yet. A mark
+    /// whose giver this site knows by now to be an older instance is pending again (<see cref="SiteLogic.MarkPending"/>). Null while the mark is pending, at an isolated restore
+    /// and at a seed, where no peer was asked, and where the answer named no incarnation.
+    /// </summary>
+    public (SiteId Peer, IncarnationId By)? MarkGivenBy { get; set; }
+
     /// <summary>Site-local (G-6): the chunks this site holds, by generation. Which it holds is its own predicate, not a function of the set.</summary>
     public Dictionary<EntityId, HeldChunks> Chunks { get; private set; } = [];
 
@@ -812,6 +819,7 @@ internal sealed class ReferenceStore
         AcceptanceOwed = AcceptanceOwed,
         ClockAheadOrigin = ClockAheadOrigin,
         HwmUnknown = HwmUnknown,
+        MarkGivenBy = MarkGivenBy,
         Chunks = new(Chunks),
         ForgedServed = new(ForgedServed),
         Vectors = new(Vectors),
@@ -913,6 +921,7 @@ internal sealed class ReferenceStore
         AcceptanceOwed = other.AcceptanceOwed;
         ClockAheadOrigin = other.ClockAheadOrigin;
         HwmUnknown = other.HwmUnknown;
+        MarkGivenBy = other.MarkGivenBy;
         Chunks = other.Chunks;
         ForgedServed = other.ForgedServed;
         Vectors = other.Vectors;

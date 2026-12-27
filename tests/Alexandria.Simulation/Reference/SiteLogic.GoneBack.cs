@@ -154,7 +154,7 @@ internal sealed partial class SiteLogic
     /// pending is taken later, from the answer to a completion's call, and falls with the next such answer.
     /// </summary>
     public bool MarkFallsToReceived(OriginStream stream) =>
-        Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && !Store.HwmUnknown && (Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
+        Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && !MarkPending && (Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         && Store.HighWaterMark.TryGetValue(stream, out var mark) && Received(stream) < mark;
 
     /// <summary>I-7 (decision 104): lets the mark of <paramref name="stream"/> fall to what this site has received of it, as <see cref="MarkFallsToReceived"/> says.</summary>

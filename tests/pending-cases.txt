@@ -89,6 +89,27 @@ C-151 1A
 # P1A-1/incarnations-of-an-answer-held, P1A-1/peers-incarnations-of-an-answer and P1A-1/redacted-second-creation):
 # the model and the product have both followed, and none is listed.
 #
+# Decision 146: neither the model nor the product has followed yet. The change that makes the later of the two follow
+# takes these lines out. C-193 is new and listed whole. So is C-143, all of whose tests have the history that decision
+# 146 gives it: the mark that an older instance gave is pending again before it can fall. The rest are subjects, since the cases they belong to pass:
+# - an-older-instance ones: what an instance known as an older one of the peer does for a mark and for an enabling (C-138's
+#   test of an enabling and one of C-183 among them), and what it has pruned;
+# - registered-where-the-fence-is-lifted: the new clause of C-135;
+# - stopped-at-pruned-history: what C-176 said of the parts after the stop, and the override of T-6.
+# P1A-1/older-instance-held holds what the decision leaves as it was, and is not listed.
+C-143 1A
+C-193 1A
+P1A-1/enabling-by-an-older-instance 1A
+P1A-1/mark-of-an-older-instance 1A
+P1A-1/pruned-by-an-older-instance 1A
+P1A-1/registered-where-the-fence-is-lifted 1A
+P1A-1/stopped-at-pruned-history 1A
+#
+# Decision 147: neither the model nor the product has followed yet. The change that makes the later of the two follow
+# takes the line out. C-194 is new. Of its tests those that take the pull batch by batch pass, since the simulator, which
+# conducts such a pull, has followed; those that take it whole fail, on what the pull answers.
+C-194 1A
+#
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

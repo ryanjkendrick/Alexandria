@@ -204,9 +204,11 @@ public sealed class FuzzRoundEighteenModelTests
     // makes ... whether or not that instance is the peer's current incarnation: whoever answers is a holder in reach" (I-6, decision 72), and the completion asks over the
     // instance's link, which reaches the instance of the peer site that last answered a pull of this instance (the contract on CompleteRestore, M39): B#1, not B#2.
     // - B#1 stops before the completion: the call is not answered, and the mark stays pending (degraded on the acknowledgement, replaying otherwise).
-    // - B#2 completes its own restore and leaves maintenance first, with no exchange with A#2: A#2's completion still asks B#1, and its mark is B#1's answer: B#2's
-    //   incarnation at nothing, B#1's stream at what B#1 holds of it.
-    // - Neither: the same answer; after a handshake alone the restore replays, B#1's stream above what A#2 has received.
+    // - B#2 completes its own restore and leaves maintenance first, with no exchange with A#2: A#2's completion still asks B#1, and not B#2, which would give the mark.
+    // - Neither: the same.
+    // Decision 146 (1) changed what the last two expect: B#1, which A#2 knows to be an older instance once its answer is merged, gives no mark, where it gave one under decision 72.
+    // A site that holds no row for its peer still, after a handshake alone, knows no instance of B for an older one, and takes the mark from B#1's answer: B#2's incarnation at
+    // nothing, B#1's stream at what B#1 holds of it, above what A#2 has received.
     // The same at a site that holds no row for its peer. The model built the mark from the backup's report of B (the pull was answered by an older instance), or kept no link
     // but the restore's.
     [RuleTheory("I-6", "K-4", "I-7")]
@@ -266,23 +268,26 @@ public sealed class FuzzRoundEighteenModelTests
         // I-6, I-10 (decision 98): only B#1 answers, which A#2 knows, once the answer is merged, to be an older instance of B: the peer is out of reach and the restore
         // waits, whatever its mark says.
         Assert.Equal(RestoreStep.Replaying, completed.Step);
+        if (peerRow == "a row" || pull == "everything")
+        {
+            Assert.Empty(mark); // I-6 (decision 146): an older instance "gives a restore no mark, neither at a completion nor in an adoption".
+            return;
+        }
+
         Assert.Equal(3, mark.Count);
         Assert.Equal(Sequence.Zero, mark[b2Stream]);
         Assert.Equal(await HeadOf(w, w.B, b1Stream), mark[b1Stream]);
-        if (pull == "handshake")
-        {
-            var received = (await w.Replication(a2)).Cursors.TryGetValue(b1Stream, out var cursor) ? cursor.Received : Sequence.Zero;
-            Assert.True(received < mark[b1Stream], "the mark asks for more of B#1's stream than A#2 has received");
-        }
+        var received = (await w.Replication(a2)).Cursors.TryGetValue(b1Stream, out var cursor) ? cursor.Received : Sequence.Zero;
+        Assert.True(received < mark[b1Stream], "the mark asks for more of B#1's stream than A#2 has received");
     }
 
     // q5, the fuzzer's reduced difference: A is backed up (b43) and restored beside, rejoining, a day ahead (A#2); A#2 is backed up (b53); B's backup is restored beside
     // (B#2); the sites settle; b53 is restored beside, rejoining and stopped before its replay, a day ahead (A#3). A#3 pulls everything from B#1, the older instance of B,
-    // and completes. The completion asks over A#3's link, which follows B#1, the instance that last answered its pull (M39), and takes its mark from that answer alone (M38):
-    // it lists B's new incarnation, which B#1 has received nothing of, at nothing. Since decision 98, while only an instance the site knows to be an older one of its peer
-    // answers, the peer is out of reach (I-6), and A#3 opens degraded on its acknowledgement.
+    // and completes. The completion asks over A#3's link, which follows B#1, the instance that last answered its pull (M39). While only an instance the site knows to be an older one
+    // of its peer answers, the peer is out of reach (I-6, decision 98), and A#3 opens degraded on its acknowledgement.
+    // Decision 146 (1) changed what this test expects of the mark: B#1 gives none, and it is pending; under decision 72 it listed B's new incarnation at nothing.
     [RuleFact("I-6", "K-4", "I-7")]
-    public async Task M38_q5_the_mark_lists_the_peers_new_incarnation_at_nothing_and_the_restore_opens()
+    public async Task M38_q5_an_older_instance_of_the_peer_gives_no_mark_and_the_restore_opens_degraded()
     {
         await using var w = await ModelWorld();
         var dayAhead = TimeSpan.FromSeconds(86400);
@@ -294,13 +299,13 @@ public sealed class FuzzRoundEighteenModelTests
         await w.Settle();
         var a3 = (await w.Restore(new RestoreBackup(b53) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true, WallClockOffset = dayAhead })).Instance;
         (await w.Pull(a3, w.B)).AssertExchange(ExchangeResult.Completed);
+        var bNow = (await w.Replication(b2)).CurrentIncarnation;
 
         var completed = await w.Act(new CompleteRestore(a3));
 
         Assert.Equal(RestoreStep.OpenDegraded, completed.Step);
-        var mark = (await w.Replication(a3)).HighWaterMark;
-        Assert.Equal(Sequence.Zero, mark[await StreamOf(w, b2)]);
-        Assert.Equal(await HeadOf(w, w.B, await StreamOf(w, w.B)), mark[await StreamOf(w, w.B)]);
+        AssertSetup((await w.Replication(a3)).Incarnations.Any(i => i.Incarnation == bNow && i.IsCurrent), "A#3 to know B#2's incarnation as B's current one");
+        Assert.Empty((await w.Replication(a3)).HighWaterMark);
     }
 
     // ---- M40: I-6 ---------------------------------------------------------------------------------------------------------------------------

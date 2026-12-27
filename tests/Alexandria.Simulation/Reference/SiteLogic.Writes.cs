@@ -73,8 +73,9 @@ internal sealed partial class SiteLogic
     public WriteOutcome<T> Write<T>(SiteWrite<T> write)
     {
         ArgumentNullException.ThrowIfNull(write);
-        // T-6: the override may run on an instance that has adopted its incarnation and is still replaying.
-        if (ReadOnlyRefusal(replayingMayWrite: write is AcceptSkew) is { } refusal)
+        // T-6: the override may run on an instance that has adopted its incarnation and is still replaying. Decision 146: "A restore or a seed load that the pruned-history check has
+        // stopped is not replaying (I-7, I-9), and refuses the override as in maintenance."
+        if (ReadOnlyRefusal(replayingMayWrite: write is AcceptSkew && !StoppedAtPrunedHistory) is { } refusal)
         {
             return new WriteOutcome<T>(default, refusal, ValueList<ChangeRef>.Empty);
         }

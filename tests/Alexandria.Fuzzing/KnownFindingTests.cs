@@ -66,7 +66,7 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
     public async Task A_known_finding_is_found_as_recorded_or_not_at_all(string name)
     {
         var known = s_known[name];
-        var report = await Oracle.Run(known.History, new OracleOptions { Comparisons = Comparisons.All, MaxFindings = 50, Excuses = KnownDisagreements.All });
+        var report = await Oracle.Run(known.History, new OracleOptions { Comparisons = Comparisons.All, MaxFindings = 50, Excuses = KnownDisagreements.All, AllowModelAhead = false });
         var other = report.Findings.Where(f => !known.Signatures.Contains(f.Signature, StringComparer.Ordinal)).ToList();
         Assert.True(other.Count == 0, $"{name} finds something not recorded for it: {report.Summary()}");
         output.WriteLine(report.Failed

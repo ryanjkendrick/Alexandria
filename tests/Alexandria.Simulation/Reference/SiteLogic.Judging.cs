@@ -21,6 +21,9 @@ internal sealed partial class SiteLogic
         /// <summary>The first part has run.</summary>
         public bool Started { get; set; }
 
+        /// <summary>I-9, I-10: a part found that the instance takes part in no exchange any more; it judged nothing, and none follows.</summary>
+        public bool Stopped { get; set; }
+
         /// <summary>Every change has had its turn.</summary>
         public bool Done { get; set; }
 
@@ -183,20 +186,20 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// A part after the first of a judging at a handshake, or any part of the override's: a transaction of its own. I-10: "Each part asks again ... that the instance has adopted
-    /// and has not gone back". Returns whether it judged anything.
+    /// and has not gone back". Decision 146: "and that the pruned-history check has not stopped it (I-9). Where the handshake itself stops a restore at pruned history (I-7), its
+    /// transaction is finished as any is, the first part of the judging included, and the parts after it do not run: what they would have judged stays in the buffer."
     /// </summary>
-    public bool GoOnJudging(JudgingProgress judging, List<DeliveredChange> fromBuffer)
+    public void GoOnJudging(JudgingProgress judging, List<DeliveredChange> fromBuffer)
     {
-        if (AdoptedNone || HasGoneBack)
+        if (TakesPartInNoExchange)
         {
-            judging.Done = true;
-            return false;
+            judging.Stopped = judging.Done = true;
+            return;
         }
 
         var released = new HashSet<ChangeRecord>();
-        var (began, _) = JudgePart(judging, fromBuffer, released, began: false);
+        JudgePart(judging, fromBuffer, released, began: false);
         JudgeWhatWaited(fromBuffer, released);
-        return began;
     }
 
     /// <summary>The changes that have joined: this site's own, and every received one that was judged and counts.</summary>

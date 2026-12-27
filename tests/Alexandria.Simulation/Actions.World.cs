@@ -50,6 +50,8 @@ public sealed record PeerResult(long UnreceivedChanges);
 /// <see cref="WriteOutcome{T}.StillDeferred"/> says how many are deferred still; the next exchange passes them, or the
 /// override run again. It is not a standing exemption for the origin: a later change
 /// of that origin more than the bound past the site's reference time is deferred again (T-4, T-6).
+/// A restore or a seed load that has stopped at pruned history refuses it as read-only for maintenance: it is not
+/// replaying, and no exchange would come to judge what the override leaves (T-6, I-9, decision 146).
 /// Logs: an administrative audit event (<see cref="AuditActions.SkewAccepted"/>).
 /// </summary>
 public sealed record AcceptSkew(SiteRef Site, EntityRef Actor, SiteRef Origin) : SiteWrite<Done>(Site, Actor);
@@ -225,6 +227,12 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// goes on and raises <see cref="AlertKind.StreamParted"/>. It asks an older instance of the peer for
 /// nothing of such a stream until the peer's current incarnation has reported to it since its load,
 /// nor while it has received less of the stream than that incarnation last reported (I-10).
+/// Where the puller has stopped by the time a pull ends whose handshake was completed, the pull answers by that (I-9,
+/// decision 147). Whether it has gone back is asked first: the pull in which that was found answers
+/// <see cref="ExchangeResult.GoneBack"/>, and any other <see cref="ExchangeResult.Unreachable"/>. At a restore or a seed load
+/// that the pruned-history check has stopped, the pull answers <see cref="ExchangeResult.Completed"/>, whatever it did not
+/// ask for or did not get, or the refusal that the peer gave it; the next pull finds the peer out of reach. A narrower
+/// selection answers by the same table, a handshake alone included.
 /// </summary>
 public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selection) : SimulationAction<DeliveryReport>
 {
@@ -493,7 +501,9 @@ public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
 /// call or in an exchange: a restore whose loaded rows hold no row of the peer needs one exchange more
 /// after that row has arrived. While only an instance it knows to be an older one of the peer answers,
 /// the peer is out of reach: the restore opens degraded on the acknowledgement, or waits at
-/// <see cref="RestoreStep.Replaying"/> (I-6, I-10).
+/// <see cref="RestoreStep.Replaying"/> (I-6, I-10). Such an instance, judged as if what it answers were merged, gives
+/// the restore no mark, in the adoption or later, so the mark is pending after its answer, which does all else that an
+/// answer does; and what it has pruned stops no restore, of whatever stream (I-6, I-7, decision 146).
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -504,7 +514,8 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 
     /// <summary>
     /// Stop after adoption and, with <see cref="Rejoin"/>, after the pruned-history check, before the
-    /// replay: the high-water mark is captured before the action returns, the instance is in
+    /// replay: the high-water mark is captured before the action returns, unless the peer is out of
+    /// reach or answers by an instance that the site knows to be an older one of it alone (I-6), the instance is in
     /// maintenance, the test replays with explicit pulls in the order it chooses, and
     /// <see cref="CompleteRestore"/> opens it.
     /// </summary>
@@ -539,15 +550,21 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// the counter. The fence refuses no enabling. One that is answered ends that alert, and that of a refusal as not
 /// registered where the peer's current incarnation answers, and leaves the fence until an exchange completes: where it
 /// enables the instance, where it is refused at pruned history, after which the instance may be enabled again, and where
-/// it finds that the instance has gone back. One refused at its fresh adoption keeps both alert and fence (K-4, I-9,
-/// decision 142). One that the peer refuses as not registered is as one that cannot reach its peer: it records and stores
+/// it finds that the instance has gone back. An answer that only an instance gives which the site knows to be an older one
+/// of its peer, judged as if what it says were merged, is excepted: unless it shows that the instance has gone back, it is
+/// no answer to an enabling. The enabling then does as one that cannot reach its peer: it records and stores nothing, takes in
+/// nothing of the answer, ends no alert and registers nothing, and the instance stays open isolated;
+/// <see cref="RestoreReport.PeerCall"/> says that this is why (I-6, K-4, decision 146). One refused at its
+/// fresh adoption keeps both alert and fence (K-4, I-9, decision 142). One that the peer refuses as not registered is as one that cannot reach its peer: it records and stores
 /// nothing, raises no alert and ends none, and the instance stays as it was, open isolated;
-/// <see cref="RestoreReport.PeerCall"/> says which of the two it was (K-4, decision 143). An enable refused at its fresh adoption reports the
+/// <see cref="RestoreReport.PeerCall"/> says which it was (K-4, decision 143). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
 /// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
 /// (K-4, decision 95), and only where it enables the instance: one that is refused, for whatever reason, registers nothing, and
 /// the instance waits on for the registration as it did from its load on, purging and pruning nothing by retention (K-4,
-/// decision 145). An instance that has gone back, isolated or not, answers an enabling for that,
+/// decision 145). Where it enables an instance that a refusal as deregistered has fenced and adopts nothing afresh, the
+/// exchange that lifts the fence registers the peer, in the transaction that lifts it (K-4, decision 146).
+/// An instance that has gone back, isolated or not, answers an enabling for that,
 /// before any other reason: <see cref="RestoreStep.GoneBack"/> with the refusal its writes meet. An
 /// enabling that finds it of the loaded rows stops the instance, and reports and shows the same
 /// step, as a restore that rejoins does (I-10, decision 97). It opens as a restore that rejoins does,
@@ -572,11 +589,15 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// <see cref="RestoreStep.Replaying"/> with the refusal, as the load's was. A start of the service
 /// attempts it too, as the load did, with every check an adoption makes; one refused by the
 /// pruned-history check is not attempted again (T-5, decision 83). A completion whose mark is
-/// pending, or whose adoption was refused, asks the peer over the instance's link. The link reaches the
+/// pending, or whose adoption was refused, asks the peer over the instance's link. An instance that the site knows to be an
+/// older one of its peer, judged as if what it answers were merged, gives a restore no mark: its answer does all else that an
+/// answer does, and the mark stays pending. A mark that an instance gave before the site knew that is pending again from the
+/// moment it learns it, at a restore that has not opened; where the answer to a completion shows it, that answer gives the
+/// mark, unless it is from such an instance too (I-6, decision 146). The link reaches the
 /// instance of the peer site that last answered a pull of this instance with any result but
 /// unreachable, a refusal included; where none has answered since, it reaches the one its restore,
 /// its seed or its enabling was given. The link lasts for the life of the instance, across a stop and
-/// a start. Completing an instance that is already open answers <see cref="RestoreStep.Open"/> and
+/// a start. Completing an instance that is open when the completion begins answers <see cref="RestoreStep.Open"/> and
 /// changes nothing: it records nothing and stores nothing (K-2, decision 79). Completing one that had
 /// stopped before, because it has gone back (I-10) or at pruned history (I-7), answers
 /// <see cref="RestoreStep.GoneBack"/> or <see cref="RestoreStep.PrunedHistory"/> and nothing more: it asks

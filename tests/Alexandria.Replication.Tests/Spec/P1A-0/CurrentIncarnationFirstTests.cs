@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Testing;
@@ -58,8 +59,9 @@ public sealed class CurrentIncarnationFirstTests
     }
 
     // The opening alone: the older B has received no more of A's stream than the backup holds, so the
-    // mark its answer gives is reached at once. Only an older instance answers, so the peer is out of
-    // reach (I-6): the restore waits, or opens degraded on the operator's acknowledgement.
+    // restore lacks nothing that it could name. Only an older instance answers, whose answer gives no
+    // mark (decision 146), so the peer is out of reach (I-6): the restore waits, or opens degraded on
+    // the operator's acknowledgement.
     [CaseTheory("C-138", "I-10", "I-6", Phase = "1A")]
     [InlineData(false)]
     [InlineData(true)]
@@ -108,13 +110,12 @@ public sealed class CurrentIncarnationFirstTests
     // What an older instance of the peer has pruned of a stream it is not asked for stops nothing
     // (decision 100). Both instances of B hold three projects of A's that A's backup lacks, and the
     // older B prunes them after 91 days. A is restored from that backup, only the older B answering,
-    // which has pruned at the restore's adoption, at its replay, or at the enabling of an isolated
-    // restore: the restore waits, and is not stopped for pruned history. B#2 still serves the three:
-    // once it is reached, the restore takes them from it and opens.
+    // which has pruned at the restore's adoption or at its replay: the restore waits, and is not
+    // stopped for pruned history. B#2 still serves the three: once it is reached, the restore takes
+    // them from it and opens. The enabling of an isolated restore is the test after this one.
     [CaseTheory("C-138", "I-10", "I-7", Phase = "1A")]
     [InlineData("adoption")]
     [InlineData("replay")]
-    [InlineData("enabling")]
     public async Task C138_a_restore_is_not_stopped_by_what_an_older_instance_has_pruned_of_a_stream_it_is_not_asked_for(string prunedAt)
     {
         await using var w = await SpecWorld.TwoSites();
@@ -128,19 +129,18 @@ public sealed class CurrentIncarnationFirstTests
         await w.Cut(w.A, b2);
         if (prunedAt != "replay")
         {
-            await PruneWhatAWrote();
+            await PruneWhatAWrote(w, kept);
         }
 
-        var restored = await w.Restore(new RestoreBackup(before) { Rejoin = prunedAt != "enabling", StopBeforeReplay = prunedAt == "replay" });
+        var restored = await w.Restore(new RestoreBackup(before) { Rejoin = true, StopBeforeReplay = prunedAt == "replay" });
         var a2 = restored.Instance;
         if (prunedAt == "replay")
         {
-            await PruneWhatAWrote();
+            await PruneWhatAWrote(w, kept);
             (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
         }
 
-        var step = prunedAt == "enabling" ? (await w.Act(new EnableReplication(a2))).Step : (await w.Act(new CompleteRestore(a2))).Step;
-        Assert.Equal(RestoreStep.Replaying, step);
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(a2))).Step);
         (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
 
         await w.Heal(a2, b2);
@@ -148,13 +148,43 @@ public sealed class CurrentIncarnationFirstTests
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
         var projects = (await w.Registers(a2)).Projects;
         Assert.All(kept, p => Assert.True(projects.ContainsKey(p.Id), "the peer's current incarnation serves what the older instance has pruned."));
+    }
 
-        async Task PruneWhatAWrote()
-        {
-            await w.Elapse(TimeSpan.FromDays(91));
-            var pruned = (await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned;
-            AssertSetup(pruned.Count >= kept.Count, "the older B to prune what A wrote");
-        }
+    // The same at the enabling of an isolated restore, to which the answer of the older B is none
+    // (decision 146): the restore stays open isolated, and is not stopped for pruned history. The
+    // older B is then cut off, and B#2 enables the restore, which takes the three from it and opens.
+    [SubjectFact(Subjects.EnablingByAnOlderInstance, "I-7", "I-6", "I-10", "146")]
+    public async Task C138_an_enabling_is_not_stopped_by_what_an_older_instance_has_pruned_and_waits_for_the_peers_current_one()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var b2 = await RestoreBBeside(w);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        var before = await w.TakeBackup(w.A);
+        var kept = await WriteProjects(w, "kept", 3);
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, b2);
+        await PruneWhatAWrote(w, kept);
+        var a2 = (await w.Restore(new RestoreBackup(before))).Instance;
+
+        await OlderInstanceTests.EnableAssertAnsweredByAnOlderInstanceAlone(w, a2);
+
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+        await w.Cut(a2, w.B);
+        await w.Heal(a2, b2);
+        Assert.Null((await w.Act(new EnableReplication(a2))).Refusal);
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
+        var projects = (await w.Registers(a2)).Projects;
+        Assert.All(kept, p => Assert.True(projects.ContainsKey(p.Id), "the peer's current incarnation serves what the older instance has pruned."));
+    }
+
+    private static async Task PruneWhatAWrote(SpecWorld w, IReadOnlyCollection<EntityRef> kept)
+    {
+        await w.Elapse(TimeSpan.FromDays(91));
+        var pruned = (await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned;
+        AssertSetup(pruned.Count >= kept.Count, "the older B to prune what A wrote");
     }
 
     // ---- C-139 -----------------------------------------------------------------------------------

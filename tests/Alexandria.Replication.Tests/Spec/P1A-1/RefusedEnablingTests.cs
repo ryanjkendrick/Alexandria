@@ -187,8 +187,9 @@ public sealed class RefusedEnablingTests
 
     // B knows A's restored instance as the current one, and was refused by it. The earlier instance goes on running, has
     // registered B, and is the one that B's restored instance can reach.
+    // To an enabling its answer is none (decision 146).
     // Catches: the alert ended by an answer that says nothing of whether the peer's current instance has registered B.
-    [CaseFact("C-183", "K-4", Phase = "1A")]
+    [SubjectFact(Subjects.EnablingByAnOlderInstance, "K-4", "I-6", "146")]
     public async Task C183_an_enabling_that_only_an_older_instance_of_the_peer_answers_leaves_the_alert()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
@@ -202,10 +203,84 @@ public sealed class RefusedEnablingTests
         (await w.Report(b2)).AssertAlertActive(AlertKind.PeerNotRegistered);
         await w.Heal(w.A, b2);
 
-        var enabled = await w.Act(new EnableReplication(b2) { StopBeforeReplay = true });
+        await OlderInstanceTests.EnableAssertAnsweredByAnOlderInstanceAlone(w, b2);
 
-        Assert.Equal((RestoreStep.Adopted, null), (enabled.Step, enabled.Refusal));
         Assert.True((await HeldOfTheLastAnswer(w, b2, w.A, AlertKind.PeerNotRegistered)).Alert, "K-4: the alert stands.");
+    }
+
+    // What decision 146 says of an older instance is of its answer: a refusal names no sender (P-9), and is recorded
+    // whichever instance gives it. In the first history A, which has never registered its peer, is refused by B's earlier
+    // instance. In the second B is refused by A's earlier instance, and its rows hold the current one's refusal as not
+    // registered.
+    // Catches: a refusal passed over, or told as an answer of an older instance alone, because the site knows who gave it;
+    // the alert of the earlier refusal left beside that of the later one; the peer registered, or anything else taken in.
+    [CaseTheory("C-183", "K-4", "K-2", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C183_an_enabling_that_an_older_instance_of_the_peer_refuses_as_deregistered_fences_the_site_as_any_such_refusal(bool notRegisteredStood)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var (site, older) = notRegisteredStood ? (w.B, w.A) : (w.A, w.B);
+        SiteRef current;
+        if (notRegisteredStood)
+        {
+            current = await PutBackToBeforeItRegisteredB(w);
+            (await w.Pull(site, current)).AssertExchange(ExchangeResult.NotRegistered);
+            await w.ActAssertCommitted(new ConfigurePeer(older, w.Admin, site, PeerAction.Register));
+        }
+        else
+        {
+            await w.Pull(site, older);
+            var ofTheOlder = await w.TakeBackup(older);
+            await w.Cut(site, older);
+            var beside = await w.Restore(new RestoreBackup(ofTheOlder) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+            AssertSetup(beside.Step == RestoreStep.OpenDegraded, $"the restored B to open degraded ({beside.Step})");
+            current = beside.Instance;
+            await w.Heal(site, current);
+            (await w.Handshake(site, current)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        await w.ActAssertCommitted(new ConfigurePeer(older, w.Admin, site, PeerAction.Deregister));
+        var backup = await w.TakeBackup(site);
+        await w.StopInstance(current);
+        await w.Cut(site, older);
+        var restored = await IsolatedAssertOpen(w, backup);
+        var before = await w.Replication(restored);
+        AssertSetup(before.IncarnationOf((await w.Replication(older)).CurrentIncarnation) is { IsCurrent: false }, "the site to know the earlier instance as an older one");
+        AssertSetup(before.Peers.Count == (notRegisteredStood ? 1 : 0), "the site to hold a row of its peer in the second history alone");
+        AssertSetup((await w.Report(restored)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PeerNotRegistered) == notRegisteredStood, "the alert to stand as asked");
+        var log = (await w.Log(restored)).Changes;
+        await w.Heal(restored, older);
+
+        var refused = await w.Act(new EnableReplication(restored));
+
+        Assert.Equal(RestoreStep.OpenIsolated, refused.Step);
+        Assert.False(
+            refused.PeerCall is ExchangeResult.OlderInstanceAlone or ExchangeResult.Unreachable or ExchangeResult.NotRegistered,
+            $"The report gives none of the three reasons for which an enabling records nothing ({refused.PeerCall}).");
+        var after = await w.Replication(restored);
+        Assert.Equal(SiteMode.OpenIsolated, after.Mode);
+        Assert.Equal(before.Incarnations, after.Incarnations);
+        Assert.Equal(before.Peers.Select(p => (p.Peer, p.Status)), after.Peers.Select(p => (p.Peer, p.Status)));
+        Assert.Equal(log, (await w.Log(restored)).Changes);
+        var report = await w.Report(restored);
+        report.AssertAlertActive(AlertKind.DeregisteredByPeer);
+        report.AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+        await AssertFenced(w, restored);
+        Assert.Equal((true, true), await HeldOfTheLastAnswer(w, restored, older));
+
+        // It may be enabled again: by the peer's current instance, which has the site registered.
+        await w.Cut(restored, older);
+        await w.StartInstance(current);
+        if (notRegisteredStood)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(current, w.Admin, site, PeerAction.Register));
+        }
+
+        await w.Heal(restored, current);
+        var enabled = await w.Act(new EnableReplication(restored) { StopBeforeReplay = true });
+        Assert.Equal((RestoreStep.Adopted, null), (enabled.Step, enabled.Refusal));
+        Assert.Equal((true, false), await HeldOfTheLastAnswer(w, restored, current));
     }
 
     /// <summary>

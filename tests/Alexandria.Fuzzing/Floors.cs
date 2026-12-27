@@ -15,6 +15,12 @@ public static class Floors
     public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["E11 current incarnation compared"] = 1,  // round eighteen: held by the fixed history m46-pruned
+        // The model ahead of the product by decisions 146 and 147: while the product has not followed, the fixed set meets each of these. The clause of an enabling is met by no
+        // history of the set, and has its own in ModelAheadTests. They go with ModelAhead.
+        [ModelAhead.MarkOfAnOlderInstance.Key] = 20,
+        [ModelAhead.CompletionOnThatMark.Key] = 4,
+        [ModelAhead.StoppedByAnOlderInstance.Key] = 1,
+        [ModelAhead.PullOfAStoppedRestore.Key] = 2,
         // Decision 144: what a second write shows of X-7 is counted apart from what it cannot show, one forged from a redacted message having no text.
         [Oracle.SecondWriteOfAWholeMessage] = 4,
         [Oracle.SecondWriteRedacted] = 3,

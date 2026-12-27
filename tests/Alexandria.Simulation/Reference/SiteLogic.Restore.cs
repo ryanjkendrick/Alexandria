@@ -71,6 +71,31 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>
+    /// I-6 (decision 146): the mark is pending: none was given, or, at a restore that has not opened, the instance that gave it is one this site knows by now to be an older one
+    /// of its peer. "A restore that has opened stays as it is."
+    /// </summary>
+    public bool MarkPending => MarkPendingOnceMerged([]);
+
+    /// <summary>I-6, I-5: <see cref="MarkPending"/>, judged as if what <paramref name="reported"/> says of the peer's incarnations were merged.</summary>
+    private bool MarkPendingOnceMerged(IReadOnlyCollection<IncarnationEntry> reported) =>
+        Store.HwmUnknown || ((Store.Mode == SiteMode.Maintenance || Store.RestoreStep == RestoreStep.GoneBack)
+            && Store.MarkGivenBy is { } giver && KnownAsOlder(giver.Peer, giver.By, reported));
+
+    /// <summary>
+    /// I-6, I-7 (decision 146): takes the mark from an answer of the peer that is merged, or, with none, what the loaded rows hold as the marks. An instance the site knows to be an
+    /// older one of its peer gives a restore none: "the peer's current incarnation may hold what the older one never received". Returns whether the answer gave one.
+    /// </summary>
+    private bool TakeMarkFrom(PeerAnswer? peer)
+    {
+        var gives = peer is not null && !KnownAsOlder(peer.Peer, peer.By, []);
+        CaptureHighWaterMark(gives ? peer!.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)) : []);
+        AddLoadedMarks();
+        Store.HwmUnknown = !gives;
+        Store.MarkGivenBy = gives && peer!.By is { } by ? (peer.Peer, by) : null;
+        return gives;
+    }
+
     /// <summary>The high-water mark captured at the start of the replay (step 4): what a holder in reach has received: the peer's current sequences (never a fence, I-7).</summary>
     private void CaptureHighWaterMark(IEnumerable<KeyValuePair<OriginStream, Sequence>> heads)
     {
@@ -249,12 +274,22 @@ internal sealed partial class SiteLogic
         }
 
         Accept(); // T-5: the accepted time is the second reference; the adoption is a corroboration.
-        CaptureHighWaterMark(peer?.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)) ?? []);
-        AddLoadedMarks();
+        if (seeded)
+        {
+            // I-6 (decision 146): "A seed takes its mark from the answer to its load's call, whichever instance gives it, and it is not pending again". It keeps no giver.
+            CaptureHighWaterMark(peer?.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)) ?? []);
+            AddLoadedMarks();
+            Store.HwmUnknown = false;
+            Store.MarkGivenBy = null;
+        }
+        else if (!TakeMarkFrom(peer) && peer is null && LeftWithNoPeer())
+        {
+            Store.HwmUnknown = false; // K-4, I-6, decision 48: a site left with no peer takes no mark and restores as a site with no peer does.
+        }
+
         // G-7, decision 81 (M83): a site restored from a backup takes from it when it last reached each origin, as it takes the counter (K-2): the restore neither starts
         // the wait anew nor ends it. Only G-7 reads that reading; what the restored instance reports of its peer (I-6, X-3) is kept apart, in the record of successes.
 
-        Store.HwmUnknown = peer is null && !seeded && !LeftWithNoPeer(); // K-4, I-6, decision 48: a site left with no peer takes no mark and restores as a site with no peer does.
         Store.Mode = SiteMode.Maintenance;
         Store.RestoreStep = RestoreStep.Adopted;
         return null;
@@ -403,6 +438,7 @@ internal sealed partial class SiteLogic
         Store.AcknowledgedDegraded = restore.OpenDegradedIfUnreachable;
         Store.GoneBackFrom = null; // I-10: the instance the backup was taken of may have stopped for it; this one is judged afresh.
         Store.PeerToRegister = null;
+        Store.MarkGivenBy = null; // I-6 (decision 146): what gave the backed-up instance its mark is nothing to this one.
         Store.CurrentPeerReport = null; // I-10 (decision 98): what the peer's current incarnation reported counts from the load on.
         Store.SeededFrom = null; // I-7 (decision 106): a restore is no seed, whatever the instance its backup was taken of was.
         foreach (var record in Store.Records)
@@ -501,10 +537,10 @@ internal sealed partial class SiteLogic
     /// <summary>I-7: a peer that serves a stream only from above what this site holds, while it holds more than this site, no longer has the history the replay needs.</summary>
     private bool PrunedBeyond(PeerAnswer peer)
     {
-        // I-7, I-10 (decision 100): what an older instance of the peer has pruned of a stream it is not asked for is none of it: the peer's current one may serve it.
-        var older = KnownAsOlder(peer.Peer, peer.By, peer.Entries);
-        return peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1
-            && !(older && e.Stream.Site == Site && !MayAskAnOlderInstance(e.Stream)));
+        // I-7 (decision 146): what an older instance of the peer has pruned stops no restore, whatever the stream: the peer's current one may serve it, and shows it itself where it
+        // cannot. Only restores ask here: a seed holds its exporter's own state.
+        return !KnownAsOlder(peer.Peer, peer.By, peer.Entries)
+            && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
     }
 
     /// <summary>
@@ -560,7 +596,9 @@ internal sealed partial class SiteLogic
     {
         if (!Store.AdoptionRefused || Store.Mode != SiteMode.Maintenance || Store.PendingAdoption is not { } pending)
         {
-            return null; // NotAdopted, the pruned-history check's refusal, is never attempted again.
+            // I-6 (decision 146): "where it finds the restore adopted meanwhile, the answer to its call counts as that to a completion's, here as in I-5, I-10, K-2 and K-4". It opens
+            // nothing: a start attempts the adoption and nothing after it. One that found nothing to attempt when it began asked nobody, and does not come here.
+            return HasGoneBack ? null : TakeAnswer(peer, refusedAsDeregistered);
         }
 
         Hear(peer, refusedAsDeregistered, Store.RestorePeer ?? pending.Exporter);
@@ -639,13 +677,21 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
         }
 
-        Hear(peer, false, null); // K-4: also where the enabling then finds pruned history, or that the instance has gone back.
-
         // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
         if (ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
         {
             return StopGoneBackAfterAdoption(peer.Peer);
         }
+
+        if (KnownAsOlder(peer.Peer, peer.By, peer.Entries))
+        {
+            // I-6, K-4, I-5 (decision 146): "To an enabling after an isolated restore its answer is no answer: unless it shows that the site has gone back (I-10), the enabling records
+            // nothing and the site stays open isolated, as where its peer is out of reach (K-2)": no alert ends, nothing is merged and nobody is registered. That is said of an answer: a
+            // refusal as deregistered names no sender (P-9), and is recorded whichever instance of the peer gives it.
+            return new RestoreReport(Context.Instance, RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation, PeerCall = ExchangeResult.OlderInstanceAlone };
+        }
+
+        Hear(peer, false, null); // K-4: also where the enabling then finds pruned history. An instance that has gone back ends its alerts as it stops.
 
         // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
         if (PrunedBeyond(peer))
@@ -704,8 +750,7 @@ internal sealed partial class SiteLogic
         else
         {
             LearnOfOtherSites(peer);
-            CaptureHighWaterMark(peer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
-            AddLoadedMarks();
+            TakeMarkFrom(peer);
             Store.RestoreStep = RestoreStep.Adopted;
 
             // K-4 (decision 95): an enabling that adopts nothing afresh registers the peer at the answer to its call, where the instance holds no row for it and may
@@ -724,16 +769,23 @@ internal sealed partial class SiteLogic
     public bool StoppedAtPrunedHistory => Store.Mode == SiteMode.Maintenance && Store.RestoreStep == RestoreStep.PrunedHistory;
 
     /// <summary>
+    /// I-9, I-7, Semantics.cs (round fifteen, M18, M21): an instance that takes part in no exchange: one that has adopted no incarnation, and one refused by the
+    /// pruned-history check, whether before its adoption or at a handshake of its replay after it ("An instance refused by the pruned-history check ... refuses every
+    /// write and takes part in no exchange"). It can only be seeded or restored again. I-10: nor does an instance that has gone back.
+    /// </summary>
+    public bool TakesPartInNoExchange => AdoptedNone || StoppedAtPrunedHistory || HasGoneBack;
+
+    /// <summary>
     /// Step 5: open once the high-water mark is reached and nothing below it is buffered. An instance that
     /// learned during its replay that its incarnation is retired does not open: it stays at the replay,
     /// refused as read-only because its incarnation is retired.
     /// </summary>
     /// <remarks>
-    /// I-6, K-4 (decision 72, M38): a pending mark is taken only from <paramref name="markAnswer"/>, the answer to the call this completion made of the peer over the
-    /// instance's link, whichever instance of the peer answered it and whether or not the site holds a row for the peer. A completion whose call is not answered, or
-    /// that makes none, leaves the mark pending, whatever an exchange has brought since.
+    /// I-6, K-4 (decision 72, M38): a pending mark is taken only from <paramref name="answer"/>, the answer to the call this completion made of the peer over the instance's link
+    /// (<paramref name="asked"/>), whether or not the site holds a row for the peer. A completion whose call is not answered, or that makes none, leaves the mark pending, whatever an
+    /// exchange has brought since. <paramref name="foundAMark"/>: it asked nobody because it found a mark standing when it began.
     /// </remarks>
-    public RestoreReport CompleteRestore(bool askedAgain = false, PeerAnswer? answer = null, bool refusedAsDeregistered = false, PeerAnswer? markAnswer = null)
+    public RestoreReport CompleteRestore(PeerAnswer? answer = null, bool refusedAsDeregistered = false, bool asked = false, bool foundAMark = false)
     {
         // Decision 61: an instance that has adopted no incarnation, refused at the pruned-history check or at its adoption, reports none.
         RestoreReport Report(RestoreStep step, Refusal? refusal = null) =>
@@ -745,21 +797,13 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.GoneBack, ReadOnlyRefusal(lookAgain: false));
         }
 
-        if (Store.Mode != SiteMode.Maintenance)
+        if (Store.Mode != SiteMode.Maintenance || StoppedAtPrunedHistory)
         {
-            return Report(Store.RestoreStep ?? RestoreStep.Open);
+            // K-2, I-9 (decision 146): a completion that began before the restore opened or stopped, and whose call was under way, still takes its answer, for as much as it says.
+            // I-7: a restore stopped at pruned history has stopped for good, "it does not replay". Decision 58 (n129): of the two ends, pruned history is shown as the step, since its
+            // remedy, a seed, also answers a retirement, which shows as its own alert.
+            return (asked ? TakeAnswer(answer, refusedAsDeregistered) : null) ?? Report(Store.RestoreStep ?? RestoreStep.Open);
         }
-
-        if (StoppedAtPrunedHistory)
-        {
-            // I-7: the restore has stopped for good, "it does not replay". The completion answers so, asks nothing and records nothing (K-2). Decision 58 (n129): of the two ends,
-            // pruned history is shown as the step, since its remedy, a seed, also answers a retirement, which shows as its own alert.
-            return Report(RestoreStep.PrunedHistory);
-        }
-
-        // K-4 (decision 142): "One whose call is answered ends the alert, whatever becomes of the restore, and leaves the fence"; one "so refused records the fence and the alert, leaves
-        // its mark pending, and answers as one whose peer is out of reach", whether or not the restore has adopted, and also where it has learned that it is retired.
-        Hear(askedAgain ? answer : markAnswer, refusedAsDeregistered, Store.RestorePeer ?? Store.PendingAdoption?.Exporter);
 
         if (Store.AdoptionRefused)
         {
@@ -767,18 +811,20 @@ internal sealed partial class SiteLogic
             // and answers as the refused load did while the time is still not corroborated (ruled in P0-11). Decision 61 (l62): the same for an adoption
             // that could not stamp, refused again while the counter still cannot stamp, with the refusal of this attempt. Decision 61: each completion asks
             // the peer again, since I-6 merges what the peer reports before adopting and an old answer may lack a later incarnation.
+            // K-4 (decision 142): what the call says of a refusal is recorded before anything else is made of it.
+            Hear(answer, refusedAsDeregistered, CalledPeer);
             if (Store.PendingAdoption is not { } pending)
             {
                 return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
             }
 
-            var peer = askedAgain ? answer : pending.Peer;
+            var peer = asked ? answer : pending.Peer;
             if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
             {
                 return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, before the adoption attempted again.
             }
 
-            NoteReport(askedAgain ? answer : null);
+            NoteReport(answer);
 
             if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
             {
@@ -809,80 +855,9 @@ internal sealed partial class SiteLogic
             }
         }
 
-        if (Store.HwmUnknown && markAnswer is not null)
+        else if (asked && TakeAnswer(answer, refusedAsDeregistered) is { } ended)
         {
-            // I-10, decision 94: the answer to a completion's incarnation call, after the adoption, is compared first; a restore that finds it has gone back stops in its
-            // replay, having adopted. K-4 (decision 91): otherwise the peer has answered, and a restore that has yet to register it does so now.
-            if (ShowsGoneBack(markAnswer.Peer, markAnswer.By, markAnswer.Entries))
-            {
-                return StopGoneBackAfterAdoption(markAnswer.Peer);
-            }
-
-            NoteReport(markAnswer);
-            if (!HoldsAHigherIncarnationOfThisSite(markAnswer))
-            {
-                // K-4 (decision 145): an answer that "names an incarnation of the site adopted above the restore's own registers the peer only in the fresh adoption made on it".
-                RegisterThePeerPointedAt(markAnswer.Peer);
-            }
-        }
-
-        if (Store.HwmUnknown && markAnswer is not null && !IsFenced && HoldsAHigherIncarnationOfThisSite(markAnswer))
-        {
-            // I-6 (M40): "A restore whose mark was pending because its peer was out of reach makes the same check when the peer answers, and adopts afresh where the peer
-            // holds an incarnation of the site with a higher adoption HLC." The answer to this completion's call reports an incarnation of this site as current, other than
-            // the one this instance writes under, adopted above the one this site holds current. As at an enabling, the pruned-history check comes first: where the peer
-            // cannot serve what the replay needs, the restore stops there and adopts nothing. The fresh adoption is a write, judged by the guard as a write of a running site
-            // (T-5, decision 64), and it takes its mark from the same answer; one that is refused changes nothing, and the mark stays pending. A restore that a pull has already
-            // told that its incarnation is retired "does not adopt afresh: it stays retired (I-8)". That is asked for itself, and not left to the comparison: the restore holds the
-            // incarnation that retired its own as the current one, and the peer may name by now one that was adopted above that.
-            if (PrunedBeyond(markAnswer))
-            {
-                Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= markAnswer.Peer;
-                return Report(RestoreStep.PrunedHistory);
-            }
-
-            // K-4: the peer is registered in this adoption, where the site holds no row for it; a refused one registers nothing.
-            // T-8 (seed 103213): as at an enabling, the fresh adoption loads nothing and names no one as a load does; its own stamp leaves the name as T-8 has it.
-            if (Adopt(markAnswer, null, false, null, running: true, rejoins: true) is { } refusedAfresh)
-            {
-                // I-6: "the completion answers that the restore replays, with the refusal", and that is where the restore stands then, as the refusal has set it.
-                Store.AdoptionRefused = false;
-                Store.Mode = SiteMode.Maintenance;
-
-                // I-5 (decision 145): what the answer says of the peer's incarnations is merged all the same; what it says of the site's own is not, or the restore would be
-                // retired before it can adopt.
-                LearnOfOtherSites(markAnswer);
-                return Report(RestoreStep.Replaying, refusedAfresh.Refusal);
-            }
-        }
-        else if (Store.HwmUnknown && markAnswer is not null && PrunedBeyond(markAnswer))
-        {
-            // I-7, the restore procedure's step 3: the pruned-history check runs "when a restore whose peer was out of reach first reaches it", before the mark is taken from
-            // the answer. Where the peer cannot serve what the replay needs, the restore stops there: it takes no mark and writes nothing more, and every later completion
-            // reports the same.
-            Store.RestoreStep = RestoreStep.PrunedHistory;
-            Store.PrunedFrom ??= markAnswer.Peer;
-            return Report(RestoreStep.PrunedHistory);
-        }
-        else if (Store.HwmUnknown && markAnswer is not null)
-        {
-            // I-6, I-7, decision 55 (131): a mark pending because the peer was out of reach is what the peer's answer said once it answers, whether or not that answer retires this
-            // instance's incarnation: the marks are shown, though the instance stays fenced and replaying. Decision 72 (M38): the answer is the one to this completion's call,
-            // whoever of the peer gave it: every stream it reports is listed, one reported at nothing at nothing, each at the higher of the report and what the site has
-            // received, the site's own current stream apart.
-            LearnOfOtherSites(markAnswer);
-            CaptureHighWaterMark(markAnswer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
-            AddLoadedMarks();
-            foreach (var stream in Store.HighWaterMark.Keys.ToList())
-            {
-                if (Received(stream) > Store.HighWaterMark[stream])
-                {
-                    Store.HighWaterMark[stream] = Received(stream);
-                }
-            }
-
-            Store.HwmUnknown = false;
+            return ended;
         }
 
         if (IsFenced)
@@ -898,13 +873,17 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.OpenIsolated);
         }
 
-        if (Store.HwmUnknown)
+        if (MarkPending)
         {
             // The peer could not be reached when the replay began, and has not answered this completion's call (decision 72, M38): the mark stays pending, whatever an
-            // exchange has brought since.
-            if (Store.PendingAdoption is null && Store.AcknowledgedDegraded)
+            // exchange has brought since. Decision 146: so it does where only an instance has answered that the site knows to be an older one of its peer; "the peer is out of reach".
+            // "A completion that found a mark standing, and so asked nobody, does not open the restore degraded where that mark is pending by its end."
+            if (!foundAMark && Store.PendingAdoption is null && Store.AcknowledgedDegraded)
             {
-                // I-6: the operator's acknowledgement, given when the restore started, opens it degraded once it is completed.
+                // I-6: the operator's acknowledgement, given when the restore started, opens it degraded once it is completed. "A restore that has opened stays as it is": a mark pending
+                // again because an older instance gave it stays pending too.
+                Store.HwmUnknown = true;
+                Store.MarkGivenBy = null;
                 WriteOwnRowIfStale();
                 Store.Mode = SiteMode.OpenDegraded;
                 Store.RestoreStep = RestoreStep.OpenDegraded;
@@ -931,10 +910,10 @@ internal sealed partial class SiteLogic
             // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
             // holds when it is asked", and it holds what waits in its buffer: what is asked here is what was received. Whether the mark is reached (D-5) is the question above.
             if (Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value
-                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
+                && Store.Peers.Any(p => PrunesForThis(p) && p.Value.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= Store.Peers.Where(p => p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
+                Store.PrunedFrom ??= Store.Peers.Where(p => PrunesForThis(p) && p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
                 return Report(RestoreStep.PrunedHistory);
             }
 
@@ -962,6 +941,127 @@ internal sealed partial class SiteLogic
         Store.RestoreStep = RestoreStep.Open;
         return Report(RestoreStep.Open);
     }
+
+    /// <summary>
+    /// I-7 (decision 146): whether what a peer's kept report shows pruned can stop this load. At a restore not where the instance that gave the report is known by now to be an
+    /// older one of the peer; the peer's current incarnation shows it itself.
+    /// </summary>
+    private bool PrunesForThis(KeyValuePair<SiteId, PeerRecord> peer) => Store.SeededFrom is not null || !KnownAsOlder(peer.Key, peer.Value.LastSuccessBy, []);
+
+    /// <summary>
+    /// What the answer to the call of a completion does at a load that has adopted, or that has stopped, by the time it arrives; a start whose attempt at adoption finds the restore
+    /// adopted takes its answer so too (I-6, decision 146). Returns the report where the restore ends there, and null where the completion goes on.
+    /// </summary>
+    private RestoreReport? TakeAnswer(PeerAnswer? answer, bool refusedAsDeregistered)
+    {
+        // K-4 (decision 142): "One whose call is answered ends the alert, whatever becomes of the restore, and leaves the fence"; one "so refused records the fence and the alert, leaves
+        // its mark pending, and answers as one whose peer is out of reach", also where the restore has learned that it is retired.
+        Hear(answer, refusedAsDeregistered, CalledPeer);
+        if (answer is null)
+        {
+            return null;
+        }
+
+        // I-10, decision 94: the answer is compared first; a restore that finds it has gone back stops in its replay, having adopted, and one that has opened stops as any site does.
+        if (ShowsGoneBack(answer.Peer, answer.By, answer.Entries, loaded: AdoptedNone))
+        {
+            if (AdoptedNone)
+            {
+                return StopGoneBackBeforeAdoption(answer.Peer);
+            }
+
+            if (Store.Mode == SiteMode.Maintenance)
+            {
+                return StopGoneBackAfterAdoption(answer.Peer);
+            }
+
+            StopGoneBack(answer.Peer);
+            return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };
+        }
+
+        if (StoppedAtPrunedHistory)
+        {
+            return null; // I-9 (decision 146): "An answer to a completion's call that was under way ends the alert of a refusal (K-4), and does nothing else".
+        }
+
+        // I-10 (decision 146): "An answer to a completion's call that finds a mark standing (I-6), judged as if what it says of the peer's incarnations were merged, or that finds the
+        // instance open, brings no such report: it may be older than the one that came with the mark."
+        var givesAMark = Store.Mode == SiteMode.Maintenance && MarkPendingOnceMerged(answer.Entries);
+        if (givesAMark)
+        {
+            NoteReport(answer);
+        }
+
+        // K-4 (decision 145): an answer that "names an incarnation of the site adopted above the restore's own registers the peer only in the fresh adoption made on it". A restore
+        // opened isolated waits for its enabling.
+        var namesALater = HoldsAHigherIncarnationOfThisSite(answer);
+        if (!namesALater && !Store.IsolatedRestore)
+        {
+            RegisterThePeerPointedAt(answer.Peer);
+        }
+
+        if (givesAMark && namesALater && !IsFenced)
+        {
+            // I-6 (M40): "A restore whose mark was pending because its peer was out of reach makes the same check when the peer answers, and adopts afresh where the peer
+            // holds an incarnation of the site with a higher adoption HLC." The answer to this completion's call reports an incarnation of this site as current, other than
+            // the one this instance writes under, adopted above the one this site holds current. As at an enabling, the pruned-history check comes first: where the peer
+            // cannot serve what the replay needs, the restore stops there and adopts nothing. The fresh adoption is a write, judged by the guard as a write of a running site
+            // (T-5, decision 64), and it takes its mark from the same answer; one that is refused changes nothing, and the mark stays pending. A restore that a pull has already
+            // told that its incarnation is retired "does not adopt afresh: it stays retired (I-8)". That is asked for itself, and not left to the comparison: the restore holds the
+            // incarnation that retired its own as the current one, and the peer may name by now one that was adopted above that.
+            if (PrunedBeyond(answer))
+            {
+                return StopReplayAtPrunedHistory(answer.Peer);
+            }
+
+            // K-4: the peer is registered in this adoption, where the site holds no row for it; a refused one registers nothing.
+            // T-8 (seed 103213): as at an enabling, the fresh adoption loads nothing and names no one as a load does; its own stamp leaves the name as T-8 has it.
+            if (Adopt(answer, null, false, null, running: true, rejoins: true) is { } refusedAfresh)
+            {
+                // I-6: "the completion answers that the restore replays, with the refusal", and that is where the restore stands then, as the refusal has set it.
+                Store.AdoptionRefused = false;
+                Store.Mode = SiteMode.Maintenance;
+
+                // I-5 (decision 145): what the answer says of the peer's incarnations is merged all the same; what it says of the site's own is not, or the restore would be
+                // retired before it can adopt.
+                LearnOfOtherSites(answer);
+                return new RestoreReport(Context.Instance, RestoreStep.Replaying) { Incarnation = Store.Incarnation, Refusal = refusedAfresh.Refusal };
+            }
+
+            return null;
+        }
+
+        if (givesAMark && PrunedBeyond(answer))
+        {
+            // I-7, the restore procedure's step 3: the pruned-history check runs "when a restore whose peer was out of reach first reaches it", before the mark is taken from
+            // the answer. Where the peer cannot serve what the replay needs, the restore stops there: it takes no mark and writes nothing more, and every later completion
+            // reports the same.
+            return StopReplayAtPrunedHistory(answer.Peer);
+        }
+
+        LearnOfOtherSites(answer);
+        if (givesAMark)
+        {
+            // I-6, I-7, decision 55 (131): a mark pending because the peer was out of reach is what the peer's answer said once it answers, whether or not that answer retires this
+            // instance's incarnation: the marks are shown, though the instance stays fenced and replaying. Decision 72 (M38): the answer is the one to this completion's call: every
+            // stream it reports is listed, one reported at nothing at nothing, each at the higher of the report and what the site has received, the site's own current stream apart.
+            // Decision 146: an instance known to be an older one of the peer gives none, and the mark is pending after it.
+            TakeMarkFrom(answer);
+        }
+
+        return null;
+    }
+
+    /// <summary>I-7: the check on the answer to a completion's call stops the restore, which has adopted.</summary>
+    private RestoreReport StopReplayAtPrunedHistory(SiteId peer)
+    {
+        Store.RestoreStep = RestoreStep.PrunedHistory;
+        Store.PrunedFrom ??= peer;
+        return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = Store.Incarnation };
+    }
+
+    /// <summary>The site a load's own call goes to: the peer its restore was pointed at, or the exporter of its seed.</summary>
+    private SiteId? CalledPeer => Store.RestorePeer ?? Store.PendingAdoption?.Exporter ?? Store.SeededFrom;
 
     /// <summary>
     /// I-7, D-10, I-10 (decision 106): the changes a seed opens over, short of a mark: the instance is a seed that has received every stream to its mark, and every change

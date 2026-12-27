@@ -15,12 +15,14 @@ public sealed class OutOfExchangeModelTests
 {
     // I-10: an instance that has gone back "applies and records nothing of one that was under way when it stopped, a refusal included"; K-2: "the puller that is refused records the
     // refusal and stores the counter, unless it has gone back meanwhile". The answer to B's handshake is on its way when another exchange shows B that it has gone back. One answer is no
-    // refusal: that of an instance of A that lacks what B lost, and so does not show it. The control goes on as before, and takes the refusal. A has no row for B until it registers it.
+    // refusal: that of an instance of A that lacks what B lost, and so does not show it. Another shows it again, and is dropped whole all the same: the peer is out of reach, and the
+    // exchange has not found the instance gone back (decision 146 (6), which added the row). The control goes on as before, and takes the refusal. A has no row for B until it registers it.
     [RuleTheory("I-10", "K-2", "K-4", "P-9")]
     [InlineData("deregistered", true)]
     [InlineData("not registered", true)]
     [InlineData("rule version", true)]
     [InlineData("answered", true)]
+    [InlineData("answered, and shows it", true)]
     [InlineData("deregistered", false)]
     [InlineData("not registered", false)]
     [InlineData("rule version", false)]

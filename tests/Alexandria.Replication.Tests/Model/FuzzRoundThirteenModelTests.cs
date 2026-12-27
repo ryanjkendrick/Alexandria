@@ -42,26 +42,31 @@ public sealed class FuzzRoundThirteenModelTests
     // ---- M1's sentence on the fall of a mark: I-7 ------------------------------------------------------------------------
 
     // The fall of a mark is of the peer's part alone: a mark never falls below what the site itself has received of the stream, the loaded rows and what it has received since
-    // (decision 61, and the lead's addendum on which floor). A is restored stopped while B's stream runs ahead of A's backup; a seed is exported at A#2; A#2 then receives one more
-    // change of B's old stream from B's old instance; B is rebuilt from the seed, so B's current instance reports less of that stream than A#2 holds. The mark falls to what A#2
-    // holds, not to what B now reports.
+    // (decision 61, and the lead's addendum on which floor). B#2, B's current instance, was restored from a backup short of what B#1 wrote last, and has pulled the rest of B#1's
+    // stream from A. A is restored stopped, from a backup as short, and its mark of that stream is B#2's; it receives one more change of it. B#2 is then put back to before it pulled
+    // the rest, so that it reports less of the stream than A#2 holds. The mark falls to what A#2 holds, not to what B#2 now reports.
+    // Decision 146 (1) changed the set-up: B was rebuilt from a seed instead, and a mark whose giver has become an older instance of the peer does not fall but is pending again.
     [RuleFact("I-7", "I-6")]
     public async Task M1_a_mark_that_falls_with_the_peers_report_never_falls_below_what_the_site_has_received()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
-        var backup = await w.TakeBackup(w.A);
+        var oldB = await w.CurrentStream(w.B);
+        var backupA = await w.TakeBackup(w.A);
+        var backupB = await w.TakeBackup(w.B);
         var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p4", "at B"))).Value;
         await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g5", "at B 5"));
         await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g6", "at B 6"));
-        var oldB = await w.CurrentStream(w.B);
-        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
-        var seed = await w.ExportSeed(a2);
+        var (b2, reportsLess) = await RestoredShortOfItsOldStream(w, backupB);
+        await w.Settle();
+        var a2 = (await w.Restore(new RestoreBackup(backupA) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
         var loaded = (await w.Replication(a2)).Cursors[oldB].Received;
-        (await w.PullBatch(a2, w.B, oldB, 1)).AssertExchange(ExchangeResult.Completed);
+        (await w.PullBatch(a2, b2, oldB, 1)).AssertExchange(ExchangeResult.Completed);
+        (await w.PullBatch(a2, b2, await w.CurrentStream(b2), 100)).AssertExchange(ExchangeResult.Completed);
         var received = (await w.Replication(a2)).Cursors[oldB].Received;
-        AssertSetup(received == new Sequence(loaded.Value + 1) && (await w.Replication(a2)).HighWaterMark[oldB] > received, "A#2 to hold one change of B's old stream more than the seed, below its mark");
-        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+        AssertSetup(received == new Sequence(loaded.Value + 1) && (await w.Replication(a2)).HighWaterMark[oldB] > received, "A#2 to hold one change of B's old stream more than its backup, below its mark");
+        await w.PutBack(reportsLess);
+        AssertSetup((await w.Replication(b2)).Cursors[oldB].Received < received, "B#2 to report less of its old stream than A#2 holds");
 
         (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
 
@@ -70,30 +75,50 @@ public sealed class FuzzRoundThirteenModelTests
     }
 
     // The other way round (decision 101, seed 101,502): a fall never raises a mark. B writes ahead of A's clock, so that what A#2 receives of B's old stream waits in its buffer
-    // and the mark stays unreached; A#2 then receives more of that stream than its mark asks for. B is rebuilt from a seed taken before, so B's current instance reports less
-    // of the stream than the mark. What A#2 has received is above the mark, which stays where it is.
+    // and the mark stays unreached. B#2 holds one change of that stream more than its backup when it gives A#2 the mark, and then takes the rest from A, which A#2 receives from it,
+    // past its mark. B#2 is then put back to before it held any of it, and reports less of the stream than the mark. The mark stays where it is.
+    // Decision 146 (1) changed the set-up, as at M1 above.
     [RuleFact("I-7", "I-6")]
     public async Task S101502_a_mark_whose_site_has_received_more_than_it_asks_for_is_not_raised_when_the_peer_reports_less()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
-        var backup = await w.TakeBackup(w.A);
+        var oldB = await w.CurrentStream(w.B);
+        var backupA = await w.TakeBackup(w.A);
+        var backupB = await w.TakeBackup(w.B);
         await w.Skew(w.B, TimeSpan.FromHours(1));
         await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p4", "at B, an hour ahead"));
-        var oldB = await w.CurrentStream(w.B);
-        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
-        var seed = await w.ExportSeed(a2);
-        var asked = (await w.Replication(a2)).HighWaterMark[oldB];
         await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p5", "at B, above the mark"));
-        (await w.PullBatch(a2, w.B, oldB, 10)).AssertExchange(ExchangeResult.Completed);
-        var held = (await w.Replication(a2)).Cursors[oldB];
-        AssertSetup(held.Received > asked, "A#2 to have received more of B's old stream than its mark asks for");
+        var (b2, reportsLess) = await RestoredShortOfItsOldStream(w, backupB);
+        (await w.PullBatch(b2, w.A, oldB, 1)).AssertExchange(ExchangeResult.Completed);
+        var a2 = (await w.Restore(new RestoreBackup(backupA) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false })).Instance;
+        var asked = (await w.Replication(a2)).HighWaterMark[oldB];
+        (await w.PullBatch(b2, w.A, oldB, 10)).AssertExchange(ExchangeResult.Completed);
+        (await w.PullBatch(a2, b2, oldB, 10)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Replication(a2)).Cursors[oldB].Received > asked, "A#2 to have received more of B's old stream than its mark asks for");
         AssertSetup((await w.Replication(a2)).Buffer.Any(e => e.Reason == BufferReason.ClockSkew), "what A#2 received to wait in its buffer, its mark unreached");
-        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+        await w.PutBack(reportsLess);
+        AssertSetup((await w.Replication(b2)).Cursors[oldB].Received < asked, "B#2 to report less of its old stream than the mark asks for");
 
         (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
 
         Assert.Equal(asked, (await w.Replication(a2)).HighWaterMark[oldB]);
+    }
+
+    /// <summary>
+    /// A pulls from B#1, which <paramref name="backup"/> replaces while A is out of reach: B#2 opens degraded, lacking what B#1 wrote last and A holds. The two then exchange
+    /// handshakes, so that each knows how far the other holds B#1's stream; the backup returned is of B#2 as it stands then.
+    /// </summary>
+    private static async Task<(SiteRef B, BackupRef ReportsLess)> RestoredShortOfItsOldStream(SpecWorld w, BackupRef backup)
+    {
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, "B#2 to open degraded");
+        await w.Heal(w.A, restored.Instance);
+        (await w.Handshake(restored.Instance, w.A)).AssertExchange(ExchangeResult.Completed);
+        (await w.Handshake(w.A, restored.Instance)).AssertExchange(ExchangeResult.Completed);
+        return (restored.Instance, await w.TakeBackup(restored.Instance));
     }
 
     // ---- M3, c19: T-5, R-7 ---------------------------------------------------------------------------------------------

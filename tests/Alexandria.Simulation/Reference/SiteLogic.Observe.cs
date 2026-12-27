@@ -38,9 +38,10 @@ internal sealed partial class SiteLogic
     {
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>();
-        if (HasGoneBack)
+        if (TakesPartInNoExchange)
         {
-            // I-10 (decision 98): an instance that has gone back applies nothing of an exchange that was under way when it stopped.
+            // I-10 (decision 98), I-9 (decision 146): an instance that has gone back, or that the pruned-history check has stopped, applies nothing of an exchange that was under way
+            // when it stopped.
             progress.Done = true;
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
@@ -298,7 +299,7 @@ internal sealed partial class SiteLogic
             RestoreStep = Store.RestoreStep,
             // I-6: while the mark is pending, nothing; the mark once captured. Decision 61: a mark is captured at an adoption, so a load whose adoption was refused shows none
             // (the backup's is the old instance's).
-            HighWaterMark = Store.HwmUnknown || Store.AdoptionRefused ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
+            HighWaterMark = MarkPending || Store.AdoptionRefused ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
         };
     }
 

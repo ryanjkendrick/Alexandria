@@ -1,8 +1,10 @@
 using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P1A_1.AnswerToTheCallTests;
+using static Alexandria.Replication.Tests.Spec.P1A_1.RefusedCompletionTests;
 using static Alexandria.Replication.Tests.Spec.P1A_1.StoppedRestoreTests;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_0;
@@ -282,6 +284,88 @@ public sealed class PeerRegistrationTests
         var backup = await w.TakeBackup(w.A);
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
         return (backup, (await PrunedAtB(w)).BeforePruning);
+    }
+
+    // The isolated A is refused as deregistered, and B registers A again. An enabling that adopts nothing leaves the fence
+    // and registers nobody. In the first history A holds no row of B's site, and the pull that brings it lifts the fence; in
+    // the second A holds that row, and the handshake alone lifts it.
+    // Catches: the registration left to the exchange after the one that lifts the fence, which nothing asks for: the site
+    // then opens with no row of its peer.
+    [SubjectTheory(Subjects.RegisteredWhereTheFenceIsLifted, "K-4", "I-5", "146")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C135_the_exchange_that_lifts_the_fence_of_a_refused_enabling_registers_the_peer(bool holdsItsRow)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteB = (await w.Replication(w.B)).Site;
+        if (holdsItsRow)
+        {
+            await w.Pull(w.A, w.B);
+            AssertSetup((await w.Replication(w.A)).Incarnations.Any(i => i.Site == siteB), "A to hold the row of B's site");
+        }
+
+        var a2 = await RefusedAsDeregisteredAndRegisteredAgain(w, await w.TakeBackup(w.A), beforeItIsRegistered: null);
+        Assert.Null((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Refusal);
+        Assert.Null((await w.Replication(a2)).PeerOf(siteB));
+        Assert.True((await HeldOfTheLastAnswer(w, a2, w.B)).Fence, "K-4: an enabling leaves the fence.");
+
+        (await (holdsItsRow ? w.Handshake(a2, w.B) : w.Pull(a2, w.B))).AssertExchange(ExchangeResult.Completed);
+
+        var lifted = await w.Replication(a2);
+        Assert.Equal(PeerStatus.Enabled, lifted.PeerOf(siteB)?.Status);
+        Assert.True(await RegisteredUnder(w, a2, await w.CurrentStream(a2)), "K-4: the registration is written under the incarnation in use, once the fence is lifted.");
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        await w.CompleteAssertOpen(a2, w.B);
+        await w.ActAssertCommitted(new CreateProject(a2, w.Admin, "after", "After"));
+    }
+
+    // As above, but B has heard of a later instance of A's by the time it registers A again, so the enabling adopts afresh:
+    // the adoption registers B, though the fence stands until an exchange completes.
+    // Catches: the registration of an adoption refused by the fence that the adoption does not lift.
+    [CaseFact("C-135", "K-4", Phase = "1A")]
+    public async Task C135_an_enabling_that_adopts_afresh_registers_the_peer_under_the_fence()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteB = (await w.Replication(w.B)).Site;
+        var backup = await w.TakeBackup(w.A);
+        var a2 = await RefusedAsDeregisteredAndRegisteredAgain(w, backup, beforeItIsRegistered: async () =>
+        {
+            await w.Elapse(TimeSpan.FromMinutes(1));
+            await InstanceBesideHeardOfBy(w, backup, w.B);
+        });
+        var isolated = (await w.Replication(a2)).CurrentIncarnation;
+
+        Assert.Null((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Refusal);
+
+        var enabled = await w.Replication(a2);
+        AssertSetup(enabled.CurrentIncarnation != isolated, "the enabling to adopt afresh");
+        Assert.Equal(PeerStatus.Enabled, enabled.PeerOf(siteB)?.Status);
+        Assert.True((await HeldOfTheLastAnswer(w, a2, w.B)).Fence, "K-4: an adoption leaves the fence.");
+    }
+
+    /// <summary>
+    /// The backup of A restored isolated, its enabling refused by B as deregistered, and A then registered at B again. What is
+    /// to happen before that registration happens while A is out of reach of B.
+    /// </summary>
+    private static async Task<SiteRef> RefusedAsDeregisteredAndRegisteredAgain(SpecWorld w, BackupRef backup, Func<Task>? beforeItIsRegistered)
+    {
+        await w.Cut(w.A, w.B);
+        var isolated = await w.Restore(new RestoreBackup(backup));
+        AssertSetup(isolated.Step == RestoreStep.OpenIsolated, "A#2 to open isolated");
+        var a2 = isolated.Instance;
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Heal(a2, w.B);
+        AssertSetup((await w.Act(new EnableReplication(a2))).Step == RestoreStep.OpenIsolated, "the enabling to be refused");
+        AssertSetup((await w.Replication(a2)).ReadOnly == ReadOnlyReason.DeregisteredByPeer, "the refusal as deregistered to fence A#2");
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        if (beforeItIsRegistered is not null)
+        {
+            await w.Cut(a2, w.B);
+            await beforeItIsRegistered();
+            await w.Heal(a2, w.B);
+        }
+
+        return a2;
     }
 
     /// <summary>Whether the instance holds the audit event of a registration of its peer that it wrote in this stream.</summary>

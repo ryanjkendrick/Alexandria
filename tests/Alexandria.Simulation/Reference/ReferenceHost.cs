@@ -101,13 +101,6 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     private T Observe<T>(Func<SiteLogic, T> read) => read(new SiteLogic(context, _store));
 
-    /// <summary>
-    /// I-9, I-7, Semantics.cs (round fifteen, M18, M21): an instance that takes part in no exchange: one that has adopted no incarnation, and one refused by the
-    /// pruned-history check, whether before its adoption or at a handshake of its replay after it ("An instance refused by the pruned-history check ... refuses every
-    /// write and takes part in no exchange"). It can only be seeded or restored again. I-10: nor does an instance that has gone back.
-    /// </summary>
-    private static bool OutOfExchange(SiteLogic logic) => logic.AdoptedNone || logic.Store.RestoreStep == RestoreStep.PrunedHistory || logic.HasGoneBack;
-
     private SiteId PeerSite(SiteRef peer) => context.Directory.IdOf(peer);
 
     // ---- Lifecycle -------------------------------------------------------------------------------------------
@@ -136,7 +129,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         if (Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
         {
             var (asked, deregistered, _) = _pointedAt is { } link ? await CallIncarnations(link) : (null, false, null);
-            await Transact(l => l.AdoptAtStart(asked, deregistered), storesWhen: r => r is not null); // K-2 (decision 132): "an attempt at adoption that records why it was refused" stores.
+            await Transact(l => l.AdoptAtStart(asked, deregistered)); // K-2 (decision 132): "an attempt at adoption that records why it was refused" stores, and one that acts as a completion.
         }
     }
 
@@ -278,7 +271,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new PullHandshake(ExchangeResult.Unreachable); // K-4: the deregistering site pulls nothing more from it.
         }
 
-        if (Observe(OutOfExchange))
+        if (Observe(l => l.TakesPartInNoExchange))
         {
             // Decision 51 (86), I-9 (round fifteen, M18, M21): an instance that has adopted no incarnation, refused by the pruned-history check or at its adoption, takes
             // part in no exchange, nor does a restore the check stopped during its replay. As a responder it is in maintenance, which the engine keeps out of reach.
@@ -317,7 +310,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         while (!judging.Done)
         {
             var part = new List<DeliveredChange>();
-            await Transact(l => l.GoOnJudging(judging, part));
+            await Transact(
+                l =>
+                {
+                    l.GoOnJudging(judging, part);
+                    return judging.Stopped;
+                },
+                rollsBackWhen: stopped => stopped); // I-9, I-10: an instance that has stopped records nothing more of the exchange, the counter included.
             fromBuffer.AddRange(part);
         }
 
@@ -329,7 +328,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
     {
-        if (Observe(OutOfExchange))
+        if (Observe(l => l.TakesPartInNoExchange))
         {
             // I-9, I-10: stopped by the handshake that selected the stream, or since, the instance takes part in no exchange, and asks for nothing.
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
@@ -359,43 +358,60 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             // instance has gone back, and it stops for good; of one it does not write under, only where the responder is the peer's current incarnation as this site knows
             // it (decision 97). Otherwise it goes on, and takes nothing of that stream from that responder.
             var peerSite = PeerSite(responder.Peer);
-            if (Observe(l => fetch.Stream.Site == l.Site && (l.WritesUnder(fetch.Stream) || l.IsCurrentOnceMerged(peerSite, SiteLogic.ReadBy(another), []))))
+            var by = SiteLogic.ReadBy(another);
+            var after = (long)request["After"]!;
+            // What the answer says to this instance as it stands, and what it then records of it; null where it says nothing.
+            (ExchangeResult Result, Action? Record)? Told(SiteLogic l)
             {
-                await Transact(l =>
+                if (l.TakesPartInNoExchange)
                 {
-                    l.StopGoneBack(peerSite);
-                    return 0;
-                });
-                return new BatchOutcome(ExchangeResult.GoneBack, ValueList<DeliveredChange>.Empty);
+                    return (ExchangeResult.Unreachable, null); // I-9, I-10 (decision 146): stopped while the request was under way, it records nothing of the answer, whatever it says.
+                }
+
+                if (fetch.Stream.Site == l.Site && (l.WritesUnder(fetch.Stream) || l.IsCurrentOnceMerged(peerSite, by, [])))
+                {
+                    return (ExchangeResult.GoneBack, () => l.StopGoneBack(peerSite));
+                }
+
+                if (fetch.Stream.Site == l.Site && l.KnownAsOlder(peerSite, by, []))
+                {
+                    // I-10 (decision 98): told so by an older instance of the peer, of a stream of its own site that it does not write under, the instance goes on and
+                    // raises the alert that names the stream and the sequence it asked from.
+                    return (ExchangeResult.Completed, () => l.NoteParted(peerSite, fetch.Stream, new Sequence(after)));
+                }
+
+                if (fetch.Stream.Site == peerSite && l.IsCurrentOnceMerged(peerSite, by, []) && l.MarkFallsToReceived(fetch.Stream))
+                {
+                    // I-7, I-10 (decision 104): told so by the peer's current incarnation of a stream of the peer's own site, a restore lets its mark of that stream fall to
+                    // what it has received itself. Told so by an older instance of the peer, the mark does not move; a running site holds no mark, and concludes nothing.
+                    return (ExchangeResult.Completed, () => l.LetMarkFallToReceived(fetch.Stream));
+                }
+
+                return null;
             }
 
-            if (fetch.Stream.Site == Observe(l => l.Site) && Observe(l => l.KnownAsOlder(peerSite, SiteLogic.ReadBy(another), [])))
+            var told = Observe(Told);
+            if (told is { Record: not null })
             {
-                // I-10 (decision 98): told so by an older instance of the peer, of a stream of its own site that it does not write under, the instance goes on and
-                // raises the alert that names the stream and the sequence it asked from.
-                var after = (long)request["After"]!;
-                await Transact(l =>
-                {
-                    l.NoteParted(peerSite, fetch.Stream, new Sequence(after));
-                    return 0;
-                });
+                told = await Transact(
+                    l =>
+                    {
+                        var now = Told(l);
+                        now?.Record?.Invoke();
+                        return now;
+                    },
+                    rollsBackWhen: t => t is null or { Record: null }); // judged again in the transaction that records it.
             }
 
-            if (fetch.Stream.Site == peerSite && Observe(l => l.IsCurrentOnceMerged(peerSite, SiteLogic.ReadBy(another), []) && l.MarkFallsToReceived(fetch.Stream)))
-            {
-                // I-7, I-10 (decision 104): told so by the peer's current incarnation of a stream of the peer's own site, a restore lets its mark of that stream fall to
-                // what it has received itself. Told so by an older instance of the peer, the mark does not move; a running site holds no mark, and concludes nothing.
-                await Transact(l =>
-                {
-                    l.LetMarkFallToReceived(fetch.Stream);
-                    return 0;
-                });
-            }
-
-            return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
+            return new BatchOutcome(told?.Result ?? ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
-        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok" || Observe(OutOfExchange))
+        if (answer is not null && await TakeRefusal(responder, Wire.Read(answer)) is { } refused)
+        {
+            return new BatchOutcome(refused, ValueList<DeliveredChange>.Empty);
+        }
+
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok" || Observe(l => l.TakesPartInNoExchange))
         {
             // I-10: an instance that has stopped meanwhile, as a responder, merges nothing more.
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
@@ -425,33 +441,59 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     /// <summary>
+    /// K-4, I-9 (decision 147): a refusal of a request for changes or for chunk sets is recorded as one of the handshake is, and is the step's result; null where the answer is no
+    /// refusal. I-10: an instance that has gone back records none, and finds the peer out of reach.
+    /// </summary>
+    private async Task<ExchangeResult?> TakeRefusal(IPeerChannel responder, JsonObject answer) =>
+        SiteLogic.IsRefusal(answer)
+            ? await Transact(l => l.HasGoneBack ? ExchangeResult.Unreachable : l.TakeRefusal(PeerSite(responder.Peer), answer), rollsBackWhen: r => r == ExchangeResult.Unreachable)
+            : null;
+
+    /// <summary>
+    /// I-9, I-10 (decision 147): what a pull answers whose last step came to <paramref name="result"/>, by how the instance stands when it ends. "Whether the instance has gone back is
+    /// asked first": the pull in which that was found says so, and any other finds the peer out of reach, whatever was completed before. At a restore or a seed load stopped at pruned
+    /// history a pull whose handshake was completed "answers as completed, whatever was not asked for, was dropped or got no answer"; a refusal that the peer gives is its answer.
+    /// </summary>
+    private ExchangeResult AsTheInstanceStands(ExchangeResult result, bool handshakeCompleted) => Observe(l =>
+        l.HasGoneBack ? (result == ExchangeResult.GoneBack ? result : ExchangeResult.Unreachable)
+        : l.StoppedAtPrunedHistory && handshakeCompleted && result == ExchangeResult.Unreachable ? ExchangeResult.Completed
+        : result);
+
+    /// <summary>
     /// G-8: the last step of an exchange. I-9, I-10: an instance that takes part in none by then, stopped by the handshake of this very pull or since, asks for no chunk set, and the
     /// step answers as with a peer out of reach. One that stops between its request and the answer "applies and records nothing" of it: no chunks, no set that waited for them, and
-    /// not that the peer lacks them. That is judged in the transaction that would record it.
+    /// not that the peer lacks them. That is judged in the transaction that would record it. The result is what the step came to by itself (decision 147).
     /// </summary>
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
     {
-        var nothing = new ChunkSetOutcome(ValueList<EntityRef>.Empty);
-        if (Observe(OutOfExchange))
+        static ChunkSetOutcome Nothing(ExchangeResult result) => new(ValueList<EntityRef>.Empty) { Result = result };
+        if (Observe(l => l.TakesPartInNoExchange))
         {
-            return nothing;
+            return Nothing(ExchangeResult.Unreachable);
         }
 
         var wanted = Observe(l => l.Store.Want.OrderBy(w => w).ToList());
         if (wanted.Count == 0)
         {
-            return nothing;
+            return Nothing(ExchangeResult.Completed);
         }
 
         var request = Observe(l => l.Request("Chunks"));
         request["Want"] = new JsonArray([.. wanted.Select(w => (JsonNode?)w.Value.ToString("D"))]);
         var answer = await responder.Send(Wire.Message(request));
-        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        if (answer is not null && await TakeRefusal(responder, Wire.Read(answer)) is { } refused)
         {
-            return nothing;
+            return Nothing(refused);
         }
 
-        return await Transact(l => OutOfExchange(l) ? nothing : l.ObtainChunks(json, wanted), rollsBackWhen: o => ReferenceEquals(o, nothing));
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        {
+            return Nothing(ExchangeResult.Unreachable);
+        }
+
+        return await Transact(
+            l => l.TakesPartInNoExchange ? Nothing(ExchangeResult.Unreachable) : l.ObtainChunks(json, wanted),
+            rollsBackWhen: o => o.Result == ExchangeResult.Unreachable);
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
@@ -461,7 +503,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
         var obtained = ValueList<EntityRef>.Empty;
         DeliveryReport Report(ExchangeResult result) =>
-            new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered))
+            new(context.Instance, responder.Peer, AsTheInstanceStands(result, handshake.Result == ExchangeResult.Completed), new ValueList<DeliveredChange>(delivered))
             {
                 FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
                 ChunkSetsObtained = obtained,
@@ -501,7 +543,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var chunks = await PullChunkSets(responder);
         fromBuffer.AddRange(chunks.FromBuffer);
         obtained = chunks.Obtained;
-        return Report(ExchangeResult.Completed);
+        return Report(chunks.Result);
     }
 
     // ---- Responder side and forged deliveries ------------------------------------------------------------------
@@ -546,7 +588,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) =>
-        Observe(OutOfExchange)
+        Observe(l => l.TakesPartInNoExchange)
             ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118), M18: an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
             : Transact(l => l.ReceiveForged(original, forgery));
 
@@ -622,11 +664,14 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter, each time it is
         // refused so. "An enabling that is refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a refusal as deregistered is recorded as
-        // K-4 says."
-        var recordsTheRefusal = deregistered && Observe(l => l.Store.Mode == SiteMode.OpenIsolated);
+        // K-4 says." I-10: one that finds the instance gone back by then, by another enabling beside it, records nothing of its answer, a refusal included.
+        var recordsTheRefusal = false;
+        var stopped = false;
         var report = await Transact(
             l =>
             {
+                stopped = l.HasGoneBack;
+                recordsTheRefusal = deregistered && l.Store.Mode == SiteMode.OpenIsolated;
                 if (recordsTheRefusal)
                 {
                     l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));
@@ -634,10 +679,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
                 return l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer);
             },
-            rollsBackWhen: r => !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
+            rollsBackWhen: r => stopped || !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
 
-        // K-4 (decision 143): one whose peer is out of reach and one whose peer refuses it as not registered leave the instance alike, open isolated, and no alert tells them apart.
-        return report is { Step: RestoreStep.OpenIsolated, Refusal: null } ? report with { PeerCall = unreached } : report;
+        // K-4 (decision 143): one whose peer is out of reach and one whose peer refuses it as not registered leave the instance alike, open isolated, and no alert tells them apart. Nor
+        // does one from an enabling that only an older instance of the peer answered, which the report says itself (decision 146).
+        return report is { Step: RestoreStep.OpenIsolated, Refusal: null, PeerCall: null } ? report with { PeerCall = unreached } : report;
     }
 
     /// <summary>
@@ -649,7 +695,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     /// <summary>
     /// Step 5. I-6, K-4 (decision 72, M38): while the mark is pending the completion asks the peer over the instance's link, whether or not the site holds a row for it,
-    /// and the restore takes its mark from that answer alone, whichever instance of the peer gave it. An exchange gives no mark.
+    /// and the restore takes its mark from that answer alone, unless an instance gave it that the site knows to be an older one of the peer (decision 146). An exchange gives no mark.
     /// </summary>
     public async Task<RestoreReport> CompleteRestore()
     {
@@ -658,34 +704,24 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return Observe(l => l.CompleteRestore()); // K-2: "One that only answers that the restore has stopped so already records nothing and stores nothing."
         }
 
-        PeerAnswer? asked = null;
-        var askedAgain = false;
-        var deregistered = false;
-        if (_pointedAt is { } refusedLink && Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
+        // K-2 (decision 146): "the completion of a restore at an instance that is already open when the completion begins: it has nothing to complete, answers that the instance is
+        // open, and records nothing", nor stores the running-time counter, so its transaction is discarded. "One that began before, and whose call is answered after another attempt
+        // has opened the instance, records what the answer brings", and stores the counter, as any other completion does, whatever it answers: one of an instance that has adopted, the
+        // one at which the restore stops, gone back or at pruned history, and one that finds the instance retired among them; and an attempt at adoption, which records why it was
+        // refused (decision 132).
+        var (alreadyOpen, mayAsk, foundAMark) = Observe(l => l.Store.Mode != SiteMode.Maintenance
+            ? (true, false, false)
+            : l.Store.AdoptionRefused
+                ? (false, l.Store.PendingAdoption is not null, false) // decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
+                : (false, l.MarkPending && l.Store.RestorePeer is not null, !l.MarkPending));
+        var (answer, deregistered, asked) = ((PeerAnswer?)null, false, false);
+        if (mayAsk && _pointedAt is { } link)
         {
-            // Decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
-            (asked, deregistered, _) = await CallIncarnations(refusedLink);
-            askedAgain = true;
-        }
-        else if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
-        {
-            (asked, deregistered, _) = await CallIncarnations(link);
+            (answer, deregistered, _) = await CallIncarnations(link);
+            asked = true;
         }
 
-        // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
-        // records nothing, nor stores the running-time counter, so the transaction is discarded.
-        // Any other completion stores the counter, whatever it answers: one of an instance that has adopted, the one at which the restore stops, gone back or at pruned history, and one
-        // that finds the instance retired among them; and an attempt at adoption, which records why it was refused (decision 132).
-        var alreadyOpen = false;
-        return await Transact(
-            l =>
-            {
-                alreadyOpen = l.Store.Mode != SiteMode.Maintenance;
-                return askedAgain
-                    ? l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered)
-                    : l.CompleteRestore(refusedAsDeregistered: deregistered, markAnswer: asked);
-            },
-            rollsBackWhen: _ => alreadyOpen);
+        return await Transact(l => l.CompleteRestore(answer, deregistered, asked, foundAMark), rollsBackWhen: _ => alreadyOpen);
     }
 
     public Task<SeedFile> ExportSeed() => Task.FromResult(Observe(l => l.ExportSeed().ToFile()));

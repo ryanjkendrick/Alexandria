@@ -238,7 +238,7 @@ public sealed class PlantTests(ITestOutputHelper output)
 
         var clean = await Run(history, null);
         Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
-        Assert.True(clean.Coverage["Convergence F7: a newest instance replayed from an older instance of its peer"] > 0, "the convergence point no longer replays from an older instance");
+        Assert.True(clean.Reached("Convergence F7: a newest instance replayed from an older instance of its peer") > 0, "the convergence point no longer replays from an older instance");
         var planted = await Run(history, plant);
         Assert.Contains(planted.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling", StringComparison.Ordinal)
             && f.Detail.Contains("B only:", StringComparison.Ordinal));
@@ -1304,9 +1304,11 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_is_not_restored_again()
     {
+        // Decision 146 (1): the instance that answers is an older one of the peer, and gives no mark. The model makes the restore again; the product, which has not followed, opens it.
         var report = await Run(RestoreBesideAPeerGoneBack(answering: true), null);
         Assert.False(report.Failed, "The history must be clean: " + report.Summary());
-        Assert.Equal(0, report.Coverage[Oracle.RestoredAgainKey]);
+        Assert.Equal(new Parting(162, ModelAhead.CompletionOnThatMark), report.Parted);
+        Assert.Equal(0, report.Reached(Oracle.RestoredAgainKey));
     }
 
     /// <summary>Both worlds planted alike, every comparison but the ledger's.</summary>
@@ -2292,11 +2294,10 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Seed 107,497, no wider: reported still with the model's isolated restore shown open, with the peer's newest shown not retired, and with the
-    /// restore shown to know no current incarnation of its peer, so that what answers it is no older instance to it.
+    /// Seed 107,497, no wider: reported still with the peer's newest shown not retired, and with the restore shown to know no current incarnation of
+    /// its peer, so that what answers it is no older instance to it.
     /// </summary>
     [Theory]
-    [InlineData("the isolated restore open")]
     [InlineData("the newest not retired")]
     [InlineData("no instance known as older")]
     public Task A_restore_left_replaying_is_reported_where_the_shape_of_seed_107497_does_not_hold(string shown) =>
@@ -2305,7 +2306,6 @@ public sealed class PlantTests(ITestOutputHelper output)
             Armed = true,
             Replication = (site, state) => shown switch
             {
-                "the isolated restore open" when site == new SiteRef("B", 2) && state.Mode == SiteMode.OpenIsolated => state with { Mode = SiteMode.Open },
                 "the newest not retired" when site == new SiteRef("B", 3) && state.ReadOnly == ReadOnlyReason.IncarnationRetired => state with { ReadOnly = null },
                 "no instance known as older" when site == new SiteRef("A", 2) =>
                     state with { Incarnations = new ValueList<KnownIncarnation>(state.Incarnations.Select(i => i.Site == state.Site ? i : i with { IsCurrent = false })) },
@@ -2313,4 +2313,27 @@ public sealed class PlantTests(ITestOutputHelper output)
             },
         },
             "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Seed 107,497 with the model's isolated restore shown open: finding 63's excuse, which is for an isolated one, is not given, and ruling F-8's is.
+    /// The restore knows that instance as an older one, whose answer brings its mark no nearer whether it is open or isolated (decision 146 (1)).
+    /// Until that decision the open instance was a way out, and the restore was reported.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_left_replaying_beside_an_open_older_instance_behind_a_retired_newest_is_left_to_ruling_f8()
+    {
+        var history = Fixed("s107497-an-isolated-restore-behind-a-retired-newest");
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, clean.Summary());
+        var planted = await Run(history, new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 2) && state.Mode == SiteMode.OpenIsolated ? state with { Mode = SiteMode.Open } : state,
+        });
+        Assert.DoesNotContain(planted.Findings, f => f.Comparison == "invariant");
+        // The planted mode is itself a difference, at step 4: what the model reaches from there is counted apart.
+        Assert.Equal(0, planted.ModelCoverage[Oracle.F63BehindARetiredNewestKey] + planted.UncomparedModelCoverage[Oracle.F63BehindARetiredNewestKey]);
+        Assert.Equal(0, clean.ModelCoverage[Oracle.RetiredPeerHolderGoneKey]);
+        Assert.True(planted.UncomparedModelCoverage[Oracle.RetiredPeerHolderGoneKey] > 0, "the ruling's excuse was not counted");
+    }
 }

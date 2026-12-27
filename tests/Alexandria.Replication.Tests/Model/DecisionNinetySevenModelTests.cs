@@ -16,8 +16,9 @@ public sealed class DecisionNinetySevenModelTests
     // I-10: "Of a stream of its own site that the instance does not write under, only the peer's current incarnation shows it ... Told of such a stream by an older one,
     // the instance goes on; neither then serves the other anything of that stream, and the rest of the exchange is as any other." C-136's history, with A restored from a
     // backup taken before it went back while its link to B#2 is down, so the incarnation call and the replay reach B#1, which holds two changes past the backup's head
-    // that A wrote after going back. The load goes on: its mark takes B#1's head, as any answer's would (I-6), and the replay takes nothing of A#1's stream from B#1.
-    // The restore waits until B#2, the peer's current incarnation, reports, and its mark falls to that report (I-7); it then opens.
+    // that A wrote after going back. The load goes on, and the replay takes nothing of A#1's stream from B#1. The restore waits until B#2, the peer's current incarnation, reports;
+    // it then opens. Its rows know B#2 as B's current instance, so B#1's answer to the call of the load gives no mark (I-6): it is pending until B#2 answers a completion. Decision 146
+    // (1) changed this comment: the mark took B#1's head, and fell to B#2's report.
     [RuleFact("I-10", "I-6", "I-7")]
     public async Task A_restore_whose_link_reaches_an_older_instance_of_the_peer_goes_on_and_opens_once_the_current_one_reports()
     {

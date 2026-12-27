@@ -17,7 +17,9 @@ public sealed partial class SimulatedWorld
     /// (<see cref="ISiteHost.PullEverything"/>). Any other is conducted here: the handshake; then,
     /// for the selection, batches of one stream at a time in the order the selection gives; then the
     /// chunk sets. Every batch of a stream continues from what the previous batch reached, so a
-    /// stream is always taken in sequence order.
+    /// stream is always taken in sequence order. It answers with the result of the last step made,
+    /// as the puller stands at the end (<see cref="AnswerAsThePullerStands"/>); the product's loop does
+    /// the same for itself.
     /// </summary>
     private async Task<DeliveryReport> Exchange(Instance puller, Instance responder, Pull pull)
     {
@@ -52,7 +54,7 @@ public sealed partial class SimulatedWorld
         Record($"pull {puller}<-{responder}: handshake {Describe(handshake)}");
         if (handshake.Result != ExchangeResult.Completed || pull.Selection is PullSelection.HandshakeOnly)
         {
-            return exchange.Report(handshake.Result);
+            return exchange.Report(await AnswerAsThePullerStands(puller, handshake.Result, handshake.Result == ExchangeResult.Completed));
         }
 
         var run = new PullRun(this, puller, channel, exchange, handshake, pull);
@@ -64,12 +66,37 @@ public sealed partial class SimulatedWorld
 
         if (result != ExchangeResult.Completed)
         {
-            return exchange.Report(result);
+            return exchange.Report(await AnswerAsThePullerStands(puller, result, handshakeCompleted: true));
         }
 
         var chunks = await puller.RequireHost.PullChunkSets(channel);
         exchange.Add(chunks);
-        return exchange.Report(ExchangeResult.Completed);
+        return exchange.Report(await AnswerAsThePullerStands(puller, chunks.Result, handshakeCompleted: true));
+    }
+
+    /// <summary>
+    /// What a pull answers whose last step came to <paramref name="result"/>, by how its puller stands
+    /// when it ends (I-9, decision 147). Whether it has gone back is asked first: the pull whose own step
+    /// found it says so, and to any other the peer is out of reach, whatever was completed or refused. At
+    /// a restore or a seed load stopped at pruned history a pull whose handshake was completed is
+    /// completed, whatever was not asked for, was dropped or got no answer; a refusal is still its answer.
+    /// </summary>
+    private static async Task<ExchangeResult> AnswerAsThePullerStands(Instance puller, ExchangeResult result, bool handshakeCompleted)
+    {
+        if (!puller.IsRunning)
+        {
+            return result;
+        }
+
+        var state = await puller.RequireHost.Replication();
+        if (state.Mode == SiteMode.GoneBack)
+        {
+            return result == ExchangeResult.GoneBack ? result : ExchangeResult.Unreachable;
+        }
+
+        return handshakeCompleted && result == ExchangeResult.Unreachable && state.RestoreStep == RestoreStep.PrunedHistory
+            ? ExchangeResult.Completed
+            : result;
     }
 
     /// <summary>
