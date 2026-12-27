@@ -3527,8 +3527,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         // Seed 104,295 reduced (I-6, I-8, I-10): A's clock is set two days on and A is restored (A#2) and seeds B (B#2), whose
         // incarnations are therefore stamped two days ahead; B#2 is put back in place and goes back, and A is restored from its first
-        // backup beside it. Every instance made after is retired. Until decision 146 the convergence point (174) seeded B again, which was only ever seeded and has no restore to repeat; A's restore,
-        // whose mark is pending since, waits for an incarnation that nothing brings back, and ruling F-8 leaves both (i6-only-ever-seeded-and-no-current-instance has the seed made again).
+        // backup beside it. Every instance made after is retired. Until decision 146 the convergence point (174) seeded B again, which was only ever seeded and has no restore to repeat, from A#2.
+        // A#2 had opened on the mark of an older instance. Its mark is pending since, and it waits for an incarnation that nothing brings back; A's newest instance is retired, so none of A can export a seed, and
+        // B is left as it is (i6-only-ever-seeded-and-no-current-instance has the seed made again).
         ("s104295-only-ever-seeded-and-no-current-instance", new History(104295UL, false,
         [
             new SettleStep(3, 20),
@@ -5388,7 +5389,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["s104295-only-ever-seeded-and-no-current-instance"] = new(13, 0)
         {
-            Counters = [Oracle.RetiredPeerHolderGoneKey],
+            Facts = [(174, Fuzzing.Facts.Instances(), "A Stopped, A#2 Maintenance, A#3 Stopped, A#4 OpenDegraded, read-only IncarnationRetired, B Stopped, B#2 Stopped, B#3 Open, read-only IncarnationRetired")],
         },
         ["s104509-the-true-time-a-jumped-clock"] = new(11, 0)
         {
