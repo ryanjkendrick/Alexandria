@@ -452,8 +452,8 @@ public sealed class JudgingInPartsModelTests
         Assert.True((await w.Registers(w.B)).Pages.ContainsKey(two.Id));
     }
 
-    // I-7, X-4: "what the peer has pruned above the mark stops nothing", and "Where the handshake stops a restore at pruned history (I-7), the parts after the first run as at any
-    // other": the check is made in the first part, before a purge the handshake releases is applied. B is restored beside its old instance, and has received the whole of A's
+    // I-7, X-4: "what the peer has pruned above the mark stops nothing", and the check is made in the first part of the judging, before a purge the handshake releases is applied.
+    // (Decision 146 (6) changed the sentence of X-4 that stood here: the parts after one in which the handshake stops a restore do not run, StoppedMidExchangeModelTests.) B is restored beside its old instance, and has received the whole of A's
     // stream up to its mark, the last of it a purge that waits for its removal version. A then wrote more, which B's old instance acknowledged and A has pruned. A handshake shows
     // that gap, and it is above the mark, whether the purge is released by that handshake or goes on waiting.
     [RuleTheory("I-7", "X-4")]

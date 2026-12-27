@@ -768,6 +768,13 @@ internal sealed partial class SiteLogic
     public bool StoppedAtPrunedHistory => Store.Mode == SiteMode.Maintenance && Store.RestoreStep == RestoreStep.PrunedHistory;
 
     /// <summary>
+    /// I-9, I-7, Semantics.cs (round fifteen, M18, M21): an instance that takes part in no exchange: one that has adopted no incarnation, and one refused by the
+    /// pruned-history check, whether before its adoption or at a handshake of its replay after it ("An instance refused by the pruned-history check ... refuses every
+    /// write and takes part in no exchange"). It can only be seeded or restored again. I-10: nor does an instance that has gone back.
+    /// </summary>
+    public bool TakesPartInNoExchange => AdoptedNone || StoppedAtPrunedHistory || HasGoneBack;
+
+    /// <summary>
     /// Step 5: open once the high-water mark is reached and nothing below it is buffered. An instance that
     /// learned during its replay that its incarnation is retired does not open: it stays at the replay,
     /// refused as read-only because its incarnation is retired.

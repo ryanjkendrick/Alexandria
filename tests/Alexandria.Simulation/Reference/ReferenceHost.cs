@@ -101,13 +101,6 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     private T Observe<T>(Func<SiteLogic, T> read) => read(new SiteLogic(context, _store));
 
-    /// <summary>
-    /// I-9, I-7, Semantics.cs (round fifteen, M18, M21): an instance that takes part in no exchange: one that has adopted no incarnation, and one refused by the
-    /// pruned-history check, whether before its adoption or at a handshake of its replay after it ("An instance refused by the pruned-history check ... refuses every
-    /// write and takes part in no exchange"). It can only be seeded or restored again. I-10: nor does an instance that has gone back.
-    /// </summary>
-    private static bool OutOfExchange(SiteLogic logic) => logic.AdoptedNone || logic.Store.RestoreStep == RestoreStep.PrunedHistory || logic.HasGoneBack;
-
     private SiteId PeerSite(SiteRef peer) => context.Directory.IdOf(peer);
 
     // ---- Lifecycle -------------------------------------------------------------------------------------------
@@ -278,7 +271,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new PullHandshake(ExchangeResult.Unreachable); // K-4: the deregistering site pulls nothing more from it.
         }
 
-        if (Observe(OutOfExchange))
+        if (Observe(l => l.TakesPartInNoExchange))
         {
             // Decision 51 (86), I-9 (round fifteen, M18, M21): an instance that has adopted no incarnation, refused by the pruned-history check or at its adoption, takes
             // part in no exchange, nor does a restore the check stopped during its replay. As a responder it is in maintenance, which the engine keeps out of reach.
@@ -317,7 +310,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         while (!judging.Done)
         {
             var part = new List<DeliveredChange>();
-            await Transact(l => l.GoOnJudging(judging, part));
+            await Transact(
+                l =>
+                {
+                    l.GoOnJudging(judging, part);
+                    return judging.Stopped;
+                },
+                rollsBackWhen: stopped => stopped); // I-9, I-10: an instance that has stopped records nothing more of the exchange, the counter included.
             fromBuffer.AddRange(part);
         }
 
@@ -329,7 +328,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
     {
-        if (Observe(OutOfExchange))
+        if (Observe(l => l.TakesPartInNoExchange))
         {
             // I-9, I-10: stopped by the handshake that selected the stream, or since, the instance takes part in no exchange, and asks for nothing.
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
@@ -359,43 +358,55 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             // instance has gone back, and it stops for good; of one it does not write under, only where the responder is the peer's current incarnation as this site knows
             // it (decision 97). Otherwise it goes on, and takes nothing of that stream from that responder.
             var peerSite = PeerSite(responder.Peer);
-            if (Observe(l => fetch.Stream.Site == l.Site && (l.WritesUnder(fetch.Stream) || l.IsCurrentOnceMerged(peerSite, SiteLogic.ReadBy(another), []))))
+            var by = SiteLogic.ReadBy(another);
+            var after = (long)request["After"]!;
+            // What the answer says to this instance as it stands, and what it then records of it; null where it says nothing.
+            (ExchangeResult Result, Action? Record)? Told(SiteLogic l)
             {
-                await Transact(l =>
+                if (l.TakesPartInNoExchange)
                 {
-                    l.StopGoneBack(peerSite);
-                    return 0;
-                });
-                return new BatchOutcome(ExchangeResult.GoneBack, ValueList<DeliveredChange>.Empty);
+                    return (ExchangeResult.Unreachable, null); // I-9, I-10 (decision 146): stopped while the request was under way, it records nothing of the answer, whatever it says.
+                }
+
+                if (fetch.Stream.Site == l.Site && (l.WritesUnder(fetch.Stream) || l.IsCurrentOnceMerged(peerSite, by, [])))
+                {
+                    return (ExchangeResult.GoneBack, () => l.StopGoneBack(peerSite));
+                }
+
+                if (fetch.Stream.Site == l.Site && l.KnownAsOlder(peerSite, by, []))
+                {
+                    // I-10 (decision 98): told so by an older instance of the peer, of a stream of its own site that it does not write under, the instance goes on and
+                    // raises the alert that names the stream and the sequence it asked from.
+                    return (ExchangeResult.Completed, () => l.NoteParted(peerSite, fetch.Stream, new Sequence(after)));
+                }
+
+                if (fetch.Stream.Site == peerSite && l.IsCurrentOnceMerged(peerSite, by, []) && l.MarkFallsToReceived(fetch.Stream))
+                {
+                    // I-7, I-10 (decision 104): told so by the peer's current incarnation of a stream of the peer's own site, a restore lets its mark of that stream fall to
+                    // what it has received itself. Told so by an older instance of the peer, the mark does not move; a running site holds no mark, and concludes nothing.
+                    return (ExchangeResult.Completed, () => l.LetMarkFallToReceived(fetch.Stream));
+                }
+
+                return null;
             }
 
-            if (fetch.Stream.Site == Observe(l => l.Site) && Observe(l => l.KnownAsOlder(peerSite, SiteLogic.ReadBy(another), [])))
+            var told = Observe(Told);
+            if (told is { Record: not null })
             {
-                // I-10 (decision 98): told so by an older instance of the peer, of a stream of its own site that it does not write under, the instance goes on and
-                // raises the alert that names the stream and the sequence it asked from.
-                var after = (long)request["After"]!;
-                await Transact(l =>
-                {
-                    l.NoteParted(peerSite, fetch.Stream, new Sequence(after));
-                    return 0;
-                });
+                told = await Transact(
+                    l =>
+                    {
+                        var now = Told(l);
+                        now?.Record?.Invoke();
+                        return now;
+                    },
+                    rollsBackWhen: t => t is null or { Record: null }); // judged again in the transaction that records it.
             }
 
-            if (fetch.Stream.Site == peerSite && Observe(l => l.IsCurrentOnceMerged(peerSite, SiteLogic.ReadBy(another), []) && l.MarkFallsToReceived(fetch.Stream)))
-            {
-                // I-7, I-10 (decision 104): told so by the peer's current incarnation of a stream of the peer's own site, a restore lets its mark of that stream fall to
-                // what it has received itself. Told so by an older instance of the peer, the mark does not move; a running site holds no mark, and concludes nothing.
-                await Transact(l =>
-                {
-                    l.LetMarkFallToReceived(fetch.Stream);
-                    return 0;
-                });
-            }
-
-            return new BatchOutcome(ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
+            return new BatchOutcome(told?.Result ?? ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
-        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok" || Observe(OutOfExchange))
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok" || Observe(l => l.TakesPartInNoExchange))
         {
             // I-10: an instance that has stopped meanwhile, as a responder, merges nothing more.
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
@@ -432,7 +443,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
     {
         var nothing = new ChunkSetOutcome(ValueList<EntityRef>.Empty);
-        if (Observe(OutOfExchange))
+        if (Observe(l => l.TakesPartInNoExchange))
         {
             return nothing;
         }
@@ -451,7 +462,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return nothing;
         }
 
-        return await Transact(l => OutOfExchange(l) ? nothing : l.ObtainChunks(json, wanted), rollsBackWhen: o => ReferenceEquals(o, nothing));
+        return await Transact(l => l.TakesPartInNoExchange ? nothing : l.ObtainChunks(json, wanted), rollsBackWhen: o => ReferenceEquals(o, nothing));
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
@@ -501,7 +512,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var chunks = await PullChunkSets(responder);
         fromBuffer.AddRange(chunks.FromBuffer);
         obtained = chunks.Obtained;
-        return Report(ExchangeResult.Completed);
+
+        // I-10 (decision 146): an instance that has gone back while the exchange was under way takes nothing more of it, and its caller is told that the peer is out of reach. I-9, X-4: a
+        // restore that the handshake has stopped at pruned history has completed that handshake, and "the exchange answers as that transaction did, whether or not a part was left out".
+        return Report(Observe(l => l.HasGoneBack) ? ExchangeResult.Unreachable : ExchangeResult.Completed);
     }
 
     // ---- Responder side and forged deliveries ------------------------------------------------------------------
@@ -546,7 +560,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) =>
-        Observe(OutOfExchange)
+        Observe(l => l.TakesPartInNoExchange)
             ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118), M18: an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
             : Transact(l => l.ReceiveForged(original, forgery));
 

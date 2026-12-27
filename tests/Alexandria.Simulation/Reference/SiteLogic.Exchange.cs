@@ -591,6 +591,14 @@ internal sealed partial class SiteLogic
         var result = (string)answer["Result"]!;
         var fromBuffer = new List<DeliveredChange>();
 
+        if (HasGoneBack || (StoppedAtPrunedHistory && result == "Ok" && !RulesRefused(ReadRules(answer["Rules"]!))))
+        {
+            // I-10, K-2 (decision 145): an instance that has gone back since it sent the request "applies and records nothing of one that was under way when it stopped, a refusal
+            // included". Decision 146: whether or not the answer shows again that it has gone back; to it the peer is out of reach. I-9: a restore or a seed load that the
+            // pruned-history check has stopped since "applies and records nothing more, but for a refusal". The caller discards the transaction, so that no counter is stored.
+            return new PullHandshake(ExchangeResult.Unreachable);
+        }
+
         // I-10: the answer reports how far the responder has received every stream it knows, with the identifier of the change there. The puller compares what it says of
         // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back. Of a stream of
         // its site that it does not write under, only the peer's current incarnation is heard, as this site knows it once the answer is merged (decision 97); told of one by
@@ -599,13 +607,6 @@ internal sealed partial class SiteLogic
         {
             StopGoneBack(peerSite);
             return new PullHandshake(ExchangeResult.GoneBack);
-        }
-
-        if (HasGoneBack)
-        {
-            // I-10, K-2 (decision 145): an instance that has gone back since it sent the request "applies and records nothing of one that was under way when it stopped, a refusal
-            // included"; to it the peer is out of reach. The caller discards the transaction, so that no counter is stored.
-            return new PullHandshake(ExchangeResult.Unreachable);
         }
 
         Store.Peers.TryGetValue(peerSite, out var peer);

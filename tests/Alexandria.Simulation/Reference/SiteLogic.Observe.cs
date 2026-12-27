@@ -38,9 +38,10 @@ internal sealed partial class SiteLogic
     {
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>();
-        if (HasGoneBack)
+        if (TakesPartInNoExchange)
         {
-            // I-10 (decision 98): an instance that has gone back applies nothing of an exchange that was under way when it stopped.
+            // I-10 (decision 98), I-9 (decision 146): an instance that has gone back, or that the pruned-history check has stopped, applies nothing of an exchange that was under way
+            // when it stopped.
             progress.Done = true;
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }

@@ -3,6 +3,7 @@ using Alexandria.Replication.Tests.Spec.P1A_1;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
@@ -13,7 +14,8 @@ namespace Alexandria.Replication.Tests.Model;
 // lacks the chunks of a current source, which A has derived with another hash, so that it asks its peer for them. These tests run on the model alone.
 public sealed class ChunksOutOfExchangeModelTests
 {
-    // The whole exchange, by the puller's own loop: the handshake stops the restore, nothing is there to pull, and the restore still lacks the chunks.
+    // The whole exchange, by the puller's own loop: the handshake stops the restore, nothing is there to pull, and the restore still lacks the chunks. X-4: "The exchange answers as that
+    // transaction did, whether or not a part was left out": it is completed, though the chunks were not asked for (decision 146 (6), which added that assertion).
     [RuleFact("I-9", "I-7", "G-8")]
     public async Task I9_a_restore_that_the_handshake_stops_at_pruned_history_asks_for_no_chunks_in_that_pull()
     {
@@ -31,10 +33,53 @@ public sealed class ChunksOutOfExchangeModelTests
         }));
 
         AssertSetup((await w.Replication(a2)).RestoreStep == RestoreStep.PrunedHistory && pull.Delivered.Count == 0, "the handshake to stop the restore, with nothing to pull");
-        Assert.Equal(1, requests);
+        Assert.Equal((1, ExchangeResult.Completed), (requests, pull.Result));
         Assert.Empty(pull.ChunkSetsObtained);
         await AssertChunksNotHeld(w, a2, generation, "I-9: it takes part in no exchange.");
         (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Unreachable);
+    }
+
+    // I-10 (decision 146 (6)): the puller goes back while its request for chunk sets is under way: B#1 shows it what B#2, which answers this pull, never received. The caller is told that the
+    // peer is out of reach, though the handshake was completed. The control completes, and has the chunks.
+    [RuleTheory("I-10", "G-8")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task I10_a_pull_whose_instance_goes_back_while_its_request_for_chunks_is_under_way_finds_the_peer_out_of_reach(bool goesBack)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var (backup, generation) = await BackupThatLacksChunks(w);
+        await w.Cut(w.A, w.B);
+        var b2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Heal(w.A, w.B);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "lost", "Lost"));
+        await w.Pull(w.B, w.A);
+        await w.PutBack(backup);
+        await w.Heal(w.A, b2);
+        var first = new JudgingInPartsModelTests.Channel(hosts.HostOf(b2), (await w.Replication(w.A)).Site, b2);
+        foreach (var extent in (await hosts.HostOf(w.A).OpenPull(first)).Streams)
+        {
+            AssertSetup((await hosts.HostOf(w.A).PullChanges(first, new StreamFetch(extent.Stream, extent.Through))).Result == ExchangeResult.Completed, "B#2 to serve what A lacks");
+        }
+
+        await AssertChunksNotHeld(w, w.A, generation, "Setup: A lacks the chunks.");
+        var requests = 0;
+
+        var pull = await hosts.HostOf(w.A).PullEverything(new JudgingInPartsModelTests.Channel(hosts.HostOf(b2), (await w.Replication(w.A)).Site, b2)
+        {
+            Meanwhile = async () =>
+            {
+                requests++;
+                if (requests == 2 && goesBack)
+                {
+                    (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.GoneBack);
+                }
+            },
+        });
+
+        AssertSetup(requests == 2 && pull.Delivered.Count == 0, $"a handshake and the request for chunks ({requests} requests)");
+        Assert.Equal(goesBack ? ExchangeResult.Unreachable : ExchangeResult.Completed, pull.Result);
+        Assert.Equal(goesBack ? [] : [generation], pull.ChunkSetsObtained);
     }
 
     // The step alone: the instance stops before it asks, or between its request and the answer. The peer serves the recorded chunks, or others, which would be noted as not supplied
