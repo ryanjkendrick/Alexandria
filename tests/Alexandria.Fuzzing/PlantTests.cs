@@ -238,7 +238,7 @@ public sealed class PlantTests(ITestOutputHelper output)
 
         var clean = await Run(history, null);
         Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
-        Assert.True(clean.Coverage["Convergence F7: a newest instance replayed from an older instance of its peer"] > 0, "the convergence point no longer replays from an older instance");
+        Assert.True(clean.Reached("Convergence F7: a newest instance replayed from an older instance of its peer") > 0, "the convergence point no longer replays from an older instance");
         var planted = await Run(history, plant);
         Assert.Contains(planted.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling", StringComparison.Ordinal)
             && f.Detail.Contains("B only:", StringComparison.Ordinal));
@@ -1304,9 +1304,11 @@ public sealed class PlantTests(ITestOutputHelper output)
     [Fact]
     public async Task A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_is_not_restored_again()
     {
+        // Decision 146 (1): the instance that answers is an older one of the peer, and gives no mark. The model makes the restore again; the product, which has not followed, opens it.
         var report = await Run(RestoreBesideAPeerGoneBack(answering: true), null);
         Assert.False(report.Failed, "The history must be clean: " + report.Summary());
-        Assert.Equal(0, report.Coverage[Oracle.RestoredAgainKey]);
+        Assert.Equal(new Parting(162, ModelAhead.CompletionOnThatMark), report.Parted);
+        Assert.Equal(0, report.Reached(Oracle.RestoredAgainKey));
     }
 
     /// <summary>Both worlds planted alike, every comparison but the ledger's.</summary>
