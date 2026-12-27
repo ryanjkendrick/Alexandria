@@ -168,6 +168,152 @@ public sealed class PullAsTheInstanceStandsModelTests
         Assert.Equal(ExchangeResult.Unreachable, (await hosts.HostOf(w.A).PullEverything(channel)).Result);
     }
 
+    /// <summary>The last step of a whole pull.</summary>
+    public enum Last
+    {
+        /// <summary>A batch of changes; no chunk set is wanted.</summary>
+        Batch,
+
+        /// <summary>The handshake, which selects nothing; no chunk set is wanted.</summary>
+        Handshake,
+
+        /// <summary>The handshake, which the peer refuses.</summary>
+        RefusedHandshake,
+
+        /// <summary>A request for changes that the peer refuses.</summary>
+        RefusedRequest,
+
+        /// <summary>A request for changes that gets no answer.</summary>
+        UnansweredRequest,
+
+        /// <summary>A chunk set.</summary>
+        Chunks,
+    }
+
+    // I-9: "Where the instance has stopped by the time a pull ends whose handshake was completed, the pull answers by that." Another exchange may come after the last step of a whole pull has
+    // committed and before the pull ends, whichever step was the last. The pull is made twice, each time in a world of its own: alone, which counts its turns, and with the other exchange at the
+    // last of them. What the pull had brought is committed by then, stays, and is in its report. Shown gone back, the instance finds the peer out of reach; stopped at pruned history, it has
+    // completed the pull, but for a refusal.
+    [RuleTheory("I-9", "I-10")]
+    [InlineData(Last.Batch, Stands.GoneBackMeanwhile)]
+    [InlineData(Last.Batch, Stands.StoppedMeanwhile)]
+    [InlineData(Last.Handshake, Stands.GoneBackMeanwhile)]
+    [InlineData(Last.Handshake, Stands.StoppedMeanwhile)]
+    [InlineData(Last.RefusedHandshake, Stands.GoneBackMeanwhile)]
+    [InlineData(Last.RefusedHandshake, Stands.StoppedMeanwhile)]
+    [InlineData(Last.RefusedRequest, Stands.GoneBackMeanwhile)]
+    [InlineData(Last.RefusedRequest, Stands.StoppedMeanwhile)]
+    [InlineData(Last.UnansweredRequest, Stands.GoneBackMeanwhile)]
+    [InlineData(Last.UnansweredRequest, Stands.StoppedMeanwhile)]
+    [InlineData(Last.Chunks, Stands.GoneBackMeanwhile)]
+    [InlineData(Last.Chunks, Stands.StoppedMeanwhile)]
+    public async Task I9_another_exchange_may_come_between_the_last_step_of_a_whole_pull_and_its_end(Last last, Stands stands)
+    {
+        var refused = last is Last.RefusedHandshake or Last.RefusedRequest;
+        var alone = await Pulled(null);
+        Assert.Equal(refused ? ExchangeResult.RefusedDeregistered : last == Last.UnansweredRequest ? ExchangeResult.Unreachable : ExchangeResult.Completed, alone.Report.Result);
+
+        var beside = await Pulled(alone.Turns);
+
+        Assert.Equal(
+            stands == Stands.GoneBackMeanwhile ? ExchangeResult.Unreachable : refused ? ExchangeResult.RefusedDeregistered : ExchangeResult.Completed,
+            beside.Report.Result);
+        Assert.Equal(last is Last.Batch or Last.Chunks, beside.Brought);
+        Assert.Equal((alone.Brought, alone.Report.Delivered.Count, alone.Report.ChunkSetsObtained.Count), (beside.Brought, beside.Report.Delivered.Count, beside.Report.ChunkSetsObtained.Count));
+        Assert.Equal(last == Last.Chunks ? 1 : 0, beside.Report.ChunkSetsObtained.Count);
+
+        // The pull, with the other exchange before the given turn of it, or with none; the turns it took; and whether it brought the project, which A then holds.
+        async Task<(DeliveryReport Report, int Turns, bool Brought)> Pulled(int? before)
+        {
+            var hosts = new JudgingInPartsModelTests.WatchedHosts();
+            await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+            var h = await History(w, stands, wantsChunks: last == Last.Chunks);
+            var siteA = (await w.Replication(h.Puller)).Site;
+            var responder = hosts.HostOf(h.Responder);
+            if (last == Last.Handshake)
+            {
+                (await w.Pull(h.Puller, h.Responder)).AssertExchange(ExchangeResult.Completed);
+            }
+
+            if (last == Last.RefusedHandshake)
+            {
+                await w.ActAssertCommitted(new ConfigurePeer(h.Responder, w.Admin, w.A, PeerAction.Deregister));
+            }
+
+            var stored = await StoppedRestoreTests.Stored(w, h.Puller);
+            await w.Elapse(TimeSpan.FromMinutes(10));
+            var channel = new Scripted(h.Responder, async request =>
+            {
+                if (last is Last.RefusedRequest or Last.UnansweredRequest && Encoding.UTF8.GetString(request.Content.Span).Contains("\"Through\"", StringComparison.Ordinal))
+                {
+                    if (last == Last.UnansweredRequest)
+                    {
+                        return null;
+                    }
+
+                    await w.ActAssertCommitted(new ConfigurePeer(h.Responder, w.Admin, w.A, PeerAction.Deregister));
+                    stored = await StoppedRestoreTests.Stored(w, h.Puller);
+                    await w.Elapse(TimeSpan.FromMinutes(10));
+                }
+
+                return await responder.Respond(siteA, request);
+            });
+            var watch = hosts.Of(h.Puller);
+            watch.Transactions = 0;
+            if (before is { } turn)
+            {
+                watch.At(turn, () =>
+                {
+                    watch.StopsNowhere();
+                    Assert.Equal(TimeSpan.FromMinutes(10), StoppedRestoreTests.Stored(w, h.Puller).GetAwaiter().GetResult() - stored); // K-2: what a refusal or the handshake records is committed before this turn.
+                    w.Handshake(h.Puller, h.Other).GetAwaiter().GetResult().AssertExchange(stands == Stands.GoneBackMeanwhile ? ExchangeResult.GoneBack : ExchangeResult.Completed);
+                });
+            }
+
+            var report = await hosts.HostOf(h.Puller).PullEverything(channel);
+
+            var turns = watch.Transactions;
+            var after = await w.Replication(h.Puller);
+            AssertSetup(
+                before is null
+                    ? after.Mode != SiteMode.GoneBack && after.RestoreStep != RestoreStep.PrunedHistory
+                    : stands == Stands.GoneBackMeanwhile ? after.Mode == SiteMode.GoneBack : after.RestoreStep == RestoreStep.PrunedHistory,
+                "the puller to stand as asked");
+            var brought = report.Delivered.Any(d => d.Change == h.Served);
+            Assert.Equal(brought || last == Last.Handshake, await w.StoredChange(h.Puller, h.Served) is not null);
+            return (report, turns, brought);
+        }
+    }
+
+    // The same as a race of two whole pulls of A, put back to its backup, where no chunk set is wanted: B#2 serves one of them the project, and B#1 shows the other that A has gone back.
+    // Which comes first is the schedule's. The first pull answers as completed only where it ended before the other found that, and out of reach otherwise; and there it has brought the project
+    // under some schedule, though it had nothing left to ask for.
+    [RuleFact("I-9", "I-10")]
+    public async Task I9_a_whole_pull_that_has_brought_all_there_is_finds_the_peer_out_of_reach_under_some_schedule_of_a_race()
+    {
+        var seen = new HashSet<(ExchangeResult Result, bool Brought)>();
+        for (var seed = 45UL; seed <= 100 && seen.Count < 3; seed++) // begins shortly before the first seed that shows the last of the three.
+        {
+            await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+            var h = await History(w, Stands.GoneBackMeanwhile, wantsChunks: false);
+
+            var race = await w.Race(
+                "a whole pull and the pull that finds its instance gone back",
+                (_, _) => Task.FromResult(new RacePair<DeliveryReport, DeliveryReport>(new Pull(h.Puller, h.Responder, new PullSelection.Everything()), new Pull(h.Puller, h.Other, new PullSelection.Everything()))),
+                repetitions: 1,
+                seed: seed);
+
+            var run = race.Runs.Single();
+            Assert.Equal(ExchangeResult.GoneBack, run.Second.Result);
+            var brought = run.First.Delivered.Any(d => d.Change == h.Served);
+            Assert.Equal(brought, await w.StoredChange(h.Puller, h.Served) is not null);
+            Assert.Equal(SiteMode.GoneBack, (await w.Replication(h.Puller)).Mode);
+            seen.Add((run.First.Result, brought));
+        }
+
+        Assert.Equal([(ExchangeResult.Completed, true), (ExchangeResult.Unreachable, false), (ExchangeResult.Unreachable, true)], seen.OrderBy(s => s.Result).ThenBy(s => s.Brought));
+    }
+
     // P-9, K-4: the refusals end what the one before had raised, whichever request meets them. An open site holds the alert of a refusal as not registered; a request for chunk sets refused
     // as deregistered takes its place. One refused as not registered ends that of a refusal as deregistered, and lifts no fence.
     [RuleFact("K-4")]
@@ -218,9 +364,16 @@ public sealed class PullAsTheInstanceStandsModelTests
     /// B#2 is restored beside B#1. A running A asks B#2: it was put back to its backup, and B#1 alone received what it wrote after that. A restore of A asks B#1, whose own restore it has not
     /// heard of: B#2 alone received what A wrote after the backup, and has pruned it.
     /// </summary>
-    private static async Task<Peers> History(SpecWorld w, Stands stands)
+    /// <param name="wantsChunks">False where A has fetched the chunks before its backup, and wants none.</param>
+    private static async Task<Peers> History(SpecWorld w, Stands stands, bool wantsChunks = true)
     {
         var (backup, generation) = await ChunksOutOfExchangeModelTests.BackupThatLacksChunks(w);
+        if (!wantsChunks)
+        {
+            AssertSetup((await w.Pull(w.A, w.B)).ChunkSetsObtained.Contains(generation), "A to fetch the chunks");
+            backup = await w.TakeBackup(w.A);
+        }
+
         await w.Cut(w.A, w.B);
         var newer = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
         var restores = stands is Stands.Replaying or Stands.StoppedMeanwhile;
