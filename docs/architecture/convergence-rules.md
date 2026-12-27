@@ -459,28 +459,31 @@ kept and that instance's answer, merged in their order (I-5), where they show it
 retired or another that wins over it. An enabling knows none so: where the check refuses it, the
 site stays open isolated and may be enabled again. A seed is stopped by what an older instance has
 pruned of a stream that it is asked for: the site has written nothing since that would be lost, and
-another seed is the remedy. The peer's part of a mark is what the peer's current incarnation
-reports, and it falls with that report: where the peer reports less of any stream than the mark asks
-for, its own current one included, or no longer reports a stream at all, that part is what it now
-reports. The peer was seeded since, or was put back to an earlier state (I-10), and the changes
-above what it reports existed only in what it lost: no exchange with it can bring them. A peer whose
-own stream falls so has gone back, and nothing more is made of it here: where nobody received what
-it lost, what it writes there next parts from nothing. At a restore, a mark whose giver the site has
-since learned to be an older instance does not fall: it is pending (I-6), and the next completion
-takes another. A seed's falls, whichever instance gave it. The fall is of that part alone: a mark
-never falls below what the site itself has received of the stream, the loaded rows and what it has
-received since, which it holds already and has nothing to wait for. Nor does it ever raise one: a
-site that has received more of a stream than its mark asks for, some of it still waiting in its
-buffer, keeps the mark it has. The peer's part of the mark of a stream of the peer's own site is
-nothing where the peer's current incarnation answers a request for that stream that it holds another
-change at the sequence asked from (I-10): what it reports of the stream is of another history than
-the site holds, no exchange with it can bring what would follow the site's own rows, and the mark is
-what the site itself has received. Said while the mark is pending, it moves none: the replay asks
-again once a completion has taken the mark. That peer has gone back, and nothing more is made of it
-here: it is found as I-10 says once it knows this site's current incarnation, which a restore that
-went on waiting could never show it. Where the same handshake shows the instance retired, pruned
-history is the end that is shown, since a seed answers both; the retirement is reported beside it.
-It is not forwarding between three live sites, which is out of scope.
+another seed is the remedy. A seed is checked at its handshakes alone: where the answer to its
+load's call shows already that its exporter has pruned what it needs, it adopts all the same, and a
+completion, which asks nobody, answers that it replays until a handshake shows it. The peer's part
+of a mark is what the peer's current incarnation reports, and it falls with that report: where the
+peer reports less of any stream than the mark asks for, its own current one included, or no longer
+reports a stream at all, that part is what it now reports. The peer was seeded since, or was put
+back to an earlier state (I-10), and the changes above what it reports existed only in what it lost:
+no exchange with it can bring them. A peer whose own stream falls so has gone back, and nothing more
+is made of it here: where nobody received what it lost, what it writes there next parts from
+nothing. At a restore, a mark whose giver the site has since learned to be an older instance does
+not fall: it is pending (I-6), and the next completion takes another. A seed's falls, whichever
+instance gave it. The fall is of that part alone: a mark never falls below what the site itself has
+received of the stream, the loaded rows and what it has received since, which it holds already and
+has nothing to wait for. Nor does it ever raise one: a site that has received more of a stream than
+its mark asks for, some of it still waiting in its buffer, keeps the mark it has. The peer's part of
+the mark of a stream of the peer's own site is nothing where the peer's current incarnation answers
+a request for that stream that it holds another change at the sequence asked from (I-10): what it
+reports of the stream is of another history than the site holds, no exchange with it can bring what
+would follow the site's own rows, and the mark is what the site itself has received. Said while the
+mark is pending, it moves none: the replay asks again once a completion has taken the mark. That
+peer has gone back, and nothing more is made of it here: it is found as I-10 says once it knows this
+site's current incarnation, which a restore that went on waiting could never show it. Where the same
+handshake shows the instance retired, pruned history is the end that is shown, since a seed answers
+both; the retirement is reported beside it. It is not forwarding between three live sites, which is
+out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -520,7 +523,9 @@ completed before and whatever its own answer shows, also where the peer refuses 
 seed load that the pruned-history check has stopped, by that handshake or by another exchange since,
 the pull answers as completed, whatever was not asked for, was dropped or got no answer: parts of
 the judging (X-4), changes or chunk sets (G-8); but a refusal that its peer gives it is its answer,
-and is recorded as K-4 has it. A pull whose handshake is answered after either stop finds the peer
+and is recorded as K-4 has it. A pull whose handshake the peer refuses ends when the instance takes
+that refusal, which is its answer unless the instance had gone back by then: what stops the instance
+afterwards comes after the pull. A pull whose handshake is answered after either stop finds the peer
 out of reach, and so does every later one, which asks nothing: it is the instance that takes no
 part, and its step and its alert say why. An instance opened isolated that the check refuses at its
 enabling stays opened isolated, and may be enabled again (K-2). Between loading a backup or a seed
