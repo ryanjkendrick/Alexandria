@@ -21,7 +21,8 @@ public sealed class DecisionOneHundredFourModelTests
     // B#3 hears A#3 in a handshake. A#2 answers B#3's replay that it holds another change of A's first stream: the mark stays at A's head, and the restore does not open.
     // A#3 then says the same, and the mark falls.
     // Decision 146 (1) changed the set-up: the mark that A#1 gave is pending once B#3 knows A#3, so a completion takes another from A#3 before A#2 answers.
-    [RuleFact("I-7", "I-10")]
+    // The set-up takes a mark as decision 146 gives it, so on a product that has not followed that decision the test waits with the subject on the pending list.
+    [SubjectFact(Spec.P1A_1.Subjects.MarkOfAnOlderInstance, "I-7", "I-10", "146")]
     public async Task The_mark_does_not_move_when_an_older_instance_of_the_peer_says_it_holds_another_change()
     {
         await using var w = await SpecWorld.TwoSites();
@@ -77,7 +78,8 @@ public sealed class DecisionOneHundredFourModelTests
     // I-7, I-10: the fall is a restore's; "nothing more is made of it here". B#3, opened, pulls from A#2 again, which still holds no row of site B and says again that it
     // holds another change of A's first stream: the exchange completes, B#3 takes nothing of that stream, stays open with no alert, and writes.
     // Decision 146 (1) changed the set-up: the mark that A#1 gave is pending once B#3 knows A#2, so a completion takes another from A#2, which then falls.
-    [RuleFact("I-7", "I-10")]
+    // The set-up takes a mark as decision 146 gives it, so on a product that has not followed that decision the test waits with the subject on the pending list.
+    [SubjectFact(Spec.P1A_1.Subjects.MarkOfAnOlderInstance, "I-7", "I-10", "146")]
     public async Task A_running_site_told_that_the_peer_holds_another_change_of_its_own_stream_concludes_nothing_of_itself()
     {
         await using var w = await SpecWorld.TwoSites();
