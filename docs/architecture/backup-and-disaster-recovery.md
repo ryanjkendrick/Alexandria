@@ -386,10 +386,12 @@ history, as completing that restore does.
 **Have the peer register the site first** where the peer has deregistered it. An enable at a peer
 that has deregistered this site is answered by that refusal. The site then stays open isolated and
 becomes read-only at once, also for the users who were writing in it, and no command at the site
-undoes that (rule K-4). It writes again only once the peer has registered it, a later enable has
-passed and an exchange has completed. Where the check of step 3 refuses that enable, the site stays
-open isolated and read-only. It may be enabled again, but that passes only if the peer can by then
-serve what the site lacks. Otherwise it is seeded, or restored from a later backup.
+undoes that (rule K-4). Whichever instance of the peer refuses does this: an older one that still
+runs is to be stopped, or cut off, before the enable. It writes again only once the peer has
+registered it, a later enable has passed and an exchange has completed. Where the check of step 3
+refuses that enable, the site stays open isolated and read-only. It may be enabled again, but that
+passes only if the peer can by then serve what the site lacks. Otherwise it is seeded, or restored
+from a later backup.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of
