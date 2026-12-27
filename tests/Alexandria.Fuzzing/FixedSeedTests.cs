@@ -4558,7 +4558,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(19),
         ])),
         // The other place (I-6, I-10): A's rows are from before it registered B, so that B#2's answer to the enabling (10) gives the mark and counts for no report. A's pull of B#2 brings the row and all
-        // that the mark asks (11), and only the older B#1 has answered since (14): the mark stands and is reached, the peer is out of reach, and the completion (16) opens nothing.
+        // that the mark asks (11), and only the older B#1 has answered since (14): the mark stands and is reached, the peer is out of reach, and the completion (16) opens nothing. Both pulls have to reach
+        // their peer, and the facts say so: without B#1's answer the completion waits whatever was acknowledged, and the history would show nothing.
         ("d148-the-acknowledgement-of-an-isolated-load-opens-no-standing-mark", new History(8165UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -4586,7 +4587,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Unregistered = true,
         }),
         // I-7 (decision 148 (4)): a seed is stopped by what an older instance has pruned of a stream that it is asked for. B#1 exports a seed (3), writes a label (4), and gives A's load a mark that asks for it
-        // (11). It prunes the label (12), and is an older instance to A once B#2 has answered (14). The streams of B's site may be asked of B#1, so its answer stops the seed (15).
+        // (11). A knows it for an older instance from there on, since its answer names B#2. It prunes the label (12), and B#2 answers too (14). The streams of B's site may still be asked of B#1, so its
+        // answer stops the seed (15).
         ("d148-what-an-older-exporter-has-pruned-of-its-own-stream-stops-its-seed", new History(8166UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -5664,6 +5666,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["d147-gone-back-after-the-last-batch-of-another-pull"] = new(13, 0)
         {
+            // The counter and this fact find a pull answered as completed at an instance gone back, which the comparison cannot. They rest on the order of the race: I-9 allows both answers to A's pull of
+            // B#2, out of reach where it ends after the other has found the instance gone back, and completed where it ends before. At seed 17 the product's ends after. If the product's number of
+            // transactions changes, this can fail with nothing wrong. Read it then against the order of the race, and give the race another seed that ends so; do not simply write down what came.
             Counters = [Oracle.OutOfReachOnceGoneBack],
             Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")),
                 "pull Unreachable with 4, pull GoneBack with 0; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
@@ -5681,7 +5686,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.EnabledAfterAnAcknowledgedIsolatedLoad],
             Facts = [(10, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
-                (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
+                (11, Fuzzing.Facts.Outcome("A"), "pull Completed: Site.Update buffered MissingDependencies, AuditEvent.Create Applied, Site.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; "
+                    + "from the buffer Site.Update Applied"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams"),
                 (16, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 3 streams"),
                 (19, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
         },

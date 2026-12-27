@@ -229,8 +229,8 @@ public sealed class WorldRun : IAsyncDisposable
     public int IsolatedLeftBesideAnOlderPeer { get; set; }
 
     /// <summary>
-    /// Decision 148 (6): how many times an enabling went on at an instance whose isolated load was given the acknowledgement of opening degraded, and how many times a completion there found no mark
-    /// that stands and went on replaying, where the acknowledgement would have opened it. Every command counts, one of a convergence point among them; the oracle counts and clears both after each step.
+    /// Decision 148 (6): how many times an enabling went on at an instance whose isolated load was given the acknowledgement of opening degraded, and how many times a completion there went on
+    /// replaying and showed no mark, whether it found none or saw the one it found become pending. Every command counts, one of a convergence point among them; the oracle counts and clears both after each step.
     /// </summary>
     public int EnabledAfterAnAcknowledgedIsolatedLoad { get; set; }
 
