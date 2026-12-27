@@ -57,6 +57,44 @@ public sealed class StoppedRestoreTests
         AssertSetup((await w.Restore(new RestoreBackup(pruned.Backup) { Rejoin = true })).Step == RestoreStep.Open, "B to serve again all that the backup lacks");
     }
 
+    // B prunes a project that A wrote after its backup, and writes one whose stamp is two hours ahead. The restored A holds
+    // that one deferred when it stops: B serves it before it is seen to have pruned, which being put back arranges.
+    // Catches: the permission to run while a restore replays read as one for every restore that has adopted: the clock is
+    // raised, and nothing will judge what the override leaves.
+    [SubjectFact(Subjects.StoppedAtPrunedHistory, "T-6", "I-9", "146")]
+    public async Task A_restore_that_has_stopped_at_pruned_history_refuses_the_override_as_in_maintenance()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var needed = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "needed", "Needed"))).Last();
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        await w.Skew(w.B, TimeSpan.FromHours(2));
+        var ahead = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "ahead", "Ahead"))).Last();
+        var beforePruning = await w.TakeBackup(w.B);
+        AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == needed.Id), "B to prune the project");
+        var afterPruning = await w.TakeBackup(w.B);
+        await w.PutBack(beforePruning);
+        var a2 = await PendingAssertReplaying(w, backup);
+        await w.Heal(a2, w.B);
+        await w.PullThrough(a2, w.B, ahead);
+        (await w.Replication(a2)).AssertBufferHolds(ahead, BufferReason.ClockSkew);
+        await w.PutBack(afterPruning);
+        await w.Handshake(a2, w.B);
+        var stopped = await w.Replication(a2);
+        AssertSetup(stopped.RestoreStep == RestoreStep.PrunedHistory, $"the restore to stop at pruned history ({stopped.RestoreStep})");
+        stopped.AssertBufferHolds(ahead, BufferReason.ClockSkew);
+        var log = (await w.Log(a2)).Changes;
+
+        (await w.Act(new AcceptSkew(a2, w.Admin, w.B))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.Maintenance);
+
+        Assert.Equal(log, (await w.Log(a2)).Changes);
+        (await w.Replication(a2)).AssertBufferHolds(ahead, BufferReason.ClockSkew);
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.SkewAccepted);
+    }
+
     // B purges a page after A's backup. The restored A's build does not know the purge, so its replay brings everything up
     // to the mark and the purge waits, below it. B then prunes the purge.
     // Catches: "needs" judged by the applied watermark, at the handshake or at the completion, so that a restore that holds

@@ -172,6 +172,9 @@
 //     released purge is of the next part (X-4, decision 142). This holds of the handshake's judging, of that of a stream's deferred changes before a batch,
 //     and of the override's; what a judging before a batch releases is never in the transaction of a purge
 //     that the batch brings. The last two take only changes deferred for skew, so the turns are theirs.
+//     Where the handshake stops a restore or a seed load at pruned history, its transaction is finished with the
+//     first part in it, and the parts after it do not run: what they would have judged stays in the buffer. The
+//     exchange answers as that transaction did, whether or not a part was left out (X-4, I-9, decision 146).
 //   - `AcceptSkew` first raises the site's HLC over the changes of the named origin that are deferred for
 //     skew and writes its audit event, in one transaction, and is refused there or not at all. They are then
 //     judged in parts, and pass the skew check because the reference time has reached them; nothing else is
@@ -483,8 +486,10 @@
 //    of the exporter's registration.
 // 3. **Pruned-history check**, with `Rejoin` and the peer reachable; on failure the report says
 //    `PrunedHistory` and nothing is replayed.
-// 4. **Replay** to the high-water mark captured at the start of this step. With `StopBeforeReplay`
-//    the mark is captured and the action returns (`RestoreStep.Adopted`): the instance is in
+// 4. **Replay** to the high-water mark captured at the start of this step. An instance that the site knows
+//    to be an older one of its peer gives a restore no mark, and one that it gave before the site knew it is
+//    pending again; a seed takes its exporter's, whichever instance gives it (I-6, decision 146).
+//    With `StopBeforeReplay` the mark is captured and the action returns (`RestoreStep.Adopted`): the instance is in
 //    maintenance, refuses writes as `ReadOnly` (`Maintenance`), and the test replays with explicit
 //    pulls. A site that the exporter had deregistered should be registered again there before the
 //    seed is loaded; if it is not, the read-only incarnation call meets the deregistered refusal,

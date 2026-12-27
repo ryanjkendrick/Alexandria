@@ -234,9 +234,17 @@ public enum ExchangeResult
     /// from. The puller stopped for good before it merged anything else the answer brought; what an
     /// earlier batch of the same exchange applied stays. It told the responder nothing. Nothing is
     /// concluded where either side has no identifier to give, or where the puller no longer holds a
-    /// row at the sequence reported.
+    /// row at the sequence reported. This is of the exchange that found it and of no other: an answer
+    /// that arrives once the puller has stopped is dropped whole, and its exchange reports
+    /// <see cref="Unreachable"/>, also where the answer shows the same again (I-10, decision 146).
     /// </summary>
     GoneBack,
+
+    /// <summary>
+    /// No result of a pull, and seen only as <see cref="RestoreReport.PeerCall"/>: the call of an enabling was answered,
+    /// by an instance that the site knows to be an older one of its peer, and by no other (I-6, decision 146).
+    /// </summary>
+    OlderInstanceAlone,
 }
 
 /// <summary>What one pass of a job did.</summary>
@@ -269,9 +277,11 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
 
     /// <summary>
     /// What the action's call to its peer came to, where the action made one and the host says it. Null means that it is
-    /// not said, and never that the peer was reached. An enabling whose peer is out of reach and one whose peer refuses it
-    /// as not registered both leave the instance open isolated, with no refusal and no alert, and this says which of the two
-    /// it was: <see cref="ExchangeResult.Unreachable"/> or <see cref="ExchangeResult.NotRegistered"/> (K-4, decision 143).
+    /// not said, and never that the peer was reached. An enabling whose peer is out of reach, one whose peer refuses it
+    /// as not registered, and one that only an instance answers which the site knows to be an older one of its peer all leave
+    /// the instance open isolated, with no refusal and no alert, and this says which of the three it was:
+    /// <see cref="ExchangeResult.Unreachable"/>, <see cref="ExchangeResult.NotRegistered"/> (K-4, decision 143) or
+    /// <see cref="ExchangeResult.OlderInstanceAlone"/> (I-6, decision 146).
     /// </summary>
     public ExchangeResult? PeerCall { get; init; }
 
