@@ -227,6 +227,12 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// goes on and raises <see cref="AlertKind.StreamParted"/>. It asks an older instance of the peer for
 /// nothing of such a stream until the peer's current incarnation has reported to it since its load,
 /// nor while it has received less of the stream than that incarnation last reported (I-10).
+/// Where the puller has stopped by the time a pull ends whose handshake was completed, the pull answers by that (I-9,
+/// decision 147). Whether it has gone back is asked first: the pull in which that was found answers
+/// <see cref="ExchangeResult.GoneBack"/>, and any other <see cref="ExchangeResult.Unreachable"/>. At a restore or a seed load
+/// that the pruned-history check has stopped, the pull answers <see cref="ExchangeResult.Completed"/>, whatever it did not
+/// ask for or did not get, or the refusal that the peer gave it; the next pull finds the peer out of reach. A narrower
+/// selection answers by the same table, a handshake alone included.
 /// </summary>
 public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selection) : SimulationAction<DeliveryReport>
 {

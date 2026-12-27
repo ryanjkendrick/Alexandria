@@ -65,6 +65,92 @@ public class PullTests
         Assert.Empty(site.Entries("chunk sets"));
     }
 
+    /// <summary>The last step that a conducted pull makes.</summary>
+    public enum LastStep
+    {
+        Handshake,
+        Batch,
+        ChunkSets,
+    }
+
+    // What the host's last step came to, and how it stands when it is asked at the end. The host whose pull completes the
+    // handshake has stopped by then; the fake is set so from the start, since only the end asks.
+    [Theory]
+    [InlineData(LastStep.Batch, ExchangeResult.Unreachable, false, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.ChunkSets, ExchangeResult.Unreachable, false, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.ChunkSets, ExchangeResult.RefusedDeregistered, false, ExchangeResult.RefusedDeregistered)]
+    [InlineData(LastStep.ChunkSets, null, false, ExchangeResult.Completed)]
+    [InlineData(LastStep.Handshake, ExchangeResult.Completed, true, ExchangeResult.Completed)]
+    [InlineData(LastStep.Handshake, ExchangeResult.Unreachable, true, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.Batch, ExchangeResult.Unreachable, true, ExchangeResult.Completed)]
+    [InlineData(LastStep.Batch, ExchangeResult.RefusedDeregistered, true, ExchangeResult.RefusedDeregistered)]
+    [InlineData(LastStep.ChunkSets, ExchangeResult.Unreachable, true, ExchangeResult.Completed)]
+    [InlineData(LastStep.ChunkSets, ExchangeResult.NotRegistered, true, ExchangeResult.NotRegistered)]
+    public async Task A_conducted_pull_answers_with_its_last_step_and_as_completed_at_a_puller_stopped_at_pruned_history(
+        LastStep last, ExchangeResult? came, bool stopped, ExchangeResult expected)
+    {
+        var (world, site, _, _) = await TwoStreams();
+        await using var _ = world;
+        Script(site[A], last, came);
+        (site[A].Mode, site[A].Step) = stopped ? (SiteMode.Maintenance, RestoreStep.PrunedHistory) : (SiteMode.Open, null as RestoreStep?);
+
+        Assert.Equal(expected, (await world.Act(Conducted(last))).Result);
+    }
+
+    [Theory]
+    [InlineData(LastStep.Handshake, ExchangeResult.Completed, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.Handshake, ExchangeResult.GoneBack, ExchangeResult.GoneBack)]
+    [InlineData(LastStep.Handshake, ExchangeResult.RefusedDeregistered, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.Batch, ExchangeResult.GoneBack, ExchangeResult.GoneBack)]
+    [InlineData(LastStep.Batch, ExchangeResult.Unreachable, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.ChunkSets, ExchangeResult.Completed, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.ChunkSets, ExchangeResult.RefusedDeregistered, ExchangeResult.Unreachable)]
+    public async Task A_conducted_pull_at_a_puller_that_has_gone_back_by_its_end_says_so_only_where_its_own_step_found_it(
+        LastStep last, ExchangeResult came, ExchangeResult expected)
+    {
+        var (world, site, _, _) = await TwoStreams();
+        await using var _ = world;
+        Script(site[A], last, came);
+
+        // A restore that had stopped at pruned history first is one too.
+        site[A].Step = RestoreStep.PrunedHistory;
+        var select = site[A].Selection;
+        site[A].Selection = host =>
+        {
+            host.Mode = SiteMode.GoneBack;
+            return select(host);
+        };
+        if (last == LastStep.Handshake)
+        {
+            site[A].HandshakeResult = _ =>
+            {
+                site[A].Mode = SiteMode.GoneBack;
+                return came;
+            };
+        }
+
+        Assert.Equal(expected, (await world.Act(Conducted(last))).Result);
+    }
+
+    private static void Script(FakeSiteHost host, LastStep last, ExchangeResult? came)
+    {
+        switch (last)
+        {
+            case LastStep.Handshake:
+                host.HandshakeResult = _ => came ?? ExchangeResult.Completed;
+                break;
+            case LastStep.Batch:
+                host.BatchResult = came;
+                break;
+            default:
+                host.ChunkSetResult = came;
+                break;
+        }
+    }
+
+    private static Pull Conducted(LastStep last) =>
+        last == LastStep.Handshake ? new Pull(A, B, new PullSelection.HandshakeOnly()) : Pull.Everything(A, B) with { BatchSize = 2 };
+
     [Fact]
     public async Task Through_takes_the_change_stream_up_to_and_including_it_and_never_widens_the_selection()
     {

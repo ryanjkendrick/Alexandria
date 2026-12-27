@@ -141,7 +141,9 @@ public interface ISiteHost : IAsyncDisposable
     /// That loop is built from the same steps as <see cref="OpenPull"/>, <see cref="PullChanges"/>
     /// and <see cref="PullChunkSets"/>, which the engine calls itself for the narrowed selections
     /// and the options. The report names this instance as puller and the channel's peer as
-    /// responder.
+    /// responder. Its result is by how the instance stands when the pull ends, as
+    /// <see cref="ExchangeResult.Completed"/> and <see cref="ExchangeResult.Unreachable"/> say (I-9,
+    /// decision 147); the engine asks that itself of the pulls it conducts, by <see cref="Replication"/>.
     /// </summary>
     Task<DeliveryReport> PullEverything(IPeerChannel responder);
 
@@ -441,7 +443,8 @@ public sealed record StreamFetch(OriginStream Stream, Sequence Through)
 
 /// <summary>
 /// What one batch did: <see cref="ExchangeResult.Completed"/>, <see cref="ExchangeResult.Unreachable"/>
-/// when the channel answered null, or <see cref="ExchangeResult.PullerStopped"/>.
+/// when the channel answered null or the instance takes part in no exchange (any more), the peer's refusal, or
+/// <see cref="ExchangeResult.PullerStopped"/>. How the instance stands at the end of the pull is the engine's to ask.
 /// </summary>
 public sealed record BatchOutcome(ExchangeResult Result, ValueList<DeliveredChange> Delivered)
 {
@@ -451,6 +454,15 @@ public sealed record BatchOutcome(ExchangeResult Result, ValueList<DeliveredChan
 /// <summary>The chunk sets a pull obtained under G-8.</summary>
 public sealed record ChunkSetOutcome(ValueList<EntityRef> Obtained)
 {
+    /// <summary>
+    /// What the step came to, by itself: how the instance stands at the end of the pull is the engine's to ask.
+    /// <see cref="ExchangeResult.Completed"/> where the instance wants no chunk set, and so asks nothing, or took the
+    /// answer; <see cref="ExchangeResult.Unreachable"/> where the channel answered null, or the instance takes part in no
+    /// exchange, whether it had stopped before it asked or when the answer came; and the peer's refusal where it refused
+    /// the request. A host that does not say it is taken to have completed the step.
+    /// </summary>
+    public ExchangeResult Result { get; init; } = ExchangeResult.Completed;
+
     public ValueList<DeliveredChange> FromBuffer { get; init; } = ValueList<DeliveredChange>.Empty;
 }
 
