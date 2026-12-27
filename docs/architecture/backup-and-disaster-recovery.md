@@ -402,12 +402,13 @@ to have it register the site. So does a peer of which only an instance answers t
 to be an older one (rule I-6): stop that instance, or cut it off, and enable once the current one is
 in reach. Where the current one is lost for good, back the site up as it stands, since no earlier
 backup holds what was written while it was isolated, and restore that backup with `--rejoin` and the
-acknowledgement. The same is the way out for a site that was enabled and then waits for an instance
-that is lost. **A known limit:** an isolated site serves nothing, so two sites that are both open
-isolated cannot be enabled, each needing the other to answer; and two sites that are both rejoining
-wait on each other in the same way. The way out is to restore one of them with `--rejoin` and the
-acknowledgement that its peer is out of reach. A restore that waits for its peer should say why; the
-restore tool is to report it.
+acknowledgement. An acknowledgement given with a restore without `--rejoin` counts for nothing, also
+at a later enable (rule I-6). The same restore is the way out for a site that was enabled and then
+waits for an instance that is lost. **A known limit:** an isolated site serves nothing, so two sites
+that are both open isolated cannot be enabled, each needing the other to answer; and two sites that
+are both rejoining wait on each other in the same way. The way out is to restore one of them with
+`--rejoin` and the acknowledgement that its peer is out of reach. A restore that waits for its peer
+should say why; the restore tool is to report it.
 
 A restore that could not reach its peer at step 2 adopted its incarnation without merging the peer's
 HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call. If the
