@@ -663,19 +663,29 @@ internal sealed partial class SiteLogic
         var pullerFenced = Learn(entries);
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
 
-        // K-4 (decisions 91 and 95): an answer, not a refusal, is the peer answering: a restore that has yet to register the peer it was pointed at does so now, where the
-        // site may write, after what the answer corroborates of its time. The answer is then that of a registered peer.
-        if (RegisterThePeerPointedAt(peerSite))
-        {
-            Store.Peers.TryGetValue(peerSite, out peer);
-        }
-
         // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
         // an answer from any other instance delivers its changes and records nothing of the peer.
         var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
         // K-1, decision 56 (138): a site that holds no row yet for the peer's site knows no incarnation of it; it keeps the report, and counts nothing from it until the
         // row arrives (X-3 reads the peer's current incarnation).
         var credited = answeredBy is { } incarnation && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var current) || current.Incarnation == incarnation);
+        if (credited)
+        {
+            // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not one, since it
+            // says nothing of whether the current one has registered this site again. (Round fourteen, M7: l59, c101): so it does at a site that holds no row for the peer that
+            // refused it, by the same sentence.
+            Store.DeregisteredByPeer = false;
+        }
+
+        // K-4 (decisions 91 and 95): an answer, not a refusal, is the peer answering: a restore that has yet to register the peer it was pointed at does so now, where the
+        // site may write, after what the answer corroborates of its time. The answer is then that of a registered peer. Decision 146: "So is one that lifts the fence of a refusal
+        // as deregistered: the transaction that lifts it registers the peer once it has done so, where nothing else refuses the site's writes, and what the answer reports is
+        // recorded after that."
+        if (RegisterThePeerPointedAt(peerSite))
+        {
+            Store.Peers.TryGetValue(peerSite, out peer);
+        }
+
         if (peer is not null)
         {
             peer.BelowMinimum = false;
@@ -695,10 +705,6 @@ internal sealed partial class SiteLogic
                 // K-1, decision 58 (c42): only an answer credited to the peer's current incarnation clears the alert of a refusal as not registered; an old instance's
                 // answer says nothing of whether the current one has registered this site.
                 EndNotRegistered(peer);
-
-                // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not
-                // one, since it says nothing of whether the current one has registered this site again.
-                Store.DeregisteredByPeer = false;
                 LowerMarkTo(peerSite, entries);
             }
 
@@ -710,15 +716,6 @@ internal sealed partial class SiteLogic
             }
 
             peer.LastRules = ReadRules(answer["Rules"]!);
-        }
-        else
-        {
-            // K-4 (round fourteen, M7: l59, c101): a site that holds no row for the peer that refused it as deregistered fences itself as any site does, and the fence lifts
-            // by the same sentence: when an exchange answered by the peer's current incarnation completes, as this site knows it once it has merged the answer.
-            if (answer["By"] is { } byNoRow && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var currentNoRow) || currentNoRow.Incarnation == new IncarnationId(Guid.Parse((string)byNoRow!))))
-            {
-                Store.DeregisteredByPeer = false;
-            }
         }
 
         if (peer is null && peerSite == Store.RestorePeer
