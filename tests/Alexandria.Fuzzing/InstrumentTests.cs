@@ -326,6 +326,65 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
         Assert.Equal("36 distinct order(s) of 36, all of them", two.ToString());
     }
 
+    /// <summary>The same for numbers of turns whose orders a <see cref="long"/> does not hold, of one repetition or of two together: they are counted to a most, and the search still tries its 24.</summary>
+    [Theory]
+    [InlineData(20, 40, 2)]
+    [InlineData(12, 60, 2)]
+    [InlineData(31, 31, 1)]
+    [InlineData(34, 34, 1)]
+    [InlineData(400, 400, 3)]
+    public void The_search_of_a_race_counts_its_orders_to_a_most(int first, int second, int repetitions)
+    {
+        Assert.Equal(int.MaxValue, Oracle.Orders(first, second));
+        string[] schedules = [.. Enumerable.Repeat(new string('F', first) + new string('S', second), repetitions)];
+        ulong[] Seeds(ulong n) => [.. Enumerable.Range(0, repetitions).Select(r => (n * 31) + (ulong)r)];
+        var orders = new RaceOrders();
+        orders.Ran(Seeds(1UL), schedules);
+        Assert.Equal("1 distinct order(s) of 2147483647 or more", orders.ToString());
+        for (var n = 2UL; orders.GoesOn; n++)
+        {
+            if (orders.Wants(Seeds(n)))
+            {
+                orders.Ran(Seeds(n), schedules);
+            }
+        }
+
+        Assert.Equal("24 distinct order(s) of 2147483647 or more", orders.ToString());
+    }
+
+    /// <summary>A search whose time is spent runs its 24 schedules all the same, then ends and says why; one that has tried every order says that.</summary>
+    [Fact]
+    public void The_search_of_a_race_ends_once_its_time_is_spent()
+    {
+        var spent = false;
+        var late = new RaceOrders(() => spent);
+        var early = new RaceOrders(() => true);
+        var few = new RaceOrders(() => true);
+        few.Ran([0UL], "F S");
+        for (var seed = 1UL; late.GoesOn || early.GoesOn || few.GoesOn; seed++)
+        {
+            if (late.GoesOn && late.Wants(seed))
+            {
+                late.Ran([seed], "F F F F F S S S S S");
+                spent = late.ToString().StartsWith("40 ", StringComparison.Ordinal);
+            }
+
+            if (early.GoesOn && early.Wants(seed))
+            {
+                early.Ran([seed], "F F F F F S S S S S");
+            }
+
+            if (few.GoesOn && few.Wants(seed))
+            {
+                few.Ran([seed], "F S");
+            }
+        }
+
+        Assert.Equal("40 distinct order(s) of 252, stopped by its limit of time", late.ToString());
+        Assert.Equal("24 distinct order(s) of 252, stopped by its limit of time", early.ToString());
+        Assert.Equal("2 distinct order(s) of 2, all of them", few.ToString());
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
