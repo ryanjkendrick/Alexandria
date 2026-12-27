@@ -2931,9 +2931,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(57),
         ])),
         // Seed 100,290 reduced: B is restored rejoining (B#2) and A isolated from an old backup (A#2); B#2 is backed up, writes,
-        // and is put back, so it has gone back. At the convergence point A#2's enabling is answered by the older B#1, which then
-        // knows A#2's incarnation as current; restoring A again would open degraded below it and be retired at once, so A#2 is
-        // left isolated (counted) and B, gone back, is left (counted).
+        // and is put back, so it has gone back. At the convergence point the older B#1 answers A#2's pull and then knows A#2's
+        // incarnation as current, while the enabling's own call goes to B#2 and gets no answer; restoring A again would open degraded
+        // below it and be retired at once, so A#2 is left isolated (counted) and B, gone back, is left (counted).
         ("s100290-isolated-beside-an-older-peer-instance", new History(100290UL, false,
         [
             new SettleStep(37, 20),
@@ -5594,6 +5594,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
     public Coverage ModelCoverage { get; } = new();
 
+    /// <summary>What the product reached in the histories of <see cref="ModelAhead.Partings"/> after the worlds parted. It goes with that list.</summary>
+    public Coverage PartedCoverage { get; } = new();
+
     /// <summary>How many differing lines each known disagreement excused over the set, and in how many runs.</summary>
     public SortedDictionary<string, (int Lines, int Runs)> Excused { get; } = new(StringComparer.Ordinal);
 
@@ -5637,6 +5640,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     {
         Coverage.Add(report.Coverage);
         ModelCoverage.Add(report.ModelCoverage);
+        if (report.Parted is not null)
+        {
+            PartedCoverage.Add(report.UncomparedCoverage);
+        }
+
         foreach (var (name, count) in report.Excused)
         {
             var (lines, runs) = Excused.GetValueOrDefault(name);
@@ -5675,7 +5683,8 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
         var report = runs.HistoryReports[name];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary());
-        Assert.True(report.CrossStopped is null, $"the fixed history {name} compared product and model only until {report.CrossStopped}");
+        Assert.Equal(ModelAhead.Partings.GetValueOrDefault(name), report.Parted);
+        Assert.True(report.CrossStopped is null || report.Parted is not null, $"the fixed history {name} compared product and model only until {report.CrossStopped}");
     }
 
     /// <summary>
@@ -5701,12 +5710,12 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
         Assert.Equal((expected.Performed, expected.Skipped), (report.StepsPerformed, report.StepsSkipped));
         foreach (var counter in expected.Counters)
         {
-            Assert.True(report.Coverage[counter] > 0, $"the fixed history {name} no longer reaches {counter}");
+            Assert.True(report.Reached(counter) > 0, $"the fixed history {name} no longer reaches {counter}");
         }
 
         foreach (var (step, wanted, got) in facts)
         {
-            Assert.Equal(["product: " + wanted, "model: " + wanted], got);
+            Assert.Equal(["product: " + wanted, "model: " + ModelAhead.ModelShows.GetValueOrDefault((name, step), wanted)], got);
         }
     }
 
@@ -5725,13 +5734,18 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
     {
         output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{FixedSeedRuns.Seeds.Length} fixed seeds in {runs.Elapsed.TotalSeconds:0} s"));
         output.WriteLine(runs.Coverage.Describe(Floors.All));
+        foreach (var counter in ModelAhead.ReachedAfterParting)
+        {
+            output.WriteLine($"after a parting: {counter}: {runs.PartedCoverage[counter]}");
+        }
+
         foreach (var known in KnownDisagreements.All)
         {
             var (lines, histories) = runs.Excused.GetValueOrDefault(known.Name);
             output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"excused by {known.Name}: {lines} lines in {histories} runs"));
         }
 
-        var below = Floors.All.Where(f => runs.Coverage[f.Key] < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();
+        var below = Floors.All.Where(f => runs.Coverage[f.Key] + (ModelAhead.ReachedAfterParting.Contains(f.Key) ? runs.PartedCoverage[f.Key] : 0) < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();
         Assert.True(below.Count == 0, "Counters below their floors: " + string.Join("; ", below));
 
         // Ruling V6 of the second review: what the oracle leaves out stays at or under its ceiling.

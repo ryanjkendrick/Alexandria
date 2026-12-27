@@ -2543,7 +2543,95 @@ that one answer is "completed", the three seeds and the history below are clean 
 of the 36 long seeds has both in one pull.
 
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
-model's `PullEverything` answers "completed" whatever becomes of that request. It wants two requests that run beside each other.
+model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
+
+## The model ahead of the product by decisions 146 and 147
+
+The reference model follows both decisions and the product follows neither. What differs for that is expected and is allowed for in **one place**, `tests/Alexandria.Fuzzing/ModelAhead.cs`, as it was for
+decisions 142 to 144. **The product's pull request takes all of it out**: with `ModelAhead.cs` and `ModelAheadTests.cs` deleted, the build fails at each place that uses them. Nothing else is excused,
+and no difference met in this round was a finding.
+
+Unlike those of decisions 142 to 144, most of these differences are of state: one side opens a restore and the other goes on replaying. An allowance is therefore one of two kinds. Two are of a **field**, and the
+comparison goes on beside it. Three send the two worlds different ways for good; there the comparison of the two **parts**, the step and the clause are reported (`RunReport.Parted`), and each world
+is still held to its own checks (invariants, projections against their recomputation, sites against each other, the ledger) to the end. What is not looked at after a parting is the comparison of product and model, and only that.
+
+| Clause | Rule | What is allowed for, and no more | What ends it in the product |
+|---|---|---|---|
+| Mark (field) | 146 (1), I-6 | The high-water mark, at an instance that knew the giver of its mark for an older one of its peer before it opened: none in the model, or one that another instance gave. For as long as the instance shows that mark, open or stopped | `SiteState.MarkGivenBy`, and the derived sense of `MarkPending` at every reader; no mark from such an answer in `CaptureMarkTransaction` and `AdoptUnderExclusion`, but for a seed |
+| Completion on that mark (parts) | 146 (1), I-6 | A completion of such an instance, or a completion or a load whose own call an older instance answered, that comes to another step; or the first pull that a convergence point chooses for such an instance by its mark | `CompleteRestore` reads `MarkPending` in the derived sense before it asks and at its open check |
+| Enabling (parts) | 146 (1), K-2, K-4 | An enabling whose call a known older instance answered, where the model leaves the instance open isolated and says `OlderInstanceAlone` | `EnableTransaction` treats such an answer, after the comparison of I-10, as a peer out of reach |
+| Stop at pruned history (parts) | 146 (1), I-7 | A load, a completion, an enabling or a pull that stops the product's restore at pruned history on the word of a known older instance, and does not stop the model's | The pruned-history check of a restore passes over what such an instance has pruned |
+| Pull of a stopped restore (field) | 147 (3), I-9 | The result of an exchange whose puller stands at pruned history on both sides: out of reach in the product, completed in the model | `SiteService.Pull` reads at its end how the instance stands |
+
+Which instance gave a mark, and whether the one that answers is an older one "as if the answer were merged", is read in the product's own world (`PeerAnswers`), never from the model.
+
+**Held so that it cannot hide more.** The six fixed histories that part are listed with their step and clause (`ModelAhead.Partings`), and one that parts elsewhere, or no longer, fails; no fixed seed may part. The facts the model shows
+otherwise are listed word for word (`ModelAhead.ModelShows`, 15 facts of nine histories); the product is held to the facts the histories state. Four clauses have a floor. Two counters are reached
+only after a parting, and their floors count what the product reached there (`ModelAhead.ReachedAfterParting`). `ModelAheadTests` runs each clause's history with the allowance and without it, and plants eight wider
+differences, each still reported: a mark of the peer's only instance, another field beside a withdrawn mark, another word of a completion, and the like. The clause of the enabling is met by no fixed history and no long seed of this round; its history is
+in those tests, and no floor holds it.
+
+| Parts | Step | Clause |
+|---|---|---|
+| `replays-waiting-older-peer-open` | 69 | completion on that mark |
+| `m81` | 68 | completion on that mark |
+| `i10-older-instance-not-asked-first` | 15 | completion on that mark |
+| `s104295-only-ever-seeded-and-no-current-instance` | 174 | completion on that mark |
+| `s106221-the-current-instance-behind-a-newest-gone-back` | 22 | the pull chosen by that mark |
+| `i7-older-instance-shows-the-peers-own-stream-pruned` | 13 | stop at pruned history |
+
+**The rulings that no difference was met for.** An answer to a completion's call that finds a mark standing or the instance open; a start that finds the restore adopted; a late answer at an instance that has stopped; the parts of an exchange under way; the
+override at a restore stopped at pruned history; a refusal of a later request of a pull; an unanswered request for chunk sets at an instance that takes part; the registration in the exchange that lifts a fence. The first four want requests that run beside each other, which a history has only in a race.
+None is allowed for: the first history that meets one reports it.
+
+**One rule of the harness follows decision 146 for good.** A convergence point leaves a restore as it is where no instance in reach can bring what its mark needs (ruling F-8, `RetiredPeerHolderGone`). It took any instance that answers for a way
+out where the mark is pending. A known older instance gives no mark now, so it is none. Before that, the model's side restored the peer again and again in `s100246-no-current-instance-left-to-f8` and
+`s101245-no-current-instance-left-to-f8-skew`, each restore retired at its first exchange. It is no part of `ModelAhead` and stays.
+
+**To change with the product's pull request**, beside the deletion: the facts named in `ModelShows`, to what the model shows; and
+`PlantTests.A_restore_in_maintenance_beside_a_peer_gone_back_and_an_instance_that_answers_is_not_restored_again`, whose instance that answers is an older one, so that the restore is made again.
+
+### The known findings
+
+- `d146-a-pull-that-stops-its-puller-while-it-wants-chunks`: the product's, found as recorded. C-194 covers it too. `KnownFindingTests` runs without the allowances, so it stays found until the product follows, and then goes to the fixed set.
+- `s105422-two-histories-joined-past-a-pruned-stream`: both sides', found as recorded (decision 122).
+- `s100290-isolated-beside-an-older-peer-instance` is no finding but a fixed history, and is clean and compared to its end with no allowance. The older instance answers A's *pull*; the call of the enabling goes to B's newest instance, which has gone back, and gets no answer
+  on either side. So decision 146 withdraws nothing it rests on. Its comment said that the older instance answered the enabling, and is mended.
+
+### What the generator meets of what the decisions rule
+
+Counted by a probe that was not kept, over the product alone: the 15 core seeds, and the whole fixed set (17 seeds and the 225 fixed histories). "Beside" says that the peer's current instance is open at that moment; the others have it stopped, in maintenance or gone back.
+
+| Situation | Core seeds | Whole fixed set |
+|---|---|---|
+| A completion's call answered by a known older instance | 0 | 5, of them 2 beside the current one |
+| A load's call so answered: a restore; a seed | 0; 0 | 10, of them 5 beside; 4, of them 3 beside |
+| An enabling's call so answered | 0 | **0** |
+| A pull at a restore not yet open, answered by a known older instance | 0 | 53, of them 14 beside |
+| A pull at an instance that has opened, or was never restored, so answered | 2, of them 1 beside | 11, of them 9 beside |
+| A restore that a pull stopped at pruned history | 0 | 5: 4 with changes left behind, 2 of them answered as out of reach by the product |
+| A restore stopped there at its load; at a completion | 2; 0 | 12; 3 |
+| A pull refused at its first request; at a later one | 8; 1 | 24; 1 |
+
+So every situation but one can be drawn from the steps there are, and the fixed set holds it; the core seeds alone hold almost none. For the product's round these want a history each: the enabling that an older instance answers (the generator can draw it: a restore beside, an
+isolated restore of a backup taken since, a link down, an enabling; `ModelAheadTests.Enabling` is such a one), a pull stopped at pruned history that leaves a chunk set behind (the history of the known finding is one), and a second one of a later request refused, whose one core
+seed is all there is. What needs a request under way (a late answer) can be drawn only as a race of a pull or a completion with another step.
+
+### Runs
+
+SQLite only, on a machine shared with other work, so the times say little.
+
+| Run | Result | Time |
+|---|---|---|
+| Whole project, the model ahead and nothing allowed for | 651 tests, 50 failed, all from 25 fixed histories; every difference is of the five clauses or of the harness's rule above | 1,164 s |
+| Whole project, with the allowances | 664 tests, 1 failed: the plant below | 1,572 s |
+| Twenty long seeds, with the allowances: 107801, 107872, 107940, 108010, 108064, 108099, 108353, 108365 and 109001 to 109012 | 20 clean, 20 compared to the end | 1,554 s |
+| Whole project, as committed | 664 tests, all passed | 1,360 s |
+
+Of the long seeds five needed an allowance, each of a field: the pull of a stopped restore in 107940, 108064, 108353 and 109006, the mark in 109010. None parted, so the clauses that part are shown by the fixed histories and `ModelAheadTests` alone.
+
+**The plant that changed its answer.** With seed 107,497's isolated restore shown open, a restore left replaying was reported. The restore knows that instance as an older one, so by decision 146 (1) its answer gives no mark, open or isolated, and ruling F-8
+excuses the state. The case is a test of its own now, which reads F-8's count and finds none of finding 63's. To read it there, a report keeps what the model reached after the comparison stopped (`UncomparedModelCoverage`), as it did for the product.
 
 ## Phase 1A: the fields of P1A-1
 
