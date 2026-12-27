@@ -83,7 +83,8 @@ public sealed class ChunksOutOfExchangeModelTests
     }
 
     // The step alone: the instance stops before it asks, or between its request and the answer. The peer serves the recorded chunks, or others, which would be noted as not supplied
-    // and raise the alert of G-8. The control is a restore in its replay, which takes part.
+    // and raise the alert of G-8. The control is a restore in its replay, which takes part. The step's own result is out of reach where the instance has stopped, though the whole pull may
+    // answer otherwise (decision 147 (3), which added that assertion).
     [RuleTheory("I-9", "I-10", "G-8")]
     [InlineData("pruned history", false, true)]
     [InlineData("pruned history", false, false)]
@@ -147,6 +148,7 @@ public sealed class ChunksOutOfExchangeModelTests
         Assert.Equal(underWay, asked);
         Assert.Empty(outcome.FromBuffer);
         var takesPart = how == "takes part";
+        Assert.Equal(takesPart ? ExchangeResult.Completed : ExchangeResult.Unreachable, outcome.Result);
         Assert.Equal(takesPart && servesTheRecordedText ? [generation] : [], outcome.Obtained);
         if (takesPart && servesTheRecordedText)
         {
@@ -204,7 +206,7 @@ public sealed class ChunksOutOfExchangeModelTests
     /// B publishes the chunks of a page it wrote. A collects them once a newer revision has replaced the text, and derives others when that revision is expunged: it holds none, and
     /// will ask B, which holds the recorded ones. The backup is taken before A asks.
     /// </summary>
-    private static async Task<(BackupRef Backup, EntityRef Generation)> BackupThatLacksChunks(SpecWorld w)
+    internal static async Task<(BackupRef Backup, EntityRef Generation)> BackupThatLacksChunks(SpecWorld w)
     {
         var d = await CreateAssertCommitted(w, w.A, w.B);
         var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.B, "origin");

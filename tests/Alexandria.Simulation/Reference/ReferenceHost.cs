@@ -406,6 +406,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new BatchOutcome(told?.Result ?? ExchangeResult.Completed, ValueList<DeliveredChange>.Empty);
         }
 
+        if (answer is not null && await TakeRefusal(responder, Wire.Read(answer)) is { } refused)
+        {
+            return new BatchOutcome(refused, ValueList<DeliveredChange>.Empty);
+        }
+
         if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok" || Observe(l => l.TakesPartInNoExchange))
         {
             // I-10: an instance that has stopped meanwhile, as a responder, merges nothing more.
@@ -436,33 +441,59 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     /// <summary>
+    /// K-4, I-9 (decision 147): a refusal of a request for changes or for chunk sets is recorded as one of the handshake is, and is the step's result; null where the answer is no
+    /// refusal. I-10: an instance that has gone back records none, and finds the peer out of reach.
+    /// </summary>
+    private async Task<ExchangeResult?> TakeRefusal(IPeerChannel responder, JsonObject answer) =>
+        SiteLogic.IsRefusal(answer)
+            ? await Transact(l => l.HasGoneBack ? ExchangeResult.Unreachable : l.TakeRefusal(PeerSite(responder.Peer), answer), rollsBackWhen: r => r == ExchangeResult.Unreachable)
+            : null;
+
+    /// <summary>
+    /// I-9, I-10 (decision 147): what a pull answers whose last step came to <paramref name="result"/>, by how the instance stands when it ends. "Whether the instance has gone back is
+    /// asked first": the pull in which that was found says so, and any other finds the peer out of reach, whatever was completed before. At a restore or a seed load stopped at pruned
+    /// history a pull whose handshake was completed "answers as completed, whatever was not asked for, was dropped or got no answer"; a refusal that the peer gives is its answer.
+    /// </summary>
+    private ExchangeResult AsTheInstanceStands(ExchangeResult result, bool handshakeCompleted) => Observe(l =>
+        l.HasGoneBack ? (result == ExchangeResult.GoneBack ? result : ExchangeResult.Unreachable)
+        : l.StoppedAtPrunedHistory && handshakeCompleted && result == ExchangeResult.Unreachable ? ExchangeResult.Completed
+        : result);
+
+    /// <summary>
     /// G-8: the last step of an exchange. I-9, I-10: an instance that takes part in none by then, stopped by the handshake of this very pull or since, asks for no chunk set, and the
     /// step answers as with a peer out of reach. One that stops between its request and the answer "applies and records nothing" of it: no chunks, no set that waited for them, and
-    /// not that the peer lacks them. That is judged in the transaction that would record it.
+    /// not that the peer lacks them. That is judged in the transaction that would record it. The result is what the step came to by itself (decision 147).
     /// </summary>
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
     {
-        var nothing = new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+        static ChunkSetOutcome Nothing(ExchangeResult result) => new(ValueList<EntityRef>.Empty) { Result = result };
         if (Observe(l => l.TakesPartInNoExchange))
         {
-            return nothing;
+            return Nothing(ExchangeResult.Unreachable);
         }
 
         var wanted = Observe(l => l.Store.Want.OrderBy(w => w).ToList());
         if (wanted.Count == 0)
         {
-            return nothing;
+            return Nothing(ExchangeResult.Completed);
         }
 
         var request = Observe(l => l.Request("Chunks"));
         request["Want"] = new JsonArray([.. wanted.Select(w => (JsonNode?)w.Value.ToString("D"))]);
         var answer = await responder.Send(Wire.Message(request));
-        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        if (answer is not null && await TakeRefusal(responder, Wire.Read(answer)) is { } refused)
         {
-            return nothing;
+            return Nothing(refused);
         }
 
-        return await Transact(l => l.TakesPartInNoExchange ? nothing : l.ObtainChunks(json, wanted), rollsBackWhen: o => ReferenceEquals(o, nothing));
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        {
+            return Nothing(ExchangeResult.Unreachable);
+        }
+
+        return await Transact(
+            l => l.TakesPartInNoExchange ? Nothing(ExchangeResult.Unreachable) : l.ObtainChunks(json, wanted),
+            rollsBackWhen: o => o.Result == ExchangeResult.Unreachable);
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
@@ -472,7 +503,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
         var obtained = ValueList<EntityRef>.Empty;
         DeliveryReport Report(ExchangeResult result) =>
-            new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered))
+            new(context.Instance, responder.Peer, AsTheInstanceStands(result, handshake.Result == ExchangeResult.Completed), new ValueList<DeliveredChange>(delivered))
             {
                 FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
                 ChunkSetsObtained = obtained,
@@ -512,10 +543,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var chunks = await PullChunkSets(responder);
         fromBuffer.AddRange(chunks.FromBuffer);
         obtained = chunks.Obtained;
-
-        // I-10 (decision 146): an instance that has gone back while the exchange was under way takes nothing more of it, and its caller is told that the peer is out of reach. I-9, X-4: a
-        // restore that the handshake has stopped at pruned history has completed that handshake, and "the exchange answers as that transaction did, whether or not a part was left out".
-        return Report(Observe(l => l.HasGoneBack) ? ExchangeResult.Unreachable : ExchangeResult.Completed);
+        return Report(chunks.Result);
     }
 
     // ---- Responder side and forged deliveries ------------------------------------------------------------------

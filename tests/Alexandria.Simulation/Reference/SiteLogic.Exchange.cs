@@ -581,6 +581,59 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>Whether the peer has refused a request, the handshake's or a later one, and not answered it or stopped.</summary>
+    public static bool IsRefusal(JsonObject answer) => (string)answer["Result"]! is "NotRegistered" or "Deregistered" or "RuleVersion";
+
+    /// <summary>
+    /// K-4, I-9, P-9 (decision 147): records a refusal that the peer gives to a request of an exchange: "a refusal of a request for changes or for chunk sets is treated as one of
+    /// the handshake is". So does a restore or a seed load that has stopped at pruned history; an instance that has gone back does not come here. The refusal is the pull's answer.
+    /// </summary>
+    public ExchangeResult TakeRefusal(SiteId peerSite, JsonObject refusal)
+    {
+        Store.Peers.TryGetValue(peerSite, out var peer);
+        switch ((string)refusal["Result"]!)
+        {
+            case "NotRegistered":
+                // K-4 (round fourteen, M13): an instance whose restore or seed load is not yet open treats "not registered" as a peer it cannot reach (I-6): it is no answer.
+                // The instance raises no alert, and what its loaded rows hold of the peer's last answer stands, the fence and the alert alike. Once open it is a running site:
+                // the refusal raises the alert, and, an answer of another kind, ends the alert of a refusal as deregistered and lifts no fence.
+                if (Store.Mode != SiteMode.Maintenance)
+                {
+                    Store.LastAnswerDeregistered = false;
+                    if (peer is not null)
+                    {
+                        peer.RefusedAsNotRegistered = true;
+                    }
+                }
+
+                return ExchangeResult.NotRegistered;
+
+            case "Deregistered":
+                RefusedAsDeregisteredBy(peerSite);
+                return ExchangeResult.RefusedDeregistered;
+
+            default:
+                // P-9 (decision 137): "A refusal received from the peer names no sender, and the versions in it are not recorded; the peer's own request brings them."
+                Store.LastAnswerDeregistered = false; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
+                NoteRuleVersionRefused(peer, refusal);
+                return ExchangeResult.RefusedRuleVersion;
+        }
+    }
+
+    /// <summary>
+    /// K-4 (decision 82, M84): an exchange refused for a rule version ends the alert of a refusal as not registered, whichever instance of the peer answers it and whichever side
+    /// finds the rule version. P-9: the alert of a peer below the minimum follows the versions in the message.
+    /// </summary>
+    private void NoteRuleVersionRefused(PeerRecord? peer, JsonObject message)
+    {
+        EndNotRegistered(peer);
+        if (peer is not null && message["Rules"] is { } theirs)
+        {
+            peer.BelowMinimum = ReadRules(theirs).Current < Build.Rules.MinimumCompatible;
+            peer.LastRules = ReadRules(theirs);
+        }
+    }
+
     /// <summary>
     /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
     /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence. It runs the first part of the judging of the buffer (T-4, X-4), and
@@ -591,11 +644,13 @@ internal sealed partial class SiteLogic
         var result = (string)answer["Result"]!;
         var fromBuffer = new List<DeliveredChange>();
 
-        if (HasGoneBack || (StoppedAtPrunedHistory && result == "Ok" && !RulesRefused(ReadRules(answer["Rules"]!))))
+        if (HasGoneBack || (StoppedAtPrunedHistory && result == "Ok"))
         {
             // I-10, K-2 (decision 145): an instance that has gone back since it sent the request "applies and records nothing of one that was under way when it stopped, a refusal
             // included". Decision 146: whether or not the answer shows again that it has gone back; to it the peer is out of reach. I-9: a restore or a seed load that the
-            // pruned-history check has stopped since "applies and records nothing more, but for a refusal". The caller discards the transaction, so that no counter is stored.
+            // pruned-history check has stopped since "applies and records nothing more, but for a refusal that its peer gives it". Decision 147: "An answer that it would itself have
+            // refused for the rule version (P-9) is dropped as any other is, since it judges no answer of an exchange any more". The caller discards the transaction, so that no
+            // counter is stored.
             return new PullHandshake(ExchangeResult.Unreachable);
         }
 
@@ -609,51 +664,22 @@ internal sealed partial class SiteLogic
             return new PullHandshake(ExchangeResult.GoneBack);
         }
 
+        if (IsRefusal(answer))
+        {
+            return new PullHandshake(TakeRefusal(peerSite, answer));
+        }
+
         Store.Peers.TryGetValue(peerSite, out var peer);
-        if (result == "NotRegistered")
+        Store.LastAnswerDeregistered = false; // decision 58 (n134): any other answer ends the alert of the refusal as deregistered.
+        if (RulesRefused(ReadRules(answer["Rules"]!)))
         {
-            // K-4 (round fourteen, M13): an instance whose restore or seed load is not yet open treats "not registered" as a peer it cannot reach (I-6): it is no answer.
-            // The instance raises no alert, and what its loaded rows hold of the peer's last answer stands, the fence and the alert alike. Once open it is a running site:
-            // the refusal raises the alert, and, an answer of another kind, ends the alert of a refusal as deregistered and lifts no fence.
-            if (Store.Mode != SiteMode.Maintenance)
+            if (peer is not null)
             {
-                Store.LastAnswerDeregistered = false;
-                if (peer is not null)
-                {
-                    peer.RefusedAsNotRegistered = true;
-                }
-            }
-
-            return new PullHandshake(ExchangeResult.NotRegistered);
-        }
-
-        Store.LastAnswerDeregistered = result == "Deregistered"; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
-
-        if (result == "Deregistered")
-        {
-            RefusedAsDeregisteredBy(peerSite);
-            return new PullHandshake(ExchangeResult.RefusedDeregistered);
-        }
-
-        if (result == "RuleVersion" || RulesRefused(ReadRules(answer["Rules"]!)))
-        {
-            if (peer is not null && result != "RuleVersion")
-            {
-                // P-9 (decision 137): an answer that this site refuses names its sender. "A refusal received from the peer names no sender, and the versions in it are not
-                // recorded; the peer's own request brings them."
+                // P-9 (decision 137): an answer that this site refuses names its sender.
                 RecordRefusedVersions(peer, ReadBy(answer), ReadRules(answer["Rules"]!));
             }
 
-            // K-4 (decision 82, M84): an exchange refused for a rule version ends the alert of a refusal as not registered, whichever instance of the peer answers it and
-            // whichever side finds the rule version.
-            EndNotRegistered(peer);
-
-            if (peer is not null && answer["Rules"] is { } theirs)
-            {
-                peer.BelowMinimum = ReadRules(theirs).Current < Build.Rules.MinimumCompatible;
-                peer.LastRules = ReadRules(theirs);
-            }
-
+            NoteRuleVersionRefused(peer, answer);
             return new PullHandshake(ExchangeResult.RefusedRuleVersion);
         }
 

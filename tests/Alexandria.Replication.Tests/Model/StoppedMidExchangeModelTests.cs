@@ -15,7 +15,8 @@ namespace Alexandria.Replication.Tests.Model;
 public sealed class StoppedMidExchangeModelTests
 {
     // I-9: "Of an exchange that was under way when it stopped, such a restore or seed load applies and records nothing more, but for a refusal (K-2)." The answer to A#2's handshake is on
-    // its way when another handshake stops it. The control is not stopped. A#2's own refusal of an answer whose rule version is below its minimum (P-9) is a refusal too.
+    // its way when another handshake stops it. The control is not stopped. Decision 147 (4) changed the row of an
+    // answer that A#2 would itself have refused for the rule version (P-9): "but for a refusal" is of one that the peer gives, and this answer is dropped as any other is.
     [RuleTheory("I-9", "K-2", "K-4", "P-9")]
     [InlineData("answered", true)]
     [InlineData("deregistered", true)]
@@ -73,15 +74,16 @@ public sealed class StoppedMidExchangeModelTests
 
         var handshake = await hosts.HostOf(a2).OpenPull(channel);
 
+        var recorded = !stops || answer is "deregistered" or "rule version";
         Assert.Equal(
             answer switch
             {
+                _ when !recorded => ExchangeResult.Unreachable,
                 "deregistered" => ExchangeResult.RefusedDeregistered,
-                "rule version" or "rule version, refused by the site" => ExchangeResult.RefusedRuleVersion,
-                _ => stops ? ExchangeResult.Unreachable : ExchangeResult.Completed,
+                "answered" => ExchangeResult.Completed,
+                _ => ExchangeResult.RefusedRuleVersion,
             },
             handshake.Result);
-        var recorded = !stops || answer != "answered";
         Assert.Equal(recorded ? TimeSpan.FromMinutes(10) : TimeSpan.Zero, await StoppedRestoreTests.Stored(w, a2) - stored);
         if (!recorded)
         {
