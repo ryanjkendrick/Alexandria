@@ -54,8 +54,10 @@ public sealed record ReplicationState(
     /// is pending (I-6) it shows nothing: because the peer was out of reach, because only an instance answered that
     /// the site knows to be an older one of its peer, or because the instance that gave the mark is known to be one
     /// since; a mark shown before is then shown no more, from the moment the site learns it, until another is captured.
-    /// That last holds only at a restore, and only until it has opened; a seed shows the mark its exporter gave,
-    /// whichever instance that was (decision 146). It shows the mark once captured. An isolated
+    /// To learn that makes a mark pending only at a restore that has not opened yet: one that has opened goes on showing the
+    /// mark it opened on. A mark that was pending when the restore opened, degraded, stays so, and is not shown afterwards
+    /// either. A seed shows the mark its exporter gave, whichever instance that was and whatever the site learns of it
+    /// (decision 146). It shows the mark once captured. An isolated
     /// restore captures none (ruling of P0-17, findings 60 and 66). Once an answer gives the marks,
     /// they are what it said, whether or not the same answer retires the instance's
     /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).
