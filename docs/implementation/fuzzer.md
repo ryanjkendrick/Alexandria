@@ -2537,7 +2537,7 @@ sides is the same after the step; only the outcome differs. The product has answ
 part; the model's four later commits do not change what it answers here. In a scratch copy in which
 that one answer is "completed", the three seeds and the history below are clean and compared to the end.
 
-**Known finding**: `d146-a-pull-that-stops-its-puller-while-it-wants-chunks` (18 steps), held in `KnownFindingTests` until the product is mended.
+**Known finding**: `d146-a-pull-that-stops-its-puller-while-it-wants-chunks` (18 steps), held in `KnownFindingTests` until the product was mended, and in the fixed set since.
 
 *Why the earlier runs did not meet it.* It wants a restore that is still replaying when its peer prunes what it needs, and that wants a chunk set at the same time; no core seed, no fixed history and none
 of the 36 long seeds has both in one pull.
@@ -2545,7 +2545,111 @@ of the 36 long seeds has both in one pull.
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
 
+## The product follows decisions 146 and 147
+
+**Nothing is allowed for any more.** `ModelAhead.cs`, its tests and every use of it are gone, and the facts it listed are the histories' own. With that alone, over the whole fixed set, product and model
+differed nowhere. Five tests failed, none of them for a difference: two for the known finding, moved in and without its entry yet, and three for counters that decision 146 leaves unreached (below).
+
+`d146-a-pull-that-stops-its-puller-while-it-wants-chunks` is in the fixed set, clean. Two known findings are left: `s105422-...` (decision 122), and one of this round, the model's.
+
+**The finding: a pull whose instance is found gone back after its last batch** (`d147-gone-back-after-the-last-batch-of-another-pull`, in `KnownFindingTests`). Two pulls of one site run beside each other, each whole. The first has brought all there is when the second
+finds the instance gone back. Decision 147 (3), I-9, answers a pull by how its instance stands when it ends, so the first finds the peer out of reach. **The product does so and is right.** The model has the same rule (`AsTheInstanceStands`) and answers so wherever it
+can come to that state; but where no chunk set is wanted it takes no turn between its last batch and its end, so that nothing can come between, and none of its 56 schedules has the product's outcome. No product code is to change for it. What ends it is a turn there in the reference model
+(`ReferenceHost.PullEverything`), which this round may not touch; the history then belongs in the fixed set.
+
+**What the two decisions rule and the histories did not meet.** The first seven have a counter with a floor (`StoppedAndOlder.cs`); the others are held by their facts. Each history is compared to its end.
+
+| Situation | Clause | Held by |
+|---|---|---|
+| An enabling that a known older instance alone answers. The site stays open isolated and records nothing; once the current instance is in reach the enabling goes on | 146 (1), I-6 | `d146-an-enabling-an-older-instance-alone-answers` |
+| A mark given by an older instance, reached, and pending again once a pull's handshake shows whose it was: a completion then opens nothing, and the current instance gives the mark. The mark of a load's call, of an enabling, of a completion | 146 (1), C-193 | `d146-the-mark-of-an-older-instance-pending-again`, `...-after-an-enabling`, `...-after-a-completion` |
+| A restore that a known older instance does not stop by what it has pruned: at its load, at a completion and at a pull | 146 (1), I-7 | `d146-what-an-older-instance-has-pruned-stops-no-restore` |
+| A pull that stops its restore at pruned history, answered as completed: with changes left behind; with a chunk set left behind | 147 (3), C-194 | `d147-a-pull-completed-at-the-stop-with-changes-left-behind`; `d146-a-pull-that-stops-its-puller-while-it-wants-chunks` |
+| A pull under way at an instance that a second pull finds gone back: out of reach, with the changes it had brought | 147 (3), I-10 | `d147-a-pull-under-way-when-another-finds-its-instance-gone-back`, a race |
+| A pull whose later request is refused | 147 (3), K-4 | `d147-a-later-request-of-a-pull-refused`, a race |
+| A restore that opens degraded once its mark is pending again, and shows none | 146 (1), I-6 | `d146-a-degraded-opening-once-the-mark-is-pending-again` |
+| A completion that found a mark standing and asked nobody, the mark pending by its open check: it does not open degraded | 146 (1), I-6 | `d146-a-mark-pending-again-while-a-completion-is-under-way`, a race |
+| What the current instance has pruned stops a restore whose standing mark is an older one's, though that mark asks for none of it | 146 (1), I-7 | `d146-the-current-instance-has-pruned-what-an-older-mark-leaves-out` |
+| A judging of the buffer left out by the stop at pruned history, the pull completed | 146 (6), X-4 | `d146-a-judging-left-out-at-the-stop` |
+| The acceptance of a clock skew refused at a restore stopped there | 146 (6), T-6 | `d146-the-override-at-a-restore-stopped-at-pruned-history` |
+| The exchange that lifts a fence registers the peer | 146 (5), K-4 | `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence` |
+
+Of the 51 long seeds, 108057, 108403 and 108408 meet the mark pending again, and none meets another of the first seven. The counters do not look at a pull inside a settle or a convergence point.
+
+*A race must pull whole.* With a batch size the harness conducts a pull itself, and what the product answers at the end of its own (`SiteService.Pull`) is not run. The two d147 races were first written so; their seeded faults were not found, and showed it.
+
+*The harness looks further for a race.* In the last race the refusal can also come at the first request after the handshake. The outcome is then that of a pull refused at its handshake, and only what the puller recorded of the handshake
+tells the two apart. The search for the model's schedule stopped at the first with the product's outcome and reported a difference of state. The two searches now follow each other: by the outcome, and then, where the state differs, by the state.
+`r1-a-race-whose-outcome-and-then-whose-state-want-another-schedule` holds it. It was no finding: the model has the product's state under another schedule.
+
+**Three counters that decision 146 left unreached.**
+
+- *A site only ever seeded, with no current instance, seeded again* (`s104295-...`). The peer's restore opened on an older instance's mark, and gave the seed. It now waits for an incarnation that nothing brings back, the peer's newest instance is retired, and no instance is left to export one.
+  `i6-only-ever-seeded-and-no-current-instance` has the seed made again.
+- *A replay that asks the peer's current instance, which is not its newest, before an older one* (`s106221-...`). The older instance gives a restore no mark now, so nothing asks for what it alone holds. A seed keeps its exporter's mark, whichever instance that is:
+  `i10-a-seed-of-an-older-instance-behind-a-newest-open-isolated`.
+- *A restore replaying with its mark reached, waiting for the peer's current incarnation* (decision 98). It no longer comes about: a mark that stands is the current instance's, and came in the answer that reported it. The counter now takes a completion that leaves the mark
+  pending beside an older instance that answers, which is how that wait looks since.
+
+**An older instance that lowers a mark while the row of the peer's site is not held** (K-1, C-161; R3 of `reviews/decisions-146-147-product.md`; decision 122). Both sides do it, so the comparison says nothing. No check of the fuzzer would say it either, by reading. There is none that asks, at each step, whether a site
+that has just opened lacks what its peer's current instance wrote. The ledger asks that at a convergence point alone ("a committed change not received while an instance that answers holds it"), and by then the sites have settled and the missing changes have come, with the peer's current instance in reach. It would be reported only where something
+else keeps them away for good, and then as that. Should a seed report it, it is a known finding of decision 122's, as `s105422-...` is.
+
+### Runs
+
+SQLite only, on a machine shared with other work.
+
+| Run | Result | Time |
+|---|---|---|
+| Whole project, nothing allowed for, the histories of the round before | 652 tests, 5 failed, none for a difference | 1,154 s |
+| The 51 long seeds of the last rounds: 107801, 107872, 107940, 108010, 108057, 108064, 108080, 108099, 108324, 108353, 108365, 107315 to 107330, 108401 to 108412, 109001 to 109012 | 51 clean, 51 compared to the end, 107940, 108064 and 108353 among them | 2,579 s |
+| Whole project, as committed | 687 tests, all passed; the two known findings found as recorded | 1,109 s |
+
+The long seeds ran before the last histories were added; nothing else of the runs changed after.
+
+### Seeded faults
+
+Each was tried alone in a scratch copy, against the history named, and taken off again. The patches and their lines are no part of this change: they come in a pull request of their own. They were not run through the faults script, nor against the
+whole fixed set, so that an earlier history of the set may report one first.
+
+| Fault | What it breaks | Found by |
+|---|---|---|
+| `I37-I6-a-completion-does-not-say-who-gave-the-mark` | I-6, decision 146 (1): a completion takes its mark from an answer and does not record which instance gave it | `d146-the-mark-of-an-older-instance-pending-again-after-a-completion`, step 17 |
+| `I38-I6-an-adoption-does-not-say-who-gave-the-mark` | I-6, decision 146 (1): an adoption takes its mark from an answer and does not record which instance gave it | `d146-the-mark-of-an-older-instance-pending-again`, step 13 |
+| `I39-I6-an-enabling-does-not-say-who-gave-the-mark` | I-6, decision 146 (1): an enabling takes its mark from an answer and does not record which instance gave it | `d146-the-mark-of-an-older-instance-pending-again-after-an-enabling`, step 13 |
+| `I40-I6-the-report-shows-an-older-instances-mark` | I-6, decision 146 (1): the report shows a mark whose giver is known by now to be an older instance of the peer | `d146-the-mark-of-an-older-instance-pending-again`, step 13 |
+| `I41-I6-a-completion-opens-on-an-older-instances-mark` | I-6, decision 146 (1): a completion opens a restore on the mark of an instance known by now to be an older one | `d146-the-mark-of-an-older-instance-pending-again`, step 15 |
+| `I42-I6-a-completion-asks-nobody-once-a-mark-was-given` | I-6, decision 146 (1): a completion asks nobody where a mark was once given, though an older instance gave it | `d146-the-mark-of-an-older-instance-pending-again`, step 17 |
+| `I43-I6-a-seeds-mark-is-withdrawn-too` | I-6, I-7, decision 146 (1): a seed's mark is withdrawn too where its exporter turns out to be an older instance | `i10-a-seed-of-an-older-instance-behind-a-newest-open-isolated`, step 13 |
+| `I46-I6-a-degraded-opening-keeps-the-withdrawn-mark` | I-6, decision 146 (1): a restore that opens degraded keeps showing the mark that an older instance gave it | `d146-a-degraded-opening-once-the-mark-is-pending-again`, step 15 |
+| `I47-I6-a-completion-that-asked-nobody-opens-degraded` | I-6, decision 146 (1): a completion that found a mark standing, and so asked nobody, opens degraded where the mark is pending by its open check | `d146-a-mark-pending-again-while-a-completion-is-under-way`, step 15 |
+| `I48-I6-an-older-instances-answer-lets-an-enabling-go-on` | I-6, K-2, K-4, decision 146 (1): an enabling goes on with a known older instance's answer | `d146-an-enabling-an-older-instance-alone-answers`, step 9 |
+| `I49-K4-an-enabling-says-out-of-reach-of-an-older-instance` | I-6, K-4, decision 146 (1): an enabling that a known older instance alone answered says that the peer is out of reach | `d146-an-enabling-an-older-instance-alone-answers`, step 9 |
+| `I50-I7-an-older-instances-pruning-stops-a-load-or-a-completion` | I-7, decision 146 (1): what a known older instance has pruned stops a restore at its load or its completion | `d146-what-an-older-instance-has-pruned-stops-no-restore`, step 13 |
+| `I51-I7-an-older-instances-pruning-stops-a-pull` | I-7, decision 146 (1): what a known older instance has pruned stops a restore at a pull | `i7-older-instance-shows-the-peers-own-stream-pruned`, step 13 |
+| `I52-I7-the-pruned-check-asks-the-stored-mark` | I-7, decision 146 (1): the pruned-history check takes a mark for standing whose giver the same answer shows to be an older instance | `d146-the-current-instance-has-pruned-what-an-older-mark-leaves-out`, step 16 |
+| `K22-K4-the-exchange-that-lifts-the-fence-does-not-register` | K-4, decision 146 (5): the exchange that lifts the fence of a refusal does not register the peer in the same transaction | `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence`, step 9 |
+| `T10-T6-the-override-taken-at-pruned-history` | T-6, I-9, decision 146 (6): a restore stopped at pruned history takes the acceptance of a clock skew | `d146-the-override-at-a-restore-stopped-at-pruned-history`, step 18 |
+| `I54-I9-a-judging-goes-on-after-the-stop` | I-9, X-4, decision 146 (6): the parts of a judging go on at a restore that the handshake has stopped at pruned history | `d146-a-judging-left-out-at-the-stop`, step 19 |
+| `I57-I9-a-judging-left-out-makes-the-pull-out-of-reach` | I-9, X-4, decision 146 (6): a judging left out at a restore stopped at pruned history makes the pull say that the peer is out of reach | `d146-a-judging-left-out-at-the-stop`, step 19 |
+| `I58-I9-a-pull-that-stopped-its-restore-is-out-of-reach` | I-9, decision 147 (3): a pull that stopped its restore at pruned history says that the peer is out of reach | `d146-a-pull-that-stops-its-puller-while-it-wants-chunks`, step 18 |
+| `I60-I9-a-later-refusal-is-hidden-as-out-of-reach` | I-9, K-4, decision 147 (3): the refusal of a later request of a pull is answered as a peer out of reach | `d147-a-later-request-of-a-pull-refused`, step 9 |
+| `G21-I10-a-stopped-instance-stores-a-chunk-set` | I-10, I-9, G-8, decision 146 (6): a restore that a pull has stopped goes on to ask for the chunk set it wants, and stores it | `d146-a-pull-that-stops-its-puller-while-it-wants-chunks`, step 18 |
+
+`G21-I10-...`, not found until now, is found, and its line "Not run" can go. Eleven older patches no longer applied and were remade: `D104b-I10`, `G21-I10`, `I31-I5`, `I36-I5`, `I4-I6`, `I6-I7`, `I8-I7`, `K16-K4`, `K17-K4`, `K4-K4` and `T5-T5`. All but the first are found by the histories their lines
+name. `OF7-X7-...` applies no longer either; it was withdrawn before, `OF7b` in its place.
+
+**Not found**, neither by the whole fixed set (260 histories, seeds and all) nor by the 15 core seeds, and not in the list:
+
+- *An older instance gives the mark, at a completion* (I44) *and in an adoption* (I45), and *a mark that is pending again falls* (I53). By reading, none of them can be seen: the giver is recorded with the mark, every reader takes the mark for pending because of it, and the next one replaces it.
+- *An answer is not judged as if it were merged where a completion takes its mark* (I61). It wants a mark that another attempt has taken since from another instance than the one that answers this one; two completions of one restore ask the same instance here.
+- *A batch* (I55) *and a chunk set* (I56) *stored after another pull has stopped the restore*. A race of a pull of an older instance with a handshake of the current one was tried with 60 seeds each. What is stored just after the stop looks as if it had been stored just before it, which is a schedule the model has. Tests outside the fuzzer hold both.
+- *A pull is answered as completed at an instance gone back* (I59). It shows only after a pull's last batch, and there the model gives the wrong answer too (the finding above). Once the model takes a turn there, that history finds it.
+- `D104b-I10-the-mark-falls-on-an-older-instances-word`, as before. An older instance that holds another change of a stream of its site is itself shown to have gone back by the request, and answers nothing after.
+
 ## The model ahead of the product by decisions 146 and 147
+
+**Ended.** The product follows both decisions, and what this section says is allowed for is allowed for no more (the section above). It is kept as the record of that round.
 
 The reference model follows both decisions and the product follows neither. What differs for that is expected and is allowed for in **one place**, `tests/Alexandria.Fuzzing/ModelAhead.cs`, as it was for
 decisions 142 to 144. **The product's pull request takes all of it out**: with `ModelAhead.cs` and `ModelAheadTests.cs` deleted, the build fails at each place that uses them. Nothing else is excused,
