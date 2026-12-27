@@ -360,8 +360,8 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    that the peer is out of reach, or the peer is restored and its new instance answers. This holds
    also for a restore that was given the acknowledgement: once the peer's current incarnation has
    reported to it, it waits for that one and does not open degraded, unless it holds no row of the
-   peer's site and an older instance is the last to answer. Where the restore that waits has
-   received changes from the instance that is lost, it is made again from a backup of the site as it
+   peer's site and an older instance is the last to answer. Where the restore is made again after it
+   has received changes from the instance that is lost, it is made from a backup of the site as it
    stands, since no earlier backup holds them. If the peer is **unreachable**, or refuses the
    restore as not registered (rule K-4), the operator may open the site in **degraded** mode with
    replay pending: with a fresh incarnation and last-writer-wins this is equivalent to an ordinary
@@ -431,7 +431,8 @@ replicated tables only, so the new or rebuilt site starts with empty site-local 
 registration of the exporter as an enabled peer that its adoption writes (rule K-4), and with its
 own key ring and configuration (see the replication document). Its adoption is judged by the clock
 guard as a restore's is, the exporter's clock in the incarnation answer being one corroborating
-source (rule T-5). A rebuilt site's cursor for an incarnation of its own that it retires starts at
+source (rule T-5). The check of step 3 is not made at its adoption but at the handshakes of its
+replay (rule I-7). A rebuilt site's cursor for an incarnation of its own that it retires starts at
 what the seed holds of that stream, and the fence and the high-water mark take the exporter's head
 where it is higher, so the replay pulls the gap before the site opens (rule I-7). If the exporter is
 out of reach, or refuses the incarnation call as not registered, the seed still opens, and not in
