@@ -31,7 +31,7 @@ public sealed class StoppedPullTests
     // it pruned: there it brings all of it, so that nothing but the stop has kept it away.
     // Catches: the pull reported out of reach for what was not asked for, by the loop that takes a pull whole or by the one
     // that takes it batch by batch; the change or the chunks taken by a restore that has stopped; a later pull answered.
-    [CaseTheory("C-194", "I-9", "I-7", "G-8")]
+    [CaseTheory("C-194", "I-9", "I-7", "G-8", Phase = "1A")]
     [InlineData(Left.AChange, false)]
     [InlineData(Left.AChange, true)]
     [InlineData(Left.AChunkSet, false)]
