@@ -105,6 +105,11 @@ P1A-1/pruned-by-an-older-instance 1A
 P1A-1/registered-where-the-fence-is-lifted 1A
 P1A-1/stopped-at-pruned-history 1A
 #
+# Decision 147: neither the model nor the product has followed yet. The change that makes the later of the two follow
+# takes the line out. C-194 is new. Of its tests those that take the pull batch by batch pass, since the simulator, which
+# conducts such a pull, has followed; those that take it whole fail, on what the pull answers.
+C-194 1A
+#
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

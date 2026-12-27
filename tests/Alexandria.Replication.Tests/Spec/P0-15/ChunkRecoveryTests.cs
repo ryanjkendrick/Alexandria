@@ -283,7 +283,7 @@ public sealed class ChunkRecoveryTests
     /// r2 on r1 at A with a generation of its own, settled; past the minimum age both sites collect
     /// the chunks of <paramref name="superseded"/>, r1's generation. Returns r2.
     /// </summary>
-    private static async Task<EntityRef> CollectAfterSupersedingAssertCommitted(SpecWorld w, DerivedWorld d, EntityRef superseded)
+    internal static async Task<EntityRef> CollectAfterSupersedingAssertCommitted(SpecWorld w, DerivedWorld d, EntityRef superseded)
     {
         var r2 = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, d.Page, d.Revision, "second text"))).Value;
         await PublishAssertCommitted(w, w.A, r2, d.Page, d.Configuration, Chunks("second text"));
