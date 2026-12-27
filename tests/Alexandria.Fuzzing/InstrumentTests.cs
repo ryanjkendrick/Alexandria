@@ -269,6 +269,63 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
         Assert.Equal(1, Oracle.Orders(0, 3));
     }
 
+    /// <summary>
+    /// Decision 148's round: a search tries each distinct order of the model's points once, and counts the points as the most that a schedule has shown. The first pull here ends after one turn in the
+    /// first schedule, its instance found gone back, and takes six where nothing comes between; the search goes on to all 210 orders of six and four, and does not stop at the five of one and four.
+    /// </summary>
+    [Fact]
+    public void The_search_of_a_race_goes_on_where_a_later_schedule_shows_more_points()
+    {
+        var orders = new RaceOrders();
+        orders.Ran([5553654369933242915UL], "S S S S F");
+        Assert.Equal("1 distinct order(s) of 5", orders.ToString());
+        Assert.False(orders.Wants(5553654369933242915UL));
+        orders.Ran([5417097031008819315UL], "F F F F F F S S S S");
+        Assert.Equal("2 distinct order(s) of 210", orders.ToString());
+
+        for (var seed = 0UL; orders.GoesOn; seed++)
+        {
+            if (orders.Wants(seed))
+            {
+                orders.Ran([seed], "F F F F F F S S S S");
+            }
+        }
+
+        Assert.Equal("210 distinct order(s) of 210, all of them", orders.ToString());
+    }
+
+    /// <summary>The same for more orders than are covered, for two repetitions run together, and for tries that show no race: each search ends.</summary>
+    [Fact]
+    public void The_search_of_a_race_ends()
+    {
+        var many = new RaceOrders();
+        many.Ran([1UL], "F F F F F F F S S S S S S S");
+        var two = new RaceOrders();
+        two.Ran([1UL, 2UL], "F F S S", "F F S S");
+        Assert.Equal("1 distinct order(s) of 36", two.ToString());
+        var lost = new RaceOrders();
+        for (var seed = 2UL; many.GoesOn || two.GoesOn || lost.GoesOn; seed++)
+        {
+            if (many.GoesOn && many.Wants(seed))
+            {
+                many.Ran([seed], "F F F F F F F S S S S S S S");
+            }
+
+            if (two.GoesOn && two.Wants(seed, seed * 31))
+            {
+                two.Ran([seed, seed * 31], "F F S S", "F F S S");
+            }
+
+            if (lost.GoesOn && lost.Wants(seed))
+            {
+                lost.Lost();
+            }
+        }
+
+        Assert.Equal("24 distinct order(s) of 3432", many.ToString());
+        Assert.Equal("36 distinct order(s) of 36, all of them", two.ToString());
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

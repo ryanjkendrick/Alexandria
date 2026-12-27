@@ -4530,6 +4530,61 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // I-9, I-10 (decision 147 (3)): A has gone back (10), which the older B#1 can show and B#2 cannot. A's pull of B#2 has brought one of two streams when its pull of B#1 finds it: the first is
         // answered as out of reach, with what it had brought (14).
         ("d147-a-pull-under-way-when-another-finds-its-instance-gone-back", new History(8149UL, false, GoneBackMeanwhile(5L))),
+        // The same with everything brought: A's pull of B#2 has nothing left to ask for when the other finds the instance gone back, and is out of reach by how the instance stands at its end (14). From
+        // the known findings: the model took no turn between a pull's last batch and its end.
+        ("d147-gone-back-after-the-last-batch-of-another-pull", new History(8163UL, false, GoneBackMeanwhile(17L))),
+        // I-6 (decision 148 (6)): A's isolated load is given the acknowledgement of opening degraded (8), which counts for nothing. Enabled on the older B#1's answer (9), whose mark is pending once B#2 has
+        // answered (12), A finds nobody at its completion (14) and replays, where a restore that rejoined opens degraded (d146-a-degraded-opening-once-the-mark-is-pending-again).
+        ("d148-the-acknowledgement-of-an-isolated-load-opens-no-pending-mark", new History(8164UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, false, 60L),
+            new CreateProjectStep(6, "B", "p6", "since"),
+            new StopInstanceStep(7, "B"),
+            new RestoreBackupStep(8, "b3", false, false, true, true, null),
+            new EnableReplicationStep(9, "A", true),
+            new StopInstanceStep(10, "B#1"),
+            new StartInstanceStep(11, "B"),
+            new PullStep(12, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new StopInstanceStep(13, "B"),
+            new CompleteRestoreStep(14, "A"),
+            new StartInstanceStep(15, "B"),
+            new CompleteRestoreStep(16, "A"),
+            new PullStep(17, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(18, "A"),
+            new ConvergeStep(19),
+        ])),
+        // The other place (I-6, I-10): A's rows are from before it registered B, so that B#2's answer to the enabling (10) gives the mark and counts for no report. A's pull of B#2 brings the row and all
+        // that the mark asks (11), and only the older B#1 has answered since (14): the mark stands and is reached, the peer is out of reach, and the completion (16) opens nothing.
+        ("d148-the-acknowledgement-of-an-isolated-load-opens-no-standing-mark", new History(8165UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new TakeBackupStep(2, "A", "b2"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Register),
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Register),
+            new SettleStep(5, 20),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, false, false, 60L),
+            new StopInstanceStep(8, "B#1"),
+            new RestoreBackupStep(9, "b2", false, false, true, true, null),
+            new EnableReplicationStep(10, "A", true),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new StopInstanceStep(12, "B"),
+            new StartInstanceStep(13, "B#1"),
+            new PullStep(14, "A", "B#1", "Handshake", [], 0, 0L, null, false, null),
+            new StopInstanceStep(15, "B#1"),
+            new CompleteRestoreStep(16, "A"),
+            new StartInstanceStep(17, "B"),
+            new PullStep(18, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(19, "A"),
+            new ConvergeStep(20),
+        ])
+        {
+            Unregistered = true,
+        }),
         // I-9, K-4 (decision 147 (3)): B deregisters A while A's pull is under way. The refusal of a later request is the pull's answer, and is recorded (9).
         ("d147-a-later-request-of-a-pull-refused", new History(8150UL, false, RefusedMeanwhile(5L))),
         // The same, the first request after the handshake refused: the pull has brought nothing, as one refused at its handshake, and only what A recorded of the handshake tells the two apart. The harness
@@ -5561,6 +5616,29 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.OutOfReachOnceGoneBack],
             Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")), "A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
+        },
+        ["d147-gone-back-after-the-last-batch-of-another-pull"] = new(13, 0)
+        {
+            Counters = [Oracle.OutOfReachOnceGoneBack],
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")),
+                "pull Unreachable with 4, pull GoneBack with 0; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
+        },
+        ["d148-the-acknowledgement-of-an-isolated-load-opens-no-pending-mark"] = new(19, 0)
+        {
+            Counters = [Oracle.EnabledAfterAnAcknowledgedIsolatedLoad, Oracle.ReplaysOnTheAcknowledgementOfAnIsolatedLoad],
+            Facts = [(8, Fuzzing.Facts.Restore("A"), "mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams"),
+                (9, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 2 streams"),
+                (12, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 0 streams"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 0 streams"),
+                (18, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["d148-the-acknowledgement-of-an-isolated-load-opens-no-standing-mark"] = new(20, 0)
+        {
+            Counters = [Oracle.EnabledAfterAnAcknowledgedIsolatedLoad],
+            Facts = [(10, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
+                (14, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore Adopted, high-water mark of 3 streams"),
+                (16, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 3 streams"),
+                (19, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
         },
         ["d147-a-later-request-of-a-pull-refused"] = new(8, 0)
         {

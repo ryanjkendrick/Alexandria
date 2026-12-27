@@ -183,7 +183,10 @@ public static class Floors
         [Oracle.NotStoppedByAnOlderInstance] = 1,
         [Oracle.CompletedAtTheStopWithoutChanges] = 1,
         [Oracle.CompletedAtTheStopWithoutChunks] = 1,
-        [Oracle.OutOfReachOnceGoneBack] = 1,
+        [Oracle.OutOfReachOnceGoneBack] = 2,
+        // Decision 148 (6): the acknowledgement given with an isolated load, and an enabling after it. The second is held by a d148 history alone.
+        [Oracle.EnabledAfterAnAcknowledgedIsolatedLoad] = 10,
+        [Oracle.ReplaysOnTheAcknowledgementOfAnIsolatedLoad] = 1,
         [Oracle.RefusedAfterTheHandshake] = 1,
         // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
         // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an

@@ -269,6 +269,11 @@ public static class Facts
         }))
         : "no race");
 
+    /// <summary>What the two pulls of a race were answered, each with the number of changes it brought (decision 147 (3)).</summary>
+    public static Func<WorldRun, StepResult, Task<string>> RacedPulls() => (_, result) => Task.FromResult(result.Outcome is RaceOutcome race
+        ? string.Join("; ", race.Runs.Select(run => string.Join(", ", new[] { run.First, run.Second }.Select(o => o is DeliveryReport pull ? $"pull {pull.Result} with {pull.Delivered.Count}" : "no pull"))))
+        : "no race");
+
     /// <summary>What the site's report alerts, by kind, each with the number of changes it names. Round eighteen.</summary>
     public static Func<WorldRun, StepResult, Task<string>> Alerts(string site) => async (world, _) =>
     {
