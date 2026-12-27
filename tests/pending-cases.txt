@@ -82,8 +82,12 @@ C-151 1A
 # P1A-1 follow-up (decisions 126 to 141): the product and the model have both followed, and one line of it is left. What
 # decision 130 adds to C-149 is under that case, which stays listed above, until P1A-4.
 #
-# Decisions 142 to 144 (cases C-182 to C-191, and the subjects P1A-1/served-set-not-needed and
-# P1A-1/purges-in-turn): the model and the product have both followed, and none is listed.
+# Decisions 142 to 144 (cases C-182 to C-191, and the subject P1A-1/served-set-not-needed): the model and the
+# product have both followed, and none is listed.
+#
+# Decision 145 (case C-192, new clauses of C-135, C-186 and C-190, and the subjects
+# P1A-1/incarnations-of-an-answer-held, P1A-1/peers-incarnations-of-an-answer and P1A-1/redacted-second-creation):
+# the model and the product have both followed, and none is listed.
 #
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.

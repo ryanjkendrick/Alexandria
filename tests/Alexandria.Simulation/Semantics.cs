@@ -198,9 +198,11 @@
 // - **`ForgeInLog`** puts such a change into a stream: the row an instance's log holds of a change
 //   is given a forged content under the same identifier, coordinates and HLC, and nothing else at the
 //   instance changes. Whoever pulls the stream receives it at its place: its cursor passes it, its
-//   log holds it as it came, and it serves it on. A test that needs a rejected change to be a part of
-//   a stream uses this and not `DeliverForged`, whose change is in the receiver's log but at
-//   coordinates above its cursor, so it is no part of the stream and is served to nobody (D-5).
+//   log holds what it says, in the spelling that the site's own build gives those values (R-5, decision 145;
+//   a payload the build cannot read stays letter for letter as it came, D-9), and it serves it on. A test
+//   that needs a rejected change to be a part of a stream uses this and not `DeliverForged`, whose
+//   change is in the receiver's log but at coordinates above its cursor, so it is no part of the stream
+//   and is served to nobody (D-5).
 // - **Faulty chunk sets.** `ForgeServedChunks` makes an instance answer for one generation with chunks
 //   of the test's choosing, `ForgeSeed` gives a copy of a seed with one generation's chunks replaced,
 //   and `ForgeHeldChunks` puts them into the rows an instance holds, for a backup of them. In all
@@ -222,11 +224,13 @@
 // Every rejection is reported (`AlertKind.ChangeRejected`), whichever rule turned the change away,
 // at admission or after it (I-2, R-5, R-9, G-3, D-7): a rejected change is a fault or a forgery.
 //
-// A change rejected at step 4 or 5 below was admitted: it has a row in the log, as it came, with that
-// disposition, and is a change of its stream as any other. The cursor and the watermark pass it, it
-// is acknowledged, pruned and served, and the site that receives it judges it for itself. A change
-// turned away at admission has no row in the log and is not served; where its coordinates are held
-// under another identifier, the change that holds them is (D-5, decision 126).
+// A change rejected at step 4 or 5 below was admitted: it has a row in the log, holding what the
+// change says, as the site's own build writes it (R-5, decision 145; a publication rejected for its text
+// keeps the payload that came, R-9), with that disposition, and is a change of its stream as any other.
+// The cursor and the watermark pass it, it is acknowledged, pruned and served, and the site that
+// receives it judges it for itself. A change turned away at admission has no row in the log and is not
+// served; where its coordinates are held under another identifier, the change that holds them is (D-5,
+// decision 126).
 //
 // An admitted change is judged in this fixed order, and the first that applies decides:
 //

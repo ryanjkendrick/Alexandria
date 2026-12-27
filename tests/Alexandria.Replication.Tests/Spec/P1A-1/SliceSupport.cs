@@ -81,10 +81,22 @@ internal static class Subjects
     public const string ServedSetNotNeeded = "P1A-1/served-set-not-needed";
 
     /// <summary>
-    /// Of the follow-up (decision 144): a purge of one page a message cites after a purge of another, where C-190 speaks of
-    /// one page.
+    /// What C-190 says of the pruning of a second creation that comes redacted (decision 145), which the product has to build;
+    /// the rest of the case it did already.
     /// </summary>
-    public const string PurgesInTurn = "P1A-1/purges-in-turn";
+    public const string RedactedSecondCreation = "P1A-1/redacted-second-creation";
+
+    /// <summary>
+    /// Of the follow-up (decision 145): what an answer to the read-only incarnation call says of the peer's incarnations, as a
+    /// completion and an enabling take it in, where C-192 does not say.
+    /// </summary>
+    public const string PeersIncarnationsOfAnAnswer = "P1A-1/peers-incarnations-of-an-answer";
+
+    /// <summary>
+    /// As <see cref="PeersIncarnationsOfAnAnswer"/>: what the product did already, the site's own incarnations above all, which
+    /// an enabling and a completion that adopt nothing leave to the next exchange. No case says it of an enabling.
+    /// </summary>
+    public const string IncarnationsOfAnAnswerHeld = "P1A-1/incarnations-of-an-answer-held";
 
     /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see

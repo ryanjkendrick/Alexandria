@@ -3,12 +3,13 @@ using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+using static Alexandria.Replication.Tests.Spec.P1A_1.AnswerToTheCallTests;
 using static Alexandria.Replication.Tests.Spec.P1A_1.RefusedCompletionTests;
 using static Alexandria.Replication.Tests.Spec.P1A_1.StoppedRestoreTests;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
 
-// C-185 to C-187 (K-4, T-5, I-6, I-8, I-9, I-10, K-2; decision 143): what a peer last answered is recorded also where the
+// C-185 to C-187 (K-4, T-5, I-5, I-6, I-8, I-9, I-10, K-2; decisions 143 and 145): what a peer last answered is recorded also where the
 // instance adopts nothing, stops or is retired, and an instance that stops as gone back ends its alert of a refusal. What
 // an instance in maintenance has recorded is read from a backup of it, restored isolated with the peer out of reach.
 public sealed class LastAnswerTests
@@ -101,6 +102,49 @@ public sealed class LastAnswerTests
         Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
     }
 
+    // B hears of two instances of A's later than the restore: of the first before a pull tells the restore that it is
+    // retired, and of the second after that. A completion is answered in between, so that the next one asks only where its
+    // mark is still pending; in the second history none is.
+    // Catches: a retired restore that adopts afresh because an answer names an incarnation later than the one that retired
+    // it, or that merges what the answer says of its site.
+    [CaseTheory("C-186", "I-6", "I-8", "I-5", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C186_a_restore_that_a_pull_has_told_it_is_retired_stays_retired_whatever_later_incarnation_an_answer_names(bool answeredBefore)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var a2 = await PendingAssertReplaying(w, backup);
+        var incarnation = (await w.Replication(a2)).CurrentIncarnation;
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        await InstanceBesideHeardOfBy(w, backup, w.B);
+        await w.Heal(a2, w.B);
+        (await w.Handshake(a2, w.B)).AssertPullerFenced();
+        if (answeredBefore)
+        {
+            await CompleteAssertRetired(w, a2);
+        }
+
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        await w.Cut(a2, w.B);
+        var later = await InstanceBesideHeardOfBy(w, backup, w.B);
+        await w.Heal(a2, w.B);
+
+        await CompleteAssertRetired(w, a2);
+        await CompleteAssertRetired(w, a2);
+
+        var after = await w.Replication(a2);
+        Assert.Equal((incarnation, false), (after.CurrentIncarnation, after.IncarnationOf(incarnation)?.IsCurrent));
+        Assert.Null(after.IncarnationOf(later));
+
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.True((await w.Replication(a2)).IncarnationOf(later)?.IsCurrent, "I-5: it learns of the later instance in its next exchange.");
+        await CompleteAssertRetired(w, a2);
+        Assert.Equal(incarnation, (await w.Replication(a2)).CurrentIncarnation);
+    }
+
     private static async Task CompleteAssertRetired(SpecWorld w, SiteRef instance)
     {
         var report = await w.Act(new CompleteRestore(instance));
@@ -175,6 +219,146 @@ public sealed class LastAnswerTests
 
         Assert.Null(adopted.Refusal);
         Assert.NotEqual(incarnation, (await w.Replication(a2)).CurrentIncarnation);
+    }
+
+    // As above, and B is out of reach when the restore is completed again.
+    // Catches: the refusal remembered, so that the restore stays shut for as long as its peer is out of reach, against what
+    // the operator has acknowledged; the fence lost because the last answer ended the alert.
+    [CaseFact("C-186", "I-6", "K-4", "T-5", Phase = "1A")]
+    public async Task C186_a_completion_that_reaches_nobody_after_one_refused_at_its_fresh_adoption_opens_degraded_under_the_fence()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        var (a2, _, _) = await RefusedAtItsFreshAdoption(w, backup);
+        await w.Cut(a2, w.B);
+        await w.Clock(a2, new ClockStep.JumpWallClock(-TenMinutes));
+
+        var opened = await w.Act(new CompleteRestore(a2));
+
+        Assert.Equal((RestoreStep.OpenDegraded, null), (opened.Step, opened.Refusal));
+        Assert.Equal(SiteMode.OpenDegraded, (await w.Replication(a2)).Mode);
+        await AssertFenced(w, a2);
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+    }
+
+    // B never deregistered A, so no fence stands. In the second history the clock is put right only once the restore is
+    // open.
+    // Catches: what the restore writes while it is open lost, because it is retired when it meets its peer again: refused at
+    // the fence that the peer knew, or never pulled.
+    [CaseTheory("C-186", "I-6", "I-8", "T-5", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C186_what_a_restore_writes_that_opened_so_is_held_by_its_peer_once_it_has_pulled_from_it_though_the_restore_is_retired(bool clockRightFirst)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (a2, incarnation, _) = await RefusedAtItsFreshAdoption(w, await w.TakeBackup(w.A));
+        await w.Cut(a2, w.B);
+        if (clockRightFirst)
+        {
+            await w.Clock(a2, new ClockStep.JumpWallClock(-TenMinutes));
+        }
+
+        Assert.Equal(RestoreStep.OpenDegraded, (await w.Act(new CompleteRestore(a2))).Step);
+
+        if (!clockRightFirst)
+        {
+            (await w.Act(new CreateProject(a2, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockJumped);
+            await w.Clock(a2, new ClockStep.JumpWallClock(-TenMinutes));
+        }
+
+        Assert.Equal(incarnation, (await w.Replication(a2)).CurrentIncarnation);
+        var written = await w.ActAssertCommitted(new CreateProject(a2, w.Admin, "degraded", "Written while degraded"));
+        var project = written.Value;
+        await w.Heal(a2, w.B);
+
+        (await w.Handshake(a2, w.B)).AssertPullerFenced();
+
+        (await w.Act(new CreateProject(a2, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.IncarnationRetired);
+        Assert.False((await w.Registers(w.B)).Projects.ContainsKey(project.Id), "B has not pulled from the restore yet.");
+
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.True((await w.Registers(w.B)).Projects.ContainsKey(project.Id), "I-8: B holds what the restore wrote before it was retired.");
+    }
+
+    // Catches: the site's own incarnations merged from the answer though nothing was adopted on it, which would retire the
+    // one that the next completion is to replace and shut the restore for good for a wrong clock.
+    [CaseFact("C-186", "I-5", "I-6", "T-5", Phase = "1A")]
+    public async Task C186_a_completion_refused_at_its_fresh_adoption_learns_nothing_of_the_sites_own_incarnations_and_the_next_adoption_does()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (a2, incarnation, later) = await RefusedAtItsFreshAdoption(w, await w.TakeBackup(w.A));
+
+        var refused = await w.Replication(a2);
+        Assert.Null(refused.IncarnationOf(later));
+        Assert.True(refused.IncarnationOf(incarnation)?.IsCurrent, "I-5: the restore's incarnation is judged as if the answer were merged, and is not retired.");
+
+        await w.Clock(a2, new ClockStep.JumpWallClock(-TenMinutes));
+        Assert.Null((await w.Act(new CompleteRestore(a2))).Refusal);
+
+        var adopted = await w.Replication(a2);
+        Assert.Equal((false, false), (adopted.IncarnationOf(incarnation)?.IsCurrent, adopted.IncarnationOf(later)?.IsCurrent));
+        Assert.True(adopted.IncarnationOf(adopted.CurrentIncarnation)?.IsCurrent);
+        Assert.DoesNotContain(adopted.CurrentIncarnation, new[] { incarnation, later });
+    }
+
+    // Catches: the adoption that was refused attempted again after a pull has retired the incarnation it was to replace; the
+    // restore opened degraded, or adopted, when its peer is out of reach.
+    [CaseTheory("C-186", "I-6", "I-8", "T-5", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C186_a_restore_refused_at_its_fresh_adoption_and_then_told_by_a_pull_that_it_is_retired_stays_retired(bool clockRightFirst)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (a2, incarnation, _) = await RefusedAtItsFreshAdoption(w, await w.TakeBackup(w.A));
+        if (clockRightFirst)
+        {
+            await w.Clock(a2, new ClockStep.JumpWallClock(-TenMinutes));
+        }
+
+        (await w.Handshake(a2, w.B)).AssertPullerFenced();
+        if (!clockRightFirst)
+        {
+            await w.Clock(a2, new ClockStep.JumpWallClock(-TenMinutes));
+        }
+
+        await CompleteAssertRetired(w, a2);
+        await CompleteAssertRetired(w, a2);
+        await w.Cut(a2, w.B);
+        await CompleteAssertRetired(w, a2);
+
+        var after = await w.Replication(a2);
+        Assert.Equal((incarnation, false), (after.CurrentIncarnation, after.IncarnationOf(incarnation)?.IsCurrent));
+        Assert.Equal(SiteMode.Maintenance, after.Mode);
+    }
+
+    /// <summary>
+    /// A restore of the backup that adopted while B was out of reach, with the operator's acknowledgement of a degraded
+    /// opening, whose completion B then answered with a later incarnation of A's and whose wall clock had jumped ahead. B is
+    /// in reach and the clock is still ahead. Gives the incarnation it keeps and the later one, whose instance has stopped.
+    /// </summary>
+    private static async Task<(SiteRef Instance, IncarnationId Own, IncarnationId Later)> RefusedAtItsFreshAdoption(SpecWorld w, BackupRef backup)
+    {
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted, $"the restore to have adopted and be interrupted ({restored.Step})");
+        var a2 = restored.Instance;
+        var own = (await w.Replication(a2)).CurrentIncarnation;
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        var later = await InstanceBesideHeardOfBy(w, backup, w.B);
+        await w.Clock(a2, new ClockStep.JumpWallClock(TenMinutes));
+        await w.Heal(a2, w.B);
+        var refused = await w.Act(new CompleteRestore(a2));
+        Assert.Equal((RestoreStep.Replaying, ReadOnlyReason.ClockJumped), (refused.Step, refused.Refusal?.ReadOnlyReason));
+        Assert.Equal(own, (await w.Replication(a2)).CurrentIncarnation);
+        return (a2, own, later);
     }
 
     // ---- C-187: a stop as gone back ends the alert, and an enabling refused as not registered ----------

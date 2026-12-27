@@ -224,6 +224,50 @@ public sealed class StoppedRestoreTests
         }
     }
 
+    /// <summary>Why a completion of a restore that was interrupted before its replay leaves it at its replay.</summary>
+    public enum Waits
+    {
+        ForItsPeer,
+        ForItsMark,
+        ForItsClock,
+    }
+
+    // The contract has a completion that does not open the restore report that it replays, with or without a refusal, and
+    // has the restore show where it stands. The last history is that of C-186: B's answer names a later instance of A's, and
+    // the restore's wall clock has jumped.
+    // Catches: the step of the interruption shown still, after a completion that has reported another.
+    [SubjectTheory(Subjects.StoppedRestoreHeld, "I-6", "145")]
+    [InlineData(Waits.ForItsPeer)]
+    [InlineData(Waits.ForItsMark)]
+    [InlineData(Waits.ForItsClock)]
+    public async Task A_restore_interrupted_before_its_replay_shows_the_step_that_its_completion_reports(Waits waits)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "since", "Since the backup"));
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        var a2 = restored.Instance;
+        AssertSetup((restored.Step, (await w.Replication(a2)).RestoreStep) == (RestoreStep.Adopted, RestoreStep.Adopted), "the restore to have adopted and be interrupted");
+        if (waits == Waits.ForItsClock)
+        {
+            await w.Elapse(TimeSpan.FromMinutes(1));
+            await AnswerToTheCallTests.InstanceBesideHeardOfBy(w, backup, w.B);
+            await w.Clock(a2, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(10)));
+        }
+
+        if (waits != Waits.ForItsPeer)
+        {
+            await w.Heal(a2, w.B);
+        }
+
+        var report = await w.Act(new CompleteRestore(a2));
+
+        Assert.Equal((RestoreStep.Replaying, waits == Waits.ForItsClock ? ReadOnlyReason.ClockJumped : null), (report.Step, report.Refusal?.ReadOnlyReason));
+        Assert.Equal(RestoreStep.Replaying, (await w.Replication(a2)).RestoreStep);
+    }
+
     /// <summary>A backup of A, a project A wrote after it that B has pruned, and B as it was before it pruned.</summary>
     internal static async Task<(BackupRef Backup, BackupRef BeforePruning)> PrunedAtB(SpecWorld w)
     {

@@ -8,7 +8,7 @@ using static Alexandria.Replication.Tests.Spec.P1A_1.Forging;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
 
-// C-190 (X-2, X-5, X-7, R-5, D-5; decision 144): what a purge takes out of a message it takes out of every change of a
+// C-190 (X-2, X-5, X-7, R-5, D-5; decisions 144 and 145): what a purge takes out of a message it takes out of every change of a
 // message that a log or a buffer holds, a rejected second write included, and it leaves the site's judgement of the change
 // as it was. A writes the message, which cites a revision of each of two pages, so both are its prompt sources too, and a
 // second write to it is put in A's stream in the place of a label's creation.
@@ -166,9 +166,10 @@ public sealed class MessageSecondWriteTests
         await w.AssertFreshOk(a2, w.B);
     }
 
-    // The same after a retention purge: the text goes from what the origin is served, and the message keeps its own. Which
-    // name the form has before the purge is held is open (decision 144), so the text is asserted and not the name.
-    // Catches: a blank quoted text taken from a faulty change into the message or its creation.
+    // The same after a retention purge: the text goes from what the origin is served, and the message keeps its own. A blank
+    // text is not marked as a redaction is, so until the origin holds the purge the change is one that came whole.
+    // Catches: a blank quoted text taken from a faulty change into the message or its creation; a form shown that the site
+    // can know only of a purge it does not hold, or not shown once it holds it.
     [CaseFact("C-190", "X-5", "D-5", "R-5", Phase = "1A")]
     public async Task C190_the_restored_origin_is_served_its_second_write_without_the_quoted_text_of_a_page_purged_by_retention()
     {
@@ -187,8 +188,40 @@ public sealed class MessageSecondWriteTests
         Assert.DoesNotContain(m.Page.Id, (await w.Registers(a2)).PurgeSet.Keys);
         await AssertPassed(w, a2, second);
         Assert.Equal((true, false, true), await Holds(w, a2, second, m));
+        Assert.Equal(StoredForm.Whole, (await w.StoredChange(a2, second))?.Form);
         await AssertWhole(w, a2, m.Creation, m);
         Assert.Equal(m.Written, (await w.Registers(a2)).Messages[m.Message.Id]);
+
+        await w.CompleteAssertOpen(a2, w.B);
+
+        await AssertBlankedOfThePage(w, a2, m.Creation, m);
+        await AssertBlankedOfThePage(w, a2, second, m);
+        Assert.Equal(WithoutTheQuotedTextOfThePage(m), (await w.Registers(a2)).Messages[m.Message.Id]);
+        await w.AssertFreshOk(a2, w.B);
+    }
+
+    // Here the backup is from before the message, so its creation comes without the quoted text too.
+    // Catches: the form of the creation told by whether a quoted text is blank and not by the purge.
+    [CaseFact("C-190", "X-5", Phase = "1A")]
+    public async Task C190_the_restored_origin_shows_a_creation_that_came_without_the_quoted_text_as_whole_until_it_holds_the_purge()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var m = await MessageAssertCommitted(w);
+        var second = await SecondWriteAssertLogged(w, w.A, m);
+        await AssertDueForRetention(w, m);
+        Assert.Contains(m.Page, (await w.RunJob(w.B, SiteJob.Retention)).PurgesIssued);
+        var a2 = await RestoreAssertStoppedBeforeReplay(w, backup);
+
+        await w.PullThrough(a2, w.B, second);
+
+        Assert.DoesNotContain(m.Page.Id, (await w.Registers(a2)).PurgeSet.Keys);
+        foreach (var change in new[] { m.Creation, second })
+        {
+            Assert.Equal((true, false, true), await Holds(w, a2, change, m));
+            Assert.Equal(StoredForm.Whole, (await w.StoredChange(a2, change))?.Form);
+        }
 
         await w.CompleteAssertOpen(a2, w.B);
 
@@ -203,7 +236,7 @@ public sealed class MessageSecondWriteTests
     // B has expunged the page and A has not heard of it, so the second write leaves A whole; or A has heard, and it leaves A
     // redacted.
     // Catches: the text stored because the change was going to be rejected anyway.
-    [CaseTheory("C-190", "X-7", "R-5", Phase = "1A")]
+    [CaseTheory("C-190", "X-2", "X-7", "R-5", Phase = "1A")]
     [InlineData(Came.InTheStream, true)]
     [InlineData(Came.InTheStream, false)]
     [InlineData(Came.OutOfTheStream, true)]
@@ -239,7 +272,7 @@ public sealed class MessageSecondWriteTests
     }
 
     // Catches: a rejected change stored as it came once the message has lost its quoted text.
-    [CaseFact("C-190", "X-5", "R-5", Phase = "1A")]
+    [CaseFact("C-190", "X-2", "X-5", "R-5", Phase = "1A")]
     public async Task C190_a_second_write_that_arrives_after_a_retention_purge_is_stored_without_the_quoted_text_and_rejected()
     {
         await using var w = await SpecWorld.TwoSites();
@@ -339,17 +372,17 @@ public sealed class MessageSecondWriteTests
         ByExpunge,
     }
 
-    // The case speaks of one page. Here retention purges the first page the message cites, and the second is purged after
+    // Retention purges the first page the message cites, and the second is purged after
     // it, both at B, which received the second write and rejected it. A, whose own the second write is, receives the two
     // purges in one pull or in two.
     // Catches: a change passed over by a purge because an earlier one has given it a form already, so that the quoted text
     // of the second page, or after an expunge the content, stays in the log.
-    [SubjectTheory(Subjects.PurgesInTurn, "X-5", "X-7", "R-5", "144")]
+    [CaseTheory("C-190", "X-5", "X-7", "R-5", Phase = "1A")]
     [InlineData(Then.ByRetention, true)]
     [InlineData(Then.ByRetention, false)]
     [InlineData(Then.ByExpunge, true)]
     [InlineData(Then.ByExpunge, false)]
-    public async Task A_purge_of_a_second_cited_page_reaches_the_changes_of_a_message_that_an_earlier_purge_has_blanked(Then then, bool inOnePull)
+    public async Task C190_a_purge_of_a_second_cited_page_reaches_the_changes_of_a_message_that_an_earlier_purge_has_blanked(Then then, bool inOnePull)
     {
         await using var w = await SpecWorld.TwoSites();
         var m = await MessageAssertCommitted(w);
@@ -507,6 +540,84 @@ public sealed class MessageSecondWriteTests
         var alert = Assert.Single((await w.Report(w.B)).AssertAlertActive(AlertKind.RedactionWithoutExpunge));
         Assert.Equal([m.Creation], alert.Changes);
         Assert.Contains(m.Message, alert.Subjects);
+    }
+
+    // ---- A second creation of the message that comes redacted ---------------------------------------------
+
+    // Catches: a second creation taken for the message's own because it is a creation too, so that it redacts the message,
+    // or is reported as a redaction that no expunge accounts for.
+    [CaseFact("C-190", "X-7", "D-7", "D-10", Phase = "1A")]
+    public async Task C190_a_second_creation_that_comes_redacted_at_other_coordinates_is_rejected_and_redacts_and_reports_nothing()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (m, b, forged) = await RedactedSecondCreationAssertRejected(w);
+
+        await w.Cut(w.A, b);
+        await w.Elapse(PastTheBound);
+
+        await AssertHeldWholeWithoutAnExpunge(w, b, m);
+        await AssertRejectedAndReported(w, b, forged, ChangeDisposition.Rejected(RejectionReason.Fault), "the redacted second creation");
+        (await w.Report(b)).AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+
+        await w.Heal(w.A, b);
+        await w.Pull(b, w.A);
+
+        Assert.Equal(Redacted(m.Written), (await w.Registers(b)).Messages[m.Message.Id]);
+        (await w.Disposition(b, forged)).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault), "the redacted second creation, after the expunge");
+        await AssertNothingLeft(w, m);
+    }
+
+    // A asks B, and so acknowledges its own changes to it, but B hears no more from A. The hold of K-1 is of the creation
+    // that the message's row records, and that one came whole.
+    // Catches: a change kept for good because it is a creation in the redacted form, whichever message it belongs to.
+    [SubjectFact(Subjects.RedactedSecondCreation, "K-1", "X-7", "145")]
+    public async Task A_second_creation_that_comes_redacted_at_other_coordinates_is_pruned_as_any_other_change()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (m, b, forged) = await RedactedSecondCreationAssertRejected(w);
+        await w.Elapse(PastRetention);
+        await w.Handshake(w.A, b);
+        await AssertHeldWholeWithoutAnExpunge(w, b, m);
+
+        var pruned = (await w.RunJob(b, SiteJob.ChangeLogPruning)).ChangesPruned;
+
+        Assert.Contains(forged, pruned);
+        Assert.Null(await w.StoredChange(b, forged));
+        await AssertHeldWholeWithoutAnExpunge(w, b, m);
+    }
+
+    /// <summary>
+    /// B was seeded from A, so it holds the message whole and no copy of its creation. A then logged another change,
+    /// expunged the page, and had the redacted creation put in the place of that change, which B has received; it has not
+    /// received the expunge, which follows it.
+    /// </summary>
+    private static async Task<(Answer Message, SiteRef B, ChangeRef Forged)> RedactedSecondCreationAssertRejected(SpecWorld w)
+    {
+        var m = await MessageAssertCommitted(w, reached: false);
+        var seeded = await w.SeedFrom(w.A, w.B);
+        AssertSetup(seeded.Step == RestoreStep.Open, $"the seeded B to open ({seeded.Step})");
+        var b = seeded.Instance;
+        AssertSetup(await w.StoredChange(b, m.Creation) is null, "B to hold no copy of the creation");
+        var forged = await LabelAssertCommitted(w, w.A, $"second creation of {m.Message.Id}");
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(m.Page), "removed"));
+        AssertSetup((await w.StoredChange(w.A, m.Creation))?.Form == StoredForm.Redacted, "A to hold the creation redacted");
+        await w.Act(new ForgeInLog(w.A, forged, m.Creation, new Forgery.OtherCoordinates()));
+
+        (await w.PullThrough(b, w.A, forged)).Got(forged).AssertDisposition(ChangeDisposition.Rejected(RejectionReason.Fault), "the redacted second creation");
+
+        var stored = await w.StoredChange(b, forged);
+        Assert.Equal(StoredForm.Redacted, stored?.Form);
+        Assert.Equal((m.Message.Id, OperationKind.Create), (stored!.Envelope.EntityId, stored.Envelope.Operation));
+        await AssertPassed(w, b, forged);
+        await AssertHeldWholeWithoutAnExpunge(w, b, m);
+        return (m, b, forged);
+    }
+
+    private static async Task AssertHeldWholeWithoutAnExpunge(SpecWorld w, SiteRef site, Answer m)
+    {
+        var registers = await w.Registers(site);
+        Assert.DoesNotContain(m.Page.Id, registers.PurgeSet.Keys);
+        Assert.Equal(m.Written, registers.Messages[m.Message.Id]);
     }
 
     // ---- Helpers ---------------------------------------------------------------------------------------

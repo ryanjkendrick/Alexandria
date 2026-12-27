@@ -120,7 +120,12 @@ public enum StoredForm
     /// <summary>A message's change in the redacted form, after an expunge of a source it drew on (X-7).</summary>
     Redacted,
 
-    /// <summary>A message's change whose citations' quoted text is blank, its source purged without an expunge (X-5).</summary>
+    /// <summary>
+    /// A message's change with the quoted text of a citation blank, whose source is purged without an expunge, at a site that
+    /// holds that purge (X-5). A redaction is marked in the message and a blank text is not: a site that is served the change
+    /// so before the purge reaches it cannot tell it from one whose citation was written without a text, and shows it as
+    /// <see cref="Whole"/> until it holds the purge (decision 145).
+    /// </summary>
     QuotedTextBlanked,
 }
 
