@@ -145,6 +145,25 @@ public sealed class OlderInstanceGivesNoMarkModelTests
         Assert.Equal(before, after.HighWaterMark);
     }
 
+    // I-6 with C-143's history. A#1 gave B#3's mark, and B#3 learns in its first exchange with A#2 that A#1 is an older instance: the mark is pending again, and what A#2 then says of A#1's
+    // stream, that it holds another change there, moves none. A completion takes the mark from A#2, the next exchange lets it fall, and the restore does not replay for good.
+    [RuleFact("I-6", "I-7", "I-10")]
+    public async Task I6_a_restore_whose_mark_is_pending_again_opens_once_that_of_the_newer_instance_has_fallen()
+    {
+        await using var w = await World(registered: true, settled: false);
+        var h = await Spec.P1A_0.ConcludesNothingTests.SeededThenPeerPutBackAndBothRestored(w);
+
+        (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
+        Assert.Empty((await w.Replication(h.RestoredB)).HighWaterMark);
+
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(h.RestoredB))).Step);
+        Assert.True((await w.Replication(h.RestoredB)).HighWaterMark[h.StreamA] > h.Seeded, "The mark is as A#2 reports the stream.");
+
+        (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(h.Seeded, (await w.Replication(h.RestoredB)).HighWaterMark[h.StreamA]);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(h.RestoredB))).Step);
+    }
+
     // I-6, K-4, I-5: "To an enabling after an isolated restore its answer is no answer: unless it shows that the site has gone back (I-10), the enabling records nothing and the site stays
     // open isolated"; "it ends no alert and registers nothing". Nor is the counter stored (K-2). B#2 then answers another enabling, which goes ahead.
     [RuleTheory("I-6", "K-4", "K-2", "I-5")]
@@ -315,12 +334,12 @@ public sealed class OlderInstanceGivesNoMarkModelTests
 
     // ---- Helpers ---------------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>Two sites that hold each other's rows; or, where they are not registered with each other, of which A holds no row of B's site.</summary>
-    private static async Task<SpecWorld> World(bool registered = true)
+    /// <summary>Two sites that hold each other's rows; or, where they are not registered with each other, of which A holds no row of B's site. The first have exchanged what they hold, unless a history wants it otherwise.</summary>
+    private static async Task<SpecWorld> World(bool registered = true, bool settled = true)
     {
         var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider())
             .CreateAsync(WorldSpec.TwoSites with { RegisterPeers = registered }, TestContext.Current.CancellationToken));
-        if (registered)
+        if (registered && settled)
         {
             await w.Settle();
         }
