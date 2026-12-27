@@ -356,16 +356,16 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    has received (rule I-10): an older instance of the peer, left running beside a newer one, is not
    enough, gives no high-water mark once the site knows it for one (rule I-6), and is best stopped
    or cut off before the restore begins. Where the peer's current incarnation is lost for good, the
-   restore is made again with the acknowledgement that the peer is out of reach, or the peer is
-   restored and its new instance answers. If the peer is **unreachable**, or refuses the restore as
-   not registered (rule K-4), the operator may open the site in **degraded** mode with replay
-   pending: with a fresh incarnation and last-writer-wins this is equivalent to an ordinary
-   partition and converges when the link returns, with the retired incarnation's fence rising at
-   that point to cover what the peer had received; only the pruned-history check (step 3) must still
-   pass before replication resumes. A restore that learns during its replay that its new incarnation
-   is already retired, because a later restore of the same site superseded it, does not open: it is
-   fenced (rule I-8), stays at its replay step refused as read-only, and completing it again answers
-   the same.
+   restore is made again, with the older instance stopped or cut off, and with the acknowledgement
+   that the peer is out of reach, or the peer is restored and its new instance answers. If the peer
+   is **unreachable**, or refuses the restore as not registered (rule K-4), the operator may open
+   the site in **degraded** mode with replay pending: with a fresh incarnation and last-writer-wins
+   this is equivalent to an ordinary partition and converges when the link returns, with the retired
+   incarnation's fence rising at that point to cover what the peer had received; only the
+   pruned-history check (step 3) must still pass before replication resumes. A restore that learns
+   during its replay that its new incarnation is already retired, because a later restore of the
+   same site superseded it, does not open: it is fenced (rule I-8), stays at its replay step refused
+   as read-only, and completing it again answers the same.
 
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
 through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
@@ -403,12 +403,12 @@ to be an older one (rule I-6): stop that instance, or cut it off, and enable onc
 in reach. Where the current one is lost for good, back the site up as it stands, since no earlier
 backup holds what was written while it was isolated, and restore that backup with `--rejoin` and the
 acknowledgement. An acknowledgement given with a restore without `--rejoin` counts for nothing, also
-at a later enable (rule I-6). The same restore is the way out for a site that was enabled and then
-waits for an instance that is lost. **A known limit:** an isolated site serves nothing, so two sites
-that are both open isolated cannot be enabled, each needing the other to answer; and two sites that
-are both rejoining wait on each other in the same way. The way out is to restore one of them with
-`--rejoin` and the acknowledgement that its peer is out of reach. A restore that waits for its peer
-should say why; the restore tool is to report it.
+at a later enable (rule I-6). A restore with `--rejoin` and the acknowledgement is also the way out
+for a site that was enabled and then waits for an instance that is lost. **A known limit:** an
+isolated site serves nothing, so two sites that are both open isolated cannot be enabled, each
+needing the other to answer; and two sites that are both rejoining wait on each other in the same
+way. The way out is to restore one of them with `--rejoin` and the acknowledgement that its peer is
+out of reach. A restore that waits for its peer should say why; the restore tool is to report it.
 
 A restore that could not reach its peer at step 2 adopted its incarnation without merging the peer's
 HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call. If the
