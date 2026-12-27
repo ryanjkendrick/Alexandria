@@ -2604,6 +2604,25 @@ The patches and their lines are no part of this change, as before.
 same state, and that is a schedule the model has. So the known finding's history is clean with the fault in, and so are 60 other seeds of the same race. No history can show it: a pull that still has something to ask for finds the peer out of reach by the step that asks.
 `StoppedInstanceTests.A_pull_that_had_nothing_left_to_ask_for_answers_by_how_its_instance_stands` holds it, by reading.
 
+### Two older faults that decision 146 hid
+
+`I9-I7-a-restore-reads-only-a-credited-handshake` and `I29-I7-an-older-instances-pruned-stream-not-asked-for-stops-a-restore` were found by nothing on the product that follows decisions 146 and 147. Their patches apply, and the histories their lines named still reach the check: at
+`i7-older-instance-shows-the-peers-own-stream-pruned`, step 13, and `i7-older-instance-pruned-a-stream-not-asked-for`, step 12, a restore from a backup hears an instance that it knows for an older one. Since decision 146 (1) the check passes such an instance over before it looks at any stream. What I9 leaves
+out would do nothing there, and what I29 changes is not come to. With either fault in, both sides go on with the restore, as they should. A probe in a scratch copy showed it, one line written at each of the places the patches touch.
+
+**A seed is the exception**, and the rule stands there: what an older instance has pruned stops a seed where the stream is one that it is asked for (decision 148 (4)), and only there. No history had a seed whose exporter is an older instance and prunes something the mark asks for between the load and a
+handshake. Two have it now, and find both faults, whose patches are as they were:
+
+| Fault | Found by | What differs |
+|---|---|---|
+| I9 | `d148-what-an-older-exporter-has-pruned-of-its-own-stream-stops-its-seed`, step 15 | the model stops the seed at pruned history, the product goes on |
+| I29 | `d148-what-an-older-exporter-has-pruned-and-is-not-asked-for-stops-no-seed`, step 15 | the product stops the seed, the model takes the change from the current instance and opens |
+
+Each is clean and compared to its end without a fault, and each finds the one fault only. Such a seed takes its mark at its load, so the exporter has to answer that call and to prune after it; with the exporter out of reach the mark is what the seed itself carries, and nothing is wanted. A seed exported
+before B#2 was restored also lacks what B#2 wrote at its adoption, which B#1 has pruned as well and may be asked for; so the second history exports after it, and the label alone is pruned beyond the seed.
+
+The whole fuzzing project with them: 698 tests, all passed, 1,287 s, on SQLite and a shared machine. Neither fault was run against the whole fixed set again, nor through the faults script.
+
 ## The product follows decisions 146 and 147
 
 **Nothing is allowed for any more.** `ModelAhead.cs`, its tests and every use of it are gone, and the facts it listed are the histories' own. With that alone, over the whole fixed set, product and model
