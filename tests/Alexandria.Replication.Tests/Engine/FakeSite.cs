@@ -127,6 +127,15 @@ internal sealed class FakeSiteHost : ISiteHost
     /// <summary>The mode <see cref="Replication"/> reports while running.</summary>
     public SiteMode Mode { get; set; } = SiteMode.Open;
 
+    /// <summary>The restore step <see cref="Replication"/> reports.</summary>
+    public RestoreStep? Step { get; set; }
+
+    /// <summary>What a batch comes to where it is not completed; null lets it deliver.</summary>
+    public ExchangeResult? BatchResult { get; set; }
+
+    /// <summary>What the chunk-set step comes to; null leaves the outcome's default, as a host that does not say it.</summary>
+    public ExchangeResult? ChunkSetResult { get; set; }
+
     /// <summary>The peers reported as enabled; null is every other site.</summary>
     public IReadOnlyList<SiteId>? EnabledPeers { get; set; }
 
@@ -347,6 +356,11 @@ internal sealed class FakeSiteHost : ISiteHost
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
+        if (BatchResult is { } result)
+        {
+            return new BatchOutcome(result, ValueList<DeliveredChange>.Empty);
+        }
+
         if (fetch.StopAfterApplying is { } stop)
         {
             Note($"{Me} stops after applying {stop}");
@@ -376,7 +390,8 @@ internal sealed class FakeSiteHost : ISiteHost
     {
         Check(nameof(PullChunkSets));
         Note($"{Me} asks {responder.Peer} for chunk sets");
-        return Task.FromResult(new ChunkSetOutcome(ValueList<EntityRef>.Empty));
+        var outcome = new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+        return Task.FromResult(ChunkSetResult is { } result ? outcome with { Result = result } : outcome);
     }
 
     /// <summary>The fake's own loop for everything, built from its steps, as the product's must be.</summary>
@@ -496,6 +511,7 @@ internal sealed class FakeSiteHost : ISiteHost
         {
             Peers = new ValueList<PeerView>(peers.Select(p => new PeerView(p, PeerStatus.Enabled))),
             LastHlc = LastHlc,
+            RestoreStep = Step,
         });
     }
 

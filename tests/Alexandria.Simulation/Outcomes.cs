@@ -196,13 +196,24 @@ public sealed record DeliveredChange(ChangeRef Change, ChangeType Type)
 
 public enum ExchangeResult
 {
+    /// <summary>
+    /// The handshake was completed, and nothing after it failed or was refused at a puller that still takes part. What was
+    /// taken is in the report. It is the answer too where the pruned-history check stopped the puller, a restore or a seed
+    /// load, in that handshake or by another exchange since, whatever was then not asked for, was dropped or got no answer:
+    /// parts of a judging, changes or chunk sets. The puller says so in its step, <see cref="RestoreStep.PrunedHistory"/>,
+    /// and by its alert (I-9, X-4, decision 147). A refusal that the peer gives after the handshake is still the answer.
+    /// </summary>
     Completed,
 
     /// <summary>
     /// The link is down, either instance is stopped, the responder is in maintenance or opened
     /// isolated, the puller is opened isolated, or either has gone back (I-10). A responder that
     /// finds from the request that it has gone back stops before it serves anything and tells the
-    /// puller nothing: the puller finds it out of reach in that exchange too.
+    /// puller nothing: the puller finds it out of reach in that exchange too. A puller that has gone back by
+    /// the end of its pull answers this in every pull but the one in which it was found
+    /// (<see cref="GoneBack"/>), whatever that pull had completed, and where the peer refused it. So does a
+    /// restore or a seed load that has stopped at pruned history, in a pull whose handshake is answered after the
+    /// stop and in every later one, which asks nothing (I-9, decision 147).
     /// </summary>
     Unreachable,
 
