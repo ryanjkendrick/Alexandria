@@ -499,21 +499,26 @@ whatever calls it or delivers to it finds it out of reach; so does a restore or 
 pruned-history check has stopped, which can only be seeded or restored again. Of an exchange that
 was under way when it stopped, such a restore or seed load applies and records nothing more, but for
 a refusal that its peer gives it (K-2). An answer that it would itself have refused for the rule
-version (P-9) is dropped as any other is, since it judges none any more. An answer to a completion's
-call that was under way ends the alert of a refusal (K-4), and does nothing else, unless it shows
-that the instance has gone back (I-10). A pull whose handshake was completed answers as completed at
-such a restore or seed load, whatever was not asked for or was dropped because it had stopped: parts
-of the judging (X-4), changes or chunk sets (G-8). A refusal that the pull meets is still its
-answer. At an instance that has gone back while the pull was under way, the pull answers that, where
-its own answer showed it, and otherwise that the peer is out of reach, whatever was completed
-before. An instance opened isolated that the check refuses at its enabling stays opened isolated,
-and may be enabled again (K-2). Between loading a backup or a seed and adopting the new incarnation
-(I-1), a site makes no replicated write of any kind: no change, no audit event, no credential. What
-a restore has to record is written afterwards, under the new incarnation. A write made earlier would
-take the next sequence of the old incarnation, which the peer may already hold for a different
-change. The adoption itself is the first write of the new incarnation: it logs the creation of the
-site's own `Site` row where the loaded rows hold none, as at the first seed of a new site, and an
-update of that row otherwise.
+version (P-9) is dropped as any other is, since it judges no answer of an exchange any more. An
+answer to a completion's call that was under way ends the alert of a refusal (K-4), and does nothing
+else, unless it shows that the instance has gone back (I-10). Where the instance has stopped by the
+time a pull ends whose handshake was completed, the pull answers by that. Whether the instance has
+gone back is asked first, of a restore that had stopped before as well: the pull in which that was
+found ends there and answers so (I-10), and any other finds the peer out of reach, whatever was
+completed before and whatever its own answer shows, also where the peer refuses it. At a restore or
+seed load that the pruned-history check has stopped, by that handshake or by another exchange since,
+the pull answers as completed, whatever was not asked for, was dropped or got no answer: parts of
+the judging (X-4), changes or chunk sets (G-8); but a refusal that its peer gives it is recorded,
+and is its answer. A pull whose handshake is answered after that stop finds the peer out of reach,
+and so does every later one, which asks nothing: it is the instance that takes no part, and its step
+and its alert of pruned history say why. An instance opened isolated that the check refuses at its
+enabling stays opened isolated, and may be enabled again (K-2). Between loading a backup or a seed
+and adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
+audit event, no credential. What a restore has to record is written afterwards, under the new
+incarnation. A write made earlier would take the next sequence of the old incarnation, which the
+peer may already hold for a different change. The adoption itself is the first write of the new
+incarnation: it logs the creation of the site's own `Site` row where the loaded rows hold none, as
+at the first seed of a new site, and an update of that row otherwise.
 
 At an instance that has adopted its incarnation and is not open, setting a local password or a sign-in
 name at the console, with its audit event, is accepted through the refusal of maintenance, because a
@@ -608,20 +613,21 @@ An instance that has gone back stops for good. It refuses every write as read-on
 any other reason, and answers a completion and an enabling for that too, before any other reason. It
 takes part in no exchange, so that whatever calls it finds it out of reach, treats no peer as
 current (X-3), applies and records nothing of one that was under way when it stopped, a refusal
-included, gives no seed, purges, prunes and removes nothing by retention, ends its alert of a
-refusal as not registered or as deregistered (K-4), and raises an alert that stands and names the
-peer. It goes on serving readers. It tells the peer nothing, and its incarnation is not retired by
-this: the restore or seed that replaces it does that. What it wrote since it went back may exist
-nowhere else, and is carried over by hand. So is what it wrote before, where an older instance of
-the peer that still runs alone received it: the alert that stands is the notice of that loss too. A
-seed from the peer's current instance does not bring it, and the comparison may not show it again
-once the seed has replaced this instance. A restore that finds so of its loaded rows, an enabling
-after an isolated restore included, stops where it stands and does not open: before its adoption
-where the answer to the incarnation call shows it, so that it adopts nothing and refuses writes as
-not adopted (I-9), and in its replay otherwise; the remedy is a backup from before the instance went
-back, or a seed. The comparison comes before the pruned-history check (I-7), which judges whether to
-go on from rows that this one may show are wrong. The read-only incarnation call tells the side that
-answers nothing of what the caller has received, and judges nothing there.
+included (what the pull then answers, I-9), gives no seed, purges, prunes and removes nothing by
+retention, ends its alert of a refusal as not registered or as deregistered (K-4), and raises an
+alert that stands and names the peer. It goes on serving readers. It tells the peer nothing, and its
+incarnation is not retired by this: the restore or seed that replaces it does that. What it wrote
+since it went back may exist nowhere else, and is carried over by hand. So is what it wrote before,
+where an older instance of the peer that still runs alone received it: the alert that stands is the
+notice of that loss too. A seed from the peer's current instance does not bring it, and the
+comparison may not show it again once the seed has replaced this instance. A restore that finds so
+of its loaded rows, an enabling after an isolated restore included, stops where it stands and does
+not open: before its adoption where the answer to the incarnation call shows it, so that it adopts
+nothing and refuses writes as not adopted (I-9), and in its replay otherwise; the remedy is a backup
+from before the instance went back, or a seed. The comparison comes before the pruned-history check
+(I-7), which judges whether to go on from rows that this one may show are wrong. The read-only
+incarnation call tells the side that answers nothing of what the caller has received, and judges
+nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
