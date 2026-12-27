@@ -172,12 +172,21 @@ internal sealed class DirectSite : IAsyncDisposable
     /// Marks the instance as one that has gone back (I-10), as another transaction of it would, on a connection of its own: for a
     /// stop that comes between two steps of something else. It records the mark alone, and ends no alert.
     /// </summary>
-    public void HasGoneBack()
+    public void HasGoneBack() => Mark("\"GoneBack\" = TRUE");
+
+    /// <summary>
+    /// Marks the instance as a restore that the pruned-history check has stopped in its replay (I-7, I-9), in the same way and for the
+    /// same reason.
+    /// </summary>
+    public void HasStoppedAtPrunedHistory() =>
+        Mark("\"Mode\" = 'Maintenance', \"RestorePhase\" = 'Replaying', \"Loaded\" = 'Backup', \"PrunedHistory\" = TRUE");
+
+    private void Mark(string set)
     {
         using DbConnection connection = TestDatabases.OnPostgreSql ? new NpgsqlConnection(ConnectionString) : new SqliteConnection(ConnectionString);
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE \"SiteState\" SET \"GoneBack\" = TRUE";
+        command.CommandText = $"UPDATE \"SiteState\" SET {set}";
         Assert.Equal(1, command.ExecuteNonQuery());
     }
 
