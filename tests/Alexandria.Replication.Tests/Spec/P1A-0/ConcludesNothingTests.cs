@@ -9,7 +9,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_0;
 // request names, of a stream of its own site, and concludes nothing of it because it does not know the
 // puller as the peer's current incarnation, serves nothing of the stream and says that it holds another
 // change there. A restore told so by the peer's current incarnation, of a stream of the peer's own site,
-// lets its mark of that stream fall to what it has received itself, and opens; the peer is then found to
+// lets its mark of that stream fall to what it has received itself, and opens; a mark that is pending
+// has nothing to fall (I-6), so the restore has to have its mark first. The peer is then found to
 // have gone back once it holds the restored site's row. (2) A report of how far a side has received
 // gives every stream it holds changes of, whether or not it knows the stream's incarnation. An instance
 // that an older instance of its peer shows, on either side of an exchange, to have received more of a
@@ -29,8 +30,15 @@ public sealed class ConcludesNothingTests
     // same sequences; B#3 is restored from a backup of the seed and stopped before its replay, its mark of
     // A's first stream at A's head; A#2 is restored from a backup of A and opens degraded, holding no row
     // of site B. B#3's replay asks A#2 for A's first stream from the change the seed holds: A#2 holds
-    // another there and does not know B#3, so it says so and serves nothing of the stream. B#3's mark of
-    // that stream falls to what B#3 has received, and B#3 opens. A#2's first pull from B#3 brings B's row;
+    // another there and does not know B#3, so it says so and serves nothing of the stream. That exchange
+    // also tells B#3 that A#1, which gave its mark, is an older instance: the mark is pending again, and
+    // nothing falls (I-6, decision 146). The next completion takes the mark from A#2, whose head of the
+    // stream B#3 has not received, so B#3 goes on replaying; the next pull is told the same as the first,
+    // B#3's mark of that stream falls to what B#3 has received, and B#3 opens.
+    // Decision 146 changed this history. Where the case has it that A#2 is asked, the mark falls and the
+    // restore opens, with one exchange, the tests follow the rule: the completion that takes the mark, and
+    // the exchange in which it falls, come after that one.
+    // A#2's first pull from B#3 brings B's row;
     // at the next exchange, whichever side asks, B#3 shows A#2 another change of a stream of A's own site,
     // and A#2 has gone back: it stops and raises the alert that names B.
     [CaseTheory("C-143", "I-7", "I-10", Phase = "1A")]
@@ -41,13 +49,13 @@ public sealed class ConcludesNothingTests
         await using var w = await SpecWorld.TwoSites();
         var h = await SeededThenPeerPutBackAndBothRestored(w);
 
-        var replay = await w.Pull(h.RestoredB, h.RestoredA);
+        await PullAssertNothingOfStreamA(w, h);
+        Assert.Empty((await w.Replication(h.RestoredB)).HighWaterMark);
 
-        replay.AssertExchange(ExchangeResult.Completed);
-        Assert.DoesNotContain(replay.Delivered, d => d.Change.Coordinates.Stream == h.StreamA);
-        var atB = await w.Replication(h.RestoredB);
-        Assert.Equal(h.Seeded, atB.CursorOf(h.StreamA)?.Received);
-        Assert.Equal(h.Seeded, atB.HighWaterMark[h.StreamA]);
+        await CompleteAssertMarkTakenFromTheCurrentInstance(w, h);
+
+        await PullAssertNothingOfStreamA(w, h);
+        Assert.Equal(h.Seeded, (await w.Replication(h.RestoredB)).HighWaterMark[h.StreamA]);
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(h.RestoredB))).Step);
         await AssertNotGoneBack(w, h.RestoredB);
 
@@ -72,7 +80,9 @@ public sealed class ConcludesNothingTests
     }
 
     // Before the ruling the restore replayed for good: completed again, it does not wait on a mark that
-    // no exchange can bring, and its replay takes nothing of A's other history.
+    // no exchange can bring, and its replay takes nothing of A's other history. It is completed before
+    // any exchange too, on A#1's mark, which stands until A#2 is heard of. However often B#3 pulls before
+    // the completion that takes the mark from A#2, it needs that one, one pull and one more completion.
     [CaseFact("C-143", "I-7", "I-10", Phase = "1A")]
     public async Task C143_the_restore_takes_nothing_of_the_peers_other_history_and_does_not_replay_for_good()
     {
@@ -80,14 +90,33 @@ public sealed class ConcludesNothingTests
         var h = await SeededThenPeerPutBackAndBothRestored(w);
 
         Assert.NotEqual(RestoreStep.Open, (await w.Act(new CompleteRestore(h.RestoredB))).Step);
-        (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
-        (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
+        await PullAssertNothingOfStreamA(w, h);
+        await PullAssertNothingOfStreamA(w, h);
+        await CompleteAssertMarkTakenFromTheCurrentInstance(w, h);
+        await PullAssertNothingOfStreamA(w, h);
 
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(h.RestoredB))).Step);
         var projects = (await w.Registers(h.RestoredB)).Projects;
         Assert.True(projects.ContainsKey(h.SeededProject.Id), "B#3 holds what the seed held of A's stream.");
         Assert.All(h.Other, p => Assert.False(projects.ContainsKey(p.Id), "I-10: nothing of A's other history reaches B#3."));
         (await w.Report(h.RestoredB)).AssertNoActiveAlert(AlertKind.GoneBack);
+    }
+
+    /// <summary>B#3 pulls from A#2, which serves nothing of A's first stream: B#3 has received no more of it than the seed held.</summary>
+    private static async Task PullAssertNothingOfStreamA(SpecWorld w, SeededHistory h)
+    {
+        var replay = (await w.Pull(h.RestoredB, h.RestoredA)).AssertExchange(ExchangeResult.Completed);
+        Assert.DoesNotContain(replay.Delivered, d => d.Change.Coordinates.Stream == h.StreamA);
+        Assert.Equal(h.Seeded, (await w.Replication(h.RestoredB)).CursorOf(h.StreamA)?.Received);
+    }
+
+    /// <summary>I-6: the completion that finds the mark pending asks A#2, whose head is then the mark of A's first stream, and the restore goes on replaying.</summary>
+    private static async Task CompleteAssertMarkTakenFromTheCurrentInstance(SpecWorld w, SeededHistory h)
+    {
+        var completed = await w.Act(new CompleteRestore(h.RestoredB));
+
+        Assert.Equal((RestoreStep.Replaying, null), (completed.Step, completed.Refusal));
+        Assert.Equal(h.Head, (await w.Replication(h.RestoredB)).HighWaterMark[h.StreamA]);
     }
 
     // ---- C-144 -----------------------------------------------------------------------------------
