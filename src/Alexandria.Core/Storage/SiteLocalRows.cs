@@ -290,7 +290,10 @@ public sealed record SiteStateRow
     /// </summary>
     public bool Rejoin { get; init; }
 
-    /// <summary>For a restore that rejoins: the operator's acknowledgement to open degraded if the peer cannot be reached (I-6).</summary>
+    /// <summary>
+    /// For a restore whose load rejoins: the operator's acknowledgement to open degraded if the peer cannot be reached
+    /// (I-6). A load that does not rejoin records it as not given, and an enabling leaves it so (decision 148).
+    /// </summary>
     public bool OpenDegradedIfUnreachable { get; init; }
 
     /// <summary>
