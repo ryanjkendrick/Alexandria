@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index dd4d468..dbd8d40 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1160,8 +1160,7 @@ public sealed partial class SiteService
+ 
+             // I-7 (decision 149): of two attempts at a seed's adoption it is chance which is answered first, and the
+             // first adopts whatever its exporter has pruned. The next handshake that shows the same stops the seed.
+-            var stops = state.Loaded != LoadKind.Seed
+-                && await ReplayNeedsWhatIsPruned(writer, state, counter, self, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
++            var stops = false;
+             if (!stops)
+             {
+                 await MergeOtherSites(writer, counter, self, call, cancellationToken);
