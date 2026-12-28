@@ -3,7 +3,7 @@ using Alexandria.Simulation;
 namespace Alexandria.Fuzzing;
 
 /// <summary>
-/// What a history meets of decisions 146 to 148: an older instance of the peer that answers a restore, and a pull whose instance stops, or is refused, after its handshake. Counted from what a step
+/// What a history meets of decisions 146 to 149: an older instance of the peer that answers a restore, and a pull whose instance stops, or is refused, after its handshake. Counted from what a step
 /// answered and what the instances show before and after it, at a step of its own or in a race; a pull inside a settle or a convergence point is not looked for. The two
 /// of decision 148 are counted by the world at every command (<see cref="WorldRun.EnabledAfterAnAcknowledgedIsolatedLoad"/>). None of it is a check.
 /// </summary>
@@ -39,6 +39,12 @@ public static partial class Oracle
     /// </summary>
     public const string ReplaysOnTheAcknowledgementOfAnIsolatedLoad = "I-6 a completion that the acknowledgement of an isolated load opens nothing for";
 
+    /// <summary>I-9 (decision 149 (1)): a pull whose handshake was refused, by the peer or by its own instance for the rule version, in a race in which its instance went back.</summary>
+    public const string RefusedAsItsInstanceGoesBack = "I-9 a pull refused at its handshake beside the exchange that finds its instance gone back";
+
+    /// <summary>I-7 (decision 149 (3)): the load of a seed adopted, though an instance of its exporter's site that runs has pruned the next change that the seed lacks of a stream of its mark.</summary>
+    public const string AdoptedThoughItsExporterHasPruned = "I-7 a seed adopted though its exporter has pruned what it needs";
+
     private sealed partial class Lockstep
     {
         /// <summary>How the puller of a step stands before it.</summary>
@@ -61,6 +67,23 @@ public static partial class Oracle
             if (result is { Action: EnableReplication, Outcome: RestoreReport { PeerCall: ExchangeResult.OlderInstanceAlone } })
             {
                 coverage.Count(EnabledByAnOlderInstanceAlone);
+            }
+
+            if (result is { Action: SeedSite, Outcome: RestoreReport { Step: RestoreStep.Adopted, Refusal: null } seeded } && await IsPrunedOfItsMark(world, seeded.Instance))
+            {
+                coverage.Count(AdoptedThoughItsExporterHasPruned);
+            }
+
+            if (result.Outcome is RaceOutcome)
+            {
+                foreach (var refused in Inner(result.Outcome).OfType<DeliveryReport>())
+                {
+                    if (refused is { Delivered.Count: 0, Result: ExchangeResult.RefusedDeregistered or ExchangeResult.NotRegistered or ExchangeResult.RefusedRuleVersion }
+                        && Inner(result.Outcome).OfType<DeliveryReport>().Any(p => p.Result == ExchangeResult.GoneBack && p.Puller == refused.Puller))
+                    {
+                        coverage.Count(RefusedAsItsInstanceGoesBack);
+                    }
+                }
             }
 
             foreach (var pull in (result.Outcome is RaceOutcome ? Inner(result.Outcome) : [result.Outcome]).OfType<DeliveryReport>().Where(p => p.Delivered.Count > 0))
@@ -101,6 +124,29 @@ public static partial class Oracle
             {
                 coverage.Count(NotStoppedByAnOlderInstance);
             }
+        }
+
+        /// <summary>Whether a running instance of another site has received what a seeded instance needs next of a stream of its mark, and has it no longer in its log.</summary>
+        private static async Task<bool> IsPrunedOfItsMark(WorldRun world, SiteRef seeded)
+        {
+            var seed = await world.Observe.Replication(seeded);
+            foreach (var instance in world.Sim.Sites)
+            {
+                var other = await world.Observe.Replication(instance);
+                if (other.Site == seed.Site || other.Mode is SiteMode.Stopped or SiteMode.Maintenance or SiteMode.GoneBack)
+                {
+                    continue;
+                }
+
+                var log = (await world.Observe.Log(instance)).Changes.Select(c => c.Envelope.Coordinates).ToHashSet();
+                if (seed.HighWaterMark.Any(m => Received(seed, m.Key) + 1 is var next && next <= m.Value.Value && (m.Key.Incarnation == other.CurrentIncarnation || Received(other, m.Key) >= next)
+                    && !log.Any(c => c.Stream == m.Key && c.Sequence.Value == next)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static IncarnationId? Current(ReplicationState state, SiteId site) => state.Incarnations.FirstOrDefault(i => i.Site == site && i.IsCurrent)?.Incarnation;

@@ -188,6 +188,9 @@ public static class Floors
         [Oracle.EnabledAfterAnAcknowledgedIsolatedLoad] = 10,
         [Oracle.ReplaysOnTheAcknowledgementOfAnIsolatedLoad] = 1,
         [Oracle.RefusedAfterTheHandshake] = 1,
+        // Decision 149 (1) and (3): a pull refused at its handshake beside the exchange that finds its instance gone back, and a seed adopted though its exporter has pruned what it needs. Held by the d149 histories.
+        [Oracle.RefusedAsItsInstanceGoesBack] = 2,
+        [Oracle.AdoptedThoughItsExporterHasPruned] = 2,
         // Decision 100: a change written before going back held by an older instance alone, reported by GoneBack (held by
         // s100403-written-before-going-back-seeded), and a convergence replay that pulls the peer's newest instance before an
         // older one (held by m77).

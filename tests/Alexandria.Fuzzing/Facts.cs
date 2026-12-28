@@ -269,10 +269,31 @@ public static class Facts
         }))
         : "no race");
 
-    /// <summary>What the two pulls of a race were answered, each with the number of changes it brought (decision 147 (3)).</summary>
+    /// <summary>
+    /// What the two pulls of a race were answered, each with the number of changes it brought (decision 147 (3)), and whether both were under way at once, as <see cref="RacedRestores"/> says it: where
+    /// one ended before the other began, neither met anything of the other's under way (decision 149).
+    /// </summary>
     public static Func<WorldRun, StepResult, Task<string>> RacedPulls() => (_, result) => Task.FromResult(result.Outcome is RaceOutcome race
-        ? string.Join("; ", race.Runs.Select(run => string.Join(", ", new[] { run.First, run.Second }.Select(o => o is DeliveryReport pull ? $"pull {pull.Result} with {pull.Delivered.Count}" : "no pull"))))
+        ? string.Join("; ", race.Runs.Select(run => string.Join(", ", new[] { run.First, run.Second }.Select(o => o is DeliveryReport pull ? $"pull {pull.Result} with {pull.Delivered.Count}" : "no pull"))
+            + (UnderWayAtOnce(run.Schedule) ? ", under way at once" : ", one after the other")))
         : "no race");
+
+    /// <summary>
+    /// What the two loads or completions of a race came to, and whether both were under way at once: by the order the race ran them in, the second of the two to begin began before the first of them
+    /// had ended (decision 149: only then can the call of one be answered after the other has adopted).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> RacedRestores() => (_, result) => Task.FromResult(result.Outcome is RaceOutcome race
+        ? string.Join("; ", race.Runs.Select(run =>
+            string.Join(" beside ", new[] { run.First, run.Second }.Select(o => o is RestoreReport restore ? $"restore {restore.Step}" : "no restore"))
+                + (UnderWayAtOnce(run.Schedule) ? ", under way at once" : ", one after the other")))
+        : "no race");
+
+    /// <summary>Whether the turns of a schedule, F for the first of the race and S for the second, are not all of one and then all of the other.</summary>
+    private static bool UnderWayAtOnce(string schedule)
+    {
+        var turns = schedule.Where(c => c is 'F' or 'S').ToList();
+        return turns.Zip(turns.Skip(1)).Count(pair => pair.First != pair.Second) > 1;
+    }
 
     /// <summary>What the site's report alerts, by kind, each with the number of changes it names. Round eighteen.</summary>
     public static Func<WorldRun, StepResult, Task<string>> Alerts(string site) => async (world, _) =>
