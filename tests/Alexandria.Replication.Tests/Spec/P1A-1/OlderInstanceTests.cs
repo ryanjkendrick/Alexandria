@@ -164,6 +164,165 @@ public sealed class OlderInstanceTests
         await AssertWritesAgain(w, a2);
     }
 
+    // The third history, with the backup restored isolated: neither it nor the older instance knows of the current one, so the
+    // older one's answer is one to the enabling. In the second row it names a later incarnation of A, and the mark is taken in
+    // the fresh adoption.
+    // Catches: the mark of an enabling left out of what is pending again, so that the restore opens whole on the older
+    // instance's mark and the current one's report, without what that one wrote.
+    [CaseTheory("C-193", "I-6", "I-5", "I-7", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C193_a_mark_that_an_enabling_took_from_the_older_instance_is_pending_again_once_the_current_one_is_known(bool adoptsAfresh)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (a2, current, written) = await MarkOfTheOlderPendingAgain(w, new Load(Rejoins: false, Acknowledged: false), adoptsAfresh);
+
+        await CompleteAssertNotOpened(w, a2, written, acknowledged: false);
+        await OpensOnceTheCurrentInstanceHasServedIt(w, a2, current, written);
+    }
+
+    // As that history, with the older instance answering the call of a load that rejoins. The peer is out of reach at the
+    // completion, whether nobody answers it or the older instance alone, and the operator has acknowledged that. It is what the
+    // tests of a load that does not rejoin are to be read against.
+    // Catches: a completion that asked taken for one that asked nobody, because the mark is pending by its end.
+    [CaseTheory("C-193", "I-6", "I-5", "I-7", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C193_a_load_that_rejoins_with_the_acknowledgement_opens_degraded_once_the_mark_the_older_instance_gave_it_is_pending(bool olderAnswers)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (a2, _, written) = await MarkOfTheOlderPendingAgain(w, new Load(Rejoins: true, Acknowledged: true));
+        if (olderAnswers)
+        {
+            await HeardOf(w, a2, w.B);
+        }
+
+        await CompleteAssertNotOpened(w, a2, written, acknowledged: true);
+    }
+
+    // ---- The acknowledgement of a load -----------------------------------------------------------------
+
+    // The acknowledgement is given with a load that opens isolated, and the site is enabled later. Then nobody answers the
+    // completion, or the older instance alone does; a load that rejoins opens degraded there, as the test above has it.
+    // Catches: the acknowledgement kept from the load and read once an enabling has made the restore one that rejoins: the
+    // site opens to its users, on a word given before it was enabled, without what the current instance holds.
+    [SubjectTheory(Subjects.AcknowledgementOfALoad, "I-6", "148")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task An_acknowledgement_given_with_an_isolated_load_opens_nothing_once_the_site_is_enabled(bool olderAnswers, bool adoptsAfresh)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (a2, current, written) = await MarkOfTheOlderPendingAgain(w, new Load(Rejoins: false, Acknowledged: true), adoptsAfresh);
+        if (olderAnswers)
+        {
+            await HeardOf(w, a2, w.B);
+        }
+
+        await CompleteAssertNotOpened(w, a2, written, acknowledged: false);
+        await OpensOnceTheCurrentInstanceHasServedIt(w, a2, current, written);
+    }
+
+    // As the test above, at a mark that stands and is reached. A's backup holds no row of B's site. The current instance gives the
+    // mark, and is not heard again; the older one, which holds all that the mark asks for by way of the lost A, serves it, and the
+    // row of B's site with it, so that the site knows from then on which is which; it answers once more after that. A completion
+    // finds the mark standing and asks nobody. The current instance has not reported since the row arrived (I-10), so the peer is
+    // out of reach: a load that rejoins opens degraded there, and one that does not waits.
+    // Catches: the acknowledgement of an isolated load left out at a mark that is pending, and counted at one that stands.
+    [SubjectTheory(Subjects.AcknowledgementOfALoad, "I-6", "I-10", "148")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_acknowledgement_given_with_an_isolated_load_opens_nothing_at_a_mark_that_stands_and_is_reached_either(bool rejoins)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var ofB = (await w.Replication(w.B)).Site;
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var backup = await w.TakeBackup(w.A);
+        var (current, written) = await RestoredAndWriting(w);
+        (await w.Pull(w.A, current)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup(await w.StoredChange(w.B, written) is not null, "the older instance to hold what the current one wrote");
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = rejoins, StopBeforeReplay = rejoins, OpenDegradedIfUnreachable = true });
+        var a2 = restored.Instance;
+        AssertSetup(restored.Step == (rejoins ? RestoreStep.Adopted : RestoreStep.OpenIsolated), $"the restore to adopt, and to open isolated without rejoin ({restored.Step})");
+        if (!rejoins)
+        {
+            Assert.Null((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Refusal);
+        }
+
+        var mark = (await w.Replication(a2)).HighWaterMark;
+        Assert.Equal(written.Coordinates.Sequence, mark[written.Coordinates.Stream]);
+        AssertSetup((await w.Replication(a2)).Incarnations.All(i => i.Site != ofB), "A to hold no row of B's site yet");
+        await w.Cut(a2, current);
+        await w.Heal(a2, w.B);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        await HeardOf(w, a2, w.B);
+        var pulled = await w.Replication(a2);
+        AssertSetup(pulled.Incarnations.Any(i => i.Site == ofB), "the older instance to bring the row");
+        Assert.Equal(mark, pulled.HighWaterMark);
+        AssertSetup(mark.All(m => m.Value.Value == 0 || pulled.CursorOf(m.Key)?.Received >= m.Value), "the restore to have received everything up to its mark");
+
+        Assert.Equal((rejoins ? RestoreStep.OpenDegraded : RestoreStep.Replaying, null), await Completed(w, a2));
+
+        var after = await w.Replication(a2);
+        Assert.Equal(rejoins ? SiteMode.OpenDegraded : SiteMode.Maintenance, after.Mode);
+        Assert.Equal(mark, after.HighWaterMark);
+        if (!rejoins)
+        {
+            await HandshakeAlone(w, a2, current);
+            Assert.Equal((RestoreStep.Open, null), await Completed(w, a2));
+        }
+    }
+
+    // B, which has one instance here, answers the load or the enabling, gives the mark, and is out of reach before anything is
+    // pulled. I-6: "Where the current one has reported as I-10 asks and the mark stands, the restore opens at its mark or waits
+    // for that one, also with the acknowledgement". A restore that holds no row of B's site counts no such report, "there the last
+    // answer decides", and that was no older instance's.
+    // Catches: a peer out of reach at the completion taken for one that never answered.
+    [SubjectTheory(Subjects.AcknowledgementOfALoadHeld, "I-6", "I-10", "148")]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task A_restore_waits_for_the_instance_that_gave_its_mark_though_the_operator_has_acknowledged_that_it_is_out_of_reach(bool rejoins, bool holdsItsRow)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = holdsItsRow });
+        var ofB = (await w.Replication(w.B)).Site;
+        if (holdsItsRow)
+        {
+            await w.Settle();
+        }
+
+        var backup = await w.TakeBackup(w.A);
+        var since = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "since", "Since the backup"))).Last();
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = rejoins, StopBeforeReplay = rejoins, OpenDegradedIfUnreachable = true });
+        var a2 = restored.Instance;
+        if (!rejoins)
+        {
+            AssertSetup(restored.Step == RestoreStep.OpenIsolated, $"the restore to open isolated ({restored.Step})");
+            Assert.Null((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Refusal);
+        }
+
+        var mark = (await w.Replication(a2)).HighWaterMark;
+        Assert.Equal(since.Coordinates.Sequence, mark[since.Coordinates.Stream]);
+        AssertSetup((await w.Replication(a2)).Incarnations.Any(i => i.Site == ofB) == holdsItsRow, "the restore to hold B's row as asked");
+        await w.Cut(a2, w.B);
+
+        Assert.Equal((RestoreStep.Replaying, null), await Completed(w, a2));
+
+        var after = await w.Replication(a2);
+        Assert.Equal(SiteMode.Maintenance, after.Mode);
+        Assert.Equal(mark, after.HighWaterMark);
+        await w.Heal(a2, w.B);
+        if (!holdsItsRow)
+        {
+            await w.Pull(a2, w.B); // I-10: it opens only after one exchange more once the row has arrived.
+        }
+
+        await w.CompleteAssertOpen(a2, w.B);
+    }
+
     // ---- The mark, beyond the case ---------------------------------------------------------------------
 
     // The restore adopts, out of reach of everybody, before B is restored. The lost A, which still runs, then hears of B's
@@ -222,45 +381,6 @@ public sealed class OlderInstanceTests
         Assert.NotEqual(first, after.CurrentIncarnation);
         Assert.Empty(after.HighWaterMark);
         Assert.Equal((true, false), await HeldOfTheLastAnswer(w, a2, w.B));
-    }
-
-    // The backup knows nothing of the current instance, and neither does the older one, so its answer is one to the enabling.
-    // In the second history that answer names a later incarnation of A, and the mark is taken in the fresh adoption.
-    // Catches: the mark of an enabling left out of what is pending again, so that the restore opens whole on the older
-    // instance's mark and the current one's report, without what that one wrote.
-    [SubjectTheory(Subjects.MarkOfAnOlderInstance, "I-6", "I-5", "I-7", "146")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_mark_that_an_enabling_took_from_the_older_instance_is_pending_again_once_the_current_one_is_known(bool adoptsAfresh)
-    {
-        await using var w = await SpecWorld.TwoSites();
-        await w.Settle();
-        var backup = await w.TakeBackup(w.A);
-        var ofBoth = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "both", "Both hold it"))).Last();
-        var (current, written) = await RestoredAndWriting(w);
-        await w.Cut(w.A, w.B);
-        await w.Cut(w.A, current);
-        var a2 = await IsolatedAssertOpen(w, backup);
-        var first = (await w.Replication(a2)).CurrentIncarnation;
-        if (adoptsAfresh)
-        {
-            await w.Elapse(TimeSpan.FromMinutes(1));
-            await InstanceBesideHeardOfBy(w, backup, w.B);
-        }
-
-        await w.Heal(a2, w.B);
-        var enabled = await w.Act(new EnableReplication(a2) { StopBeforeReplay = true });
-        Assert.Null(enabled.Refusal);
-        Assert.Equal(adoptsAfresh, (await w.Replication(a2)).CurrentIncarnation != first);
-        Assert.Equal(ofBoth.Coordinates.Sequence, (await w.Replication(a2)).HighWaterMark[ofBoth.Coordinates.Stream]);
-        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
-        Assert.NotNull(await w.StoredChange(a2, ofBoth));
-
-        await HandshakeAlone(w, a2, current);
-
-        Assert.Empty((await w.Replication(a2)).HighWaterMark);
-        await CompleteAssertNotOpened(w, a2, written, acknowledged: false);
-        await OpensOnceTheCurrentInstanceHasServedIt(w, a2, current, written);
     }
 
     // The restore has all that the older instance's mark asks for, and the mark says nothing of the stream that the current
@@ -526,9 +646,9 @@ public sealed class OlderInstanceTests
     }
 
     // The exporter has pruned a project that it wrote after the seed, and knows that it is retired, so its answer to the load's
-    // call says both. A seed's mark is the exporter's, whichever instance that is, and the exporter cannot serve what lies below it.
-    // Catches: the check of a seed passing over what an older instance has pruned, as a restore's does: the seed would replay
-    // for good.
+    // call says both. The current instance still serves it. I-7 stops the seed all the same: "the site has written nothing since
+    // that would be lost, and another seed is the remedy", where a restore is spared for what its site had not yet sent.
+    // Catches: the exemption of a restore read as one of a seed too.
     [SubjectFact(Subjects.PrunedByAnOlderInstance, "I-7", "I-6", "146")]
     public async Task What_the_older_instance_has_pruned_of_its_own_stream_stops_the_seed_that_it_exported()
     {
@@ -596,6 +716,53 @@ public sealed class OlderInstanceTests
     }
 
     // ---- The setup -------------------------------------------------------------------------------------
+
+    /// <summary>How A's backup is loaded: with rejoin, or isolated and enabled later; and whether the operator acknowledged a degraded opening.</summary>
+    private sealed record Load(bool Rejoins, bool Acknowledged);
+
+    /// <summary>
+    /// The older instance gives the restore its mark, at the load that rejoins or at the enabling, and the restore pulls all that
+    /// it holds. The current one, which has written since, then answers a handshake alone, and the mark is pending again.
+    /// The older one stays in reach, and is not the one that the next completion asks.
+    /// </summary>
+    private static async Task<(SiteRef Instance, SiteRef Current, ChangeRef Written)> MarkOfTheOlderPendingAgain(SpecWorld w, Load load, bool adoptsAfresh = false)
+    {
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var ofBoth = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "both", "Both hold it"))).Last();
+        var (current, written) = await RestoredAndWriting(w);
+        await w.Cut(w.A, current);
+        if (!load.Rejoins)
+        {
+            await w.Cut(w.A, w.B);
+        }
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = load.Rejoins, StopBeforeReplay = load.Rejoins, OpenDegradedIfUnreachable = load.Acknowledged });
+        var a2 = restored.Instance;
+        AssertSetup(restored.Step == (load.Rejoins ? RestoreStep.Adopted : RestoreStep.OpenIsolated), $"the restore to adopt, and to open isolated without rejoin ({restored.Step})");
+        if (!load.Rejoins)
+        {
+            var first = (await w.Replication(a2)).CurrentIncarnation;
+            if (adoptsAfresh)
+            {
+                await w.Elapse(TimeSpan.FromMinutes(1));
+                await InstanceBesideHeardOfBy(w, backup, w.B);
+            }
+
+            await w.Heal(a2, w.B);
+            Assert.Null((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Refusal);
+            Assert.Equal(adoptsAfresh, (await w.Replication(a2)).CurrentIncarnation != first);
+        }
+
+        Assert.Equal(ofBoth.Coordinates.Sequence, (await w.Replication(a2)).HighWaterMark[ofBoth.Coordinates.Stream]);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.NotNull(await w.StoredChange(a2, ofBoth));
+
+        await HandshakeAlone(w, a2, current);
+
+        Assert.Empty((await w.Replication(a2)).HighWaterMark);
+        return (a2, current, written);
+    }
 
     /// <summary>B restored beside itself, with A in reach, and what the restored instance then wrote.</summary>
     private static async Task<(SiteRef Current, ChangeRef Written)> RestoredAndWriting(SpecWorld w)
