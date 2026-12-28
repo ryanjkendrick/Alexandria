@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..bc0db63 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1230,7 +1230,7 @@ public sealed partial class SiteService
+             {
+                 next = state with { Mode = ServiceMode.OpenIsolated, RestorePhase = RestorePhase.Open };
+             }
+-            else if (await MarkIsPending(writer, state, null, [], cancellationToken))
++            else if (state.MarkPending)
+             {
+                 // One that opens so has taken no mark that stands, and says it from then on by the field alone.
+                 next = state.OpenDegradedIfUnreachable && !MarkStood

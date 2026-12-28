@@ -1,21 +1,21 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Derived.cs b/src/Alexandria.Replication/Sites/SiteService.Derived.cs
-index 8bffadb..6aa26f1 100644
+index 318dddf..6aa26f1 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Derived.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Derived.cs
 @@ -272,7 +272,7 @@ public sealed partial class SiteService
  
          public async Task<TransactionEnd<Result>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
          {
--            if (counter?.Incarnation is null || (await writer.State(cancellationToken))?.GoneBack == true)
+-            if (counter?.Incarnation is null || StoppedInstance.Is(await writer.State(cancellationToken)))
 +            if (counter?.Incarnation is null)
              {
                  return TransactionEnd<Result>.RolledBack(new Result([], [], TookNoPart: true));
              }
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index 6b655b3..ab554bd 100644
+index 8deecfc..fb643ff 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -387,7 +387,7 @@ public sealed partial class SiteService
+@@ -407,7 +407,7 @@ public sealed partial class SiteService
          var (wanted, takesPart) = await _store.ReadConsistent(
              async reader => (
                  await WantedChunkSets(reader, cancellationToken),

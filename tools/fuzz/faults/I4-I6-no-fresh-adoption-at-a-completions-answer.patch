@@ -1,12 +1,12 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 3fc59ac..97612a6 100644
+index d1a7fc2..c3ed3b9 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -1028,6 +1028,7 @@ public sealed partial class SiteService
+@@ -1083,6 +1083,7 @@ public sealed partial class SiteService
  
              // Decision 98: the answer heard as at a restore's adoption.
              state = GoneBackCheck.Heard(state, site._environment.Site, call.Reporter, verdict, call.Incarnations, call.UnknownStreams);
 +            superseded = false;
  
-             if ((await Unservable(writer, counter, site._environment.Site, call, stream, cancellationToken)).Count != 0)
+             if ((await Unservable(writer, call, stream, cancellationToken)).Count != 0)
              {

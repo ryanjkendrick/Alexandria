@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/ReceiveTransaction.cs b/src/Alexandria.Replication/Apply/ReceiveTransaction.cs
+index 214173e..e0c9ef4 100644
+--- a/src/Alexandria.Replication/Apply/ReceiveTransaction.cs
++++ b/src/Alexandria.Replication/Apply/ReceiveTransaction.cs
+@@ -74,7 +74,7 @@ internal sealed class ReceiveTransaction(
+         // An instance that has gone back applies nothing of an exchange that was under way when it
+         // stopped (I-10, finding 162): the batch was asked for before it stopped, and answered after. No
+         // more does a restore or a seed load that the pruned-history check has stopped (I-9, decision 146).
+-        if (StoppedInstance.Is(await writer.State(cancellationToken)))
++        if ((await writer.State(cancellationToken))?.GoneBack == true)
+         {
+             return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty with { TookNoPart = true });
+         }

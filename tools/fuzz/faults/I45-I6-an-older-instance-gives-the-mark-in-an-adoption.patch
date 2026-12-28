@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..dcfae96 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -418,7 +418,7 @@ public sealed partial class SiteService
+ 
+         // I-6 (decision 146): an instance known to be an older one of the peer, judged as if its answer were
+         // merged, gives a restore no mark; its answer does all else that an answer does.
+-        var givesNoMark = !isSeed && call is not null && await GoneBackCheck.FromPeersOlder(writer, call.Responder, call.Reporter, reported, cancellationToken);
++        var givesNoMark = !isSeed && call is not null && call.Incarnations.Count < 0 && await GoneBackCheck.FromPeersOlder(writer, call.Responder, call.Reporter, reported, cancellationToken);
+ 
+         // Step 3 for a restore that rejoins, before it writes anything: a peer that cannot serve a
+         // stream from where the loaded rows hold it cannot make the site coherent, so nothing is

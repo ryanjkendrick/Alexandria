@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..bc9df42 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1234,7 +1234,7 @@ public sealed partial class SiteService
+             {
+                 // One that opens so has taken no mark that stands, and says it from then on by the field alone.
+                 next = state.OpenDegradedIfUnreachable && !MarkStood
+-                    ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open, MarkPending = true, MarkGivenBy = null }
++                    ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open }
+                     : state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };
+                 waitsForCurrent = state.OlderPeerAnswered;
+             }

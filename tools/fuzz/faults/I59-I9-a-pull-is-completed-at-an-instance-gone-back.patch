@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 8deecfc..3064c23 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -145,7 +145,7 @@ public sealed partial class SiteService
+     {
+         var state = await _store.Read(reader => reader.State(cancellationToken), cancellationToken);
+         return state?.GoneBack == true
+-            ? last == ExchangeOutcome.GoneBack ? last : ExchangeOutcome.Unreachable
++            ? last
+             : last == ExchangeOutcome.Unreachable && StoppedInstance.AtPrunedHistory(state) ? ExchangeOutcome.Completed
+             : last;
+     }

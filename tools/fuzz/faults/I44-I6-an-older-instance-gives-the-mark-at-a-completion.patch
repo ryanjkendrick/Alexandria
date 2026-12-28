@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..e84ad14 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1117,7 +1117,7 @@ public sealed partial class SiteService
+             await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
+             state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
+ 
+-            if (!verdict.FromOlder)
++            if (!verdict.FromOlder || verdict.FromOlder)
+             {
+                 var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
+                 state = state with { MarkPending = false, MarkGivenBy = call.Reporter, PrunedHistory = false, HighWaterMark = mark };
