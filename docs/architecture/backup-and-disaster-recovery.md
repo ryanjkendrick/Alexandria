@@ -498,8 +498,8 @@ alone held is overwritten. Where the peer still runs, one exchange after the reg
 the seed is worth waiting for, since it makes the comparison. Whether the seed command should make
 that exchange itself, where it finds a database of this site on the machine it is to load into, and
 go on only when acknowledged if it cannot be made or ends in gone back or pruned history, is open
-and is left to the design of that command. The registration does not ask where the site holds no row
-of the peer, as one put back to before it first registered it.
+and is left to the design of that command. A first registration does not ask, nor does it at a site
+put back to before it first registered the peer.
 
 If its peer was deregistered meanwhile, no exchange can show it until the peer is registered again,
 and by then the site may have pruned the changes that would. One of two alerts then stands:
