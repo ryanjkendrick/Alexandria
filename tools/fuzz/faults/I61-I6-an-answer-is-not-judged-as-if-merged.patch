@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..8187cf6 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1076,7 +1076,7 @@ public sealed partial class SiteService
+             var peerClockAgrees = () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound);
+             var superseded = await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken);
+             if (state is not { RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false }
+-                || !await MarkIsPending(writer, state, call.Responder, call.Incarnations, cancellationToken))
++                || !await MarkIsPending(writer, state, null, [], cancellationToken))
+             {
+                 return await WithoutMark(writer, counter, state, superseded, peerClockAgrees, cancellationToken);
+             }

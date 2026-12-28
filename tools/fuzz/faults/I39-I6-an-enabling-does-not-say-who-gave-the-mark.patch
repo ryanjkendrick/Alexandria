@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d1a7fc2..d8b9c28 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1012,7 +1012,7 @@ public sealed partial class SiteService
+                     RestorePhase = RestorePhase.Adopted,
+                     Rejoin = true,
+                     MarkPending = false,
+-                    MarkGivenBy = call?.Reporter,
++                    MarkGivenBy = null,
+                     PrunedHistory = false,
+                     HighWaterMark = mark,
+                 },

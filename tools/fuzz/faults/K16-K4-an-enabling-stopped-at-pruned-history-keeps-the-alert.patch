@@ -1,10 +1,10 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 56443e0..bbd0322 100644
+index d1a7fc2..7b5a2ca 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -914,7 +914,6 @@ public sealed partial class SiteService
+@@ -970,7 +970,6 @@ public sealed partial class SiteService
              // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
-             if (call is not null && (await Unservable(writer, counter, self, call, stream, cancellationToken)).Count != 0)
+             if (call is not null && (await Unservable(writer, call, stream, cancellationToken)).Count != 0)
              {
 -                state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
                  var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder };

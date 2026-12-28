@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 8deecfc..ee6fc81 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -478,7 +478,7 @@ public sealed partial class SiteService
+             return false;
+         }
+ 
+-        var pending = await MarkIsPending(reader, state, peer, reported, cancellationToken);
++        var pending = state.MarkPending;
+         var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+         var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
+             .Where(s => pending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero))

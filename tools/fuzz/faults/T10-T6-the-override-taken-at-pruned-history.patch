@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Skew.cs b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
+index 0ef3037..418cb25 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Skew.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
+@@ -116,7 +116,7 @@ public sealed partial class SiteService
+             // pruned-history check has stopped is not replaying: no exchange would come to judge what the
+             // override leaves, and it refuses as in maintenance (T-6, I-9; decision 146).
+             var state = await writer.State(cancellationToken);
+-            var replaying = state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying && !StoppedAtPrunedHistory(state);
++            var replaying = state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying;
+             if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken, liftMaintenance: replaying) is { } before)
+             {
+                 return Refuse(before);

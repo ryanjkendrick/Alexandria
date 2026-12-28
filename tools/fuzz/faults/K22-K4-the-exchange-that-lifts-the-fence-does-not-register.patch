@@ -1,0 +1,28 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 8deecfc..060a683 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -826,10 +826,7 @@ public sealed partial class SiteService
+             // and at a site that holds no row for the peer it lifts the fence of its refusal here, before
+             // the registration, which that fence would refuse (decision 146).
+             var completes = await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken);
+-            if (completes && row is null)
+-            {
+-                await RecordAnswerWithoutPeerRow(writer, completed: true, cancellationToken);
+-            }
++            var lifts = completes && row is null;
+ 
+             // K-4 (decisions 95 and 96): the peer's answer, its rule versions accepted and the time
+             // corroborated by it, registers the peer this site's restore has yet to register, where
+@@ -850,6 +847,11 @@ public sealed partial class SiteService
+                 }
+             }
+ 
++            if (lifts)
++            {
++                await RecordAnswerWithoutPeerRow(writer, completed: true, cancellationToken);
++            }
++
+             // X-3: the pull counts towards the peer's freshness, and its heads and versions are kept,
+             // only if the peer's current incarnation answered it, the merge done: a stale instance
+             // of the peer, which may know nothing of what the current one holds, makes no peer

@@ -1,12 +1,12 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index d2fd89f..fa55051 100644
+index d1a7fc2..194653e 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -1061,7 +1061,6 @@ public sealed partial class SiteService
+@@ -1115,7 +1115,6 @@ public sealed partial class SiteService
              }
  
              await MergeOtherSites(writer, counter, site._environment.Site, call, cancellationToken);
 -            state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
  
-             var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
-             var (registered, captured) = await RegisterPendingPeer(site, writer, counter, state, peerClockAgrees, cancellationToken);
+             if (!verdict.FromOlder)
+             {

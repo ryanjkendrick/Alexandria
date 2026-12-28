@@ -1,9 +1,9 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index 6b655b3..3564a14 100644
+index 8deecfc..0acb4f4 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -820,13 +820,6 @@ public sealed partial class SiteService
- 
+@@ -877,13 +877,6 @@ public sealed partial class SiteService
+             {
                  await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
              }
 -            else
@@ -17,10 +17,10 @@ index 6b655b3..3564a14 100644
              // K-1 (decision 102): where an older instance of the peer serves the stream it writes
              // under from, judged after the merge, beside the current incarnation's report.
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 56443e0..08b9b59 100644
+index d1a7fc2..f9009f6 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -313,8 +313,7 @@ public sealed partial class SiteService
+@@ -344,8 +344,7 @@ public sealed partial class SiteService
  
          if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == responder) is { } row)
          {

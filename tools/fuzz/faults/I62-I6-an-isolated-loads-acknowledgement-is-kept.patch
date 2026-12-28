@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 71ba586..7a84560 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -808,7 +808,7 @@ public sealed partial class SiteService
+ 
+                     // I-6 (decision 148): recorded as not given where the load does not rejoin, since an enabling
+                     // sets Rejoin, and what was acknowledged is that the peer is out of reach at this load.
+-                    OpenDegradedIfUnreachable = options.Rejoin && options.OpenDegradedIfUnreachable,
++                    OpenDegradedIfUnreachable = options.OpenDegradedIfUnreachable,
+                     ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
+                     FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
+                     LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,
