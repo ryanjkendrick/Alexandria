@@ -331,13 +331,15 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    holds and the restore keeps (rule K-1). If the snapshot's cursor for any stream is below that,
    replay cannot make the site coherent. The tool stops and says so; the operator runs `alexandria
    site seed --from <peer>` instead. This check also runs whenever replication is re-enabled after
-   an isolated restore, and when a restore whose peer was out of reach first reaches it. A site that
-   is already open when it meets the condition, having opened degraded, does not take the stream
-   across the gap: it raises an alert naming the peer, keeps working, and stays apart on the missing
-   changes until it is seeded. What an instance that the site knows to be an older one of its peer
-   has pruned stops no restore (rule I-7): the restore goes on and waits for the peer's current
-   instance, and the tool says that it waits for that one. Where that one is lost for good, step 5
-   says what to do.
+   an isolated restore, and when a restore whose peer was out of reach first reaches it. It can also
+   stop a restore later in its replay, since the peer may have pruned meanwhile: it is made again at
+   every handshake, and on every answer to the call of a completion or of a start (rule I-7), and
+   the remedy is the same seed. A site that is already open when it meets the condition, having
+   opened degraded, does not take the stream across the gap: it raises an alert naming the peer,
+   keeps working, and stays apart on the missing changes until it is seeded. What an instance that
+   the site knows to be an older one of its peer has pruned stops no restore (rule I-7): the restore
+   goes on and waits for the peer's current instance, and the tool says that it waits for that one.
+   Where that one is lost for good, step 5 says what to do.
 
    Before this check comes another (rule I-10): whether the peer holds other changes than the
    loaded rows do. The restore compares the identifiers the peer gives with its log rows, and where
