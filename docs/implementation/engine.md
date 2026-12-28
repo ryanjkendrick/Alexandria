@@ -159,6 +159,11 @@ stopped, gone back or at pruned history, applies nothing of an exchange that was
 it ends (`SiteService.AsItStands`; decision 147). The direct tests are in `OlderInstanceMarkTests` and
 `StoppedInstanceTests`.
 
+Since decision 148 the operator's acknowledgement of a degraded opening counts only with a load that
+rejoins (I-6). The load records `SiteState.OpenDegradedIfUnreachable` as not given where it does not
+rejoin, rather than the open check asking `Rejoin`, which an enabling sets. The direct tests are in
+`AcknowledgementOfALoadTests`.
+
 Since decision 106 a report of how far a side has received a stream names with it the changes of the
 stream that side holds in the buffer for a missing dependency, each by its sequence and identifier
 (`Waiting`, on `ReportedIncarnation` and on `ReceivedStream`; I-10). `SiteState` keeps what the peer's

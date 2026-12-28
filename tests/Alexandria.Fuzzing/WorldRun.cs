@@ -229,6 +229,14 @@ public sealed class WorldRun : IAsyncDisposable
     public int IsolatedLeftBesideAnOlderPeer { get; set; }
 
     /// <summary>
+    /// Decision 148 (6): how many times an enabling went on at an instance whose isolated load was given the acknowledgement of opening degraded, and how many times a completion there went on
+    /// replaying and showed no mark, whether it found none or saw the one it found become pending. Every command counts, one of a convergence point among them; the oracle counts and clears both after each step.
+    /// </summary>
+    public int EnabledAfterAnAcknowledgedIsolatedLoad { get; set; }
+
+    public int ReplaysOnTheAcknowledgementOfAnIsolatedLoad { get; set; }
+
+    /// <summary>
     /// Ruling F-13: how many times a convergence point's first put-right pass set the wall clock of an instance in
     /// maintenance; the oracle counts and clears it after each convergence point.
     /// </summary>
@@ -367,6 +375,24 @@ public sealed class WorldRun : IAsyncDisposable
         return new StepResult(outcome) { Action = action.Action };
     }
 
+    /// <summary>Decision 148 (6), I-6: an enabling, and a completion after it, of an instance that a load made which did not rejoin and was given the acknowledgement.</summary>
+    private async Task NoteAcknowledgementOfAnIsolatedLoad(SimulationAction action, object? result)
+    {
+        if (result is not RestoreReport { Refusal: null } report || RestoredBy(report.Instance) is not { Rejoin: false, OpenDegradedIfUnreachable: true })
+        {
+            return;
+        }
+
+        if (action is EnableReplication && report.Step is RestoreStep.Adopted or RestoreStep.Replaying or RestoreStep.Open)
+        {
+            EnabledAfterAnAcknowledgedIsolatedLoad++;
+        }
+        else if (action is CompleteRestore && report.Step == RestoreStep.Replaying && (await Observe.Replication(report.Instance)).HighWaterMark.Count == 0)
+        {
+            ReplaysOnTheAcknowledgementOfAnIsolatedLoad++;
+        }
+    }
+
     /// <summary>Performs a contract action whatever its result type.</summary>
     public async Task<object?> Perform(SimulationAction action)
     {
@@ -414,6 +440,7 @@ public sealed class WorldRun : IAsyncDisposable
         }
 
         NoteLineage(action, result);
+        await NoteAcknowledgementOfAnIsolatedLoad(action, result);
 
         // K-4 (P1A-0): the number of purges an instance gave in refusing, the last time it was asked, to register a peer
         // again, for the step that acknowledges it (RegisterPeerStep); any other answer leaves no number to give.

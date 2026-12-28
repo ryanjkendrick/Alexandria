@@ -3,8 +3,9 @@ using Alexandria.Simulation;
 namespace Alexandria.Fuzzing;
 
 /// <summary>
-/// What a history meets of decisions 146 and 147: an older instance of the peer that answers a restore, and a pull whose instance stops, or is refused, after its handshake. Counted from what a step
-/// answered and what the instances show before and after it, at a step of its own or in a race; a pull inside a settle or a convergence point is not looked for. None of it is a check.
+/// What a history meets of decisions 146 to 148: an older instance of the peer that answers a restore, and a pull whose instance stops, or is refused, after its handshake. Counted from what a step
+/// answered and what the instances show before and after it, at a step of its own or in a race; a pull inside a settle or a convergence point is not looked for. The two
+/// of decision 148 are counted by the world at every command (<see cref="WorldRun.EnabledAfterAnAcknowledgedIsolatedLoad"/>). None of it is a check.
 /// </summary>
 public static partial class Oracle
 {
@@ -29,6 +30,15 @@ public static partial class Oracle
     /// <summary>I-9, K-4 (decision 147 (3)): a pull that brought changes and is then refused.</summary>
     public const string RefusedAfterTheHandshake = "I-9 a pull refused at a request after its handshake";
 
+    /// <summary>I-6 (decision 148 (6)): an enabling went on at a site whose isolated load was given the acknowledgement of opening degraded.</summary>
+    public const string EnabledAfterAnAcknowledgedIsolatedLoad = "I-6 an enabling after an isolated load given the acknowledgement";
+
+    /// <summary>
+    /// I-6 (decision 148 (6)): a completion after such an enabling goes on replaying and shows no mark. Its mark was pending when it began, where the acknowledgement would have opened a site that rejoined
+    /// and found nobody; or it found a mark standing and saw it become pending. The two are not told apart.
+    /// </summary>
+    public const string ReplaysOnTheAcknowledgementOfAnIsolatedLoad = "I-6 a completion that the acknowledgement of an isolated load opens nothing for";
+
     private sealed partial class Lockstep
     {
         /// <summary>How the puller of a step stands before it.</summary>
@@ -37,6 +47,17 @@ public static partial class Oracle
 
         private static async Task CountStoppedAndOlder(WorldRun world, StepResult result, ReplicationState? before, Coverage coverage)
         {
+            if (world.EnabledAfterAnAcknowledgedIsolatedLoad > 0)
+            {
+                coverage.Count(EnabledAfterAnAcknowledgedIsolatedLoad, world.EnabledAfterAnAcknowledgedIsolatedLoad);
+            }
+
+            if (world.ReplaysOnTheAcknowledgementOfAnIsolatedLoad > 0)
+            {
+                coverage.Count(ReplaysOnTheAcknowledgementOfAnIsolatedLoad, world.ReplaysOnTheAcknowledgementOfAnIsolatedLoad);
+            }
+
+            world.EnabledAfterAnAcknowledgedIsolatedLoad = world.ReplaysOnTheAcknowledgementOfAnIsolatedLoad = 0;
             if (result is { Action: EnableReplication, Outcome: RestoreReport { PeerCall: ExchangeResult.OlderInstanceAlone } })
             {
                 coverage.Count(EnabledByAnOlderInstanceAlone);

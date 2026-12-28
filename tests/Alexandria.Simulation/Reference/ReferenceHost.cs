@@ -502,18 +502,23 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
         var obtained = ValueList<EntityRef>.Empty;
-        DeliveryReport Report(ExchangeResult result) =>
-            new(context.Instance, responder.Peer, AsTheInstanceStands(result, handshake.Result == ExchangeResult.Completed), new ValueList<DeliveredChange>(delivered))
+        async Task<DeliveryReport> Ends(ExchangeResult result)
+        {
+            // I-9 (decision 147): the pull answers by how the instance stands when it ends, which is a read of its own, after whatever the last step committed: another exchange
+            // may come between the two, whichever step was the last and whether or not a chunk set was wanted.
+            await context.Interleaving.Yield();
+            return new(context.Instance, responder.Peer, AsTheInstanceStands(result, handshake.Result == ExchangeResult.Completed), new ValueList<DeliveredChange>(delivered))
             {
                 FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
                 ChunkSetsObtained = obtained,
                 ResponderFenced = handshake.ResponderFenced,
                 PullerFenced = handshake.PullerFenced,
             };
+        }
 
         if (handshake.Result != ExchangeResult.Completed)
         {
-            return Report(handshake.Result);
+            return await Ends(handshake.Result);
         }
 
         foreach (var extent in handshake.Streams)
@@ -524,7 +529,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
                 var outcome = await PullChanges(responder, new StreamFetch(extent.Stream, extent.Through));
                 if (outcome.Result != ExchangeResult.Completed)
                 {
-                    return Report(outcome.Result);
+                    return await Ends(outcome.Result);
                 }
 
                 delivered.AddRange(outcome.Delivered);
@@ -543,7 +548,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var chunks = await PullChunkSets(responder);
         fromBuffer.AddRange(chunks.FromBuffer);
         obtained = chunks.Obtained;
-        return Report(chunks.Result);
+        return await Ends(chunks.Result);
     }
 
     // ---- Responder side and forged deliveries ------------------------------------------------------------------

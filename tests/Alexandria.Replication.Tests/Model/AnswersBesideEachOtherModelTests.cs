@@ -236,6 +236,31 @@ public sealed class AnswersBesideEachOtherModelTests
         Assert.Equal(2, link.Calls);
     }
 
+    // I-6 (decision 148 (3)): the exception above is for a completion that asked nobody. One that asked, and was answered by B#1 alone, may open the restore degraded, though B#2 has answered a
+    // handshake meanwhile, which shows B#1 to be the older instance: "the peer is then out of reach, and the operator has acknowledged that".
+    [RuleTheory("I-6")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task I6_a_completion_that_asked_opens_a_restore_degraded_though_the_newer_instance_answered_a_handshake_meanwhile(bool acknowledged)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var h = await OlderInstanceGivesNoMarkModelTests.TwoInstancesOfB(w, knownToA: false);
+        var (a2, link) = await LinkedRestore(w, hosts, h.OfA, w.B, acknowledged);
+        link.Meanwhile = async () =>
+        {
+            await w.Heal(a2, h.Newer);
+            (await w.Handshake(a2, h.Newer)).AssertExchange(ExchangeResult.Completed);
+        };
+        var calls = link.Calls;
+
+        var completed = await hosts.HostOf(a2).CompleteRestore();
+
+        Assert.Equal(calls + 1, link.Calls);
+        Assert.Equal((acknowledged ? RestoreStep.OpenDegraded : RestoreStep.Replaying, null), (completed.Step, completed.Refusal));
+        Assert.Empty((await w.Replication(a2)).HighWaterMark);
+    }
+
     // I-6, T-5: "A start of the service attempts an adoption as a completion does (T-5); where it finds the restore adopted meanwhile, the answer to its call counts as that to a completion's".
     // The adoption was refused for the clock. The start asks B; before it takes the answer, the clock is put right and a completion that reaches nobody adopts, its mark pending. The answer
     // to the start gives the mark, and the start opens nothing.

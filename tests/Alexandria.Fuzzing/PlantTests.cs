@@ -910,12 +910,12 @@ public sealed class PlantTests(ITestOutputHelper output)
         var planted = await RunRacePlanted(_ => true);
         var finding = Assert.Single(planted.Findings);
         Assert.Equal("race", finding.Comparison);
-        Assert.Equal("a race state the model did not produce in 24 schedules", finding.Signature);
+        Assert.Equal("a race state the model did not produce in 9 schedules (10 distinct order(s) of 10, all of them)", finding.Signature);
         Assert.Contains("State differs at", finding.Detail, StringComparison.Ordinal);
         Assert.NotEmpty(finding.Product);
         Assert.Equal(1, planted.RaceStatesReplayed);
         Assert.Equal(0, planted.RaceStatesSettled);
-        Assert.Equal(24, planted.RaceStateSchedulesTried);
+        Assert.Equal(9, planted.RaceStateSchedulesTried);
     }
 
     private static EntityRef Chunk(int n) => new(new EntityKind("Chunk"), new EntityId(Guid.Parse(string.Create(CultureInfo.InvariantCulture, $"019b76da-0000-7000-8000-0000000001{n:D2}"))));

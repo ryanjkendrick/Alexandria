@@ -9,7 +9,10 @@ namespace Alexandria.Replication.Sites;
 
 /// <summary>How the operator asked a restore to go (backup document, "Restore state machine").</summary>
 /// <param name="Rejoin">Rejoin the peer: replay to the high-water mark and open. Without it the restore opens isolated.</param>
-/// <param name="OpenDegradedIfUnreachable">The operator's acknowledgement to open degraded if the peer cannot be reached (I-6).</param>
+/// <param name="OpenDegradedIfUnreachable">
+/// The operator's acknowledgement to open degraded if the peer cannot be reached (I-6). It counts only with
+/// <paramref name="Rejoin"/>: given without, it counts for nothing, also at an enabling that comes later (decision 148).
+/// </param>
 /// <param name="StopBeforeReplay">Stop once adopted, in maintenance, before the replay; an isolated restore then opens when completed.</param>
 public sealed record RestoreOptions(bool Rejoin, bool OpenDegradedIfUnreachable, bool StopBeforeReplay)
 {
@@ -802,7 +805,10 @@ public sealed partial class SiteService
                     RestorePhase = RestorePhase.Loaded,
                     Loaded = LoadKind.Backup,
                     Rejoin = options.Rejoin,
-                    OpenDegradedIfUnreachable = options.OpenDegradedIfUnreachable,
+
+                    // I-6 (decision 148): recorded as not given where the load does not rejoin, since an enabling
+                    // sets Rejoin, and what was acknowledged is that the peer is out of reach at this load.
+                    OpenDegradedIfUnreachable = options.Rejoin && options.OpenDegradedIfUnreachable,
                     ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
                     FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
                     LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,

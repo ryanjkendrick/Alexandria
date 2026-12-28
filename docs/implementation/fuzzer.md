@@ -129,15 +129,19 @@ What is left out, and why. None was added to make a run pass; each is listed her
   the model's world becomes that one and the history goes on compared; where none does, the history
   ends with the finding "a race outcome the model did not produce in N schedules (k distinct order(s) of
   M[, all of them])". Since round eighteen's part nine (seed 1233) each seed tried gives an order of the
-  model's points not tried before (the points counted from the repetition's first schedule, the order read
-  from the seed as the cooperative scheduler draws); where the distinct orders are at most 252, every one is
-  tried before giving up, otherwise up to 24. A summary says how
+  model's points not tried before (the points of each action being the most that a schedule has shown, the
+  order read from the seed as the cooperative scheduler draws); where the distinct orders are at most 924
+  (252 until decision 148's round), every one is tried before giving up, otherwise up to 24. A summary says how
   many histories were compared to their end. A refused outcome carries no `Hlc`, checked in each world
   at every step. Since round eighteen's part seven, a race whose outcomes agree and whose compared state
-  differs at the step's seed is treated the same way: the race is run again under up to 24 other seeds
+  differs at the step's seed is treated the same way: the race is run again under other seeds, as many
+  distinct orders as for the outcome (up to 24 seeds, whatever orders they gave, until decision 148's round),
   until one gives the product's outcome and a state with no difference, and where none does the history
-  ends with the finding "a race state the model did not produce in N schedules", which shows the difference
-  met at the step's seed. Each candidate is compared in a trial that leaves no mark unless it is taken;
+  ends with the finding "a race state the model did not produce in N schedules (k distinct order(s) of
+  M[, all of them])", which shows the difference met at the step's seed. The searches of one history take
+  180 s together at most, after which each ends once it has run 24 schedules, and the finding says "stopped
+  by its limit of time" (decision 148's round, below, with a known limit of a race of several repetitions).
+  Each candidate is compared in a trial that leaves no mark unless it is taken;
   the summary counts these races apart from R1's.
 - E1, E2 and the SiteInitialised part of E3 (the build's extra row, HLCs in the build's millisecond):
   lifted in the second round, once findings 1, 2 and 30 were fixed; they remain in code, off, as
@@ -2545,14 +2549,106 @@ of the 36 long seeds has both in one pull.
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
 
+## The model's turn at the end of a pull, and decision 148 (6)
+
+**The model's fault of the round before is mended**, and `d147-gone-back-after-the-last-batch-of-another-pull` is in the fixed set, clean and compared to its end. The model now takes a turn between the last step of a whole pull and its end, whichever step was the
+last. One known finding is left, `s105422-...` (decision 122).
+
+**With the turn alone the history was still found, and that was the harness's doing.** The outcome came at the 14th of the model's schedules. The state after it differed: in that schedule the older B#1 was asked once A knew of B#2, and so learned that it is retired, which it did
+not in the product's. The model has the product's state too, under another order. But the search for a state stopped after 24 seeds, whatever orders they gave, where the search for an outcome tries every distinct order there is, 210 here. Both searches now go through
+the orders in the same way (`RaceOrders.cs`), and the state is found at the 44th schedule. With that:
+
+- *The points of an action are the most that a schedule has shown.* They were read from the first schedule alone. A pull that finds its instance gone back at once ends after one turn, so that the search could take five orders for all there are.
+- *Up to 924 distinct orders are each tried*, six turns against six; it was 252, five against five. A whole pull takes one turn more, which would have left out races that were tried in full.
+- The finding of a race's state says how many distinct orders were tried, as that of an outcome does.
+- *The searches of one history take 180 s together at most*, 24 schedules each at least. A schedule of a long history can take 2.5 s, so that 924 of them take 38 minutes, more than the 2,100 s after which the faults script kills a run and loses its report. That limit leaves 300 s for the history
+  under way when the budget is spent. A finding written before the search began would have saved the report and not the time, and would have had to be taken back where the search succeeds. The finding of a search that ran out of time says so: it may be a false one, and is to be looked at alone.
+- *The number of orders is counted to a most*, 2,147,483,647, and is then followed by "or more". Two repetitions of 20 and 40 turns, say, came to a number below nought, and the search ended at once as if it had tried all.
+
+A known limit: the search for a state runs the repetitions of a race together, so that their orders multiply. Two repetitions of six turns and three have 7,056, past the 924, and the search stops after 24 schedules as it did before. That can only be a false finding, never a difference let through. Of
+the fixed set `race-1089` is such a race, its orders past the 924 too, and is settled at the fifth schedule.
+
+Sixty other seeds each of the race of two whole pulls and of the race of a whole pull with a deregistration, run beside this and not kept, were all clean. Three of the 120 found the product's state after more than 24 schedules (29, 40 and 112), and would have been reported for nothing.
+
+**What the turn changed in the races.** The eleven fixed histories that hold a race were run on the model without the turn and with it, everything else the same, and so were the two core seeds that run one.
+
+| History | What became of its race |
+|---|---|
+| `d147-gone-back-after-the-last-batch-of-another-pull` | no outcome in all of its 56 orders before; the outcome at the 14th schedule now, and the state at the 44th |
+| `x7`, `x7b`, `d147-a-pull-under-way-when-another-finds-its-instance-gone-back`, `d147-a-later-request-of-a-pull-refused`, `r1-a-race-whose-outcome-and-then-whose-state-want-another-schedule` | the model's whole pull takes one turn more; the same outcome and state, after the same number of schedules |
+| `n61`, `m42-race`, `race-1089`, `s101429-...`, `d146-a-mark-pending-again-while-a-completion-is-under-way` | nothing: they race no whole pull. The pull of `race-1089` is one that the harness conducts, and that of the last a handshake |
+| Seed 100013 | the model's pull takes one turn more; the same result. It is refused at its handshake, in both repetitions |
+| Seed 124 | nothing: it races no pull |
+
+So the fixed histories test the turn, and the core seeds do not. As the fixed set draws them, seeds 16 and 50 hold a race that is skipped, since what it would act on was never made, and no other core or extended seed holds one. This table named 135 and 136 too at first, and ran all six with the
+generator's own weights, which draw other histories.
+
+**Decision 148 (6): the acknowledgement counts only with a load that rejoins.** Product and model moved together, so nothing is allowed for. Two counters see it, at every command, those of a convergence point among them: an enabling that goes on after an isolated load
+given the acknowledgement, and a completion after it that goes on replaying and shows no mark. The second counts a completion whose mark was pending when it began, and also one that found a mark standing and saw it become pending; it does not say that the acknowledgement would have opened the site.
+
+Restored isolated with the acknowledgement and enabled after, by a step or by a convergence point, each compared to its end: nine fixed histories that were there before (`n61`, `m65`, `m90`, `f151`, `k1-holder-pruned-past-the-cursor`, `s100403-...`, `s100477-...`, `s101259-...` and
+`s105382-...`) and the core seeds 50, 136 and 148. Of the 51 long seeds, 108064, 108407, 108412, 109001 and 109008 do so, compared to the end too. None comes
+to a completion that the acknowledgement would have opened: the counter stays at nought in all of them, and with the fault below in, the nine histories and the three seeds are clean. So the ruling has two histories:
+
+- `d148-the-acknowledgement-of-an-isolated-load-opens-no-pending-mark`: enabled on an older instance's answer, whose mark is pending again once the current one has answered. Nobody answers the completion, and the site replays.
+  `d146-a-degraded-opening-once-the-mark-is-pending-again` is the same of a restore that rejoined, and opens degraded.
+- `d148-the-acknowledgement-of-an-isolated-load-opens-no-standing-mark`: the other place (I-10). The restore holds no row of its peer's site when the current instance gives the mark, so that no report of it counts; the mark is reached, and only an older instance has answered since. Held by its facts, which say of both pulls that they are completed and what they brought. Without them the history proved nothing:
+  with its steps 13 and 14 exchanged the older instance does not answer, the completion waits whatever was acknowledged, and all was as expected with the fault in as well. Exchanged so, the fact at step 14 fails now.
+
+### Runs
+
+SQLite only.
+
+| Run | Result | Time |
+|---|---|---|
+| The eleven race histories, the model without the turn; with it; with it and both searches over every order | 10, 10 and 11 clean | 79 s, 78 s, 78 s |
+| Whole project, as committed | 694 tests, all passed; the one known finding found as recorded | 1,068 s |
+| The 51 long seeds of the round before | 51 clean, 51 compared to the end | 2,433 s |
+| The 17 core and extended seeds as the fixed set draws them, for the races and the restores above | 17 clean, 17 compared to the end | 402 s |
+| Whole project, with the search's two bounds and the facts of the pulls | 704 tests, all passed | 1,085 s |
+
+### Seeded faults
+
+The patches and their lines are no part of this change, as before.
+
+| Fault | What it breaks | Found by |
+|---|---|---|
+| `I62-I6-an-isolated-loads-acknowledgement-is-kept` | I-6, decision 148 (6): the acknowledgement given with a load that does not rejoin is recorded | both d148 histories, steps 14 and 16 |
+
+**Not found**: *a pull is answered as completed at an instance gone back* (I59) by the comparison, tried again now that the model takes the turn. With the fault the product's pull has brought everything, and is completed. A pull that ended just before the other found the instance gone back answers the same and leaves the
+same state, and that is a schedule the model has. So the known finding's history is clean with the fault in, and so are 60 other seeds of the same race. No history can show it to the comparison, which is all that the faults script reads: a pull that still has something to ask for finds the peer out of reach by the step that asks.
+**The suite finds it all the same.** With the fault in, `A_fixed_history_reaches_what_it_was_built_for` fails for `d147-gone-back-after-the-last-batch-of-another-pull`: its fact at step 14 is "pull Completed with 4" on both sides, for "pull Unreachable with 4", and its counter falls to nought. That
+rests on the order of the race at seed 17, where the product's pull ends after the other found the instance gone back. I-9 allows both answers, so that the fact can also fail with nothing wrong, if the product's number of transactions changes. It is then to be read against the order of the race and
+given another seed, not simply rewritten.
+`StoppedInstanceTests.A_pull_that_had_nothing_left_to_ask_for_answers_by_how_its_instance_stands` holds it, by reading.
+
+### Two older faults that decision 146 hid
+
+`I9-I7-a-restore-reads-only-a-credited-handshake` and `I29-I7-an-older-instances-pruned-stream-not-asked-for-stops-a-restore` were found by nothing on the product that follows decisions 146 and 147. Their patches apply, and the histories their lines named still reach the check: at
+`i7-older-instance-shows-the-peers-own-stream-pruned`, step 13, and `i7-older-instance-pruned-a-stream-not-asked-for`, step 12, a restore from a backup hears an instance that it knows for an older one. Since decision 146 (1) the check passes such an instance over before it looks at any stream. What I9 leaves
+out would do nothing there, and what I29 changes is not come to. With either fault in, both sides go on with the restore, as they should. A probe in a scratch copy showed it, one line written at each of the places the patches touch.
+
+**A seed is the exception**, and the rule stands there: what an older instance has pruned stops a seed where the stream is one that it is asked for (decision 148 (4)), and only there. No history had a seed whose exporter is an older instance and prunes something the mark asks for between the load and a
+handshake. Two have it now, and find both faults, whose patches are as they were:
+
+| Fault | Found by | What differs |
+|---|---|---|
+| I9 | `d148-what-an-older-exporter-has-pruned-of-its-own-stream-stops-its-seed`, step 15 | the model stops the seed at pruned history, the product goes on |
+| I29 | `d148-what-an-older-exporter-has-pruned-and-is-not-asked-for-stops-no-seed`, step 15 | the product stops the seed, the model takes the change from the current instance and opens |
+
+Each is clean and compared to its end without a fault, and each finds the one fault only. Such a seed takes its mark at its load, so the exporter has to answer that call and to prune after it; with the exporter out of reach the mark is what the seed itself carries, and nothing is wanted. A seed exported
+before B#2 was restored also lacks what B#2 wrote at its adoption, which B#1 has pruned as well and may be asked for; so the second history exports after it, and the label alone is pruned beyond the seed.
+
+The whole fuzzing project with them: 698 tests, all passed, 1,287 s, on SQLite and a shared machine. Neither fault was run against the whole fixed set again, nor through the faults script.
+
 ## The product follows decisions 146 and 147
 
 **Nothing is allowed for any more.** `ModelAhead.cs`, its tests and every use of it are gone, and the facts it listed are the histories' own. With that alone, over the whole fixed set, product and model
 differed nowhere. Five tests failed, none of them for a difference: two for the known finding, moved in and without its entry yet, and three for counters that decision 146 leaves unreached (below).
 
-`d146-a-pull-that-stops-its-puller-while-it-wants-chunks` is in the fixed set, clean. Two known findings are left: `s105422-...` (decision 122), and one of this round, the model's.
+`d146-a-pull-that-stops-its-puller-while-it-wants-chunks` is in the fixed set, clean. Two known findings are left: `s105422-...` (decision 122), and one of this round, the model's (mended since, the section above).
 
-**The finding: a pull whose instance is found gone back after its last batch** (`d147-gone-back-after-the-last-batch-of-another-pull`, in `KnownFindingTests`). Two pulls of one site run beside each other, each whole. The first has brought all there is when the second
+**The finding: a pull whose instance is found gone back after its last batch** (`d147-gone-back-after-the-last-batch-of-another-pull`, in `KnownFindingTests` until the model was mended, and in the fixed set since). Two pulls of one site run beside each other, each whole. The first has brought all there is when the second
 finds the instance gone back. Decision 147 (3), I-9, answers a pull by how its instance stands when it ends, so the first finds the peer out of reach. **The product does so and is right.** The model has the same rule (`AsTheInstanceStands`) and answers so wherever it
 can come to that state; but where no chunk set is wanted it takes no turn between its last batch and its end, so that nothing can come between, and none of its 56 schedules has the product's outcome. No product code is to change for it. What ends it is a turn there in the reference model
 (`ReferenceHost.PullEverything`), which this round may not touch; the history then belongs in the fixed set.
@@ -2644,7 +2740,7 @@ name. `OF7-X7-...` applies no longer either; it was withdrawn before, `OF7b` in 
 - *An older instance gives the mark, at a completion* (I44) *and in an adoption* (I45), and *a mark that is pending again falls* (I53). By reading, none of them can be seen: the giver is recorded with the mark, every reader takes the mark for pending because of it, and the next one replaces it.
 - *An answer is not judged as if it were merged where a completion takes its mark* (I61). It wants a mark that another attempt has taken since from another instance than the one that answers this one; two completions of one restore ask the same instance here.
 - *A batch* (I55) *and a chunk set* (I56) *stored after another pull has stopped the restore*. A race of a pull of an older instance with a handshake of the current one was tried with 60 seeds each. What is stored just after the stop looks as if it had been stored just before it, which is a schedule the model has. Tests outside the fuzzer hold both.
-- *A pull is answered as completed at an instance gone back* (I59). It shows only after a pull's last batch, and there the model gives the wrong answer too (the finding above). Once the model takes a turn there, that history finds it.
+- *A pull is answered as completed at an instance gone back* (I59). It shows only after a pull's last batch, and there the model gave the wrong answer too (the finding above). The comparison does not find it since the model takes a turn there either, for the reason of I55 and I56. A fixed history's fact and counter do (the section above).
 - `D104b-I10-the-mark-falls-on-an-older-instances-word`, as before. An older instance that holds another change of a stream of its site is itself shown to have gone back by the request, and answers nothing after.
 
 ## The model ahead of the product by decisions 146 and 147
