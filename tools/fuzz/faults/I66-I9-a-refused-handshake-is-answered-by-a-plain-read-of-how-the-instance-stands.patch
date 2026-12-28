@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 8deecfc..519e720 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -102,7 +102,7 @@ public sealed partial class SiteService
+ 
+         if (handshake.Outcome != ExchangeOutcome.Completed)
+         {
+-            return Result(handshake.Outcome);
++            return Result(await AsItStands(handshake.Outcome, cancellationToken));
+         }
+ 
+         foreach (var span in handshake.Streams)

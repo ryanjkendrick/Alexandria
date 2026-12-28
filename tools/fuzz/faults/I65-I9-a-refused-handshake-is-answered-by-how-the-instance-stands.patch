@@ -1,0 +1,28 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index 8deecfc..accb0e9 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -102,7 +102,7 @@ public sealed partial class SiteService
+ 
+         if (handshake.Outcome != ExchangeOutcome.Completed)
+         {
+-            return Result(handshake.Outcome);
++            return Result(await _transactions.Run(new HowItStands(handshake.Outcome), cancellationToken));
+         }
+ 
+         foreach (var span in handshake.Streams)
+@@ -760,6 +760,14 @@ public sealed partial class SiteService
+     /// judging of its buffer, up to the first purge that is released: the turns after it come in transactions of
+     /// their own (<see cref="JudgeOn"/>). A handshake that releases no purge has this one transaction.
+     /// </summary>
++    private sealed class HowItStands(ExchangeOutcome last) : ISiteTransaction<ExchangeOutcome>
++    {
++        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
++
++        public async Task<TransactionEnd<ExchangeOutcome>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken) =>
++            TransactionEnd<ExchangeOutcome>.RolledBack((await writer.State(cancellationToken))?.GoneBack == true && last != ExchangeOutcome.GoneBack ? ExchangeOutcome.Unreachable : last);
++    }
++
+     private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<(HandshakeResult Result, BufferTurns Turns)>
+     {
+         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
