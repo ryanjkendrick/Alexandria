@@ -10,8 +10,8 @@ Two histories can join today and nobody is told. A site is put back to an earlie
 sequence its peer has received to another change, prunes by age to exactly there, and the two exchange
 again. The peer needs nothing that was pruned, so the pruned-history check is silent; no row is left to
 compare, so I-10 is silent too. Seeds 104,362 and 105,422 are this. The rules close it since decision 122
-(row 122 of the [log](../decisions.md); rules K-1, K-4, I-5, I-7 and I-10; cases C-152 to C-165), and
-nothing of the behaviour is built.
+(row 122 of the [log](../decisions.md); rules K-1, K-4, I-5, I-7 and I-10; cases C-152 to C-165, and
+C-195 by row 152), and nothing of the behaviour is built.
 
 What the row rules, in five parts:
 
@@ -36,7 +36,7 @@ things of decision 122:
 |---|---|---|
 | The table `ChangeLogStart` | keyed by `OriginSiteId` and `OriginIncarnation`; `Sequence`; `ChangeId`, the only column that may be null | nothing writes it and nothing reads it |
 | The field `SiteState.LastReportedIncarnationsWithoutPeerRow` | may be null; the last answer of a peer that this site has not registered | the same |
-| The settings of durable commits | `synchronous=FULL` on every SQLite connection; `synchronous_commit` on, as a startup parameter, on every PostgreSQL connection; a check of the server's `fsync` that a program can call at its start | part 5 of the row is closed here. The programs that call the check are the hosts', by the review of P1A-1 |
+| The settings of durable commits | `synchronous=FULL` on every SQLite connection; `synchronous_commit` on, as a startup parameter, on every PostgreSQL connection; a check of the server's `fsync` that a program can call at its start | part 5 of the row is closed here. No program calls the check yet. That stays in the hosts' brief and is not owed here |
 
 No other table or field was built for the cases below. **No schema change is expected in this package.** The
 number of changes is counted when the request is judged and is not stored. Whoever finds that a field is
@@ -54,6 +54,7 @@ Later rows and reviews sent these to this package:
 | Row 148 (1), the data model | `OlderPeerAnswered`: without the row, an answer that is not shown to be an older instance's clears it, so that the last answer counts | B |
 | Row 148 (1), the model | it keeps every report in its order, as I-5 says, and not the last word for each incarnation; the ruling holds also at a completion that asks nobody | B |
 | Row 150 (2) | an older instance answers the second completion at a restore without the row, whose mark stands. Two rows on each side. Nothing fails today when the model's condition is taken out | B |
+| Row 152 | C-195, for seed 105,422; and the number at a site that holds no `Site` row of the peer, a clause of K-4 and of C-165 | A |
 | The author of the specification tests | a load that rejoins, without the row, replays on both sides where row 148 (1) has it open degraded. A test needed one more answer to get past that. The extra answer goes once part B is in | B |
 | The fuzzer's document | `s105422-two-histories-joined-past-a-pruned-stream` leaves the known findings for the fixed set | A |
 | The fuzzer's document | `i10-no-identifier` holds that a seed of a pruned head names no change. A seed names it now, so the facts are stated again. The seeded fault I19-I10 is found by that history alone and wants another | A |
@@ -83,18 +84,17 @@ cannot be driven so, the author says which, and each side holds it by tests on i
 | C-162 | the peer has pruned its own `Site` row: the alert of pruned history, also at a site that has not registered that peer, and the refusal's alert or fence beside it | contract, with two sites initialised apart. Its second half needs the number of part A | B |
 | C-163 | an alert of pruned history after a registration again: gone until the current incarnation reports, there at once for an older one's word | contract | A |
 | C-164 | after a registration again, an older instance that asks first is not heard of a retired stream until the current one has reported | contract, with an older instance that holds no row of the site, as in C-144 | A |
-| C-165 | the number: refused until exactly that number is given; both numbers; nothing changed by a refusal; 100 and not 1000 at a restored site | contract, once it has the second number | A |
+| C-165 | the number: refused until exactly that number is given; both numbers; nothing changed by a refusal; 100 and not 1000 at a restored site; everything pruned at a site without the peer's `Site` row | contract, once it has the second number. The last clause wants two sites initialised apart, of which the one that registers again has never pulled | A |
+| C-195 | put back after its seed was exported, pruned to exactly the seed's position, the seeded peer registered for the first time: the site stops as gone back, whichever side asks. It is seed 105,422 | contract; it needs no number | A |
 | Row 150 (2) | see above | **not through the contract:** both completions have asked before either is answered, and the contract cannot have a third action done between two others. Tests on the model's own host and on the product's | B |
 | Part 5 of row 122 | the commit is on disk before the answer | no test shows a power cut. The settings are read back, by P1A-1's tests | closed |
-
-Seed 105,422 is a first registration, which asks no number, at a site put back after its seed was
-exported. No case has it. See the first open question: it is settled before the tests of part A.
 
 ## The parts and their pull requests
 
 **Two parts, one after the other, each with one round of each engineer.** Durable commits are no part.
 
-- **Part A, the log start and the registration again:** C-152 to C-158, C-163 to C-165, both seeds.
+- **Part A, the log start and the registration again:** C-152 to C-158, C-163 to C-165, C-195,
+  both seeds.
 - **Part B, a site without its peer's row:** C-159 to C-162, and rows 146 (5), 148 (1) and 150 (2).
 
 Part A goes first. It closes the silent divergence, which is the worst of what is open and the one that
@@ -108,7 +108,7 @@ list ignored, so the tests cannot merge before the model passes them.
 
 | Step | Pull request | Waits for | Pending |
 |---|---|---|---|
-| 0 | the rules: what the open questions change. For part B also the sentence of the data model on `OlderPeerAnswered`, which changes no field, just before B2 | the rulings | a new case gets no line here: a line without a test fails the meta-test |
+| 0 | the rules. For part A, row 152 with this brief. For part B, the sentence of the data model on `OlderPeerAnswered`, which changes no field, just before step 2 | nothing | C-195 gets no line here: a line without a test fails the meta-test |
 | 1 | the contract, the simulator, the specification tests and the model together, with what the fuzzer allows while the model is ahead. Nothing under `src` | 0 | one line for each case of the part, which the product takes off |
 | 2 | the product, its simulation host and its own tests; the fuzzer's allowances out, its new histories in | 1, the review, the from-clean run | every line of the part comes off |
 | 3 | the seeded faults | 2 | none |
@@ -122,8 +122,11 @@ and is pending.
 
 **The contract and the simulator** (the author of the specification tests; the simulator's side with them).
 Part A: registering a peer takes a second acknowledged number and its refusal gives both, each on its own;
-the words of the action say what the number counts. Part B: what `RestoreBackup` and `CompleteRestore` say
-of an older instance at a restore without the row is brought up to row 148 (1), where it is not already.
+the words of the action say what the number counts. What the contract shows of an instance's replication
+gains the log start of each stream, its sequence and its change, beside the cursors, so that every history
+compares it; the model and the product's simulation host each fill it from their own. No specification test rests on it alone: the outcome is what the rules promise. Part B: what
+`RestoreBackup` and `CompleteRestore` say of an older instance at a restore without the row is brought up to
+row 148 (1), where it is not already.
 
 **The product.** Part A:
 
@@ -184,8 +187,10 @@ report kept in its order. Its tests of its own host hold what the contract canno
 - **Which acknowledgement the number uses.** The peer's row as it stands, whichever incarnation of *this*
   site recorded it: K-1's reading gives 1000 in C-165 where 100 is right. It counts for nothing where the
   *peer's* instance that gave it is no longer current. The site's retired streams count, and a stream never
-  acknowledged counts from its first change. So a peer registered, not heard, deregistered and registered
-  once more is asked about everything pruned. That is meant.
+  acknowledged counts from its first change. At a site that holds no `Site` row of the peer no
+  acknowledgement counts (row 152), and it is asked about everything pruned: it cannot tell whose word the
+  kept one is. Whether the row is held is looked at when the request is judged. A peer registered, not
+  heard, deregistered and registered once more is asked about everything pruned too. Both are meant.
 - **The registration of a restore uses the same write.** Only a registration that finds a deregistered
   row clears anything; a restore's first one must not lose the answer it has just heard.
 - **The pruned-history check of a restore asks no stored fence** (rows 149 and 150). The alert at an open
@@ -199,8 +204,9 @@ report kept in its order. Its tests of its own host hold what the contract canno
 
 ## What the fuzzer can show
 
-- **By comparison:** a fault in one side alone, and both seeds. While both sides are wrong in the same way
-  it says nothing.
+- **By comparison:** a fault in one side alone, and both seeds. With the log starts shown by the contract,
+  one that is wrong at one side shows after the pruning that wrote it. While both sides are wrong in the
+  same way it says nothing.
 - **At a convergence point:** that two sites hold different changes at the same coordinates, which is how
   104,362 was found.
 - **Not at all today:** that a restore opened without what its peer's current instance wrote (R3). The
@@ -212,12 +218,13 @@ alike, and a fact fails; without that it is not finished.
 
 | History | The wrong reading |
 |---|---|
-| seeds 104,362 and 105,422, reduced | the log start is kept and not compared |
+| seeds 104,362 (C-152) and 105,422 (C-195), reduced | the log start is kept and not compared |
 | C-153 | a peer below the log start shows that the site has gone back |
 | C-154 | the log start is one off; an empty identifier counts as another change |
 | C-155, the peer seeded and the peer pruned | only a site's own stream has a log start |
 | C-158, and `i10-no-identifier` stated again | a seed names no change where the exporter pruned the row |
 | C-165: a number too low, too high, exact, both numbers; and the restored site | any number that is high enough does; K-1's reading of the acknowledgement; retired streams are not counted |
+| C-165 at a site without the peer's `Site` row | the acknowledgement counts as the peer's row gives it |
 | C-163 and C-164 | the registration clears nothing; it clears the older instance's word too |
 | C-159 and C-160 | any answer lifts and ends without the row; nothing lifts or ends once the row is there |
 | C-161, R3's own history | an older instance lowers the mark. The fact is the mark after its answer, and the step of the next completion |
@@ -226,7 +233,8 @@ alike, and a fact fails; without that it is not finished.
 
 The convergence point and the registration step give both numbers where both are asked. The generator gains
 one macro for part A (deregistered, put back, written, pruned, registered again), behind a new first seed so
-that no known seed draws anything else, with a counter and a floor.
+that no known seed draws anything else, with a counter and a floor. The two macros of decision 151's package
+are not built first: C-164 rests on its history, and neither part waits for them.
 
 ## Done when
 
@@ -256,29 +264,13 @@ As in [the brief of P0-8](P0-8.md) and the independence of section 3 of the
 [implementation plan](../../implementation-plan.md): the product's engineer reads neither the model nor the
 fuzzer; the modeller reads neither the product nor its tests; the fuzzer's engineer finds and does not fix.
 No new package. Every run under a hard time limit; PostgreSQL only where the lead says; nothing sent
-outside. Whoever finds a rule silent or wrong says so and stops at that point.
+outside. Whoever finds a rule silent or wrong says so and stops at that point. The fuzzer's engineer
+follows the reading rule of [its document](../fuzzer.md): histories, facts, counters and floors come from the
+rules, the decisions and the model, and are committed before anything else is read; and a new history is run
+with the same wrong reading in both sides.
 
-## Open questions
+## The owner's question
 
-Kept apart from the brief: none is decided by it.
-
-1. **Seed 105,422 needs a case, before step 1 of part A** (the lead; the architect writes it). The rules
-   already give the answer (K-1, I-10; K-4 on a first registration), so no rule changes. But no case has a
-   site that is put back after its seed was exported and then prunes, and a specification test must name
-   one. *Recommended:* a pull request of the rules alone.
-2. **Which acknowledgement counts where the registering site holds no `Site` row of the peer** (the lead;
-   the architect writes it). K-4 takes it "as the row gives it"; K-1 counts none until the row arrives.
-   There an older instance's report may have replaced the current one's, and a higher number of it would
-   keep the question from being asked. *Recommended:* K-1's reading, so that the number counts from the
-   first change; one clause of K-4, with the first question. That point of part A waits; the rest does not.
-3. **Should the shared contract show the log start of each stream** (the lead, before step 1 of part A)? *Recommended:* yes, in what
-   it shows of replication, beside the cursors. Every history then compares it after each pruning, where
-   today only a rare one would tell that it is wrong. No specification test may rest on it alone.
-4. **Whether the two generator macros of decision 151's package are built first** (the lead). The one that
-   puts a site back beside an older instance of its peer would reach C-164's surroundings. *Recommended:* no;
-   the histories hold it, and neither part should wait.
-5. **The question at a seed** (the owner). Row 122 leaves open whether the seed command first makes one
-   exchange with a database of this site that it finds on the machine. Nothing here needs the answer.
-   *Recommended:* it is asked with the brief of the package that writes that command, as the row has it.
-6. **Who calls the check of `fsync`** (the lead). By the review of P1A-1 no program does yet.
-   *Recommended:* it stays in the hosts' brief, and the ledger's row for decision 122 says so.
+Row 122 leaves one question to the owner: whether the seed command first makes one exchange with a database
+of this site that it finds on the machine it loads into, and goes on only when acknowledged. Nothing here
+needs the answer. It is asked with the brief of the package that writes that command.
