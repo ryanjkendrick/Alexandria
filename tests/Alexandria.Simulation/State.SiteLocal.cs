@@ -57,7 +57,7 @@ public sealed record ReplicationState(
     /// To learn that makes a mark pending only at a restore that has not opened yet: one that has opened goes on showing the
     /// mark it opened on. A mark that was pending when the restore opened, degraded, stays so, and is not shown afterwards
     /// either. A seed shows the mark its exporter gave, whichever instance that was and whatever the site learns of it
-    /// (decision 146). It shows the mark once captured. An isolated
+    /// (decision 146), until that mark falls, as I-7 has it. It shows the mark once captured. An isolated
     /// restore captures none (ruling of P0-17, findings 60 and 66). Once an answer gives the marks,
     /// they are what it said, whether or not the same answer retires the instance's
     /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).

@@ -164,6 +164,21 @@ rejoins (I-6). The load records `SiteState.OpenDegradedIfUnreachable` as not giv
 rejoin, rather than the open check asking `Rejoin`, which an enabling sets. The direct tests are in
 `AcknowledgementOfALoadTests`.
 
+Since decision 149 a seed is checked for pruned history at its handshakes alone (I-7). The answer to a call
+that finds it adopted by another attempt meanwhile makes no such check
+(`CaptureMarkTransaction.WithoutMark`); everything else that is done with that answer stays, and it is asked
+first of all whether the site has gone back (I-10). A restore is checked at its adoption, at every
+handshake, and on every answer to a completion's call: in `CaptureMarkTransaction` where its mark is
+pending, and in `WithoutMark` where another attempt has taken the mark. A start's call that finds the
+restore adopted goes the same way, through `AdoptTransaction`. The direct tests are in
+`AnswerThatFindsTheLoadAdoptedTests`.
+
+None of these checks asks the fence that the site's rows hold (I-7, decision 150): `PrunedHistoryCheck`
+compares the head and the lowest sequence of the report with what was received, and
+`ReplayNeedsWhatIsPruned` adds the mark. The alert of pruned history that an exchange's report raises at a site
+does ask it (`SiteService.Observe.cs`). The direct tests at a mark that stands are in
+`PrunedAtAStandingMarkTests`.
+
 Since decision 106 a report of how far a side has received a stream names with it the changes of the
 stream that side holds in the buffer for a missing dependency, each by its sequence and identifier
 (`Waiting`, on `ReportedIncarnation` and on `ReceivedStream`; I-10). `SiteState` keeps what the peer's
@@ -844,6 +859,8 @@ at a time from a stream drawn from its seed (so it interleaves by batch; `BatchS
 interleaves change by change). Each `PullChanges` asks for and applies one batch of one stream; a
 delivery above the fetch's bound or limit, or one that does not advance, fails the pull.
 `DeliverTwice` calls it again with a channel that replays the recorded answers.
+A handshake that is not completed is the answer of the pull; after one that is, a conducted pull in a
+race lets the other action run once more before the engine asks how its puller stands (I-9, decision 149).
 `StopAfterApplying` goes with the first fetch; the host rolls back and the engine stops it. A
 channel checks reachability at every request: link up, both running, the peer neither in
 maintenance nor opened isolated. A forged delivery to a stopped or isolated instance is

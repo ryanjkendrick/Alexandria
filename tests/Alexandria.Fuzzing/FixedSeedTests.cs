@@ -4632,6 +4632,181 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(18, "A"),
             new ConvergeStep(19),
         ])),
+        // I-9 (decision 149 (1)): a refused handshake is its pull's answer. A has gone back (10), which the older B#1 can show it and B#2 cannot. B#2 has deregistered A (11) and refuses its pull; A's pull of
+        // B#1 beside it finds the instance gone back after that (14), and the refusal stands as the answer.
+        ("d149-a-pull-refused-by-its-peer-and-then-gone-back", new History(8168UL, false,
+        [
+            .. GoneBackBesideAnOlderPeer(),
+            new ConfigurePeerStep(11, "B", "A", PeerAction.Deregister),
+            new RaceStep(14, new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null), new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, 10L),
+            new ConvergeStep(15),
+        ])),
+        // The same where A refuses the answer itself, for the rule version (P-9): its build goes with no version below the second (11), and neither B runs that. What B#1 answers is compared with
+        // A's log before its rule version is judged (P-9), so that it shows A gone back all the same.
+        ("d149-a-pull-refused-for-the-rule-version-and-then-gone-back", new History(8169UL, false,
+        [
+            .. GoneBackBesideAnOlderPeer(),
+            new SetBuildStep(11, "A", "Rules:2:2"),
+            new RaceStep(14, new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null), new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, 4L),
+            new ConvergeStep(15),
+        ])),
+        // The two again, where the other exchange finds A gone back while A waits for the answer that it would refuse or be refused by: A records nothing, and finds B#2 out of reach (14).
+        ("d149-gone-back-before-its-peers-refusal-arrives", new History(8182UL, false,
+        [
+            .. GoneBackBesideAnOlderPeer(),
+            new ConfigurePeerStep(11, "B", "A", PeerAction.Deregister),
+            new RaceStep(14, new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null), new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, 9L),
+            new ConvergeStep(15),
+        ])),
+        ("d149-gone-back-before-it-refuses-an-answer-for-the-rule-version", new History(8183UL, false,
+        [
+            .. GoneBackBesideAnOlderPeer(),
+            new SetBuildStep(11, "A", "Rules:2:2"),
+            new RaceStep(14, new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null), new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, 9L),
+            new ConvergeStep(15),
+        ])),
+        // A refusal as an answer, where the instance stops at pruned history meanwhile. The older B#1 seeds A (11) and prunes what the seed needs (12). B#2 has deregistered A (14) and refuses its pull, and A's pull of
+        // B#1 beside it stops the seed (17).
+        ("d149-a-pull-refused-by-its-peer-and-then-stopped", new History(8170UL, false,
+        [
+            .. SeededByAnOlderExporterThatPrunes(),
+            new StartInstanceStep(13, "B"),
+            new ConfigurePeerStep(14, "B", "A", PeerAction.Deregister),
+            new RaceStep(17, new PullStep(15, "A", "B", "Everything", [], 0, 0L, null, false, null), new PullStep(16, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, 10L),
+            new ConvergeStep(18),
+        ])),
+        // I-6 (decision 149 (2)): the restore's mark is given by an instance that is lost before anything else is asked of it (12). It waits, though the operator has acknowledged a degraded opening and the
+        // loaded rows hold no row of the peer's site (13). Made again, its call reaches nobody, and it opens degraded (14), without what the lost instance had given.
+        ("d149-a-restore-without-the-peers-row-whose-giver-is-lost-is-made-again", new History(8171UL, false,
+        [
+            .. GiverLost(withTheRow: false),
+            new RestoreBackupStep(14, "b", true, false, true, true, null),
+            new ConvergeStep(15),
+        ])
+        {
+            Unregistered = true,
+        }),
+        // The same where the giver has handed over a label before it is lost (15): the restore is made again from a backup of the site as it stands (18), and keeps the label.
+        ("d149-a-restore-without-the-peers-row-is-made-again-as-it-stands", new History(8172UL, false,
+        [
+            .. GiverLost(withTheRow: false),
+            .. LostOnceItHasHandedOver(),
+            new TakeBackupStep(18, "A", "b18"),
+            new RestoreBackupStep(19, "b18", true, false, true, true, null),
+            new ConvergeStep(20),
+        ])
+        {
+            Unregistered = true,
+        }),
+        // The same of a restore that holds the row of the peer's site.
+        ("d149-a-restore-whose-giver-is-lost-is-made-again-as-it-stands", new History(8173UL, false,
+        [
+            .. GiverLost(withTheRow: true),
+            .. LostOnceItHasHandedOver(),
+            new TakeBackupStep(18, "A", "b18"),
+            new RestoreBackupStep(19, "b18", true, false, true, true, null),
+            new ConvergeStep(20),
+        ])),
+        // The other way out: the peer is restored (18), and its new instance answers. A learns from it that the giver is an older instance (19), takes its mark from the new one (20), and opens (22).
+        ("d149-a-restore-whose-giver-is-lost-goes-on-with-the-peers-new-instance", new History(8174UL, false,
+        [
+            .. GiverLost(withTheRow: true),
+            .. LostOnceItHasHandedOver(),
+            new RestoreBackupStep(18, "bp", true, false, true, true, null),
+            new PullStep(19, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(20, "A"),
+            new PullStep(21, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(22, "A"),
+            new ConvergeStep(23),
+        ])),
+        // A seed whose exporter gave the mark and is lost waits as well (9). The same seed, loaded again, opens, and not degraded (10).
+        ("d149-a-seed-whose-exporter-is-lost-is-loaded-again", new History(8175UL, false,
+        [
+            .. ExporterLost(),
+            new SeedSiteStep(10, "e3", "A", false, null),
+            new ConvergeStep(11),
+        ])),
+        // A backup of the seeded site as it stands (10), restored with rejoin and the acknowledgement, opens degraded and keeps what the replay has brought (11).
+        ("d149-a-seed-whose-exporter-is-lost-goes-on-from-a-backup-as-it-stands", new History(8176UL, false,
+        [
+            .. ExporterLost(),
+            new TakeBackupStep(10, "A", "b10"),
+            new RestoreBackupStep(11, "b10", true, false, true, true, null),
+            new ConvergeStep(12),
+        ])),
+        // I-7 (decision 149 (3)): a seed is checked for pruned history at its handshakes alone. B has pruned the label that the seed lacks (7) when it answers the load's call: the seed adopts (8), and a
+        // completion answers that it replays (9). The first handshake stops it (10). Loaded once more without a stop before its replay, it meets that handshake itself (12).
+        ("d149-a-seed-told-at-its-load-of-what-its-exporter-has-pruned", new History(8177UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ExportSeedStep(3, "B", "e3"),
+            new CreateLabelStep(4, "B", "l4", "after the export"),
+            new SettleStep(5, 20),
+            new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(7, "B", SiteJob.ChangeLogPruning),
+            new SeedSiteStep(8, "e3", "A", true, null),
+            new CompleteRestoreStep(9, "A"),
+            new PullStep(10, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(11, "A"),
+            new SeedSiteStep(12, "e3", "A", false, null),
+            new ConvergeStep(13),
+        ])),
+        // The same where the exporter is an older instance of its site, which its own answer shows (12): that handshake stops the seed all the same (14).
+        ("d149-a-seed-told-so-by-an-older-exporter", new History(8178UL, false,
+        [
+            .. OlderExporter(),
+            new RunJobStep(11, "B#1", SiteJob.ChangeLogPruning),
+            new SeedSiteStep(12, "e3", "A", true, null),
+            new CompleteRestoreStep(13, "A"),
+            new PullStep(14, "A", "B#1", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(15),
+        ])),
+        // I-6, I-7 (decision 149 (3)): the seed's adoption is refused for its clock (14): the machine is as many days behind, where a forged page (6) has used up the logical counter of the last HLC that the
+        // seed holds. Its exporter then prunes what it needs (15), and the clock is put right (16). Two completions ask the exporter beside each other, and one adopts. The answer to the other finds the
+        // seed adopted, and does not stop it (19), nor does a later completion (20); the first handshake does (21).
+        ("d149-a-seed-adopted-by-one-of-two-completions", new History(8179UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ClockChangeStep(3, "A", "Elapse", 61L, false, 0L),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "ahead"),
+            new PullStep(5, "B", "A", "Through", ["c4.0"], 0, 0L, null, false, null),
+            new ForgeStep(6, "B", "c4.0", "MaximalCounter"),
+            new ClockChangeStep(7, null, "Elapse", 1L, false, 0L),
+            new SettleStep(8, 20),
+            new ExportSeedStep(9, "B", "e9"),
+            new ClockChangeStep(10, null, "Elapse", 120L, false, 0L),
+            new CreateLabelStep(11, "B", "l11", "after the export"),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 7862400L, false, 0L),
+            new SeedSiteStep(14, "e9", "A", true, -7862491L),
+            new RunJobStep(15, "B", SiteJob.ChangeLogPruning),
+            new ClockChangeStep(16, "A", "Elapse", 7862491L, false, 0L),
+            new RaceStep(19, new CompleteRestoreStep(17, "A"), new CompleteRestoreStep(18, "A"), 1, 5L),
+            new CompleteRestoreStep(20, "A"),
+            new PullStep(21, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new ConvergeStep(22),
+        ])),
+        // I-7 (decision 149 (3)): a restore is checked on the answer to a completion's call. Its mark is pending (9) and its peer prunes what it lacks beside the call (13). Asked before that, the peer gives
+        // the mark and the restore replays; the next handshake stops it (14). A whole pull after that asks nobody: the peer is out of
+        // reach to it, and it is not completed, as a pull is that finds its restore stopped at its end (15; I-9).
+        ("d149-a-completion-beside-the-pruning-of-what-its-restore-lacks", new History(8180UL, false,
+        [
+            .. PendingBesideAPeerThatMayPrune(),
+            new RaceStep(13, new CompleteRestoreStep(11, "A"), new RunJobStep(12, "B", SiteJob.ChangeLogPruning), 1, 5L),
+            new PullStep(14, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new PullStep(15, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(16),
+        ])),
+        // The peer has pruned before two completions ask it beside each other (14): the answer to either stops the restore, which takes no mark.
+        ("d149-two-completions-of-a-restore-whose-peer-has-pruned", new History(8181UL, false,
+        [
+            .. PendingBesideAPeerThatMayPrune(),
+            new RunJobStep(11, "B", SiteJob.ChangeLogPruning),
+            new RaceStep(14, new CompleteRestoreStep(12, "A"), new CompleteRestoreStep(13, "A"), 1, 5L),
+            new ConvergeStep(15),
+        ])),
         // I-9, K-4 (decision 147 (3)): B deregisters A while A's pull is under way. The refusal of a later request is the pull's answer, and is recorded (9).
         ("d147-a-later-request-of-a-pull-refused", new History(8150UL, false, RefusedMeanwhile(5L))),
         // The same, the first request after the handshake refused: the pull has brought nothing, as one refused at its handshake, and only what A recorded of the handshake tells the two apart. The harness
@@ -4910,6 +5085,100 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new CreateLabelStep(11, "B", "l11", "of the current incarnation"),
         new RaceStep(14, new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null), new PullStep(13, "A", "B#1", "Everything", [], 0, 0L, null, false, null), 1, seed),
         new ConvergeStep(15),
+    ];
+
+    /// <summary>A has gone back, which the older B#1 can show it and the current B#2 cannot (I-10).</summary>
+    private static Step[] GoneBackBesideAnOlderPeer() =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new CreateLabelStep(3, "B", "l3", "of the older incarnation"),
+        new TakeBackupStep(4, "B", "b4"),
+        new RestoreBackupStep(5, "b4", true, true, false, false, null),
+        new CompleteRestoreStep(6, "B"),
+        new TakeBackupStep(7, "A", "b7"),
+        new CreateLabelStep(8, "A", "l8", "received by the older B"),
+        new PullStep(9, "B#1", "A", "Everything", [], 0, 0L, null, false, null),
+        new PutBackStep(10, "b7"),
+    ];
+
+    /// <summary>B#1 exports a seed and writes a label after it, B#2 is restored beside it and stopped, and the changes are old enough to be pruned.</summary>
+    private static Step[] OlderExporter() =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new ExportSeedStep(3, "B", "e3"),
+        new CreateLabelStep(4, "B", "l4", "of the older B, after the export"),
+        new SettleStep(5, 20),
+        new TakeBackupStep(6, "B", "b6"),
+        new RestoreBackupStep(7, "b6", true, false, false, false, null),
+        new SettleStep(8, 20),
+        new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+        new StopInstanceStep(10, "B"),
+    ];
+
+    private static Step[] SeededByAnOlderExporterThatPrunes() =>
+    [
+        .. OlderExporter(),
+        new SeedSiteStep(11, "e3", "A", true, null),
+        new RunJobStep(12, "B#1", SiteJob.ChangeLogPruning),
+    ];
+
+    /// <summary>
+    /// A is restored with the acknowledgement of opening degraded, B's only instance gives its mark, and is stopped before anything else is asked of it. The backup "b" holds the row of B's site or was taken
+    /// before A had it; "bp" is one of B from before it wrote the second label.
+    /// </summary>
+    private static Step[] GiverLost(bool withTheRow) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        .. withTheRow
+            ? (Step[])[new SettleStep(4, 20), new TakeBackupStep(5, "A", "b")]
+            : [new TakeBackupStep(2, "A", "b"), new ConfigurePeerStep(3, "A", "B", PeerAction.Register), new ConfigurePeerStep(4, "B", "A", PeerAction.Register), new SettleStep(5, 20)],
+        new CreateLabelStep(6, "B", "l6", "handed over again"),
+        new SettleStep(7, 20),
+        new TakeBackupStep(8, "B", "bp"),
+        new CreateLabelStep(9, "B", "l9", "lost with its only holder"),
+        new RestoreBackupStep(11, "b", true, true, true, true, null),
+        new StopInstanceStep(12, "B"),
+        new CompleteRestoreStep(13, "A"),
+    ];
+
+    /// <summary>The giver is reached once more, hands over the first label, and is lost for good.</summary>
+    private static Step[] LostOnceItHasHandedOver() =>
+    [
+        new StartInstanceStep(14, "B"),
+        new PullStep(15, "A", "B", "Through", ["c6.0"], 0, 0L, null, false, null),
+        new StopInstanceStep(16, "B"),
+        new CompleteRestoreStep(17, "A"),
+    ];
+
+    /// <summary>A is seeded by B, whose answer to the load's call gives the mark. B hands over the first of the two labels it wrote since, and is lost.</summary>
+    private static Step[] ExporterLost() =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new ExportSeedStep(3, "B", "e3"),
+        new CreateLabelStep(4, "B", "l4", "handed over in the replay"),
+        new CreateLabelStep(5, "B", "l5", "lost with the exporter"),
+        new SeedSiteStep(6, "e3", "A", true, null),
+        new PullStep(7, "A", "B", "Through", ["c4.0"], 0, 0L, null, false, null),
+        new StopInstanceStep(8, "B"),
+        new CompleteRestoreStep(9, "A"),
+    ];
+
+    /// <summary>A is restored with its peer stopped, so that its mark is pending, and lacks a label that the peer, started again, may prune.</summary>
+    private static Step[] PendingBesideAPeerThatMayPrune() =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new CreateLabelStep(4, "B", "l4", "pruned"),
+        new SettleStep(5, 20),
+        new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(7, 20),
+        new StopInstanceStep(8, "B"),
+        new RestoreBackupStep(9, "b3", true, true, true, false, null),
+        new StartInstanceStep(10, "B"),
     ];
 
     private static Step[] RefusedMeanwhile(long seed) =>
@@ -5671,7 +5940,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             // transactions changes, this can fail with nothing wrong. Read it then against the order of the race, and give the race another seed that ends so; do not simply write down what came.
             Counters = [Oracle.OutOfReachOnceGoneBack],
             Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")),
-                "pull Unreachable with 4, pull GoneBack with 0; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
+                "pull Unreachable with 4, pull GoneBack with 0, under way at once; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
         },
         ["d148-the-acknowledgement-of-an-isolated-load-opens-no-pending-mark"] = new(19, 0)
         {
@@ -5708,6 +5977,153 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                     "pull Completed: ; mode Maintenance, restore Adopted, high-water mark of 3 streams; no alert"),
                 (17, Fuzzing.Facts.Outcome("A"), "pull Completed: Label.Create Applied"),
                 (18, Fuzzing.Facts.Restore("A"), "mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["d149-a-pull-refused-by-its-peer-and-then-gone-back"] = new(13, 0)
+        {
+            // This one and the next rest on the order of the race, as d147-gone-back-after-the-last-batch-of-another-pull does: the other exchange finds the instance gone back once the refusal is recorded. Where it
+            // finds that before, the peer is out of reach, which the two histories after them hold. If the number of transactions changes, read the order of the race before changing what is expected.
+            Counters = [Oracle.RefusedAsItsInstanceGoesBack],
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")),
+                    "pull RefusedDeregistered with 0, pull GoneBack with 0, under way at once; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
+        },
+        ["d149-a-pull-refused-for-the-rule-version-and-then-gone-back"] = new(13, 0)
+        {
+            Counters = [Oracle.RefusedAsItsInstanceGoesBack],
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")),
+                    "pull RefusedRuleVersion with 0, pull GoneBack with 0, under way at once; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0, PeerBelowMinimumRuleVersion of 0")],
+        },
+        ["d149-gone-back-before-its-peers-refusal-arrives"] = new(13, 0)
+        {
+            // That B has deregistered A is said at the race too: at the step itself it would be said also where that step came after the race.
+            Facts = [(11, Fuzzing.Facts.Peers("B"),
+                    "peers A Deregistered"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Peers("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")),
+                    "pull Unreachable with 0, pull GoneBack with 0, under way at once; peers A Deregistered; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0")],
+        },
+        ["d149-gone-back-before-it-refuses-an-answer-for-the-rule-version"] = new(13, 0)
+        {
+            // The alert of the rule version stands from the step that gives A its build (11), since it is of the version that B reported in an earlier exchange. It says that A would refuse the answer, and
+            // nothing of the race: that the answer was under way when A was found gone back is what "at once" says.
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Alerts("A")),
+                    "pull Unreachable with 0, pull GoneBack with 0, under way at once; A GoneBack, B Open, B#2 Open; alerts GoneBack of 0, PeerBelowMinimumRuleVersion of 0")],
+        },
+        ["d149-a-pull-refused-by-its-peer-and-then-stopped"] = new(16, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.RacedPulls(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "pull RefusedDeregistered with 0, pull Completed with 0, under way at once; mode Maintenance, restore PrunedHistory, high-water mark of 3 streams; alerts PrunedHistory of 0")],
+        },
+        ["d149-a-restore-without-the-peers-row-whose-giver-is-lost-is-made-again"] = new(14, 0)
+        {
+            Facts = [(2, Fuzzing.Facts.Peers("A"),
+                    "no peer"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Peers("A"), Fuzzing.Facts.MarkReaches("A", "c9.0")),
+                    "mode Maintenance, restore Adopted, high-water mark of 2 streams; peers B Enabled; the mark reaches c9.0"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c6.0")),
+                    "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; c6.0 stored nowhere")],
+        },
+        ["d149-a-restore-without-the-peers-row-is-made-again-as-it-stands"] = new(19, 0)
+        {
+            Facts = [(2, Fuzzing.Facts.Peers("A"),
+                    "no peer"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Peers("A"), Fuzzing.Facts.MarkReaches("A", "c9.0")),
+                    "mode Maintenance, restore Adopted, high-water mark of 2 streams; peers B Enabled; the mark reaches c9.0"),
+                (17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c6.0"), Fuzzing.Facts.Stored("A", "c9.0")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams; c6.0 stored Whole; c9.0 stored nowhere"),
+                (19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c6.0"), Fuzzing.Facts.Stored("A", "c9.0")),
+                    "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; c6.0 stored Whole; c9.0 stored nowhere")],
+        },
+        ["d149-a-restore-whose-giver-is-lost-is-made-again-as-it-stands"] = new(17, 0)
+        {
+            Facts = [(5, Fuzzing.Facts.Peers("A"),
+                    "peers B Enabled"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Peers("A"), Fuzzing.Facts.MarkReaches("A", "c9.0")),
+                    "mode Maintenance, restore Adopted, high-water mark of 2 streams; peers B Enabled; the mark reaches c9.0"),
+                (17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c6.0"), Fuzzing.Facts.Stored("A", "c9.0")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams; c6.0 stored Whole; c9.0 stored nowhere"),
+                (19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c6.0"), Fuzzing.Facts.Stored("A", "c9.0")),
+                    "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; c6.0 stored Whole; c9.0 stored nowhere")],
+        },
+        ["d149-a-restore-whose-giver-is-lost-goes-on-with-the-peers-new-instance"] = new(20, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c9.0"), Fuzzing.Facts.Stored("A", "c9.0")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams; the mark reaches c9.0; c9.0 stored nowhere"),
+                (19, Fuzzing.Facts.Restore("A"),
+                    "mode Maintenance, restore Replaying, high-water mark of 0 streams"),
+                (20, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c9.0")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 3 streams; the mark does not reach c9.0"),
+                (22, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")),
+                    "restore Open; mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["d149-a-seed-whose-exporter-is-lost-is-loaded-again"] = new(11, 0)
+        {
+            Facts = [(6, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c5.0")),
+                    "mode Maintenance, restore Adopted, high-water mark of 2 streams; the mark reaches c5.0"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c4.0"), Fuzzing.Facts.Stored("A", "c5.0")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams; c4.0 stored Whole; c5.0 stored nowhere"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c4.0")),
+                    "restore Open; mode Open, restore Open, high-water mark of 2 streams; c4.0 stored nowhere")],
+        },
+        ["d149-a-seed-whose-exporter-is-lost-goes-on-from-a-backup-as-it-stands"] = new(12, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c5.0"), Fuzzing.Facts.Stored("A", "c4.0"), Fuzzing.Facts.Stored("A", "c5.0")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams; the mark reaches c5.0; c4.0 stored Whole; c5.0 stored nowhere"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("A", "c4.0"), Fuzzing.Facts.Stored("A", "c5.0")),
+                    "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams; c4.0 stored Whole; c5.0 stored nowhere")],
+        },
+        ["d149-a-seed-told-at-its-load-of-what-its-exporter-has-pruned"] = new(13, 0)
+        {
+            Counters = [Oracle.AdoptedThoughItsExporterHasPruned],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c4.0"), Fuzzing.Facts.Stored("A", "c4.0"), Fuzzing.Facts.Stored("B", "c4.0"), Fuzzing.Facts.Alerts("A")),
+                    "restore Adopted; mode Maintenance, restore Adopted, high-water mark of 2 streams; the mark reaches c4.0; c4.0 stored nowhere; c4.0 stored nowhere; no alert"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams; no alert"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 2 streams; alerts PrunedHistory of 0"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Alerts("A")),
+                    "restore PrunedHistory; alerts PrunedHistory of 0")],
+        },
+        ["d149-a-seed-told-so-by-an-older-exporter"] = new(15, 0)
+        {
+            Counters = [Oracle.AdoptedThoughItsExporterHasPruned],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c4.0"), Fuzzing.Facts.Stored("A", "c4.0"), Fuzzing.Facts.Stored("B#1", "c4.0"), Fuzzing.Facts.Alerts("A")),
+                    "restore Adopted; mode Maintenance, restore Adopted, high-water mark of 3 streams; the mark reaches c4.0; c4.0 stored nowhere; c4.0 stored nowhere; no alert"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 3 streams; no alert"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "mode Maintenance, restore PrunedHistory, high-water mark of 3 streams; alerts PrunedHistory of 0")],
+        },
+        ["d149-a-seed-adopted-by-one-of-two-completions"] = new(20, 0)
+        {
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Incarnations("A")),
+                    "restore Replaying, refused ReadOnly/LogicalCounterExhausted; mode Maintenance, restore Replaying, high-water mark of 0 streams; own incarnations 1 current, 0 retired, writes under none"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Stored("A", "c11.0"), Fuzzing.Facts.Stored("B", "c11.0")),
+                    "c11.0 stored nowhere; c11.0 stored nowhere"),
+                (19, Fuzzing.Facts.All(Fuzzing.Facts.RacedRestores(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c11.0"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Alerts("A")),
+                    "restore Replaying beside restore Replaying, under way at once; mode Maintenance, restore Replaying, high-water mark of 2 streams; the mark reaches c11.0; own incarnations 1 current, 1 retired, writes under the current one; no alert"),
+                (20, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 2 streams"),
+                (21, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 2 streams; alerts PrunedHistory of 0")],
+        },
+        ["d149-a-completion-beside-the-pruning-of-what-its-restore-lacks"] = new(14, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")),
+                    "restore Adopted; mode Maintenance, restore Adopted, high-water mark of 0 streams"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.MarkReaches("A", "c4.0"), Fuzzing.Facts.Stored("B", "c4.0"), Fuzzing.Facts.Alerts("A")),
+                    "mode Maintenance, restore Replaying, high-water mark of 2 streams; the mark reaches c4.0; c4.0 stored nowhere; no alert"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 2 streams; alerts PrunedHistory of 0"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "pull Unreachable: ; mode Maintenance, restore PrunedHistory, high-water mark of 2 streams; alerts PrunedHistory of 0")],
+        },
+        ["d149-two-completions-of-a-restore-whose-peer-has-pruned"] = new(13, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Stored("B", "c4.0")),
+                    "mode Maintenance, restore Adopted, high-water mark of 0 streams; c4.0 stored nowhere"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.RacedRestores(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Alerts("A")),
+                    "restore PrunedHistory beside restore PrunedHistory, under way at once; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams; alerts PrunedHistory of 0")],
         },
         ["d147-a-later-request-of-a-pull-refused"] = new(8, 0)
         {

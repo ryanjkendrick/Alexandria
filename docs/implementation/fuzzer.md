@@ -2549,6 +2549,157 @@ of the 36 long seeds has both in one pull.
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
 
+## The rules of decision 149
+
+The model, the product and the simulator each changed for one of its three rulings. Nothing is allowed for: the fixed set as it was is clean on the three together, and compared to its end.
+
+### What the three changes altered in the races
+
+The eleven fixed histories that hold a race, and the four core seeds that draw one, were run before the changes and after them, the fuzzer the same. No history and no seed changed its result.
+
+| History | What became of its race |
+|---|---|
+| `d147-a-pull-under-way-when-another-finds-its-instance-gone-back` | the model's pull that finds the instance gone back at its handshake takes one turn less; the same outcome and state, after the same number of schedules |
+| `d147-gone-back-after-the-last-batch-of-another-pull` | the same turn less, so that the race has fewer orders; the model's outcome and state are found after one schedule fewer |
+| `d147-a-later-request-of-a-pull-refused`, `r1-a-race-whose-outcome-and-then-whose-state-want-another-schedule` | the model's pull takes one turn less in those schedules that the search tries in which it is refused at its handshake; the same schedule is taken in the end |
+| `d146-a-mark-pending-again-while-a-completion-is-under-way` | the simulator conducts its pull, a handshake, and now takes a turn before that pull's end, for product and model alike; the same outcome and state |
+| Seed 100013 | the model's pull, refused at its handshake in both repetitions, takes one turn less; the same result. The turn that the section below says it takes is gone again |
+| `x7`, `x7b`, `n61`, `m42-race`, `race-1089`, `s101429-...`, seed 124 | nothing |
+| Seeds 16 and 50 | nothing: their race is skipped, as before |
+
+### The histories
+
+Sixteen, each clean and compared to its end, and each held by facts. For each a copy with two of its steps exchanged was run too, and a fact fails in each; the second table says which.
+
+| History | What it holds |
+|---|---|
+| `d149-a-pull-refused-by-its-peer-and-then-gone-back`, `d149-a-pull-refused-for-the-rule-version-and-then-gone-back` | (1): A's pull is refused by B#2, or refuses B#2's answer itself for the rule version. Beside it A asks the older B#1, and is found gone back once the refusal is recorded. The refusal is the pull's answer |
+| `d149-gone-back-before-its-peers-refusal-arrives`, `d149-gone-back-before-it-refuses-an-answer-for-the-rule-version` | the same races in another order: A is found gone back while the answer that it would be refused by, or would refuse, is under way, and the peer is out of reach |
+| `d149-a-pull-refused-by-its-peer-and-then-stopped` | (1): the other pull stops A, a seed, at pruned history |
+| `d149-a-restore-without-the-peers-row-whose-giver-is-lost-is-made-again` | (2): the only instance of the peer gives the mark and is lost. The restore waits, though a degraded opening is acknowledged; made again, it opens degraded |
+| `d149-a-restore-without-the-peers-row-is-made-again-as-it-stands`, `d149-a-restore-whose-giver-is-lost-is-made-again-as-it-stands` | (2), without and with the row: a backup of the site as it stands, restored, opens degraded and holds the label that the lost instance had handed over |
+| `d149-a-restore-whose-giver-is-lost-goes-on-with-the-peers-new-instance` | (2): the peer is restored, its new instance gives a mark that does not reach what is lost, and the restore opens |
+| `d149-a-seed-whose-exporter-is-lost-is-loaded-again`, `d149-a-seed-whose-exporter-is-lost-goes-on-from-a-backup-as-it-stands` | (2), of a seed: loaded again it opens, without what was handed over; from a backup as it stands it opens degraded, and holds it |
+| `d149-a-seed-told-at-its-load-of-what-its-exporter-has-pruned`, `d149-a-seed-told-so-by-an-older-exporter` | (3): the seed adopts, a completion answers that it replays, and the first handshake stops it |
+| `d149-a-seed-adopted-by-one-of-two-completions` | (3): the seed's adoption is refused for its clock, the exporter prunes, the clock is put right, and two completions ask beside each other. One adopts; the answer to the other does not stop the seed, nor does a later completion. The first handshake does |
+| `d149-a-completion-beside-the-pruning-of-what-its-restore-lacks` | (3), of a restore: the peer prunes once it has answered the completion. The restore takes its mark and replays, and the next handshake stops it. A whole pull after that asks nobody, and is answered as out of reach and not as completed (I-9) |
+| `d149-two-completions-of-a-restore-whose-peer-has-pruned` | (3), of a restore: both completions ask while the mark is pending, and both answer pruned history. No mark is taken |
+
+| History (`d149-` left out) | Exchanged | Facts that fail, by step |
+|---|---|---|
+| `a-pull-refused-by-its-peer-and-then-gone-back` | B deregisters A (11), and the race (14) | 14 |
+| `a-pull-refused-for-the-rule-version-and-then-gone-back` | A's build (11), and the race (14) | 14 |
+| `gone-back-before-its-peers-refusal-arrives` | B deregisters A (11), and the race (14) | 14 |
+| `gone-back-before-it-refuses-an-answer-for-the-rule-version` | A's build (11), and the race (14) | 14 |
+| `a-pull-refused-by-its-peer-and-then-stopped` | the older B#1 prunes (12), and the race (17) | 17 |
+| `a-restore-without-the-peers-row-whose-giver-is-lost-is-made-again` | the restore (11), and the giver is lost (12) | 11, 13 |
+| `a-restore-without-the-peers-row-is-made-again-as-it-stands` | the pull that hands over the label (15), and the giver is lost for good (16) | 17, 19 |
+| `a-restore-whose-giver-is-lost-is-made-again-as-it-stands` | the same pull (15), and the backup (18) | 17, 19 |
+| `a-restore-whose-giver-is-lost-goes-on-with-the-peers-new-instance` | the peer's restore (18), and the handshake (19) | 19, 20 |
+| `a-seed-whose-exporter-is-lost-is-loaded-again` | the pull (7), and the exporter is lost (8) | 9 |
+| `a-seed-whose-exporter-is-lost-goes-on-from-a-backup-as-it-stands` | the pull (7), and the backup (10) | 9, 11 |
+| `a-seed-told-at-its-load-of-what-its-exporter-has-pruned` | the pruning (7), and the load (8) | 8 |
+| `a-seed-told-so-by-an-older-exporter` | the pruning (11), and the load (12) | 12 |
+| `a-seed-adopted-by-one-of-two-completions` | the pruning (15), and the race (19) | 19 |
+| `a-completion-beside-the-pruning-of-what-its-restore-lacks` | the race (13), and the handshake (14); also the handshake, and the whole pull (15) | 13, 14, 15; 14, 15 |
+| `two-completions-of-a-restore-whose-peer-has-pruned` | the pruning (11), and the race (14) | 11, 14 |
+
+**Two of them passed at first without what they are named for.** A review found it. In `d149-gone-back-before-its-peers-refusal-arrives` nothing said that anybody refused A: with the deregistration left out, every fact held. And both of the two that go back first held them too where A's pull began after A had stopped, with no
+answer under way, which race seeds 1 and 2 give. The fact of a race of two pulls now says whether both were under way at once, as that of two completions does, and the first says beside the race that B has deregistered A. With step 11 left out a fact fails at step 14 in each of the two, and at race seed 1 as well. A build
+that the older B#1 was given in the two histories of the rule version is gone: what B#1 answers is compared with A's log before its rule version is judged (P-9), so that it changed nothing.
+
+The four that were changed were run with the wrong reading that each is there to shut out in product and model alike (the rule below). In each the comparison is clean, and a fact fails.
+
+| History | The reading, in both sides | Fact that fails |
+|---|---|---|
+| `d149-gone-back-before-its-peers-refusal-arrives` | a refusal that arrives once the instance has gone back is still the pull's answer | 14: "RefusedDeregistered" for "Unreachable" |
+| `d149-gone-back-before-it-refuses-an-answer-for-the-rule-version` | an instance that has gone back still refuses an answer for its rule version | 14: "RefusedRuleVersion" for "Unreachable" |
+| `d149-a-pull-refused-for-the-rule-version-and-then-gone-back`; `d149-a-pull-refused-by-its-peer-and-then-gone-back` with it, unchanged | a pull that was refused at its handshake answers by how its instance stands at its end | 14: "Unreachable" for the refusal, and the counter |
+| `d149-a-completion-beside-the-pruning-of-what-its-restore-lacks` | a whole pull of a restore that had stopped at pruned history before is completed | 15: "Completed" for "Unreachable" |
+
+The first two show also that the answer is under way in these two races: the readings change nothing where A asks nobody. With the step left out that makes its situation, a fact fails in each: 11 in the first three, and in the last the handshake that stops the restore (14).
+
+*Two counters have a floor*, each held by two of these. *A pull refused at its handshake beside the exchange that finds its instance gone back* can be met by no generated history, whatever its seed: both actions of its race are pulls, and the second action of every race that the generator draws is an expunge or a purge
+(`DrawRace`, and the two shapes that hold a race). *A seed adopted though a running instance of its exporter's site has pruned what the seed needs next* could be met and is not, by no core seed and by none of the 51 long ones; `m77`, a fixed history from before, meets it too. It wants a seed exported, a write at the
+exporter after it, received and acknowledged by the other site, then the minimum age, the exporter's pruning, and only then the load of that seed, with nothing between that replaces the exporter or exports again. The generator draws each of these steps, and no macro of it puts them in that order.
+
+To reach these places the generator would need a race of two pulls, or of two completions, of one instance; a macro that puts a site back beside an older instance of its peer; and a macro of the seed's sequence. That is work of its own and not part of this round. Until then these rulings rest on the histories above.
+
+*A seed refused for the clock* wants a machine that runs behind. The simulated operating system says of itself that it is synchronised, so that a machine that runs ahead is believed at a load. A forged page uses up the logical counter of the last HLC in the seed, and the machine is so far behind that this
+HLC is still the highest: no stamp can be given until the clock is put right.
+
+**What no race holds.** Two completions of a restore ask while its mark is pending, the first takes the mark, the peer then prunes what the restore lacks below it, and the second is answered. That is three actions beside each other. A race of the fuzzer has two, as one of the specification tests has: it is
+a `RaceStep` of a first and a second step, and what an interruption adds to an action is not run in a race. A completion that finds a mark standing when it begins asks nobody, so that the two cannot be taken one after the other either. A start beside a completion cannot be had through the contract, where one instance runs or does not: it would have to
+run for the one and be stopped for the other. The last two histories of the first table are the halves of the situation.
+
+*Decision 150's first row asks for such a history, and it is not here.* A writes a change after its backup and B receives it. A is restored rejoining with nobody in reach, and two completions ask. The first answered takes the mark, above the fence that A knows for its own old stream; B prunes the change; the second answer finds the mark
+standing, and the restore stops there. It was built on a copy, to say what it needs:
+
+- *A third action.* One of the two of a race has to be able to do two things in order: a completion, and then the pruning. The scheduler of a race stays as it is, and so do its schedules of F and S. New are an action of the simulator that performs two actions one after the other, and a step of the fuzzer that builds it.
+- *A turn in the model.* The model's completion sees that its mark is pending and has its peer's answer in one turn, so that nothing can take the mark and prune between the two. The product has turns there. Without a turn in the model the product stops the restore as the decision says, and the fuzzer reports an outcome that the model
+  has in none of its ten orders. With one, a turn before the completion's call, the history is clean at each of the three race seeds of the first 47 at which the product gets there, and its fact holds: the one completion stops at pruned history, beside the other that replays.
+- *That turn is a change to every race of a completion*, whose schedules at a given seed become others. The histories of decisions 146 to 149 were run with it and stay clean with their facts; nothing else was.
+
+Both the action and the turn lie in the simulator and the model, outside the fuzzer's project, so that they are to be decided and not taken along here. *The comparison would not find I64 even then.* With that fault in, both completions replay, which the model has in another order of the same race; the comparison accepts that order, and
+finds nothing to the end of the history. The fact at the race fails. So the history would rest on its fact.
+
+### Runs
+
+SQLite only, on a machine shared with other work.
+
+| Run | Result | Time |
+|---|---|---|
+| Whole project on the three changes, the fuzzer as it was | 704 tests, all passed | 1,614 s |
+| The eleven race histories, before the changes and after | 11 and 11 clean, compared to the end | 78 s, 82 s |
+| The four core seeds that draw a race, as the fixed set draws them, before and after | 4 and 4 clean, compared to the end | 117 s, 124 s |
+| Whole project with the new histories, as committed | 736 tests, all passed; the one known finding found as recorded | 1,131 s |
+| The 51 long seeds of the rounds before | 51 clean, 51 compared to the end | 2,491 s |
+| After the review's mends: whole project | 736 tests, all passed | 1,663 s |
+| After the review's mends: the same 51 long seeds | 51 clean, 51 compared to the end | 3,523 s |
+
+### Seeded faults
+
+Each was tried alone in a scratch copy, against the histories that should find it and no others, and taken off again. The patches and their lines are no part of this change, as before.
+
+| Fault | What it breaks | Found by |
+|---|---|---|
+| `I66-I9-a-refused-handshake-is-answered-by-a-plain-read-of-how-the-instance-stands` | I-9, decision 149 (1): a pull whose handshake was not completed answers by how its instance stands, so that one of a restore already stopped at pruned history, which asked nobody, is completed | `d149-a-completion-beside-the-pruning-of-what-its-restore-lacks`, step 15 |
+| `I63-I7-a-seed-is-checked-on-the-answer-that-finds-it-adopted` | I-7, decision 149 (3): the answer to a completion that finds the seed adopted meanwhile stops it for what its exporter has pruned | `d149-a-seed-adopted-by-one-of-two-completions`, step 19: an outcome that none of the model's 6 orders has |
+
+**Found by the suite, and not by the comparison**: *a refused handshake is answered by how the instance stands* (I65). The pull asks in a transaction of its own, after the refusal, whether the instance has gone back, and then answers out of reach. That is what it would answer had the instance gone back
+first, with the same state, and the model has that schedule. So the faults script, which reads the comparison alone, would not find it. `A_fixed_history_reaches_what_it_was_built_for` does: with the fault in, the facts at step 14 of the first two histories say "pull Unreachable" on the product's side for
+the refusal, and their counter falls to nought. As with I59, that rests on the order of the race.
+
+Whoever gives either of these two histories another race seed runs I65 against it again. The first finds it at its own seed, 10, and not at seeds 3 and 4, where the turn that the fault adds follows at once upon the refusal.
+
+*The same with a plain read* (I66) was first reported here as found by nothing. No race shows it: the read begins no transaction, so that nothing comes between the refusal and the read, and with the fault in, the product took the same turns as without it at each of twenty-four race seeds. It needs no race. A restore that has
+stopped at pruned history before its pull asks nobody, and the fault answers that this pull is completed. The history in the table has that pull now, and the comparison finds it.
+
+**Not found**: *a restore is not checked on an
+answer that finds its mark standing* (I64), which wants the three actions above, and which only a fact would find even with them. The two histories of a restore, and `d146-a-mark-pending-again-while-a-completion-is-under-way`, are clean with it.
+
+### What the fuzzer's engineer may read, and when
+
+Before the rest, when a history is finished:
+
+**A new history is not finished until it has been run with the same wrong reading in both sides, and a fact has failed.** The wrong reading is the one that the history is there to shut out, put into the product and into the model by hand, each in its own words. The comparison is then clean at that step, or it proves nothing. If no fact
+fails, the history leans on the comparison: give it a fact, or say in the document that it has none and why. The document names the reading that was tried and the fact that failed.
+
+A history is also run with the step that makes its situation left out, and a fact has to fail there too.
+
+For this the place in `src` and in the model where the reading lives may be opened, once the history is committed. The change is undone after, and the place is listed in the hand-back. The hand-built histories from before decision 149 have not all had this check; they get it in a round of their own.
+
+The rule for a round that follows the product, in order:
+
+1. Histories, facts, counters and floors come from the rules, the decisions and the model alone. They are written and committed before anything under 2 or 3 is done.
+2. For a seeded fault, the smallest place of `src` that the patch touches may then be read, and nothing else of `src`.
+3. To say whose a difference between product and model is, both sides may be read at the place of the difference, once the history that shows it is committed.
+4. Never the product's tests, never what a specification test expects as a source for a history, never the review files.
+5. The engineer changes the fuzzer, this document, and patches in a scratch folder. It finds and does not mend.
+
+The hand-back lists every file of `src` that was opened, and why. Earlier rounds worked under a narrower sentence, that the only product text to be seen is what a patch itself shows. It could not be kept: a patch cannot be written without reading the place it changes, and places in `src` were read for patches
+and to trace differences, more of them than the smallest.
+
 ## The model's turn at the end of a pull, and decision 148 (6)
 
 **The model's fault of the round before is mended**, and `d147-gone-back-after-the-last-batch-of-another-pull` is in the fixed set, clean and compared to its end. The model now takes a turn between the last step of a whole pull and its end, whichever step was the

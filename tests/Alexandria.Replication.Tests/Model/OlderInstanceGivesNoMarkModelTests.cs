@@ -400,7 +400,7 @@ public sealed class OlderInstanceGivesNoMarkModelTests
     }
 
     /// <summary>A peer deregistered holds no retention (K-4): the instance prunes by age, and registers A again.</summary>
-    private static async Task AssertPrunesByAge(SpecWorld w, SiteRef instance, ChangeRef change)
+    internal static async Task AssertPrunesByAge(SpecWorld w, SiteRef instance, ChangeRef change)
     {
         await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Deregister));
         await w.Elapse(TimeSpan.FromDays(91));

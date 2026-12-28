@@ -504,6 +504,13 @@ public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
 /// <see cref="RestoreStep.Replaying"/> (I-6, I-10). Such an instance, judged as if what it answers were merged, gives
 /// the restore no mark, in the adoption or later, so the mark is pending after its answer, which does all else that an
 /// answer does; and what it has pruned stops no restore, of whatever stream (I-6, I-7, decision 146).
+/// A restore that holds no row yet of the peer's site knows an older instance too, by what it was told: by the reports the
+/// site has kept and that instance's answer, merged in their order. It knows it for two things alone, that what it has pruned
+/// does not stop the restore and that the peer is out of reach. For all else it knows no incarnation of the peer: the older
+/// instance's answer still gives it the mark, and no report counts as the current one's, so the last answer decides whether
+/// the peer is out of reach. Where nothing it was told shows a newer instance, what the one that answers has pruned stops it
+/// (I-6, I-7, K-1, decision 148). Neither the product nor the model does this yet: it is built with decision 122's package,
+/// and until then such a restore knows no older instance at all.
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -528,7 +535,11 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
     /// </summary>
     public bool ReplaceInstance { get; init; } = true;
 
-    /// <summary>With <see cref="Rejoin"/> and the peer unreachable: the operator's acknowledgement to open degraded.</summary>
+    /// <summary>
+    /// With <see cref="Rejoin"/> and the peer unreachable: the operator's acknowledgement to open degraded. It counts only
+    /// with <see cref="Rejoin"/>. Given without, it counts for nothing, also after an <see cref="EnableReplication"/>: the site
+    /// then replays until the peer's current incarnation answers (I-6, decision 148).
+    /// </summary>
     public bool OpenDegradedIfUnreachable { get; init; }
 
     /// <summary>
@@ -568,7 +579,8 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// before any other reason: <see cref="RestoreStep.GoneBack"/> with the refusal its writes meet. An
 /// enabling that finds it of the loaded rows stops the instance, and reports and shows the same
 /// step, as a restore that rejoins does (I-10, decision 97). It opens as a restore that rejoins does,
-/// only after the peer's current incarnation has reported to it (I-10, decision 98).
+/// only after the peer's current incarnation has reported to it (I-10, decision 98), but never degraded: an
+/// acknowledgement given with the isolated load counts for nothing, and an enabling has none of its own (I-6, decision 148).
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {
@@ -619,8 +631,21 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// pending, and does not open degraded, whatever the operator has acknowledged; the alert has ended all the same (I-6,
 /// K-4, decision 143).
 /// A restore that rejoins, or an enabling, whose
-/// mark is reached but to which the peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>,
-/// or opens degraded where the operator acknowledged that at the load (I-6, I-10, decision 98).
+/// mark is reached but to which the peer's current incarnation has not reported since the load reports <see cref="RestoreStep.Replaying"/>
+/// (I-6, I-10, decision 98). Where its peer is out of reach besides, because nobody answered this completion's call or because
+/// the last to answer is an instance that the site knows to be an older one, a restore opens degraded where the operator
+/// acknowledged that at the load. It does so whatever its mark says: reached, not reached, or pending, also where this
+/// completion asked and the mark that the answer gave is pending by its end; but not where the completion found a mark
+/// standing, and so asked nobody, and that mark is pending by its end (I-6, decisions 146 and 148). Where the peer's current
+/// incarnation has reported and the mark stands, the restore opens at its mark or waits for that incarnation, also with the
+/// acknowledgement and whoever answers meanwhile. An instance that was enabled never opens degraded: it replays until the
+/// peer's current incarnation answers.
+/// So does a restore, with the acknowledgement too, whose mark was given by an instance that is then lost for good: it opens
+/// degraded once it is made again, since its call then reaches nobody (I-6, decision 149).
+/// The answer to a completion's call is checked for what the peer has pruned at a restore, also where it finds a mark that
+/// another attempt has taken meanwhile, and stops it for what its replay still needs by then. At a seed it is not checked: a
+/// completion answers <see cref="RestoreStep.Replaying"/>, also one whose answer finds the seed adopted meanwhile, until a
+/// handshake shows what was pruned (I-7, decision 149).
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 
@@ -668,6 +693,9 @@ public sealed record ForgeSeed(SeedRef Seed, EntityRef Generation, ValueList<Chu
 /// the exporter registers it again and an exchange completes (K-4). An exporter that is out of
 /// reach, or never registered the rebuilt site and refuses the call as not registered, is a peer
 /// the load cannot reach, and the seed opens, not degraded (K-4, I-6).
+/// A seed is checked for pruned history at its handshakes alone: where the answer to the load's call shows already that the
+/// exporter has pruned what the seed needs, it adopts all the same, and the first handshake that shows it stops it, whether
+/// or not the exporter is an older instance of its site (I-7, decision 149).
 /// The load judges each chunk set the seed carries (G-8, decision 129), and its report names the generations of
 /// those at fault (<see cref="RestoreReport.ChunkSetsAtFault"/>), which the site holds as ones whose chunks it lacks.
 /// A generation whose recorded output is empty lacks nothing: it is held as empty, whatever chunks the seed carries for
@@ -718,7 +746,12 @@ public sealed record RaceSpec<TFirst, TSecond>(
 
 public sealed record RacePair<TFirst, TSecond>(SimulationAction<TFirst> First, SimulationAction<TSecond> Second);
 
-/// <summary>One repetition: its seed, the interleaving the scheduler chose, described, and both outcomes.</summary>
+/// <summary>
+/// One repetition: its seed, the interleaving the scheduler chose, described, and both outcomes. The description names
+/// the action of each turn in order, F for the first and S for the second, with a space between. A turn ends where its
+/// action waits to begin a transaction, or has ended. A + after a turn says that the other action was let go on before
+/// that turn was over; no other turn is.
+/// </summary>
 public sealed record RaceRun<TFirst, TSecond>(int Repetition, ulong Seed, string Schedule, TFirst First, TSecond Second);
 
 public sealed record RaceReport<TFirst, TSecond>(ValueList<RaceRun<TFirst, TSecond>> Runs);

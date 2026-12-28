@@ -103,8 +103,8 @@ public sealed class OlderInstanceMarkTests
     }
 
     // "A start of the service attempts an adoption as a completion does (T-5); where it finds the restore adopted meanwhile, the
-    // answer to its call counts as that to a completion's, here as in I-5, I-10, K-2 and K-4." A completion that reached nobody has
-    // adopted; the backup knows the peer's current instance.
+    // answer to its call counts as that to a completion's, here as in I-5, I-7, I-10, K-2 and K-4." A completion that reached nobody
+    // has adopted; the backup knows the peer's current instance. What I-7 asks there is in AnswerThatFindsTheLoadAdoptedTests.
     // Catches: the answer dropped, or the mark taken from the older instance because no completion asked.
     [Theory]
     [InlineData(true)]

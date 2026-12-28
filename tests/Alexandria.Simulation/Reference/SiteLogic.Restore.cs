@@ -546,6 +546,20 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// I-7 (decision 149): whether the answer to a completion's call that finds a mark standing stops the restore, as a handshake would: the peer no longer serves "a stream of which it has
+    /// not yet received the changes up to its mark". What it has pruned above the mark stops nothing, nor what a known older instance has pruned. "A seed is checked at its handshakes
+    /// alone", and an instance that has opened has nothing left to replay.
+    /// Decision 150: "the fence of a stream, of whatever site, counts as no lower than the head that the report gives": the fence this site knows, which the answer does not move, spares it
+    /// nothing up to its mark. It may lie below the mark: of its own old incarnation it is what the backup held, until the next exchange raises it.
+    /// </summary>
+    private bool PrunedBelowTheStandingMark(PeerAnswer peer) =>
+        Store.Mode == SiteMode.Maintenance
+        && Store.SeededFrom is null
+        && !KnownAsOlder(peer.Peer, peer.By, peer.Entries)
+        && peer.Entries.Any(e => Store.HighWaterMark.TryGetValue(e.Stream, out var mark) && Received(e.Stream) < mark
+            && e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
+
+    /// <summary>
     /// I-7: what a credited report shows the peer serves only from above what this site holds, kept with the head it gave: whether this site needs it is judged when it is
     /// asked, against what it then holds and the fence it then knows (<see cref="PrunedStream.StillNeeded"/>).
     /// </summary>
@@ -598,7 +612,7 @@ internal sealed partial class SiteLogic
     {
         if (!Store.AdoptionRefused || Store.Mode != SiteMode.Maintenance || Store.PendingAdoption is not { } pending)
         {
-            // I-6 (decision 146): "where it finds the restore adopted meanwhile, the answer to its call counts as that to a completion's, here as in I-5, I-10, K-2 and K-4". It opens
+            // I-6 (decisions 146 and 149): "where it finds the restore adopted meanwhile, the answer to its call counts as that to a completion's, here as in I-5, I-7, I-10, K-2 and K-4". It opens
             // nothing: a start attempts the adoption and nothing after it. One that found nothing to attempt when it began asked nobody, and does not come here.
             return HasGoneBack ? null : TakeAnswer(peer, refusedAsDeregistered);
         }
@@ -1033,11 +1047,11 @@ internal sealed partial class SiteLogic
             return null;
         }
 
-        if (givesAMark && PrunedBeyond(answer))
+        if (givesAMark ? PrunedBeyond(answer) : PrunedBelowTheStandingMark(answer))
         {
             // I-7, the restore procedure's step 3: the pruned-history check runs "when a restore whose peer was out of reach first reaches it", before the mark is taken from
             // the answer. Where the peer cannot serve what the replay needs, the restore stops there: it takes no mark and writes nothing more, and every later completion
-            // reports the same.
+            // reports the same. Decision 149: it is made on every answer to a completion's call, "also where that finds a mark standing", which another attempt took meanwhile.
             return StopReplayAtPrunedHistory(answer.Peer);
         }
 

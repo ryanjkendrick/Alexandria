@@ -141,9 +141,10 @@ public interface ISiteHost : IAsyncDisposable
     /// That loop is built from the same steps as <see cref="OpenPull"/>, <see cref="PullChanges"/>
     /// and <see cref="PullChunkSets"/>, which the engine calls itself for the narrowed selections
     /// and the options. The report names this instance as puller and the channel's peer as
-    /// responder. Its result is by how the instance stands when the pull ends, as
-    /// <see cref="ExchangeResult.Completed"/> and <see cref="ExchangeResult.Unreachable"/> say (I-9,
-    /// decision 147); the engine asks that itself of the pulls it conducts, by <see cref="Replication"/>.
+    /// responder. Where its handshake was completed, its result is by how the instance stands when the pull
+    /// ends, as <see cref="ExchangeResult.Completed"/> and <see cref="ExchangeResult.Unreachable"/> say; otherwise
+    /// it is the handshake's (I-9, decisions 147 and 149). The engine asks that itself of the pulls it conducts, by
+    /// <see cref="Replication"/>.
     /// </summary>
     Task<DeliveryReport> PullEverything(IPeerChannel responder);
 
