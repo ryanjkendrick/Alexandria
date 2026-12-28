@@ -168,7 +168,7 @@ public sealed class PullAsTheInstanceStandsModelTests
         Assert.Equal(ExchangeResult.Unreachable, (await hosts.HostOf(w.A).PullEverything(channel)).Result);
     }
 
-    /// <summary>The last step of a whole pull.</summary>
+    /// <summary>The last step of a whole pull whose handshake was completed.</summary>
     public enum Last
     {
         /// <summary>A batch of changes; no chunk set is wanted.</summary>
@@ -176,9 +176,6 @@ public sealed class PullAsTheInstanceStandsModelTests
 
         /// <summary>The handshake, which selects nothing; no chunk set is wanted.</summary>
         Handshake,
-
-        /// <summary>The handshake, which the peer refuses.</summary>
-        RefusedHandshake,
 
         /// <summary>A request for changes that the peer refuses.</summary>
         RefusedRequest,
@@ -190,7 +187,7 @@ public sealed class PullAsTheInstanceStandsModelTests
         Chunks,
     }
 
-    // I-9: "Where the instance has stopped by the time a pull ends whose handshake was completed, the pull answers by that." Another exchange may come after the last step of a whole pull has
+    // I-9: "Where the instance has stopped by the time a pull ends whose handshake was completed, the pull answers by that." Another exchange may come after the last step of such a pull has
     // committed and before the pull ends, whichever step was the last. The pull is made twice, each time in a world of its own: alone, which counts its turns, and with the other exchange at the
     // last of them. What the pull had brought is committed by then, stays, and is in its report. Shown gone back, the instance finds the peer out of reach; stopped at pruned history, it has
     // completed the pull, but for a refusal.
@@ -199,8 +196,6 @@ public sealed class PullAsTheInstanceStandsModelTests
     [InlineData(Last.Batch, Stands.StoppedMeanwhile)]
     [InlineData(Last.Handshake, Stands.GoneBackMeanwhile)]
     [InlineData(Last.Handshake, Stands.StoppedMeanwhile)]
-    [InlineData(Last.RefusedHandshake, Stands.GoneBackMeanwhile)]
-    [InlineData(Last.RefusedHandshake, Stands.StoppedMeanwhile)]
     [InlineData(Last.RefusedRequest, Stands.GoneBackMeanwhile)]
     [InlineData(Last.RefusedRequest, Stands.StoppedMeanwhile)]
     [InlineData(Last.UnansweredRequest, Stands.GoneBackMeanwhile)]
@@ -209,7 +204,7 @@ public sealed class PullAsTheInstanceStandsModelTests
     [InlineData(Last.Chunks, Stands.StoppedMeanwhile)]
     public async Task I9_another_exchange_may_come_between_the_last_step_of_a_whole_pull_and_its_end(Last last, Stands stands)
     {
-        var refused = last is Last.RefusedHandshake or Last.RefusedRequest;
+        var refused = last == Last.RefusedRequest;
         var alone = await Pulled(null);
         Assert.Equal(refused ? ExchangeResult.RefusedDeregistered : last == Last.UnansweredRequest ? ExchangeResult.Unreachable : ExchangeResult.Completed, alone.Report.Result);
 
@@ -233,11 +228,6 @@ public sealed class PullAsTheInstanceStandsModelTests
             if (last == Last.Handshake)
             {
                 (await w.Pull(h.Puller, h.Responder)).AssertExchange(ExchangeResult.Completed);
-            }
-
-            if (last == Last.RefusedHandshake)
-            {
-                await w.ActAssertCommitted(new ConfigurePeer(h.Responder, w.Admin, w.A, PeerAction.Deregister));
             }
 
             var stored = await StoppedRestoreTests.Stored(w, h.Puller);
@@ -282,6 +272,65 @@ public sealed class PullAsTheInstanceStandsModelTests
             var brought = report.Delivered.Any(d => d.Change == h.Served);
             Assert.Equal(brought || last == Last.Handshake, await w.StoredChange(h.Puller, h.Served) is not null);
             return (report, turns, brought);
+        }
+    }
+
+    // I-9 (decision 149): "A pull whose handshake is refused, by the peer or by the instance itself for the rule version (P-9), ends with that refusal, which is its answer: what stops the
+    // instance afterwards comes after the pull." The transaction that records the refusal is the one turn of the pull. An instance that another exchange has shown to have gone back while the
+    // handshake was under way "records nothing of it (I-10) and finds the peer out of reach". The other exchange comes first at that turn, or not before the pull has ended.
+    [RuleTheory("I-9", "I-10", "P-9", "K-4")]
+    [InlineData(ExchangeResult.RefusedDeregistered, false)]
+    [InlineData(ExchangeResult.RefusedDeregistered, true)]
+    [InlineData(ExchangeResult.NotRegistered, false)]
+    [InlineData(ExchangeResult.NotRegistered, true)]
+    [InlineData(ExchangeResult.RefusedRuleVersion, false)]
+    [InlineData(ExchangeResult.RefusedRuleVersion, true)]
+    public async Task I9_a_whole_pull_whose_handshake_is_refused_ends_with_the_refusal_unless_its_instance_had_gone_back_before(ExchangeResult refusal, bool before)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        var h = await History(w, Stands.GoneBackMeanwhile);
+        var responder = hosts.HostOf(h.Responder);
+        var caller = refusal == ExchangeResult.NotRegistered ? new SiteId(Guid.NewGuid()) : (await w.Replication(w.A)).Site;
+        if (refusal == ExchangeResult.RefusedDeregistered)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(h.Responder, w.Admin, w.A, PeerAction.Deregister));
+        }
+
+        var asks = 0;
+        var channel = new Scripted(h.Responder, async request =>
+        {
+            asks++;
+            var answer = await responder.Respond(caller, request);
+            if (refusal == ExchangeResult.RefusedRuleVersion)
+            {
+                await w.SetBuild(w.A, Builds.Rules(2, 2)); // the peer has answered, and A takes no answer of so low a rule version.
+            }
+
+            return answer;
+        });
+        var stored = await StoppedRestoreTests.Stored(w, w.A);
+        await w.Elapse(TimeSpan.FromMinutes(10));
+        var watch = hosts.Of(w.A);
+        var build = refusal == ExchangeResult.RefusedRuleVersion ? 1 : 0; // the transaction of the change of build comes before the handshake's.
+        watch.At(build + (before ? 1 : 2), () =>
+        {
+            watch.StopsNowhere();
+            hosts.HostOf(w.A).OpenPull(new JudgingInPartsModelTests.Channel(hosts.HostOf(h.Other), w.Replication(w.A).GetAwaiter().GetResult().Site, h.Other)).GetAwaiter().GetResult();
+            Assert.Equal(SiteMode.GoneBack, w.Replication(w.A).GetAwaiter().GetResult().Mode);
+        });
+
+        var pull = await hosts.HostOf(w.A).PullEverything(channel);
+
+        var turns = watch.Transactions;
+        watch.StopsNowhere();
+        Assert.Equal((1, before ? ExchangeResult.Unreachable : refusal), (asks, pull.Result));
+        Assert.Empty(pull.Delivered);
+        Assert.Equal(before, (await w.Replication(w.A)).Mode == SiteMode.GoneBack);
+        if (!before)
+        {
+            Assert.Equal(build + 1, turns);
+            Assert.Equal(TimeSpan.FromMinutes(10), await StoppedRestoreTests.Stored(w, w.A) - stored);
         }
     }
 

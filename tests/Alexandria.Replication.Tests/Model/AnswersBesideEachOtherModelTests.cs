@@ -298,6 +298,178 @@ public sealed class AnswersBesideEachOtherModelTests
         Assert.Equal((SiteMode.Maintenance, true), (after.Mode, after.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying));
     }
 
+    /// <summary>What has gone on beside a completion by the time its call is answered, and who answers it.</summary>
+    public enum Beside
+    {
+        /// <summary>Another completion took the mark, and the peer has then pruned a change below it that the restore lacks.</summary>
+        PrunedBelowTheMark,
+
+        /// <summary>The same, and the call was answered before the peer pruned.</summary>
+        PrunedAfterTheAnswer,
+
+        /// <summary>Another completion took the mark, and the restore received everything up to it. The peer has then written more, and pruned all.</summary>
+        PrunedAboveTheMark,
+
+        /// <summary>The same, and a third completion has opened the restore before the peer pruned.</summary>
+        PrunedOnceOpen,
+
+        /// <summary>The peer's current instance gave the mark to another completion. The older one, which has pruned what the restore lacks, answers.</summary>
+        PrunedByTheOlderInstance,
+    }
+
+    // I-7 (decision 149): the check "is made at every handshake, and on the answer to a completion's call, also where that finds a mark standing (I-6)", for "a stream of which it has not yet
+    // received the changes up to its mark". "What the peer has pruned above the mark stops nothing", nor does what an older instance of the peer has pruned, and an instance that is open
+    // replays nothing. Two completions ask while the mark is pending. The one that is answered first takes it, and the other finds it standing. The answer that stops the restore teaches it
+    // nothing (I-5), and leaves the mark as it was.
+    [RuleTheory("I-7", "I-6")]
+    [InlineData(Beside.PrunedBelowTheMark)]
+    [InlineData(Beside.PrunedAfterTheAnswer)]
+    [InlineData(Beside.PrunedAboveTheMark)]
+    [InlineData(Beside.PrunedOnceOpen)]
+    [InlineData(Beside.PrunedByTheOlderInstance)]
+    public async Task I7_an_answer_that_finds_a_mark_standing_stops_the_restore_for_what_its_replay_still_needs(Beside beside)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var needed = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "needed", "Lacked by the backup"))).Last();
+        SiteRef? newer = beside == Beside.PrunedByTheOlderInstance
+            ? (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance
+            : null;
+        var (a2, link) = await LinkedRestore(w, hosts, backup, newer ?? w.B);
+        var mark = (await w.Replication(a2)).HighWaterMark;
+        async Task Goes()
+        {
+            Assert.Equal(RestoreStep.Replaying, (await hosts.HostOf(a2).CompleteRestore()).Step);
+            mark = (await w.Replication(a2)).HighWaterMark;
+            AssertSetup(mark.TryGetValue(needed.Coordinates.Stream, out var asked) && asked >= needed.Coordinates.Sequence, "the completion beside to take a mark that asks for the project");
+            if (beside is Beside.PrunedAboveTheMark or Beside.PrunedOnceOpen)
+            {
+                AssertSetup((await hosts.HostOf(a2).PullEverything(link)).Delivered.Any(d => d.Change == needed), "the restore to receive the project");
+                if (beside == Beside.PrunedOnceOpen)
+                {
+                    AssertSetup((await hosts.HostOf(a2).CompleteRestore()).Step == RestoreStep.Open, "a third completion to open the restore");
+                }
+
+                needed = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "above", "Above the mark"))).Last();
+            }
+
+            await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, w.B, needed);
+            link.Answers = hosts.HostOf(w.B);
+        }
+
+        if (beside == Beside.PrunedAfterTheAnswer)
+        {
+            link.Meanwhile = Goes;
+        }
+        else
+        {
+            link.Before = Goes;
+        }
+
+        var calls = link.Calls;
+
+        var completed = await hosts.HostOf(a2).CompleteRestore();
+
+        Assert.True(link.Calls >= calls + 2, "Both completions ask.");
+        var after = await w.Replication(a2);
+        Assert.Null(await w.StoredChange(a2, needed));
+        Assert.Equal(mark, after.HighWaterMark);
+        var expected = beside switch
+        {
+            Beside.PrunedBelowTheMark => RestoreStep.PrunedHistory,
+            Beside.PrunedAboveTheMark or Beside.PrunedOnceOpen => RestoreStep.Open,
+            _ => RestoreStep.Replaying,
+        };
+        Assert.Equal((expected, null), (completed.Step, completed.Refusal));
+        Assert.Equal((expected, expected == RestoreStep.Open ? SiteMode.Open : SiteMode.Maintenance), (after.RestoreStep, after.Mode));
+        Assert.Equal(expected == RestoreStep.PrunedHistory, (await w.Report(a2)).Alerts.Any(a => a.Kind == AlertKind.PrunedHistory && a.IsActive));
+        if (expected == RestoreStep.PrunedHistory)
+        {
+            calls = link.Calls;
+            Assert.Equal(RestoreStep.PrunedHistory, (await hosts.HostOf(a2).CompleteRestore()).Step);
+            Assert.Equal(ExchangeResult.Unreachable, (await hosts.HostOf(a2).PullEverything(link)).Result);
+            Assert.Equal(calls, link.Calls);
+        }
+    }
+
+    // I-6, I-7 (decision 149): a restore opens degraded over a mark that stands and is not reached where only an older instance of its peer answers. B#2 gave the mark to a completion; B#1 has
+    // brought A#2 the row of B's site and nothing more, and answered last. The restore has opened, and what B#2 has pruned since, below that mark, stops it no more: "a restore that has opened stays as it is".
+    [RuleFact("I-7", "I-6")]
+    public async Task I7_an_answer_that_finds_the_restore_opened_degraded_below_its_mark_does_not_stop_it()
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider())
+            .CreateAsync(WorldSpec.TwoSites with { RegisterPeers = false }, TestContext.Current.CancellationToken));
+        var pruned = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "pruned", "Held by both instances of B"))).Last();
+        var h = await OlderInstanceGivesNoMarkModelTests.TwoInstancesOfB(w, knownToA: false);
+        var a2 = await OlderInstanceGivesNoMarkModelTests.Restored(w, h.OfA, acknowledged: true);
+        var link = new Link(h.Newer, (await w.Replication(a2)).Site) { Answers = hosts.HostOf(w.B) };
+        AssertSetup((await hosts.HostOf(a2).OpenPull(link)).Result == ExchangeResult.Completed && (await w.Replication(a2)).HighWaterMark.Count == 0, "the mark to be pending");
+        var opened = default(ReplicationState);
+        link.Before = async () =>
+        {
+            link.Answers = hosts.HostOf(h.Newer);
+            await hosts.HostOf(a2).CompleteRestore();
+            await w.Heal(a2, w.B);
+            (await w.PullBatch(a2, w.B, pruned.Coordinates.Stream, 1)).AssertExchange(ExchangeResult.Completed);
+            (await w.Handshake(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+            await w.Cut(a2, w.B);
+            AssertSetup((await hosts.HostOf(a2).CompleteRestore()).Step == RestoreStep.OpenDegraded, "the restore to open degraded");
+            opened = await w.Replication(a2);
+            AssertSetup(
+                opened.HighWaterMark[pruned.Coordinates.Stream] >= pruned.Coordinates.Sequence && opened.CursorOf(pruned.Coordinates.Stream)?.Received < pruned.Coordinates.Sequence,
+                "the mark to stand, and not to be reached");
+            await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, h.Newer, pruned);
+        };
+
+        var completed = await hosts.HostOf(a2).CompleteRestore();
+
+        Assert.Equal((RestoreStep.OpenDegraded, null), (completed.Step, completed.Refusal));
+        var after = await w.Replication(a2);
+        Assert.Equal((SiteMode.OpenDegraded, RestoreStep.OpenDegraded, opened!.HighWaterMark), (after.Mode, after.RestoreStep, after.HighWaterMark));
+    }
+
+    // I-6 (decision 149): what holds of a completion's answer holds of that of a start that finds the restore adopted, "here as in I-5, I-7, I-10, K-2 and K-4". The adoption was refused for the
+    // clock, and B has then pruned what the backup lacks, which its answer to the start says. Before the start takes that answer, the clock is put right and a completion adopts on an answer
+    // that B gave before it pruned, and takes its mark.
+    [RuleFact("I-6", "I-7", "T-5")]
+    public async Task I7_a_start_that_finds_the_restore_adopted_with_its_mark_makes_the_check_on_its_answer()
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts, change: spec => spec with
+        {
+            Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "A" ? s with { OperatingSystemSynchronised = false } : s)),
+        });
+        var backup = await w.TakeBackup(w.A);
+        var needed = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "needed", "Lacked by the backup"))).Last();
+        var refused = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, WallClockOffset = TimeSpan.FromHours(1) });
+        AssertSetup(refused is { Step: RestoreStep.Replaying, Incarnation: null, Refusal: not null }, $"the adoption to be refused ({refused.Step})");
+        var a2 = refused.Instance;
+        var host = hosts.HostOf(a2);
+        var unpruned = await w.TakeBackup(w.B);
+        await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, w.B, needed);
+        await host.Stop();
+        var beside = default(RestoreReport);
+        var watch = hosts.Of(a2);
+        watch.At(2, () =>
+        {
+            watch.WallClockShift = -TimeSpan.FromHours(1);
+            w.PutBack(unpruned).GetAwaiter().GetResult();
+            beside = host.CompleteRestore().GetAwaiter().GetResult();
+        });
+
+        await host.Start();
+        watch.StopsNowhere();
+
+        AssertSetup(beside is { Step: RestoreStep.Replaying, Incarnation: not null, Refusal: null }, $"the completion beside to adopt ({beside?.Step}, {beside?.Refusal})");
+        var after = await w.Replication(a2);
+        AssertSetup(after.HighWaterMark.TryGetValue(needed.Coordinates.Stream, out var mark) && mark >= needed.Coordinates.Sequence, "the completion beside to take the mark");
+        Assert.Equal((RestoreStep.PrunedHistory, SiteMode.Maintenance), (after.RestoreStep, after.Mode));
+        (await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory);
+    }
+
     // ---- Helpers ---------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>The way from a restore to its peer: whichever host answers at the moment, or none; and what goes on beside between the next answer and its arrival.</summary>
@@ -309,11 +481,17 @@ public sealed class AnswersBesideEachOtherModelTests
 
         public Func<Task>? Meanwhile { get; set; }
 
+        /// <summary>What goes on beside before the next request is answered.</summary>
+        public Func<Task>? Before { get; set; }
+
         public int Calls { get; private set; }
 
         public async Task<ExchangeMessage?> Send(ExchangeMessage request)
         {
             Calls++;
+            var before = Before;
+            Before = null;
+            await (before?.Invoke() ?? Task.CompletedTask);
             var answer = Answers is { } host ? await host.Respond(caller, request) : null;
             var meanwhile = Meanwhile;
             Meanwhile = null;

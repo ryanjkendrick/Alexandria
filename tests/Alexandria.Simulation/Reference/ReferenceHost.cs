@@ -450,13 +450,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             : null;
 
     /// <summary>
-    /// I-9, I-10 (decision 147): what a pull answers whose last step came to <paramref name="result"/>, by how the instance stands when it ends. "Whether the instance has gone back is
+    /// I-9, I-10 (decision 147): what a pull whose handshake was completed answers, its last step having come to <paramref name="result"/>, by how the instance stands when it ends. "Whether the instance has gone back is
     /// asked first": the pull in which that was found says so, and any other finds the peer out of reach, whatever was completed before. At a restore or a seed load stopped at pruned
-    /// history a pull whose handshake was completed "answers as completed, whatever was not asked for, was dropped or got no answer"; a refusal that the peer gives is its answer.
+    /// history the pull "answers as completed, whatever was not asked for, was dropped or got no answer"; a refusal that the peer gives is its answer.
     /// </summary>
-    private ExchangeResult AsTheInstanceStands(ExchangeResult result, bool handshakeCompleted) => Observe(l =>
+    private ExchangeResult AsTheInstanceStands(ExchangeResult result) => Observe(l =>
         l.HasGoneBack ? (result == ExchangeResult.GoneBack ? result : ExchangeResult.Unreachable)
-        : l.StoppedAtPrunedHistory && handshakeCompleted && result == ExchangeResult.Unreachable ? ExchangeResult.Completed
+        : l.StoppedAtPrunedHistory && result == ExchangeResult.Unreachable ? ExchangeResult.Completed
         : result);
 
     /// <summary>
@@ -502,23 +502,28 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
         var obtained = ValueList<EntityRef>.Empty;
-        async Task<DeliveryReport> Ends(ExchangeResult result)
-        {
-            // I-9 (decision 147): the pull answers by how the instance stands when it ends, which is a read of its own, after whatever the last step committed: another exchange
-            // may come between the two, whichever step was the last and whether or not a chunk set was wanted.
-            await context.Interleaving.Yield();
-            return new(context.Instance, responder.Peer, AsTheInstanceStands(result, handshake.Result == ExchangeResult.Completed), new ValueList<DeliveredChange>(delivered))
+        DeliveryReport Report(ExchangeResult result) =>
+            new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered))
             {
                 FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
                 ChunkSetsObtained = obtained,
                 ResponderFenced = handshake.ResponderFenced,
                 PullerFenced = handshake.PullerFenced,
             };
+
+        async Task<DeliveryReport> Ends(ExchangeResult result)
+        {
+            // I-9 (decision 147): the pull answers by how the instance stands when it ends, which is a read of its own, after whatever the last step committed: another exchange
+            // may come between the two, whichever step was the last and whether or not a chunk set was wanted.
+            await context.Interleaving.Yield();
+            return Report(AsTheInstanceStands(result));
         }
 
         if (handshake.Result != ExchangeResult.Completed)
         {
-            return await Ends(handshake.Result);
+            // I-9 (decision 149): "A pull whose handshake is refused, by the peer or by the instance itself for the rule version (P-9), ends with that refusal, which is its answer: what
+            // stops the instance afterwards comes after the pull." So nothing comes between. The handshake itself finds the peer out of reach where the instance had gone back before.
+            return Report(handshake.Result);
         }
 
         foreach (var extent in handshake.Streams)
