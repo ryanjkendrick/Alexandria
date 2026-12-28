@@ -360,15 +360,17 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    that the peer is out of reach, or the peer is restored and its new instance answers. This holds
    also for a restore that was given the acknowledgement: once the peer's current incarnation has
    reported to it, it waits for that one and does not open degraded, unless it holds no row of the
-   peer's site and an older instance is the last to answer. If the peer is **unreachable**, or
-   refuses the restore as not registered (rule K-4), the operator may open the site in **degraded**
-   mode with replay pending: with a fresh incarnation and last-writer-wins this is equivalent to an
-   ordinary partition and converges when the link returns, with the retired incarnation's fence
-   rising at that point to cover what the peer had received; only the pruned-history check (step 3)
-   must still pass before replication resumes. A restore that learns during its replay that its new
-   incarnation is already retired, because a later restore of the same site superseded it, does not
-   open: it is fenced (rule I-8), stays at its replay step refused as read-only, and completing it
-   again answers the same.
+   peer's site and an older instance is the last to answer. Where the restore is made again after it
+   has received changes from the instance that is lost, it is made from a backup of the site as it
+   stands, since no earlier backup holds them. If the peer is **unreachable**, or refuses the
+   restore as not registered (rule K-4), the operator may open the site in **degraded** mode with
+   replay pending: with a fresh incarnation and last-writer-wins this is equivalent to an ordinary
+   partition and converges when the link returns, with the retired incarnation's fence rising at
+   that point to cover what the peer had received; only the pruned-history check (step 3) must still
+   pass before replication resumes. A restore that learns during its replay that its new incarnation
+   is already retired, because a later restore of the same site superseded it, does not open: it is
+   fenced (rule I-8), stays at its replay step refused as read-only, and completing it again answers
+   the same.
 
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
 through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
@@ -429,13 +431,20 @@ replicated tables only, so the new or rebuilt site starts with empty site-local 
 registration of the exporter as an enabled peer that its adoption writes (rule K-4), and with its
 own key ring and configuration (see the replication document). Its adoption is judged by the clock
 guard as a restore's is, the exporter's clock in the incarnation answer being one corroborating
-source (rule T-5). A rebuilt site's cursor for an incarnation of its own that it retires starts at
+source (rule T-5). The check of step 3 is not made at its adoption but at the handshakes of its
+replay (rule I-7). A rebuilt site's cursor for an incarnation of its own that it retires starts at
 what the seed holds of that stream, and the fence and the high-water mark take the exporter's head
 where it is higher, so the replay pulls the gap before the site opens (rule I-7). If the exporter is
 out of reach, or refuses the incarnation call as not registered, the seed still opens, and not in
 degraded mode: degraded marks a restore that may lack its own site's later writes, whereas a seed
 adopts a fresh incarnation from the exporter's own state and lacks only what replication brings,
-which arrives once the exporter is reached (rule I-6). Its blobs are pinned at the exporter and
+which arrives once the exporter is reached (rule I-6). Where the exporter answers that call and is
+then lost for good, the site waits, since it has been told of changes that it lacks. The same seed,
+loaded again, then opens, or, where blobs it references have not arrived, at the operator's request
+(`--open-before-blobs`), since the lost exporter can no longer send them. A backup of the site as it
+stands, restored with `--rejoin` and the acknowledgement, opens degraded and keeps what the replay
+has brought. (Whether a backup can complete at a site that still lacks blobs its rows reference is
+to be settled with the backup command in phase 1A.) The seed's blobs are pinned at the exporter and
 transferred over the link or on removable media, resumably, and the site opens when they are all
 present and verified. A rebuilt site therefore loses its previous personal access tokens, user
 preferences, inference host registrations and rendered cache, and the tool reports this; local

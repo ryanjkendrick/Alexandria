@@ -553,13 +553,26 @@ public static partial class Oracle
         return turns.ToString();
     }
 
-    /// <summary>How many distinct orders two actions of <paramref name="first"/> and <paramref name="second"/> points have.</summary>
+    /// <summary>The most that <see cref="Orders"/> answers: the product of two such numbers is still one that a <see cref="long"/> holds.</summary>
+    internal const long MostOrders = int.MaxValue;
+
+    /// <summary>
+    /// How long the searches of one history for its races may take together, in seconds (decision 148's round). A schedule of a long history can take 2.5 s, and up to 924 are tried, which is longer than the
+    /// 2,100 s after which run-seeded-faults.ps1 kills a run, its report with it. That limit leaves 300 s for the history under way when the budget is spent. Each search runs 24 schedules whatever they take.
+    /// </summary>
+    internal const int SearchSeconds = 180;
+
+    /// <summary>How many distinct orders two actions of <paramref name="first"/> and <paramref name="second"/> points have, or <see cref="MostOrders"/> where they have more.</summary>
     internal static long Orders(int first, int second)
     {
         long total = 1;
         for (var i = 1; i <= Math.Min(first, second); i++)
         {
             total = total * (first + second - Math.Min(first, second) + i) / i;
+            if (total >= MostOrders)
+            {
+                return MostOrders;
+            }
         }
 
         return total;
@@ -658,6 +671,9 @@ public static partial class Oracle
 
         /// <summary>Per race step whose model outcome came from a replay, the seed of each repetition that reached the product's.</summary>
         private readonly Dictionary<int, ulong[]> _modelRaceSeeds = [];
+
+        /// <summary>The time spent in searching for the model's schedules of the history's races (<see cref="SearchSeconds"/>).</summary>
+        private readonly Stopwatch _searching = new();
 
         private bool Compare(Comparisons comparison) => options.Comparisons.HasFlag(comparison);
 
@@ -793,7 +809,9 @@ public static partial class Oracle
                 && p.Outcome is RaceOutcome productRace && m.Outcome is RaceOutcome modelRace
                 && RaceText(productRace, _pairing.Product) != RaceText(modelRace, _pairing.Model))
             {
+                _searching.Start();
                 var (found, tries, orders) = await SearchModelRace(race, productRace);
+                _searching.Stop();
                 report.RacesReplayed++;
                 report.RaceSchedulesTried += tries;
                 if (found is null)
@@ -833,16 +851,19 @@ public static partial class Oracle
             // and a field that follows the interleaving (a head a responder reported) may differ while every outcome agrees.
             // The model's world is replayed to this step and the race run under other seeds, as many distinct orders of the
             // model's points as R1 tries (decision 148's round); the first whose outcome is the product's and whose state
-            // compares with no difference becomes the model's world. Where none does, the history ends with a finding that shows the difference met at the step's seed. Each candidate is compared in a
-            // trial that leaves no mark (pairing, findings, excuses, coverage) unless it is taken; the comparison of the step
-            // below is then made once, against the world taken. A difference of outcome that R1's text of the runs does not
-            // show (the outcome of one operation, say) means the outcomes do not agree: the step's comparison reports it.
+            // compares with no difference becomes the model's world. Where none does, the history ends with a finding that
+            // shows the difference met at the step's seed. Each candidate is compared in a trial that leaves no mark (pairing,
+            // findings, excuses, coverage) unless it is taken; the comparison of the step below is then made once, against the
+            // world taken. A difference of outcome that R1's text of the runs does not show (the outcome of one operation,
+            // say) means the outcomes do not agree: the step's comparison reports it.
             if (_cross && model is not null && step is RaceStep stateRace && p.Error is null && m!.Error is null
                 && p.Outcome is RaceOutcome productOutcome && m.Outcome is RaceOutcome
                 && await TrialCompare(step, p, m, model) is { Count: > 0 } met
                 && !met.Any(f => f.Signature.StartsWith("outcome differs", StringComparison.Ordinal)))
             {
+                _searching.Start();
                 var (found, tries, orders) = await SearchModelRaceState(stateRace, p, productOutcome, (RaceOutcome)m.Outcome!);
+                _searching.Stop();
                 report.RaceStatesReplayed++;
                 report.RaceStateSchedulesTried += tries;
                 if (found is null)
@@ -1538,7 +1559,7 @@ public static partial class Oracle
                     var found = false;
 
                     // Round eighteen, part nine (seed 1233): the orders of the model's points tried once each.
-                    var tried = new RaceOrders();
+                    var tried = new RaceOrders(OutOfTime);
                     foreach (var candidate in RaceSeeds(race, repetition))
                     {
                         if (!tried.GoesOn)
@@ -1576,7 +1597,6 @@ public static partial class Oracle
                             tried.Lost();
                         }
 
-                        orders = tried.ToString();
                         if (outcome.Outcome is RaceOutcome { Runs.Count: 1 } one && one.Runs[0] is var run && RunText(run, _pairing.Model) == wanted)
                         {
                             chosen.Add(candidate);
@@ -1589,6 +1609,7 @@ public static partial class Oracle
                         world = null;
                     }
 
+                    orders = tried.ToString();
                     if (!found)
                     {
                         return (null, tries, orders);
@@ -1687,7 +1708,7 @@ public static partial class Oracle
         {
             var wanted = RaceText(productRace, _pairing.Product);
             var tries = 0;
-            var orders = new RaceOrders();
+            var orders = new RaceOrders(OutOfTime);
             orders.Ran(_modelRaceSeeds.GetValueOrDefault(race.Id) ?? [.. Enumerable.Range(0, modelRace.Runs.Count).Select(r => RaceSeeds(race, r).First())], [.. modelRace.Runs.Select(r => r.Schedule)]);
             var others = Enumerable.Range(0, productRace.Runs.Count).Select(r => RaceSeeds(race, r).GetEnumerator()).ToArray();
             while (orders.GoesOn)
@@ -1767,6 +1788,8 @@ public static partial class Oracle
 
             return text.ToString();
         }
+
+        private bool OutOfTime() => _searching.Elapsed.TotalSeconds >= SearchSeconds;
 
         /// <summary>The seeds tried for one repetition of a race: the one the step gives it, then others derived from the step's.</summary>
         private static IEnumerable<ulong> RaceSeeds(RaceStep race, int repetition)

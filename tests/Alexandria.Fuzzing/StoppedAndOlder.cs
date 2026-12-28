@@ -33,7 +33,10 @@ public static partial class Oracle
     /// <summary>I-6 (decision 148 (6)): an enabling went on at a site whose isolated load was given the acknowledgement of opening degraded.</summary>
     public const string EnabledAfterAnAcknowledgedIsolatedLoad = "I-6 an enabling after an isolated load given the acknowledgement";
 
-    /// <summary>I-6 (decision 148 (6)): a completion after such an enabling finds no mark that stands and goes on replaying: the acknowledgement counts for nothing.</summary>
+    /// <summary>
+    /// I-6 (decision 148 (6)): a completion after such an enabling goes on replaying and shows no mark. Its mark was pending when it began, where the acknowledgement would have opened a site that rejoined
+    /// and found nobody; or it found a mark standing and saw it become pending. The two are not told apart.
+    /// </summary>
     public const string ReplaysOnTheAcknowledgementOfAnIsolatedLoad = "I-6 a completion that the acknowledgement of an isolated load opens nothing for";
 
     private sealed partial class Lockstep
