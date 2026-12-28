@@ -171,9 +171,10 @@ report kept in its order. Its tests of its own host hold what the contract canno
 - **Without the row an older instance is known for two things only:** the pruned-history check of a
   *restore*, and whether its peer is out of reach. Its answer still gives the mark, and it is not dropped
   as a report. A seed and an enabling are not covered. To use the judgement anywhere else is a fault.
-- **The answer belongs to its exchange.** The row is judged with the answer of the exchange that applies
-  it. Where no exchange applies it (the override of T-6), nothing is judged. The mark is not lowered in that
-  transaction: it falls with the current incarnation's next report.
+- **The answer belongs to its exchange.** The transaction that applies the row judges the answer of the
+  exchange it belongs to, and no earlier one, also where the row had waited in the buffer since another.
+  Where it belongs to no exchange (the override of T-6), no answer is judged. The mark is not lowered in
+  that transaction: it falls with the current incarnation's next report.
 - **The registration inside that transaction writes an audit event.** It comes after the merge and after
   the fence is lifted, and only where nothing else refuses the site's writes. The merge may have just told
   the site that it is retired.
@@ -205,9 +206,9 @@ report kept in its order. Its tests of its own host hold what the contract canno
 
 ## What the fuzzer can show
 
-- **By comparison:** a fault in one side alone, and both seeds. With the log starts shown by the contract,
-  one that is wrong at one side shows after the pruning that wrote it. While both sides are wrong in the
-  same way it says nothing.
+- **By comparison:** a fault in one side alone, and so both seeds while the model has the rule and the
+  product has not. With the log starts shown by the contract, one that is wrong at one side shows after the
+  pruning that wrote it. While both sides are wrong in the same way it says nothing.
 - **At a convergence point:** that two sites hold different changes at the same coordinates, which is how
   104,362 was found.
 - **Not at all today:** that a restore opened without what its peer's current instance wrote (R3). The
