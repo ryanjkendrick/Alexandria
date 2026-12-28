@@ -2077,22 +2077,23 @@ that holds no peer row at all is not so left: it asks the peer its restore was p
 that peer is out of reach its mark is pending (I-6). When that peer answers the call of a
 completion, the restore takes its mark from the answer, as I-6 says, and goes on as any restore
 does. Registering a peer makes it enabled. While a site is deregistered nothing it reported is read,
-and no alert of pruned history rests on it. Where a peer refuses a call, as deregistered or as not
-registered, and this site has deregistered that peer while the call was under way, and not
-registered it again, the site records nothing of the refusal: it is not fenced by it and raises no
-alert. It works without that peer by its own choice, and under a fence it could not register the
-peer again. Once it has done so, the next exchange tells it whether the peer still refuses it. Where
-the refusal as deregistered is recorded first, the site is read-only, and the deregistration is
-refused as any write is. Registering a peer again starts it with no report. What its current
-incarnation reported last is gone: the acknowledgement, the heads, the versions, from where it
-serves each stream, the pull it answered last, its last refusal, and what it had received of this
-site's streams (I-10). The fence of a refusal as deregistered is not a report, and no registration
-lifts it. Whatever reads that report waits for the first exchange, whichever side asks, in which
-that incarnation says it again; an alert of pruned history that rested on it returns there, if the
-site still needs the changes. What an older instance of the peer said of the stream it writes under
-(K-1) stays with the peer's row, and its alert stands from the registration on, because that
-instance may never report again. A site with no peer has no acknowledgement to wait for, and only
-the age conditions apply.
+and no alert of pruned history rests on it. Where a peer refuses a call or a request, as
+deregistered or as not registered, and this site has deregistered that peer by the time it records
+the refusal, and not registered it again, it records nothing of the refusal: it is not fenced by it
+and raises no alert. It works without that peer by its own choice, and under a fence it could not
+register the peer again. Once it has done so, the next exchange tells it whether the peer still
+refuses it. Where the refusal as deregistered is recorded first, the site is read-only, and the
+deregistration is refused as any write is. Registering a peer again starts it with no report. What
+its current incarnation reported last is gone: the acknowledgement, the heads, the versions, from
+where it serves each stream, the pull it answered last, its last refusal, and what it had received
+of this site's streams (I-10). The fence of a refusal as deregistered is not a report, and no
+registration lifts it. A first registration may be made under one, by a restore; a registration
+again finds none, as said above. Whatever reads that report waits for the first exchange, whichever
+side asks, in which that incarnation says it again; an alert of pruned history that rested on it
+returns there, if the site still needs the changes. What an older instance of the peer said of the
+stream it writes under (K-1) stays with the peer's row, and its alert stands from the registration
+on, because that instance may never report again. A site with no peer has no acknowledgement to wait
+for, and only the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
