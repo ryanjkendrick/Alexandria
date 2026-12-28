@@ -89,7 +89,7 @@ until it first pulls from it, so most cases without the row need no other world.
 | C-164 | after a registration again, an older instance that asks first is not heard of a retired stream until the current one has reported | contract, with an older instance that holds no row of the site, as in C-144. That history prunes and registers again, so it may meet the number as well | A |
 | C-165 | the number: refused until exactly that number is given; both numbers; nothing changed by a refusal; 100 and not 1000 at a restored site; everything pruned at a site without the peer's `Site` row | contract, once it has the second number. The restored site has pulled from its peer before the backup. For the last clause the site has never pulled from its peer, which has pulled from it: it deregisters the peer, ages, prunes and registers it again. The peer's row keeps the acknowledgement meanwhile, so the wrong reading can be told | A |
 | C-195 | put back after its seed was exported, pruned to exactly the seed's position, the seeded peer registered for the first time: the site stops as gone back, whichever side asks. It is seed 105,422 | contract; it needs no number | A |
-| C-196 | a pull that the peer refuses as deregistered, beside the deregistration of that peer: read-only where the deregistration was refused, writing and free to register again where it was accepted | contract, as a race whose outcome is read afterwards; it expects neither order. Each side also has a direct test that holds the answer back until the deregistration has committed, once for each refusal | A |
+| C-196 | a pull that the peer refuses as deregistered, beside the deregistration of that peer: read-only where the deregistration was refused, writing and free to register again where it was accepted | contract, as a race whose outcome is read afterwards; it expects neither order. What the race cannot promise is held by direct tests on each side, which hold the answer back (row 153): a pull, once for each refusal, let through after the deregistration; an enabling refused as deregistered, in the same way; and a pull refused as deregistered, let through after the peer was deregistered *and registered again*, which fences the site, with the alert | A |
 | Row 150 (2) | see above | **not through the contract:** both completions have asked before either is answered, and the contract cannot have a third action done between two others. Tests on the model's own host and on the product's | B |
 | Part 5 of row 122 | the commit is on disk before the answer | no test shows a power cut. The settings are read back, by P1A-1's tests | closed |
 
@@ -142,8 +142,8 @@ and is pending. The helper of C-142's tests registers again with whatever number
 two histories whose numbers differ: it takes a literal for each.
 
 **A case that passes on the product gets no line.** C-154 should pass today, since without a log start
-nothing can stop falsely, and C-153 perhaps. A line would skip the test against a false stop on the product
-just while the comparison is built.
+nothing can stop falsely, C-196 by reading, and C-153 perhaps. A line would skip the test
+against a false stop on the product just while the comparison is built.
 
 ## What each side builds
 
@@ -151,7 +151,8 @@ just while the comparison is built.
 Part A: registering a peer takes a second acknowledged number and its refusal gives both, each on its own;
 the words of the action say what the number counts. What the contract shows of an instance's replication
 gains the log start of each stream, its sequence and its change, beside the cursors, so that every history
-compares it; the model and the product's simulation host each fill it from their own. No
+compares it; the model and the product's simulation host each fill it from their own. The contract's comment on
+refusals in the handshake gains the exception of row 153. No
 specification test rests on it alone: the outcome is what the rules promise. Part B: the world of C-160
 above; and what `RestoreBackup` and `CompleteRestore` say of an older instance at a restore without the row is
 brought up to row 148 (1), where it is not already.
@@ -175,7 +176,12 @@ brought up to row 148 (1), where it is not already.
   `OlderInstancesServeFrom`.
 - A deregistered row never holds a fence, so a registration again has none to keep (row 153, which replaces
   row 122 there). The transaction that records a refusal, as deregistered or as not registered, looks whether
-  the peer is deregistered here by then; if it is, it stores the counter and nothing else.
+  the peer is deregistered here by then. If it is, it records nothing of the refusal, neither on the row nor on
+  the site's state. A pull still stores the counter and answers with the refusal (I-9), not as out of reach.
+- That check stands where a refused *call* is recorded as well as where a refused exchange is. At an enabling
+  the product today takes a deregistered peer for one it holds no row of, fences the site's state, and opens
+  read-only for good. The state is for a site that holds no row at all. The enabling then goes on as at a site
+  with no peer, as it does today.
 
 Part B:
 
@@ -188,8 +194,8 @@ Part B:
   the kept reports and the answer. `OlderPeerAnswered` follows the same judgement. An enabling's check stays.
 
 **The model**, from the rules and the contract, never reading the product: the same behaviour, and every
-report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile. Its
-tests of its own host hold what the contract cannot drive.
+report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile, at a
+pull and at an enabling. Its tests of its own host hold what the contract cannot drive.
 
 **The fuzzer:** below.
 

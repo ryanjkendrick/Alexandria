@@ -2082,18 +2082,20 @@ deregistered or as not registered, and this site has deregistered that peer by t
 the refusal, and not registered it again, it records nothing of the refusal: it is not fenced by it
 and raises no alert. It works without that peer by its own choice, and under a fence it could not
 register the peer again. Once it has done so, the next exchange tells it whether the peer still
-refuses it. Where the refusal as deregistered is recorded first, the site is read-only, and the
-deregistration is refused as any write is. Registering a peer again starts it with no report. What
-its current incarnation reported last is gone: the acknowledgement, the heads, the versions, from
-where it serves each stream, the pull it answered last, its last refusal, and what it had received
-of this site's streams (I-10). The fence of a refusal as deregistered is not a report, and no
-registration lifts it. A first registration may be made under one, by a restore; a registration
-again finds none, as said above. Whatever reads that report waits for the first exchange, whichever
-side asks, in which that incarnation says it again; an alert of pruned history that rested on it
-returns there, if the site still needs the changes. What an older instance of the peer said of the
-stream it writes under (K-1) stays with the peer's row, and its alert stands from the registration
-on, because that instance may never report again. A site with no peer has no acknowledgement to wait
-for, and only the age conditions apply.
+refuses it. An enabling whose call was so refused does not stay isolated for it: it finds the peer
+deregistered, and goes on as one that began after the deregistration, at a site with no peer. Where
+the refusal as deregistered is recorded first, the site is read-only, and the deregistration is
+refused as any write is. Registering a peer again starts it with no report. What its current
+incarnation reported last is gone: the acknowledgement, the heads, the versions, from where it
+serves each stream, the pull it answered last, its last refusal, and what it had received of this
+site's streams (I-10). The fence of a refusal as deregistered is not a report, and no registration
+lifts it. A first registration may be made under one, by a restore; a registration again finds none,
+as said above. Whatever reads that report waits for the first exchange, whichever side asks, in
+which that incarnation says it again; an alert of pruned history that rested on it returns there, if
+the site still needs the changes. What an older instance of the peer said of the stream it writes
+under (K-1) stays with the peer's row, and its alert stands from the registration on, because that
+instance may never report again. A site with no peer has no acknowledgement to wait for, and only
+the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
@@ -2138,19 +2140,20 @@ registered it yet, which is a state of configuration and not a fault. The alert 
 credited to the peer's current incarnation (K-1), the answer to a read-only incarnation call
 included; at an exchange refused in another way, as deregistered or for a rule version; and at such
 a call refused as deregistered, whichever instance of the peer refuses: that refusal takes its
-place, since the site has then been told something else of where it stands. A completed exchange
-answered by an old instance of the peer does not end it: it says nothing of whether the current one
-has registered this site. An instance that stops because it has gone back (I-10) ends the alert of
-either refusal, as not registered or as deregistered, as it stops, whichever instance of the peer
-showed it, in an answer to a call or in an exchange, whichever side asked. The fence of a refusal as
-deregistered stands. No answer is credited there, since nothing of what shows it is merged: the
-alert ends because what it asks for no longer helps. The instance takes part in no exchange again,
-whoever registers it, so nothing could end the alert later either, and the restore or seed that
-replaces it finds for itself whether its site is registered. An instance that learns that it is
-retired before it has registered its peer cannot register it any more, since a registration writes
-an audit event and a retired instance writes nothing (I-8). It goes on refusing that peer, so what
-it wrote reaches nobody and is carried over by hand; the alert of its retirement, which stands for
-good, is the notice, and the peer it refuses raises its own.
+place, since the site has then been told something else of where it stands. It ends as well when the
+site deregisters the peer. A completed exchange answered by an old instance of the peer does not end
+it: it says nothing of whether the current one has registered this site. An instance that stops
+because it has gone back (I-10) ends the alert of either refusal, as not registered or as
+deregistered, as it stops, whichever instance of the peer showed it, in an answer to a call or in an
+exchange, whichever side asked. The fence of a refusal as deregistered stands. No answer is credited
+there, since nothing of what shows it is merged: the alert ends because what it asks for no longer
+helps. The instance takes part in no exchange again, whoever registers it, so nothing could end the
+alert later either, and the restore or seed that replaces it finds for itself whether its site is
+registered. An instance that learns that it is retired before it has registered its peer cannot
+register it any more, since a registration writes an audit event and a retired instance writes
+nothing (I-8). It goes on refusing that peer, so what it wrote reaches nobody and is carried over by
+hand; the alert of its retirement, which stands for good, is the notice, and the peer it refuses
+raises its own.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
