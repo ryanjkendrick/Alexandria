@@ -188,7 +188,8 @@ Part B:
   the kept reports and the answer. `OlderPeerAnswered` follows the same judgement. An enabling's check stays.
 
 **The model**, from the rules and the contract, never reading the product: the same behaviour, and every
-report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile. Its tests of its own host hold what the contract cannot drive.
+report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile. Its
+tests of its own host hold what the contract cannot drive.
 
 **The fuzzer:** below.
 
