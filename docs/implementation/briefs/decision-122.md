@@ -124,9 +124,10 @@ and is pending.
 Part A: registering a peer takes a second acknowledged number and its refusal gives both, each on its own;
 the words of the action say what the number counts. What the contract shows of an instance's replication
 gains the log start of each stream, its sequence and its change, beside the cursors, so that every history
-compares it; the model and the product's simulation host each fill it from their own. No specification test rests on it alone: the outcome is what the rules promise. Part B: what
-`RestoreBackup` and `CompleteRestore` say of an older instance at a restore without the row is brought up to
-row 148 (1), where it is not already.
+compares it; the model and the product's simulation host each fill it from their own. No
+specification test rests on it alone: the outcome is what the rules promise. Part B: what `RestoreBackup`
+and `CompleteRestore` say of an older instance at a restore without the row is brought up to row 148 (1),
+where it is not already.
 
 **The product.** Part A:
 
