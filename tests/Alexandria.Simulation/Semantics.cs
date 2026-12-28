@@ -407,8 +407,8 @@
 //   lowest HLC), and a creation that moves it has changed the row and is recorded as applied, though the
 //   value the higher HLC wrote stands; the settings map does not show that origin (decision 58, finding e26).
 // - An instance restored from a backup and stopped before its replay, whose peer cannot be reached and
-//   whose operator acknowledged the degraded opening when the restore started, opens degraded when it
-//   is completed (I-6; finding 88). A seed's cursors carry the creation time of the change at each
+//   whose operator acknowledged the degraded opening when the restore started, with a load that rejoins,
+//   opens degraded when it is completed (I-6; finding 88; decision 148). A seed's cursors carry the creation time of the change at each
 //   watermark, from which the lag of a freshly seeded site is measured (T-7; finding 89). After a
 //   refused `EnableReplication` the instance stays opened isolated and its alert stands (finding 96).
 //   A refused `EnableReplication` changes and stores nothing, and reports where the restore stands: pruned

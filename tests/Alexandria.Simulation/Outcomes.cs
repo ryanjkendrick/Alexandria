@@ -210,8 +210,11 @@ public enum ExchangeResult
     /// isolated, the puller is opened isolated, or either has gone back (I-10). A responder that
     /// finds from the request that it has gone back stops before it serves anything and tells the
     /// puller nothing: the puller finds it out of reach in that exchange too. A puller that has gone back by
-    /// the end of its pull answers this in every pull but the one in which it was found
-    /// (<see cref="GoneBack"/>), whatever that pull had completed, and where the peer refused it. So does a
+    /// the end of a pull whose handshake was completed answers this in every such pull but the one in which it was
+    /// found (<see cref="GoneBack"/>), whatever that pull had completed, and where the peer refused it after the
+    /// handshake. A pull whose handshake was refused, by the peer or by the puller itself for the rule version, answers
+    /// that refusal, and what stops the puller afterwards comes after the pull; but a puller that had gone back before it
+    /// took or made the refusal records nothing of it and answers this (I-9, I-10, decision 149). So does a
     /// restore or a seed load that has stopped at pruned history, in a pull whose handshake is answered after the
     /// stop and in every later one, which asks nothing (I-9, decision 147).
     /// </summary>

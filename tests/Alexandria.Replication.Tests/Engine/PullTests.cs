@@ -100,7 +100,8 @@ public class PullTests
     [Theory]
     [InlineData(LastStep.Handshake, ExchangeResult.Completed, ExchangeResult.Unreachable)]
     [InlineData(LastStep.Handshake, ExchangeResult.GoneBack, ExchangeResult.GoneBack)]
-    [InlineData(LastStep.Handshake, ExchangeResult.RefusedDeregistered, ExchangeResult.Unreachable)]
+    [InlineData(LastStep.Handshake, ExchangeResult.RefusedDeregistered, ExchangeResult.RefusedDeregistered)]
+    [InlineData(LastStep.Handshake, ExchangeResult.RefusedRuleVersion, ExchangeResult.RefusedRuleVersion)]
     [InlineData(LastStep.Batch, ExchangeResult.GoneBack, ExchangeResult.GoneBack)]
     [InlineData(LastStep.Batch, ExchangeResult.Unreachable, ExchangeResult.Unreachable)]
     [InlineData(LastStep.ChunkSets, ExchangeResult.Completed, ExchangeResult.Unreachable)]
@@ -130,6 +131,73 @@ public class PullTests
         }
 
         Assert.Equal(expected, (await world.Act(Conducted(last))).Result);
+    }
+
+    // The fake passes no interleaving point in a pull, so the only one is the engine's own, between the last step and the
+    // question how the puller stands. A write beside the pull makes the fake one that has gone back.
+    [Theory]
+    [InlineData(LastStep.Handshake, ExchangeResult.Completed, true)]
+    [InlineData(LastStep.Batch, ExchangeResult.Unreachable, true)]
+    [InlineData(LastStep.ChunkSets, ExchangeResult.Completed, true)]
+    [InlineData(LastStep.Handshake, ExchangeResult.RefusedDeregistered, false)]
+    public async Task In_a_race_the_other_action_may_come_before_a_conducted_pull_ends_whose_handshake_was_completed(
+        LastStep last, ExchangeResult came, bool mayComeBetween)
+    {
+        var (world, site, _, _) = await TwoStreams();
+        await using var _ = world;
+        Script(site[A], last, came);
+        site[A].AfterWrite = () => site[A].Mode = SiteMode.GoneBack;
+        var opened = 0;
+
+        var report = await world.Race(new RaceSpec<DeliveryReport, WriteOutcome<EntityRef>>(
+            "a conducted pull against what stops its instance",
+            (w, i) =>
+            {
+                site[A].Mode = SiteMode.Open;
+                opened = site[A].Pulls;
+                return Task.FromResult(new RacePair<DeliveryReport, WriteOutcome<EntityRef>>(Conducted(last), Project(w, A, $"k{i}")));
+            })
+        {
+            Repetitions = 40,
+            Verify = (_, run) =>
+            {
+                // One turn starts the pull and makes its steps; the second, where there is one, ends it.
+                var turns = run.Schedule.Split(' ');
+                var pull = turns.Index().Where(t => t.Item == "F").Select(t => t.Index).ToList();
+                var goneBackAt = Array.LastIndexOf(turns, "S");
+                var begun = site[A].Pulls > opened;
+                Assert.Equal(pull[0] < goneBackAt, begun);
+                Assert.Equal(begun && mayComeBetween ? 2 : 1, pull.Count);
+                Assert.Equal(begun && pull[^1] < goneBackAt ? came : ExchangeResult.Unreachable, run.First.Result);
+                return Task.CompletedTask;
+            },
+        });
+
+        Assert.Equal(mayComeBetween, report.Runs.Any(r => r.Schedule.Split(' ') is var t && Array.IndexOf(t, "F") < Array.LastIndexOf(t, "S") && t[^1] == "F"));
+    }
+
+    // SimulatedWorld.BeforeEachTransaction is awaited before each transaction of an instance, and the fuzzer's trace counts on
+    // that. The fake begins none in a pull; it begins one in a write, which shows that the hook is heard.
+    // Catches: the engine's own turn at the end of a conducted pull taken outside a race too, where it is no transaction.
+    [Theory]
+    [InlineData(LastStep.Handshake)]
+    [InlineData(LastStep.ChunkSets)]
+    public async Task Outside_a_race_the_end_of_a_conducted_pull_is_not_told_as_the_start_of_a_transaction(LastStep last)
+    {
+        var (world, _, _, _) = await TwoStreams();
+        await using var _ = world;
+        var told = 0;
+        world.BeforeEachTransaction = () =>
+        {
+            told++;
+            return ValueTask.CompletedTask;
+        };
+
+        Assert.Equal(ExchangeResult.Completed, (await world.Act(Conducted(last))).Result);
+        Assert.Equal(0, told);
+
+        await world.Act(Project(world, A, "k"));
+        Assert.Equal(1, told);
     }
 
     private static void Script(FakeSiteHost host, LastStep last, ExchangeResult? came)
