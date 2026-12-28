@@ -11,7 +11,7 @@ sequence its peer has received to another change, prunes by age to exactly there
 again. The peer needs nothing that was pruned, so the pruned-history check is silent; no row is left to
 compare, so I-10 is silent too. Seeds 104,362 and 105,422 are this. The rules close it since decision 122
 (row 122 of the [log](../decisions.md); rules K-1, K-4, I-5, I-7 and I-10; cases C-152 to C-165, and
-C-195 by row 152), and nothing of the behaviour is built.
+C-195 by row 152 and C-196 by row 153), and nothing of the behaviour is built.
 
 What the row rules, in five parts:
 
@@ -22,7 +22,7 @@ What the row rules, in five parts:
    the row, no answer lifts a fence, ends the alert of a refusal as not registered, or lowers a mark. The
    transaction that applies the row judges the answer of the exchange it belongs to.
 3. **A peer registered again starts with no report.** What its current incarnation said last is cleared.
-   The fence of a refusal, and what an older instance said of its own stream, stay.
+   What an older instance said of its own stream stays. A fence there is none to keep, by row 153.
 4. **Registering again asks a second question:** how many changes of the site's own streams are pruned
    that the peer never acknowledged. The request acknowledges exactly that number.
 5. **Commits are durable** on both databases.
@@ -55,6 +55,7 @@ Later rows and reviews sent these to this package:
 | Row 148 (1), the model | it keeps every report in its order, as I-5 says, and not the last word for each incarnation; the ruling holds also at a completion that asks nobody | B |
 | Row 150 (2) | an older instance answers the second completion at a restore without the row, whose mark stands. Two rows on each side. Nothing fails today when the model's condition is taken out | B |
 | Row 152 | C-195, for seed 105,422; and the number at a site that holds no `Site` row of the peer, a clause of K-4 and of C-165 | A |
+| Row 153 | C-196: a refusal that comes back after the site has itself deregistered the peer records nothing. It replaces what row 122 (3) says of the row's own fence | A |
 | The author of the specification tests | a load that rejoins, without the row, replays on both sides where row 148 (1) has it open degraded. A test needed one more answer to get past that. The extra answer goes once part B is in | B |
 | The fuzzer's document | `s105422-two-histories-joined-past-a-pruned-stream`, a known finding that both sides share, is restated in step 1 as the product behind the model, and goes to the fixed set in step 2 | A |
 | The fuzzer's document | `i10-no-identifier` holds that a seed of a pruned head names no change. A seed names it now, so the facts are stated again. The seeded fault I19-I10 is found by that history alone and loses it: see what the fuzzer can show | A |
@@ -88,6 +89,7 @@ until it first pulls from it, so most cases without the row need no other world.
 | C-164 | after a registration again, an older instance that asks first is not heard of a retired stream until the current one has reported | contract, with an older instance that holds no row of the site, as in C-144. That history prunes and registers again, so it may meet the number as well | A |
 | C-165 | the number: refused until exactly that number is given; both numbers; nothing changed by a refusal; 100 and not 1000 at a restored site; everything pruned at a site without the peer's `Site` row | contract, once it has the second number. The restored site has pulled from its peer before the backup. For the last clause the site has never pulled from its peer, which has pulled from it: it deregisters the peer, ages, prunes and registers it again. The peer's row keeps the acknowledgement meanwhile, so the wrong reading can be told | A |
 | C-195 | put back after its seed was exported, pruned to exactly the seed's position, the seeded peer registered for the first time: the site stops as gone back, whichever side asks. It is seed 105,422 | contract; it needs no number | A |
+| C-196 | a pull that the peer refuses as deregistered, beside the deregistration of that peer: read-only where the deregistration was refused, writing and free to register again where it was accepted | contract, as a race whose outcome is read afterwards; it expects neither order. Each side also has a direct test that holds the answer back until the deregistration has committed, once for each refusal | A |
 | Row 150 (2) | see above | **not through the contract:** both completions have asked before either is answered, and the contract cannot have a third action done between two others. Tests on the model's own host and on the product's | B |
 | Part 5 of row 122 | the commit is on disk before the answer | no test shows a power cut. The settings are read back, by P1A-1's tests | closed |
 
@@ -114,7 +116,7 @@ reading the rules. If step 3 cannot be driven so, the author says so, and each s
 **Two parts, one after the other, each with one round of each engineer.** Durable commits are no part.
 
 - **Part A, the log start and the registration again:** C-152 to C-158, C-163 to C-165, C-195,
-  both seeds.
+  C-196, both seeds.
 - **Part B, a site without its peer's row:** C-159 to C-162, and rows 146 (5), 148 (1) and 150 (2).
 
 Part A goes first. It closes the silent divergence, which is the worst of what is open and the one that
@@ -128,7 +130,7 @@ list ignored, so the tests cannot merge before the model passes them.
 
 | Step | Pull request | Waits for | Pending |
 |---|---|---|---|
-| 0 | the rules. For part A, row 152 with this brief. For part B, the sentence of the data model on `OlderPeerAnswered`, which changes no field, just before step 2 | nothing | C-195 gets no line here: a line without a test fails the meta-test |
+| 0 | the rules. For part A, row 152 with this brief, and row 153. For part B, the sentence of the data model on `OlderPeerAnswered`, which changes no field, just before step 2 | nothing | C-195 and C-196 get no line here: a line without a test fails the meta-test |
 | 1 | the contract, the simulator, the specification tests and the model together, with what the fuzzer allows while the model is ahead. Nothing under `src` | 0 | a line for each case of which a test fails on the product, which the product takes off |
 | 2 | the product, its simulation host and its own tests; the fuzzer's allowances out, its new histories in | 1, the review, the from-clean run | every line of the part comes off |
 | 3 | the seeded faults | 2 | none |
@@ -169,8 +171,11 @@ brought up to row 148 (1), where it is not already.
   site, so nobody reads one there. It may stay empty where the log is pruned to the head. Nothing is built for
   it and no test asks for it.
 - Registering again counts the number, refuses, and only then clears. The clearing covers the row's
-  reports and the three `PeerReported...` fields of `SiteState`, as the data model lists them. It keeps the
-  row's own fence, which today is set from the site's state alone, and `OlderInstancesServeFrom`.
+  reports and the three `PeerReported...` fields of `SiteState`, as the data model lists them. It keeps
+  `OlderInstancesServeFrom`.
+- A deregistered row never holds a fence, so a registration again has none to keep (row 153, which replaces
+  row 122 there). The transaction that records a refusal, as deregistered or as not registered, looks whether
+  the peer is deregistered here by then; if it is, it stores the counter and nothing else.
 
 Part B:
 
@@ -183,7 +188,7 @@ Part B:
   the kept reports and the answer. `OlderPeerAnswered` follows the same judgement. An enabling's check stays.
 
 **The model**, from the rules and the contract, never reading the product: the same behaviour, and every
-report kept in its order. Its tests of its own host hold what the contract cannot drive.
+report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile. Its tests of its own host hold what the contract cannot drive.
 
 **The fuzzer:** below.
 
@@ -230,7 +235,8 @@ report kept in its order. Its tests of its own host hold what the contract canno
 - **Lean on no race.** By decision 151 the model lacks the turn between a completion's decision to ask and
   the answer; the generator gets no race of a completion, an enabling or two pulls until that package is
   built. Nothing here waits for it: what needs two calls under way is held by tests on each side's own host.
-  A finding of a race written by hand is read by the two conditions of row 151.
+  A finding of a race written by hand is read by the two conditions of row 151. C-196 is a race of a pull and
+  an administrator's action, which races can hold today, and its test expects no order.
 - **`WaitsForCurrentInstance`** stays as inexact as the review of decisions 146 and 147 found it (R6). The
   package of the restore tool settles its sense. Here only what row 148 (1) says of `OlderPeerAnswered` changes.
 
