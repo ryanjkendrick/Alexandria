@@ -1140,8 +1140,9 @@ public sealed partial class SiteService
         /// completion of an instance that is open already, or that had stopped, ask nothing and record nothing; this
         /// one had something to complete when it asked, and was answered. So the answer ends the alert of a refusal,
         /// "whatever becomes of the restore" (K-4); it registers the peer that a restore which rejoins has yet to
-        /// register, but for an answer that names a later incarnation of the site; it stops a replay that still needs
-        /// what the peer has pruned (I-7); and where it does not, what it says of the other sites' incarnations is
+        /// register, but for an answer that names a later incarnation of the site; it stops the replay of a restore
+        /// that still needs what the peer has pruned, and not that of a seed, which is checked at its handshakes
+        /// alone (I-7; decision 149); and where it does not, what it says of the other sites' incarnations is
         /// merged (I-5). At a restore that had stopped at pruned history meanwhile it ends the alert alone. No mark
         /// is raised, and the report in it is not kept: a report of a newer instance of the peer than the one that
         /// gave the mark would open the restore on that mark, without what the newer one holds. The next exchange
@@ -1157,7 +1158,10 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress?>.Committed(null, null);
             }
 
-            var stops = await ReplayNeedsWhatIsPruned(writer, state, counter, self, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
+            // I-7 (decision 149): of two attempts at a seed's adoption it is chance which is answered first, and the
+            // first adopts whatever its exporter has pruned. The next handshake that shows the same stops the seed.
+            var stops = state.Loaded != LoadKind.Seed
+                && await ReplayNeedsWhatIsPruned(writer, state, counter, self, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
             if (!stops)
             {
                 await MergeOtherSites(writer, counter, self, call, cancellationToken);

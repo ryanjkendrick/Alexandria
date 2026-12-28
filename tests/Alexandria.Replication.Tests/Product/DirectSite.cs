@@ -250,6 +250,21 @@ internal sealed class Meanwhile<TRequest>(IPeerLink inner, Func<byte[]?, Task<by
     }
 }
 
+/// <summary>A link on which something happens before a request of one kind reaches the peer, which answers as it stands afterwards.</summary>
+internal sealed class Beforehand<TRequest>(IPeerLink inner, Func<Task> before) : IPeerLink
+    where TRequest : ReplicationMessage
+{
+    public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
+    {
+        if (ReplicationMessage.FromBytes(request) is TRequest)
+        {
+            await before();
+        }
+
+        return await inner.Send(request, cancellationToken);
+    }
+}
+
 /// <summary>A wall clock, the current boot's monotonic readings and the flag of one machine, moved only by the test.</summary>
 internal sealed class TestClock(int machine) : TimeProvider, IMonotonicClock, IClockSynchronisation
 {
