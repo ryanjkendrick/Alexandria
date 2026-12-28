@@ -142,6 +142,43 @@ public sealed class StoppedRestoreTests
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
     }
 
+    // The restore has all that its mark asks for when B writes a project. The lost A, which still runs, acknowledges it, and B,
+    // which has heard nothing of the restore, prunes it once it is old enough. No case says what I-7 does of this: "what the peer
+    // has pruned above the mark stops nothing". The restore opens and lacks the project, and its alert says so.
+    // Catches: the check asking for all that the restore has not received, whatever its mark is, as it does while the mark is
+    // pending: a restore that has what it was to replay is then stopped for good, and has to be seeded.
+    [SubjectFact(Subjects.StoppedRestoreHeld, "I-7", "140")]
+    public async Task A_restore_that_has_everything_up_to_its_mark_is_not_stopped_by_what_its_peer_has_pruned_above_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false });
+        AssertSetup(restored.Step == RestoreStep.Adopted, $"the restore to adopt and stop ({restored.Step})");
+        var a2 = restored.Instance;
+        var above = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "above", "Above the mark"))).Last();
+        for (var i = 0; i < 2; i++)
+        {
+            (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        await w.Elapse(PastTheAge);
+        AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == above.Id), "B to prune the project");
+        var before = await w.Replication(a2);
+        AssertSetup(
+            before.HighWaterMark.TryGetValue(above.Coordinates.Stream, out var mark) && mark.Value > 0 && mark < above.Coordinates.Sequence,
+            "the mark to be taken, and the project to be above it");
+        AssertSetup(before.CursorOf(above.Coordinates.Stream)?.Received >= mark, "the restore to have received the stream up to its mark");
+
+        (await w.Handshake(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.NotEqual(RestoreStep.PrunedHistory, (await w.Replication(a2)).RestoreStep);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
+        Assert.Equal(SiteMode.Open, (await w.Replication(a2)).Mode);
+        Assert.Null(await w.StoredChange(a2, above));
+        (await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory);
+    }
+
     /// <summary>An answer to a completion or an enabling. Those before <see cref="CompletionAfterGoneBack"/> store the counter.</summary>
     public enum Answer
     {

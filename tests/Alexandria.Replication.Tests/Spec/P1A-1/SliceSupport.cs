@@ -117,10 +117,37 @@ internal static class Subjects
     public const string OlderInstanceHeld = "P1A-1/older-instance-held";
 
     /// <summary>
+    /// Of the follow-up (decision 148): the operator's acknowledgement given with a load that does not rejoin counts for nothing,
+    /// also at a later enabling. The last clause of C-193 is here, since the rest of the case is of decision 146.
+    /// </summary>
+    public const string AcknowledgementOfALoad = "P1A-1/acknowledgement-of-a-load";
+
+    /// <summary>As <see cref="AcknowledgementOfALoad"/>: that a restore waits for an incarnation that has reported, acknowledged or not.</summary>
+    public const string AcknowledgementOfALoadHeld = "P1A-1/acknowledgement-of-a-load-held";
+
+    /// <summary>
     /// Of the follow-up (decision 146): a restore that has stopped at pruned history judges nothing more. The test of C-176
     /// that the decision changed is here, since the rest of the case passes.
     /// </summary>
     public const string StoppedAtPrunedHistory = "P1A-1/stopped-at-pruned-history";
+
+    /// <summary>
+    /// Of the follow-up (decision 149): a pull whose handshake is refused answers with that refusal, whatever stops its
+    /// instance afterwards. No case says it.
+    /// </summary>
+    public const string RefusedHandshake = "P1A-1/refused-handshake";
+
+    /// <summary>As <see cref="RefusedHandshake"/>: a pull whose handshake was completed answers as its instance stands at its end.</summary>
+    public const string PullBesideAnotherHeld = "P1A-1/pull-beside-another-held";
+
+    /// <summary>As <see cref="RefusedHandshake"/>: a site whose peer is lost for good after it gave the mark, which both sides did already.</summary>
+    public const string LostPeerHeld = "P1A-1/lost-peer-held";
+
+    /// <summary>As <see cref="RefusedHandshake"/>: of two attempts that adopt a seed beside each other, neither checks it for pruned history.</summary>
+    public const string CheckedAtItsHandshakes = "P1A-1/checked-at-its-handshakes";
+
+    /// <summary>As <see cref="CheckedAtItsHandshakes"/>: a seed whose load alone was told, which both sides did already.</summary>
+    public const string CheckedAtItsHandshakesHeld = "P1A-1/checked-at-its-handshakes-held";
 
     /// <summary>What C-135 says of the exchange that lifts the fence of a refusal as deregistered (decision 146); the rest of the case passes.</summary>
     public const string RegisteredWhereTheFenceIsLifted = "P1A-1/registered-where-the-fence-is-lifted";

@@ -60,6 +60,42 @@ public sealed class AnswerToTheCallTests
         Assert.Contains(written.Coordinates, (await w.Log(a2)).Changes.Select(c => c.Envelope.Coordinates));
     }
 
+    // As the history above, with the operator's acknowledgement and the current instance answering the call of the load.
+    // Catches: the older instance's answer taken for a peer out of reach, though the current one has reported and the mark is
+    // its own: the site would open to its users without the project, which waiting brings.
+    [CaseFact("C-192", "I-6", "I-7", "I-10", Phase = "1A")]
+    public async Task C192_a_restore_whose_load_its_peers_current_instance_answered_does_not_open_degraded_after_an_older_one_has_answered()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var current = await RestoredBesideAssertOpen(w, w.B);
+        var written = (await w.ActAssertCommitted(new CreateProject(current, w.Admin, "since", "Since the backup"))).Last();
+        await w.Cut(w.A, w.B);
+        await w.Heal(w.A, current);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted, $"the restore to adopt and stop ({restored.Step})");
+        var a2 = restored.Instance;
+        var mark = (await w.Replication(a2)).HighWaterMark;
+        AssertSetup(mark.TryGetValue(written.Coordinates.Stream, out var asked) && asked == written.Coordinates.Sequence, "the current instance to answer the call of the load");
+        await w.Cut(a2, current);
+        await w.Heal(a2, w.B);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal((RestoreStep.Replaying, null), await StepAndRefusal(w, a2));
+
+        var after = await w.Replication(a2);
+        Assert.Equal(SiteMode.Maintenance, after.Mode);
+        Assert.All(mark, m => Assert.True(after.HighWaterMark.TryGetValue(m.Key, out var now) && now >= m.Value, $"I-7: the mark of {m.Key} does not fall."));
+
+        await w.Cut(a2, w.B);
+        await w.Heal(a2, current);
+        (await w.Pull(a2, current)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal((RestoreStep.Open, null), await StepAndRefusal(w, a2));
+        Assert.Contains(written.Coordinates, (await w.Log(a2)).Changes.Select(c => c.Envelope.Coordinates));
+    }
+
     // ---- What the answer says of the peer's incarnations -------------------------------------------------
 
     /// <summary>What becomes of the answer. By each but the last four the site merges what it says of its peer.</summary>

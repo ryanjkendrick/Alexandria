@@ -4,15 +4,18 @@ using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+using static Alexandria.Replication.Tests.Spec.P1A_1.AnswerToTheCallTests;
+using static Alexandria.Replication.Tests.Spec.P1A_1.RefusedCompletionTests;
 using static Alexandria.Replication.Tests.Spec.P1A_1.StoppedRestoreTests;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
 
 // C-194: what a pull answers whose own handshake stops the restore that makes it at pruned history (I-9, decision 147).
 //
-// The contract cannot stage the rest of what the rule says of such a pull: a stop, or a going back, that another exchange
-// finds between a pull's requests, and a refusal that the peer gives after the handshake. Nothing can be done between two
-// requests of one pull. Those are for each side's own tests.
+// A going back that another exchange finds beside a pull is staged as a race, and what the pull met is read from what the
+// instance has recorded. The contract cannot stage the rest of what the rule says of such a pull: a refusal that the peer
+// gives after the handshake, which asks for a third to act between two requests of one pull. That is for each side's own
+// tests.
 public sealed class StoppedPullTests
 {
     private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
@@ -88,6 +91,175 @@ public sealed class StoppedPullTests
                 await AssertChunksNotHeld(w, a2, wanted.Generation, "I-9: a restore that has stopped at pruned history takes no chunk set.");
             }
         }
+    }
+
+    /// <summary>Who refuses the handshake, and for what.</summary>
+    public enum Refuses
+    {
+        /// <summary>The peer has deregistered the site.</summary>
+        ThePeer,
+
+        /// <summary>The site itself, which takes no rule version as low as the peer's (P-9).</summary>
+        ThePuller,
+    }
+
+    /// <summary>How much a pull takes. One that names the size of its batches is conducted by the simulator, as a handshake alone is.</summary>
+    public enum Taken
+    {
+        All,
+        AllInBatches,
+        AHandshake,
+    }
+
+    private const int Schedules = 16;
+
+    // The database of A was put back, and B has received what A wrote since: a handshake with B finds that A has gone back. A
+    // pull from another instance of B, which refuses it, runs beside that handshake. What A holds afterwards says whether it
+    // took or made the refusal before it stopped: a refusal by the peer fences the site (K-4), which a copy restored isolated
+    // shows, and one that A makes records the peer's rule versions. The answer has to agree with that, in every schedule.
+    // Catches: the refused pull judged by how its instance stands at its end, as one whose handshake was completed is.
+    [SubjectTheory(Subjects.RefusedHandshake, "I-9", "I-10", "149")]
+    [InlineData(Refuses.ThePeer, Taken.All)]
+    [InlineData(Refuses.ThePeer, Taken.AllInBatches)]
+    [InlineData(Refuses.ThePuller, Taken.All)]
+    [InlineData(Refuses.ThePuller, Taken.AHandshake)]
+    public async Task A_pull_whose_handshake_is_refused_answers_so_unless_its_instance_had_gone_back_before(Refuses refuses, Taken taken)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (backup, other, _) = await PutBackAndShownByB(w, refuses);
+        var ofB = (await w.Replication(w.B)).Site;
+        if (refuses == Refuses.ThePeer)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(other, w.Admin, w.A, PeerAction.Deregister));
+        }
+
+        var refusal = refuses == Refuses.ThePeer ? ExchangeResult.RefusedDeregistered : ExchangeResult.RefusedRuleVersion;
+        var recordedOnes = 0;
+        for (var seed = 1UL; seed <= Schedules; seed++)
+        {
+            var run = Assert.Single((await RaceOfAPullAndTheHandshakeThatFindsIt(w, backup, other, taken, repetitions: 1, seed)).Runs);
+
+            Assert.Equal(ExchangeResult.GoneBack, run.Second.Result);
+            Assert.Equal(SiteMode.GoneBack, (await w.Replication(w.A)).Mode);
+            var recorded = refuses == Refuses.ThePeer
+                ? (await HeldOfTheLastAnswer(w, w.A, other)).Fence
+                : (await w.Replication(w.A)).PeerOf(ofB)!.ReportedRules == Low.Rules;
+            recordedOnes += recorded ? 1 : 0;
+            Assert.Equal((recorded ? refusal : ExchangeResult.Unreachable, run.Schedule), (run.First.Result, run.Schedule));
+            Assert.Empty(run.First.Delivered);
+        }
+
+        AssertSetup(recordedOnes is > 0 and < Schedules, $"the refusal to come before the stop in some schedules and after it in others ({recordedOnes})");
+    }
+
+    // As above, and the other instance answers. What A knows of that one says whether the handshake was completed before A
+    // stopped. The turns of the race say more: a pull that has one still to take has not ended, so where the handshake with B
+    // was over before the pull's last turn, A had gone back by the pull's end, and the peer is out of reach (I-9). Where the
+    // pull took its last turn sooner, nothing says which of the two came first, and either answer is right.
+    // Catches: a pull answered by what it completed, though its instance has stopped by its end; one that says it found that
+    // itself.
+    [SubjectTheory(Subjects.PullBesideAnotherHeld, "I-9", "I-10", "147", "149")]
+    [InlineData(Taken.All)]
+    [InlineData(Taken.AllInBatches)]
+    [InlineData(Taken.AHandshake)]
+    public async Task A_pull_whose_handshake_was_completed_answers_as_its_instance_stands_at_its_end(Taken taken)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (backup, other, written) = await PutBackAndShownByB(w, refuses: null);
+        var incarnation = (await w.Replication(other)).CurrentIncarnation;
+        var (completed, stoppedBetween) = (0, 0);
+
+        await RaceOfAPullAndTheHandshakeThatFindsIt(w, backup, other, taken, repetitions: 40, seed: 1, async (world, run) =>
+        {
+            Assert.Equal(ExchangeResult.GoneBack, run.Second.Result);
+            var after = await world.Replication(world.A);
+            Assert.Equal(SiteMode.GoneBack, after.Mode);
+            var known = after.IncarnationOf(incarnation) is not null;
+            var stoppedByItsEnd = SecondWasOverBeforeTheLastTurnOfTheFirst(run.Schedule);
+            stoppedBetween += known && stoppedByItsEnd ? 1 : 0;
+            if (run.First.Result == ExchangeResult.Completed)
+            {
+                completed++;
+                Assert.True(known, run.Schedule);
+                Assert.False(stoppedByItsEnd, $"I-9: A had gone back by the end of its pull ({run.Schedule}).");
+                Assert.Equal(taken != Taken.AHandshake, await world.StoredChange(world.A, written) is not null);
+                return;
+            }
+
+            Assert.Equal((ExchangeResult.Unreachable, run.Schedule), (run.First.Result, run.Schedule));
+        });
+
+        AssertSetup(
+            completed > 0 && stoppedBetween > 0,
+            $"the pull to end before the stop, and the stop to come between its handshake and its end ({completed}, {stoppedBetween})");
+    }
+
+    /// <summary>
+    /// Whether the race's second action had ended when the first took its last turn. A second one whose last turn was
+    /// overlapped, which only two threads give, may have ended after that began, and is not said to have.
+    /// </summary>
+    private static bool SecondWasOverBeforeTheLastTurnOfTheFirst(string schedule)
+    {
+        var turns = schedule.Split(' ').ToList();
+        var last = turns.FindLastIndex(t => t.StartsWith('S'));
+        return turns[last] == "S" && last < turns.FindLastIndex(t => t.StartsWith('F'));
+    }
+
+    private static readonly SiteBuild High = Builds.Rules(2, 2);
+
+    private static readonly SiteBuild Low = Builds.Rules(1, 1);
+
+    /// <summary>
+    /// A backup of A from before a project that B has received, and another instance of B, restored beside it, with a project
+    /// of its own. Where A is to refuse that one, A and B take nothing below the rule version they run, and it runs a lower one.
+    /// </summary>
+    private static async Task<(BackupRef Backup, SiteRef Other, ChangeRef Written)> PutBackAndShownByB(SpecWorld w, Refuses? refuses)
+    {
+        if (refuses == Refuses.ThePuller)
+        {
+            await w.SetBuild(w.A, High);
+            await w.SetBuild(w.B, High);
+        }
+
+        await w.Settle();
+        var other = await RestoredBesideAssertOpen(w, w.B);
+        var written = (await w.ActAssertCommitted(new CreateProject(other, w.Admin, "other", "Of the other instance"))).Last();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "since", "Since the backup"));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        if (refuses == Refuses.ThePuller)
+        {
+            await w.SetBuild(other, Low);
+        }
+
+        await w.Heal(w.A, other);
+        return (backup, other, written);
+    }
+
+    /// <summary>A is put back before each repetition, and then pulls from the other instance beside a handshake with B.</summary>
+    private static Task<RaceReport<DeliveryReport, DeliveryReport>> RaceOfAPullAndTheHandshakeThatFindsIt(
+        SpecWorld w,
+        BackupRef backup,
+        SiteRef other,
+        Taken taken,
+        int repetitions,
+        ulong seed,
+        Func<SpecWorld, RaceRun<DeliveryReport, DeliveryReport>, Task>? verify = null)
+    {
+        PullSelection selection = taken == Taken.AHandshake ? new PullSelection.HandshakeOnly() : new PullSelection.Everything();
+        return w.Race<DeliveryReport, DeliveryReport>(
+            "a pull against the handshake that finds its instance gone back",
+            async (world, _) =>
+            {
+                await world.PutBack(backup);
+                AssertSetup((await world.Replication(world.A)).Mode == SiteMode.Open, "A to be open again");
+                return new RacePair<DeliveryReport, DeliveryReport>(
+                    new Pull(world.A, other, selection) { BatchSize = taken == Taken.AllInBatches ? 100 : null },
+                    new Pull(world.A, world.B, new PullSelection.HandshakeOnly()));
+            },
+            verify,
+            repetitions,
+            seed);
     }
 
     private static Task<DeliveryReport> Pull(SpecWorld w, SiteRef puller, bool batchByBatch) =>
