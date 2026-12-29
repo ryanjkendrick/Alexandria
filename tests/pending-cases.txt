@@ -118,7 +118,8 @@ C-156 1A
 C-157 1A
 # C-158: a seed names no change where its exporter has pruned the row, so the exporter put back goes on.
 C-158 1A
-# C-164: the registration keeps the report of the peer's current instance, so an older one is heard too early.
+# C-164: the registration keeps the report of the peer's current instance, so an older one is heard too early; and another
+# change that an older instance shows at one sequence is not heard where that instance does not know the incarnation.
 C-164 1A
 # C-165: no number of pruned changes is asked for.
 C-165 1A

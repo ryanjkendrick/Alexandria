@@ -1713,6 +1713,8 @@ assert  LogStart(B, A's stream) == x; Step == GoneBack; R(A#2).Mode GoneBack; Re
 setup   as C-152; A#2 = Restore(TakeBackup(A)){Rejoin}
 assert  Step == GoneBack, no incarnation adopted; a write refused(NotAdopted); Rep(A#2) GoneBack
         active; B knows no further incarnation of A
+later   the same backup restored with B out of reach, {Rejoin} or isolated; heal
+        CompleteRestore, or EnableReplication{StopBeforeReplay} -> GoneBack, with no pull before it
 ```
 
 ### C-157 A backup taken before the registration (I-10, K-1, K-4)
@@ -1724,12 +1726,17 @@ norow   w = TwoSites; pull B<-A x2, so that A holds no Site row of B; gone back 
         A#2 as above; Register{y's sequence}
         pull B<-A#2 -> Completed; pull A#2<-B -> Completed, and brings the row; no GoneBack
         then either asks: A#2 stops
+ahead   as the first, but B has received three projects and A writes one after the deregistration, so
+        that y has the sequence before the last that B received; Register{2}
+        pull B<-A#2, or not -> Completed, nothing concluded; pull A#2<-B -> A#2 stops: its request
+        names y where it asks from
 ```
 
 ### C-158 A seed names the change at its exporter's log start (I-10, K-1)
 ```
 setup   w = TwoSites; settle; bk = TakeBackup(A); x = CreateProject(A); settle x2; prune A
         B#2 = SeedSite(ExportSeed(A)); LogStart(B#2, A's stream) == LogStart(A, ..) == x
+        LogStart(B#2, the stream B wrote before) == its last change
         PutBack(bk); LogStart(A, ..) absent; y = CreateProject(A)
 assert  either asks: A stops
 first   the same with RegisterPeers = false; y is the event of ConfigurePeer(A, B, Register)
@@ -1752,6 +1759,11 @@ fence   the history of C-144; B#3 pulls A's current instance; B#3 deregisters an
         an exchange with the current A, then one with the older -> StreamParted active
 differs the history of C-140; A#2 deregisters and registers B
         an exchange with the older B, either asks -> StreamParted active at once
+unknown the history of C-144, but B#2 is put back after the older A received its page, and writes
+        another before the backup of B#3: both hold a change at that sequence, and the older A does
+        not know the incarnation. Then as differs, at B#3
+start   as differs, with the older B's change at the log start: A#2 prunes the retired stream to it
+        while B is deregistered, and registers B with the number
 ```
 
 ### C-165 The number of pruned changes (K-4, K-1)
@@ -1767,8 +1779,13 @@ restore A#2 = Restore(TakeBackup(A)){Rejoin} -> asked 2, from the acknowledgemen
 norow   A holds no Site row of B, and its row of the peer an acknowledgement -> asked everything
 older   B is restored out of reach, and A pulls from it before it asks for anything -> asked
         everything: the acknowledgement is an older instance's
+each    A#2 = Restore(TakeBackup(A)){Rejoin}; Register{2}.ok; CreateProject(A#2) x1, or x2; B
+        acknowledges them; A#2 prunes its new stream to below them; Deregister -> asked 2, those of
+        the retired stream, and nothing is taken off for the new one
 unheard Register{2}.ok; Deregister; Register{2} -> asked everything
-none    B acknowledged all that is pruned, or a first registration -> not asked
+        A's log start of B's stream stays through each registration and deregistration
+none    B acknowledged all that is pruned, or a first registration -> not asked, and .ok also where
+        the request gives numbers
 ```
 
 ### C-195 A site put back after its seed was exported (I-10, K-1, K-4)
@@ -1792,8 +1809,9 @@ other   w = TwoSites { RegisterPeers = false }: the same race of B's pull from A
 alert   pull B<-A -> NotRegistered, Rep(B) PeerNotRegistered; B deregisters A -> none; B registers A
         -> none; pull B<-A -> NotRegistered, active again
 ```
-The test expects no order, and checks that one seed at least drew the deregistration between the
-refusal and its record. An enabling is in no race, and a pull whose answer comes after the peer was
+The test expects no order. On the model and on SQLite, where a seed draws the same turns each time, it
+checks that one seed at least drew the deregistration between the refusal and its record; on PostgreSQL
+the race may never draw it. An enabling is in no race, and a pull whose answer comes after the peer was
 registered again is not drawn: the tests of each side's own host hold those answers back.
 
 What the contract does not show of these cases: the words of the refusal (that the peer will have to

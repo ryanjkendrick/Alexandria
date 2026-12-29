@@ -237,8 +237,10 @@ public sealed class ConcludesNothingTests
     /// B#2 is restored, rejoining, from a backup of B while A#1 is cut off, and opens. The link of B#2 to A#2 goes down and the one to A#1 comes up; B#2 is backed up;
     /// B#2 writes a page in p, and only A#1 pulls it. The links of B#2 to A go down, and B#3 is restored, rejoining, from the backup of B#2, and opens degraded on the
     /// acknowledgement. B#3 holds B#2's stream retired with the fence of what that backup held.
+    /// <paramref name="anotherWritten"/> (C-164): once A#1 has pulled the page, B#2 is put back to its backup and writes another page, at the same sequences; it is backed
+    /// up then, and B#3 is restored from that backup. B#3 then holds another change than A#1 at the sequence A#1 has received to, and nothing of A#1's is above the fence.
     /// </summary>
-    internal static async Task<OlderSurplusHistory> OnlyAnOlderInstanceReceivedWhatWasWrittenAfterABackup(SpecWorld w)
+    internal static async Task<OlderSurplusHistory> OnlyAnOlderInstanceReceivedWhatWasWrittenAfterABackup(SpecWorld w, bool anotherWritten = false)
     {
         var siteA = (await w.Replication(w.A)).Site;
         var siteB = (await w.Replication(w.B)).Site;
@@ -287,6 +289,15 @@ public sealed class ConcludesNothingTests
         AssertSetup(((await w.Replication(a2)).CursorOf(streamB2)?.Received ?? Sequence.Zero) <= received, "A#2 not to have received it");
 
         await w.Cut(w.A, b2);
+        if (anotherWritten)
+        {
+            await w.PutBack(b3Backup);
+            var other = (await w.ActAssertCommitted(new CreatePage(b2, w.Admin, p, "Another", "Written after it was put back"))).Last();
+            AssertSetup(other.Coordinates.Stream == streamB2 && other.Coordinates.Sequence == olderHolds, "B#2's other page to end at the sequence A#1 has received to");
+            b3Backup = await w.TakeBackup(b2);
+            received = olderHolds;
+        }
+
         var b3 = await w.Restore(new RestoreBackup(b3Backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
         AssertSetup(b3.Step == RestoreStep.OpenDegraded, "B#3 to open degraded, A being out of reach");
         AssertSetup((await w.Replication(b3.Instance)).CursorOf(streamB2)?.Received == received, "B#3 to hold B#2's stream as the backup held it");

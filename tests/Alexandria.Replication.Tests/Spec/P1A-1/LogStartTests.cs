@@ -266,6 +266,37 @@ public sealed class LogStartTests
         await AssertGoesOn(w, w.B);
     }
 
+    // The same backup restored while B is out of reach, or isolated: it adopts, and B answers a completion or an enabling
+    // later. Nothing is pulled, so that only that answer can show it. The restore has adopted by then, and stops in its
+    // replay (I-10: "before its adoption where the answer to the incarnation call shows it ... and in its replay otherwise").
+    // Catches: the log start asked at the call of a load and not at that of a completion, or of an enabling.
+    [CaseTheory("C-156", "I-10", "K-1", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C156_the_answer_to_a_later_completion_or_enabling_stops_the_restore_as_that_of_its_load_does(bool isolated)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var h = await PutBackAndPrunedToThePeersPosition(w);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 2 });
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = !isolated });
+        var a2 = restored.Instance;
+        AssertSetup(isolated ? restored.Step == RestoreStep.OpenIsolated : restored.Step is RestoreStep.Adopted or RestoreStep.Replaying, $"the restore to open isolated, or to wait for its peer ({restored.Step})");
+        Assert.Equal(new LogStart(h.Y.Coordinates.Sequence, h.Y.Id), await LogStartOf(w, a2, h.Stream));
+        await w.Heal(a2, w.B);
+
+        var report = isolated ? await w.Act(new EnableReplication(a2) { StopBeforeReplay = true }) : await w.Act(new CompleteRestore(a2));
+
+        Assert.Equal(RestoreStep.GoneBack, report.Step);
+        await AssertGoneBack(w, a2, h.SiteB);
+        (await w.Act(new CreateProject(a2, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.GoneBack);
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Unreachable);
+        await AssertTookNothing(w, w.B, h);
+        await AssertGoesOn(w, w.B);
+    }
+
     // ---- C-157 -----------------------------------------------------------------------------------
 
     // Catches: the log start of a stream that the restore retires dropped, or the comparison made for the stream the
@@ -283,6 +314,33 @@ public sealed class LogStartTests
         await w.ActAssertCommitted(new ConfigurePeer(a2, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 2 });
 
         await AssertStopsAtTheNextExchange(w, a2, w.B, siteAsks, h);
+    }
+
+    // B has received one project more than A wrote again, so that its report names a change above the log start, where A#2 holds
+    // none, and nothing is concluded from it: the exchange that B asks completes. When A#2 asks, it asks for the retired stream
+    // from the log start, and names the change it holds there: a restore gives that to the cursor of the incarnation it retires
+    // (I-10), here from the log start, since the backup holds no row of the stream. B holds its own row there and says so.
+    // Catches: that cursor given no identifier where the row is pruned, so that nothing ever shows that the two have parted;
+    // a peer that is ahead of a stream the instance does not write under taken to show that it has gone back.
+    [CaseTheory("C-157", "I-10", "K-1", "K-4", Phase = "1A")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C157_where_the_peer_had_received_more_the_restored_site_stops_when_it_asks_for_the_retired_stream_from_its_log_start(bool peerAsksFirst)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var h = await PutBackAndPruned(w, received: 3, written: 1);
+        AssertSetup(h.Received.Value == h.Y.Coordinates.Sequence.Value + 1, "B to have received one change more than A has written again");
+
+        var a2 = await RestoredWithNoPeerAssertOpen(w, h);
+        await w.ActAssertCommitted(new ConfigurePeer(a2, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 2 });
+        if (peerAsksFirst)
+        {
+            (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+            await AssertTookNothing(w, w.B, h);
+        }
+
+        await AssertStopsAtTheNextExchange(w, a2, w.B, siteAsks: true, h);
     }
 
     // A has never pulled from B, so the backup holds no row of B's site. B's request does not bring the row, and in the
@@ -318,7 +376,10 @@ public sealed class LogStartTests
     // x is the head of A's stream, which A prunes: once B has acknowledged it, or while A has no peer. The seed is taken
     // before A writes again. A is put back to before x, and gives x's sequence to a project where it had B registered, and to
     // the event of B's registration, its first, where it had not.
-    // Catches: a seed that names no change where its exporter has pruned the row; a load that writes no log start.
+    // Where the two had settled before, the seed has a starting cursor above zero of the stream that B itself wrote before it was
+    // seeded, and B#2 keeps a log start of that too (K-1).
+    // Catches: a seed that names no change where its exporter has pruned the row; a load that writes no log start, or none for
+    // the seeded site's own retired stream.
     [CaseTheory("C-158", "I-10", "K-1", Phase = "1A")]
     [InlineData(true, true)]
     [InlineData(true, false)]
@@ -334,6 +395,7 @@ public sealed class LogStartTests
 
         var siteB = (await w.Replication(w.B)).Site;
         var stream = await w.CurrentStream(w.A);
+        var streamB = await w.CurrentStream(w.B);
         Assert.Null(await LogStartOf(w, w.A, stream));
         var before = await w.TakeBackup(w.A);
         var x = await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "x", "X"));
@@ -346,6 +408,7 @@ public sealed class LogStartTests
         await w.Elapse(PastTheAge);
         await w.RunJob(w.A, SiteJob.ChangeLogPruning);
         AssertSetup(!(await w.Log(w.A)).Changes.Any(c => c.Ref.Coordinates.Stream == stream), "A to have pruned its stream to its head");
+        var lastOfB = (await w.Log(w.B)).Changes.Where(c => c.Ref.Coordinates.Stream == streamB).MaxBy(c => c.Ref.Coordinates.Sequence)!.Ref;
         var start = new LogStart(x.Last().Coordinates.Sequence, x.Last().Id);
         Assert.Equal(start, await LogStartOf(w, w.A, stream));
 
@@ -354,6 +417,7 @@ public sealed class LogStartTests
         Assert.Equal(RestoreStep.Open, seeded.Step);
         var b2 = seeded.Instance;
         Assert.Equal(start, await LogStartOf(w, b2, stream));
+        Assert.Equal(registered ? new LogStart(lastOfB.Coordinates.Sequence, lastOfB.Id) : null, await LogStartOf(w, b2, streamB));
         await w.PutBack(before);
         Assert.Null(await LogStartOf(w, w.A, stream)); // K-1: a database put back has the one it had then.
         AssertSetup(((await w.Replication(w.A)).PeerOf(siteB) is not null) == registered, registered ? "A to have B registered" : "A to have no peer");
@@ -412,32 +476,33 @@ public sealed class LogStartTests
     /// has the second one's sequence. A prunes its stream to there. Of what it pruned B acknowledged neither the event of its
     /// deregistration nor the project.
     /// </summary>
-    internal static Task<History> PutBackAndPrunedToThePeersPosition(SpecWorld w) => PutBackAndPruned(w, 1);
+    internal static Task<History> PutBackAndPrunedToThePeersPosition(SpecWorld w) => PutBackAndPruned(w, received: 2, written: 1);
 
     /// <summary>As above with one project more, which A prunes too, and B registered again: three changes that it never acknowledged.</summary>
     private static async Task<History> PutBackAndPrunedPastThePeersPosition(SpecWorld w)
     {
-        var h = await PutBackAndPruned(w, 2);
+        var h = await PutBackAndPruned(w, received: 2, written: 2);
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 3 });
         return h;
     }
 
-    private static async Task<History> PutBackAndPruned(SpecWorld w, int written)
+    /// <summary>B receives <paramref name="received"/> projects of A before A is put back; A writes <paramref name="written"/> after the event of the deregistration, which has the first one's sequence.</summary>
+    private static async Task<History> PutBackAndPruned(SpecWorld w, int received, int written)
     {
         var siteB = (await w.Replication(w.B)).Site;
         var stream = await w.CurrentStream(w.A);
         var backup = await w.TakeBackup(w.A);
         var before = new List<EntityRef>();
         ChangeRef x = default;
-        foreach (var key in new[] { "x1", "x2" })
+        for (var i = 1; i <= received; i++)
         {
-            var project = await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, key, key));
+            var project = await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, $"x{i}", $"X {i}"));
             before.Add(project.Value);
             x = project.Last();
         }
 
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
-        AssertSetup((await w.Replication(w.B)).CursorOf(stream)?.Received == x.Coordinates.Sequence, "B to have received both projects");
+        AssertSetup((await w.Replication(w.B)).CursorOf(stream)?.Received == x.Coordinates.Sequence, "B to have received the projects");
         await w.PutBack(backup);
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
         var since = new List<EntityRef>();
@@ -449,7 +514,7 @@ public sealed class LogStartTests
             y = project.Last();
         }
 
-        AssertSetup(y.Coordinates.Sequence.Value == x.Coordinates.Sequence.Value + written - 1, "A to have written to B's position, or one past it");
+        AssertSetup(y.Coordinates.Sequence.Value == x.Coordinates.Sequence.Value + 1 + written - received, "A to have written as many changes again as the history says");
         await w.Elapse(PastTheAge);
         await w.RunJob(w.A, SiteJob.ChangeLogPruning);
         AssertSetup(!(await w.Log(w.A)).Changes.Any(c => c.Ref.Coordinates.Stream == stream), "A to have pruned its stream to its head");
