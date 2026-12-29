@@ -16,8 +16,10 @@ namespace Alexandria.Simulation;
 /// 152). A number that is none is not asked for, and where both are, the request registers at once. A
 /// first registration is asked nothing. A refused registration changes nothing, the peer's row
 /// included. A registration that is not refused starts the peer with no report: what its current
-/// incarnation reported last is gone until it reports again. The fence of a refusal as deregistered
-/// stays, and so does what an older instance of the peer said of the stream it writes under (K-4).
+/// incarnation reported last is gone until it reports again. What an older instance of the peer said of
+/// the stream it writes under stays. No registration lifts the fence of a refusal as deregistered; a
+/// registration again finds none, since such a refusal records nothing where the peer is deregistered
+/// (K-4, decision 153).
 /// Logs: an administrative audit event (<see cref="AuditActions.PeerChanged"/>).
 /// </summary>
 public sealed record ConfigurePeer(SiteRef Site, EntityRef Actor, SiteRef Peer, PeerAction Action)
@@ -246,8 +248,9 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// says so, and the puller, told so, has gone back. Of a stream of its own site that it does not write
 /// under, an instance is told so only by the peer's current incarnation; told so by an older one, it
 /// goes on and raises <see cref="AlertKind.StreamParted"/>. It asks an older instance of the peer for
-/// nothing of such a stream until the peer's current incarnation has reported to it since its load,
-/// nor while it has received less of the stream than that incarnation last reported (I-10).
+/// nothing of such a stream until the peer's current incarnation has reported to it since its load, or
+/// since it registered the peer again if that is later (K-4, decision 122), nor while it has received
+/// less of the stream than that incarnation last reported (I-10).
 /// Where the puller has stopped by the time a pull ends whose handshake was completed, the pull answers by that (I-9,
 /// decision 147). Whether it has gone back is asked first: the pull in which that was found answers
 /// <see cref="ExchangeResult.GoneBack"/>, and any other <see cref="ExchangeResult.Unreachable"/>. At a restore or a seed load

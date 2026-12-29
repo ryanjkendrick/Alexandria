@@ -115,15 +115,17 @@
 //   before it serves anything, and the puller finds it out of reach (`Unreachable`). A responder
 //   that finds a stream of the puller's site has gone back serves nothing of it and says so, and the
 //   puller, told so, has gone back. In each of these comparisons a side holds the change at a stream's
-//   log start (K-1, `ReplicationState.LogStarts`) as it holds one whose row is there. Nothing is
-//   concluded where either side has no identifier to give or the instance holds no change at the
-//   sequence reported, below its log start or above what it has received. A forged change
-//   (`DeliverForged`) moves no cursor and is no part of what is reported. Of a stream of its own
-//   site that it does not write under, only the peer's current incarnation shows it; an older
+//   log start (K-1, `ReplicationState.LogStarts`) as it holds one whose row is there. A peer that has
+//   received more of the stream the instance writes under than the instance has written shows by the
+//   sequence alone that the instance has gone back. Of two changes at one sequence nothing is
+//   concluded where either side has no identifier to give or the instance holds no change there,
+//   below its log start or above what it has received. A forged change (`DeliverForged`) moves no
+//   cursor and is no part of what is reported. Of a stream of its own site that it does not write under, only the peer's current incarnation shows it; an older
 //   instance that shows a change other than the one held at a sequence is reported
 //   (`AlertKind.StreamParted`), and the instance goes on. It asks an older instance for nothing of
-//   such a stream until the peer's current incarnation has reported to it since its load, nor while
-//   it has received less of the stream than that incarnation last reported (decision 98).
+//   such a stream until the peer's current incarnation has reported to it since its load, or since it
+//   registered the peer again if that is later (K-4, decision 122), nor while it has received less of
+//   the stream than that incarnation last reported (decision 98).
 // - **`Settle`** runs rounds. In each round, for every ordered pair (X, Y) of open instances of
 //   different sites (running, neither in maintenance nor opened isolated nor gone back) whose link is up and
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
