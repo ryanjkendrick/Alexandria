@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
+using Alexandria.Simulation.Hosting;
 using Alexandria.Testing;
 
 namespace Alexandria.Replication.Tests.Spec.P1A_1;
@@ -10,7 +11,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // Each race is one repetition from a seed of its own, in a fresh world, and is read afterwards: the tests expect no order.
 public sealed class DeregisteredMeanwhileTests
 {
-    // On SQLite the seeds 1 to 8 draw all three orders below; 3 and 4 draw the second.
+    // On the model and on SQLite a seed draws the same turns each time, and the seeds 1 to 8 draw the second of the orders below;
+    // on SQLite they draw all three. On PostgreSQL the race may never draw the second (decision 153), and is not asked whether it did.
     private const ulong Seeds = 8;
 
     // The site pulls from its peer, which has deregistered it, and deregisters the peer meanwhile. The two outcomes tell the
@@ -60,13 +62,15 @@ public sealed class DeregisteredMeanwhileTests
             await AssertWritesWithNoAlert(w, w.A, "lifted");
         }
 
-        Assert.True(drawnBetween > 0, $"Setup: expected one at least of the seeds 1 to {Seeds} to draw the deregistration between the refusal and its record.");
+        Assert.True(drawnBetween > 0 || TestDatabases.OnPostgreSql, $"Setup: expected one at least of the seeds 1 to {Seeds} to draw the deregistration between the refusal and its record.");
     }
 
     // The same with a peer that has never registered the site. Its refusal fences nothing, so the deregistration is accepted in
     // every order: where the refusal is recorded first, the alert it raised ends with the deregistration. The site is B, which
     // the load of its seed gave A as a peer.
-    // Catches: the alert of a refusal as not registered raised after the deregistration, or left standing by it.
+    // Catches: an alert of that refusal shown at a site whose peer is deregistered, whichever came first, or shown again from the
+    // registration on. It cannot tell a refusal that is recorded on the row of the deregistered peer, where nothing shows it, from
+    // one that is not recorded: the tests of each side's own host look there.
     [CaseFact("C-196", "K-4", "K-2", Phase = "1A")]
     public async Task C196_a_refusal_as_not_registered_beside_the_deregistration_of_the_peer_leaves_no_alert_in_any_order()
     {
