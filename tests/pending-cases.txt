@@ -104,6 +104,27 @@ C-151 1A
 # Decision 149 (3), a seed that two attempts adopt beside each other, which is checked at its handshakes alone (the subject
 # P1A-1/checked-at-its-handshakes): the model and the product have both followed, and it is not listed.
 #
+# Decision 122, part A (Spec/P1A-1: LogStartTests, RegisteredAgainTests): each line goes when the product keeps where its
+# log of each stream starts and asks for the number of pruned changes. C-153, C-154 and C-163 pass on the product before
+# that and are not listed: C-153 and C-154 are the cases against a false stop, and C-163 holds what a registration clears.
+# Nor is C-196 (decision 153, DeregisteredMeanwhileTests), which passes on the product.
+# C-152: the log start is not compared, so the site that has gone back goes on.
+C-152 1A
+# C-155: the peer's log start is not compared where a restore asks from it, so the restore opens.
+C-155 1A
+# C-156: the log start is not in the backup, so the restore adopts.
+C-156 1A
+# C-157: nor is that of the stream which the restore retires, so the restored site goes on.
+C-157 1A
+# C-158: a seed names no change where its exporter has pruned the row, so the exporter put back goes on.
+C-158 1A
+# C-164: the registration keeps the report of the peer's current instance, so an older one is heard too early.
+C-164 1A
+# C-165: no number of pruned changes is asked for.
+C-165 1A
+# C-195: as C-152, at the first registration after a seed.
+C-195 1A
+#
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

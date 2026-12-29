@@ -33,7 +33,8 @@ public sealed class DeregistrationTests
     // acknowledged them. A deregisters B: it reports the three changes of B it has not received, and
     // writes its audit event. Pruning resumes and removes A's two changes. B, back in reach, is
     // refused as deregistered and fences itself; A pulls nothing more from it, so B's three changes
-    // are lost. B returns only by a seed, after A registers it again; the seeded site opens,
+    // are lost. B returns only by a seed, after A registers it again, acknowledging the number of the
+    // changes that A pruned and B never acknowledged, which are its two (C-165); the seeded site opens,
     // replicates with A in both directions, and agrees with it.
     [CaseFact("C-049", "K-4", "K-1")]
     public async Task C049_a_peer_deregistered_with_unacknowledged_changes_releases_pruning_and_returns_only_by_a_seed_after_it_is_registered_again()
@@ -87,7 +88,7 @@ public sealed class DeregistrationTests
             Assert.False((await w.Registers(w.A)).Projects.ContainsKey(project.Id), "K-4: B's unreceived changes are lost to A.");
         }
 
-        var registered = await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var registered = await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 2 });
         Assert.Contains(
             (await w.Registers(w.A)).AuditEvents.Values,
             e => e.Action == AuditActions.PeerChanged && e.Site == siteA && e.Class == AuditClass.Administrative && e.Hlc == registered.Hlc);

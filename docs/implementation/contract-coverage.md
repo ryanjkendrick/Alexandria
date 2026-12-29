@@ -5,7 +5,8 @@ Every case of the [case table](../architecture/convergence-rules.md#cases) whose
 how it is set up, the action, and the observations that assert what its rules require. Where a
 case also lists a later phase, the last line says what is left to it. The semantics the calls rely
 on (instances, links, delivery, admission and judgement, clocks, refusals, restore steps) are in
-`tests/Alexandria.Simulation/Semantics.cs`.
+`tests/Alexandria.Simulation/Semantics.cs`. After them come the twelve phase 1A cases of decision
+122, part A, for which the contract gained two additions; no other case of a later phase is here.
 
 This file follows the rules as amended after the three reviews of this package (the rulings of
 [the review record](reviews/P0-4.md), D1 to D7 and the third pass among them), and after the first
@@ -124,6 +125,12 @@ fixture `SpecWorld` and its members, the extensions of `Reading`, `OutcomeAssert
   sequence of the last write's `ChangeRef.Coordinates`, or the peer's `ReportedHeads` in
   `PeerOf(siteId)`; the log is no source for it, since K-1 prunes it; a known incarnation and its
   fence: `IncarnationOf(id)`; a peer as a site sees it: `PeerOf(siteId)`.
+- `LogStart(A, stream)`: `R(A).LogStarts[stream]` (K-1, decision 122): the sequence and the
+  identifier of the last change below the rows A holds of that stream; a stream held from its first
+  change and never pruned has no entry.
+- `Register{n}`, `Register{n, purges m}`: `ConfigurePeer(..., Register)` with
+  `AcknowledgedPrunedChanges = n` and `AcknowledgedPurges = m`; `.refused(Unacknowledged){n, m}`: the
+  refusal's `PrunedChanges` and `PurgedEntities`, each null where it is not asked for.
 - `Rep(A) kind active`, `no kind`: `AssertAlertActive(kind)`, `AssertNoActiveAlert(kind)`; an
   exchange's result and facts: `AssertExchange`, `AssertResponderFenced`, `AssertPullerFenced`.
 - `txt(A, m)`, `txt(*, m) empty`: `w.FindText`, `w.AssertNoText`, `w.AssertNoTextAnywhere`; in a
@@ -694,8 +701,9 @@ act     job A ChangeLogPruning -> A's 2 unacknowledged changes are not pruned
         ConfigurePeer(A, B, Deregister).ok, UnreceivedChanges == 3
         job A ChangeLogPruning -> they are pruned now
         heal; pull B<-A -> RefusedDeregistered; R(B).ReadOnly DeregisteredByPeer (C-077)
-act     ConfigurePeer(A, B, Register)   // at the surviving site, before the seed is loaded:
-                                        // loading makes the read-only incarnation call (K-4)
+act     ConfigurePeer(A, B, Register{2}) // at the surviving site, before the seed is loaded:
+                                        // loading makes the read-only incarnation call (K-4);
+                                        // it acknowledges the 2 changes pruned (decision 122)
         B#2 = seed B from A {stop}; complete B#2; settle
 assert  B#2 open and replicating; no exchange with B#2 refused; S(A) == S(B#2)
 ```
@@ -1649,6 +1657,148 @@ refused w = TwoSites { RegisterPeers = false }: B, seeded at the world's build, 
 ```
 Each variant in a fresh world. Group P0-11. A restore in the same position opens only degraded,
 on the operator's acknowledgement, as C-008 and C-009 show.
+
+## Cases of decision 122, part A
+
+The cases of phase 1A on the log start and on registering a peer again. `x` is what A wrote before it
+was put back and B holds, `y` what A gave the same sequence to afterwards; `prune A` is `clock *
+Elapse(91 d); job A ChangeLogPruning`. "Either asks" repeats the case in a fresh world with the pull
+from the other side. `A stops` is a pull by A that ends `GoneBack`, or a pull by B that ends
+`Unreachable`, then R(A).Mode GoneBack, Rep(A) GoneBack active naming B, and nothing written since
+taken by B. C-153, C-154 and C-163 say nothing of `LogStarts`, which their results do not rest on.
+
+`gone back` stands for: settle; bk = TakeBackup(A); CreateProject(A) x2, the last is x; pull B<-A;
+PutBack(bk); ConfigurePeer(A, B, Deregister); CreateProject(A), which is y; prune A. A's log starts at
+y; of what it pruned, B acknowledged neither the event of its deregistration nor y.
+
+### C-152 A site put back that pruned to exactly its peer's position (I-10, K-1, K-4)
+```
+setup   w = TwoSites; gone back; ConfigurePeer(A, B, Register{2}).ok
+assert  LogStart(A, A's stream) == y; either asks: A stops
+```
+
+### C-153 A site put back that pruned past its peer's position (I-10, I-7, K-1, K-4)
+```
+setup   as C-152, with one more project written before prune A; Register{3}
+assert  either asks: Completed; Rep(B) PrunedHistory active naming A; B takes nothing of the stream;
+        A and B open, no GoneBack, no StreamParted
+act     seed A from B, or seed B from A -> Open; settle -> no PrunedHistory; fresh-ok
+```
+
+### C-154 Two sites that agree and have pruned every row (K-1, I-10, I-7)
+```
+setup   w = TwoSites; CreateProject(A); CreateProject(B); settle x2; prune A; prune B
+then    nothing; or A deregisters and registers B; or A#2 = Restore(TakeBackup(A)){Rejoin};
+        or B#2 = seed B from A
+assert  exchanges both ways, either first: Completed, no GoneBack, StreamParted or PrunedHistory;
+        later changes of both are taken; fresh-ok
+first   w = TwoSites { RegisterPeers = false }; CreateProject(A); prune A, or not; seed B from A;
+        ConfigurePeer(A, B, Register); the same assertions
+```
+
+### C-155 A restore that asks from its peer's log start naming another change (I-10, K-1)
+```
+setup   w = TwoSites; settle; bk = TakeBackup(A); x = CreateProject(A)
+pruned  settle; clock * Elapse(91 d); settle; above = CreateProject(A); pull B<-A;
+        job B ChangeLogPruning
+seeded  B = seed B from A; above = CreateProject(A); pull B<-A
+        PutBack(bk); y = CreateProject(A); bk2 = TakeBackup(A)
+act     A#2 = Restore(bk2){Rejoin}
+assert  LogStart(B, A's stream) == x; Step == GoneBack; R(A#2).Mode GoneBack; Rep(A#2) GoneBack
+        active; a write refused(ReadOnly, GoneBack); above not at A#2, y not at B
+```
+
+### C-156 A backup taken after the registration (I-10, K-1)
+```
+setup   as C-152; A#2 = Restore(TakeBackup(A)){Rejoin}
+assert  Step == GoneBack, no incarnation adopted; a write refused(NotAdopted); Rep(A#2) GoneBack
+        active; B knows no further incarnation of A
+```
+
+### C-157 A backup taken before the registration (I-10, K-1, K-4)
+```
+setup   w = TwoSites; gone back; A#2 = Restore(TakeBackup(A)){Rejoin} -> Open
+        LogStart(A#2, the retired stream) == y; ConfigurePeer(A#2, B, Register{2}).ok
+assert  either asks: A#2 stops
+norow   w = TwoSites; pull B<-A x2, so that A holds no Site row of B; gone back without its settle;
+        A#2 as above; Register{y's sequence}
+        pull B<-A#2 -> Completed; pull A#2<-B -> Completed, and brings the row; no GoneBack
+        then either asks: A#2 stops
+```
+
+### C-158 A seed names the change at its exporter's log start (I-10, K-1)
+```
+setup   w = TwoSites; settle; bk = TakeBackup(A); x = CreateProject(A); settle x2; prune A
+        B#2 = SeedSite(ExportSeed(A)); LogStart(B#2, A's stream) == LogStart(A, ..) == x
+        PutBack(bk); LogStart(A, ..) absent; y = CreateProject(A)
+assert  either asks: A stops
+first   the same with RegisterPeers = false; y is the event of ConfigurePeer(A, B, Register)
+```
+
+### C-163 An alert of pruned history across a registration again (K-4, K-1, I-7)
+```
+current w = TwoSites; settle; ConfigurePeer(B, A, Deregister); CreateProject(B); prune B;
+        ConfigurePeer(B, A, Register{2}); pull A<-B -> Rep(A) PrunedHistory active
+        A deregisters B -> none; A registers B -> none, and R(A)'s row of B holds no report
+        either asks (hs) -> active again
+older   the history of C-142: the alert rests on the word of an older instance of B
+        A deregisters B -> none; A registers B -> active at once; the row holds no report
+```
+
+### C-164 An older instance's word after a registration again (I-10, K-4)
+```
+fence   the history of C-144; B#3 pulls A's current instance; B#3 deregisters and registers A
+        an exchange with the older A, either asks -> no StreamParted
+        an exchange with the current A, then one with the older -> StreamParted active
+differs the history of C-140; A#2 deregisters and registers B
+        an exchange with the older B, either asks -> StreamParted active at once
+```
+
+### C-165 The number of pruned changes (K-4, K-1)
+```
+exact   w = TwoSites; settle; ConfigurePeer(A, B, Deregister); y = CreateProject(A); prune A
+        Register with none, 0, 1, 3, 1000 -> .refused(Unacknowledged){2}, and nothing changes
+        CreateProject(A); prune A; Register{2} -> .refused{3}; Register{3}.ok; no report kept
+        the same after TakeBackup(A), a change that B receives, and PutBack
+both    a page deleted and acknowledged; after 91 d job A Retention purges it; prune A
+        any pair but {2, purges 1} -> .refused{2, 1}; Register{2, purges 1}.ok
+restore A#2 = Restore(TakeBackup(A)){Rejoin} -> asked 2, from the acknowledgement that the old
+        instance recorded; three changes of A#2's own pruned as well -> asked 5
+norow   A holds no Site row of B, and its row of the peer an acknowledgement -> asked everything
+older   B is restored out of reach, and A pulls from it before it asks for anything -> asked
+        everything: the acknowledgement is an older instance's
+unheard Register{2}.ok; Deregister; Register{2} -> asked everything
+none    B acknowledged all that is pruned, or a first registration -> not asked
+```
+
+### C-195 A site put back after its seed was exported (I-10, K-1, K-4)
+```
+setup   w = TwoSites { RegisterPeers = false }; bk = TakeBackup(A); x = CreateProject(A)
+        B#2 = SeedSite(ExportSeed(A)); PutBack(bk); y = CreateProject(A); prune A
+        ConfigurePeer(A, B, Register).ok, nothing asked
+assert  LogStart(A, ..) == y; LogStart(B#2, ..) == x; either asks: A stops
+```
+
+### C-196 A refusal beside the deregistration of the peer that gives it (K-4, K-2)
+```
+setup   w = TwoSites; settle; ConfigurePeer(B, A, Deregister)
+act     Race(Pull(A, B), ConfigurePeer(A, B, Deregister)) x1, a fresh world for each seed 1 to 8
+refused refused(ReadOnly, DeregisteredByPeer): R(A).ReadOnly and Rep(A) DeregisteredByPeer; B enabled
+.ok     the pull RefusedDeregistered, or Unreachable where it began later; A writes, no alert;
+        ConfigurePeer(A, B, Register).ok; A writes; pull A<-B -> RefusedDeregistered, and as above
+then    ConfigurePeer(B, A, Register); pull A<-B -> Completed; A writes, no alert
+other   w = TwoSites { RegisterPeers = false }: the same race of B's pull from A, which never
+        registered B: the deregistration .ok, no alert, B writes
+alert   pull B<-A -> NotRegistered, Rep(B) PeerNotRegistered; B deregisters A -> none; B registers A
+        -> none; pull B<-A -> NotRegistered, active again
+```
+The test expects no order, and checks that one seed at least drew the deregistration between the
+refusal and its record. An enabling is in no race, and a pull whose answer comes after the peer was
+registered again is not drawn: the tests of each side's own host hold those answers back.
+
+What the contract does not show of these cases: the words of the refusal (that the peer will have to
+be seeded, and whether this site was put back); that a log start is written in one transaction with the
+pruning; and a log start that names no change, which no seed written under these rules gives.
 
 ## Rule questions
 
