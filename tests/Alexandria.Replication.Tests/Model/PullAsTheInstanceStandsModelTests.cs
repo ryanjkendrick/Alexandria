@@ -445,7 +445,7 @@ public sealed class PullAsTheInstanceStandsModelTests
         await w.ActAssertCommitted(new ConfigurePeer(other, w.Admin, w.A, PeerAction.Deregister));
         await w.Elapse(TimeSpan.FromDays(91));
         AssertSetup((await w.RunJob(other, SiteJob.ChangeLogPruning)).ChangesPruned.Contains(missed), "B#2 to prune what A wrote");
-        await w.ActAssertCommitted(new ConfigurePeer(other, w.Admin, w.A, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(other, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = 3 }); // K-4: the two changes of B#2's adoption and the deregistration.
         await w.Cut(w.A, other);
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
         AssertSetup(restored.Step == RestoreStep.Replaying && restored.Incarnation is not null, $"the restore to have adopted and wait ({restored.Step})");

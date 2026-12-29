@@ -77,7 +77,7 @@ public sealed class FuzzRoundFiveModelTests
         var pruned = (await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned;
         AssertSetup(pruned.Count == 8, "A to prune rows 1 to 8");
         await w.Heal(w.A, w.B);
-        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 8 }); // K-4: B has not asked A yet, so it has acknowledged none.
 
         await w.Settle();
 

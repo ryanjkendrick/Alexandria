@@ -57,7 +57,7 @@ public sealed class StoppedMidExchangeModelTests
 
                 if (stops)
                 {
-                    await Stop(w, a2);
+                    await Stop(w, a2, answer == "deregistered" ? 3 : null); // K-4: A acknowledged the three changes of B's adoption before the first registration again, and none since.
                 }
 
                 if (answer == "rule version, refused by the site")
@@ -179,9 +179,10 @@ public sealed class StoppedMidExchangeModelTests
             (await w.Replication(a2)).AssertBufferHolds(purge, BufferReason.ClockSkew);
         }
 
+        // K-4: what waits for skew at A is not acknowledged: the project, and the purge and the audit event of each of the three expunges.
         if (stops == "by the handshake")
         {
-            await Prune(w);
+            await Prune(w, 7);
         }
 
         var stored = TimeSpan.Zero;
@@ -196,7 +197,7 @@ public sealed class StoppedMidExchangeModelTests
 
         async Task Beside()
         {
-            await Stop(w, a2);
+            await Stop(w, a2, 7);
             stored = await StoppedRestoreTests.Stored(w, a2);
             await w.Elapse(TimeSpan.FromMinutes(10));
         }
@@ -334,18 +335,18 @@ public sealed class StoppedMidExchangeModelTests
         return backup;
     }
 
-    /// <summary>B prunes by age alone, whatever A#2 has reported: a peer deregistered holds no retention (K-4). It registers A again.</summary>
-    private static async Task Prune(SpecWorld w)
+    /// <summary>B prunes by age alone, whatever A#2 has reported: a peer deregistered holds no retention (K-4). It registers A again, acknowledging how many of those changes A never did.</summary>
+    private static async Task Prune(SpecWorld w, long? unacknowledged = null)
     {
         await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
         AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Count != 0, "B to prune the project");
-        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = unacknowledged });
     }
 
     /// <summary>B prunes what A#2 needs, and a handshake with B stops A#2.</summary>
-    private static async Task Stop(SpecWorld w, SiteRef restored)
+    private static async Task Stop(SpecWorld w, SiteRef restored, long? unacknowledged = null)
     {
-        await Prune(w);
+        await Prune(w, unacknowledged);
         await w.Handshake(restored, w.B);
         AssertSetup((await w.Replication(restored)).RestoreStep == RestoreStep.PrunedHistory, "the handshake to stop the restore");
     }

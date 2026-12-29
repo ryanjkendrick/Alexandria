@@ -549,10 +549,16 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// K-4: "a site that receives that refusal fences itself read-only as under I-8 and raises an alert, since anything it wrote from then on would reach nobody". So does an
-    /// instance opened isolated at the call its enabling makes: it is open.
+    /// instance opened isolated at the call its enabling makes: it is open. Decision 153: a site that has itself deregistered that peer by then, and not registered it again,
+    /// records nothing of the refusal, neither on the peer's row nor on its own state, whichever call or exchange it answers.
     /// </summary>
     public void RefusedAsDeregisteredBy(SiteId site)
     {
+        if (HasDeregistered(site))
+        {
+            return;
+        }
+
         Store.DeregisteredByPeer = true;
         Store.LastAnswerDeregistered = true;
         EndNotRegisteredFor(site);
@@ -597,7 +603,8 @@ internal sealed partial class SiteLogic
                 // K-4 (round fourteen, M13): an instance whose restore or seed load is not yet open treats "not registered" as a peer it cannot reach (I-6): it is no answer.
                 // The instance raises no alert, and what its loaded rows hold of the peer's last answer stands, the fence and the alert alike. Once open it is a running site:
                 // the refusal raises the alert, and, an answer of another kind, ends the alert of a refusal as deregistered and lifts no fence.
-                if (Store.Mode != SiteMode.Maintenance)
+                // Decision 153: a site that has itself deregistered that peer by then records nothing of it; the refusal is the pull's answer all the same.
+                if (Store.Mode != SiteMode.Maintenance && !HasDeregistered(peerSite))
                 {
                     Store.LastAnswerDeregistered = false;
                     if (peer is not null)
@@ -885,8 +892,8 @@ internal sealed partial class SiteLogic
         }
 
         // I-10: each cursor is carried with the identifier of the change at it. The exporter's own is the change it wrote last; another stream's cursor is its applied
-        // watermark, which names the change kept with the received cursor where the two meet, and otherwise the change the exporter holds there, a forgery apart. Where
-        // neither is known the seed names none, and nothing is concluded from it.
+        // watermark, which names the change kept with the received cursor where the two meet, and otherwise the change the exporter holds there, a forgery apart, in its row or
+        // (decision 122) at the stream's log start where that row was pruned. Where neither is known the seed names none, and nothing is concluded from it.
         var ids = new Dictionary<OriginStream, ChangeId>();
         foreach (var (stream, sequence) in cursors.Where(c => c.Value > Sequence.Zero))
         {

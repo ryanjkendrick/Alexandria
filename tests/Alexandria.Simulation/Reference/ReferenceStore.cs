@@ -528,6 +528,14 @@ internal sealed class ReferenceStore
 
     public Dictionary<OriginStream, CursorRecord> Cursors { get; private set; } = [];
 
+    /// <summary>
+    /// K-1 (decision 122): the log start of each stream, its own and the copies of its peer's alike: the sequence and the identifier of "the last change below the site's rows of
+    /// it: the last one pruned, or the one a seed's starting cursor names". Null of an identifier is a seed that named no change there. It never falls, neither deregistering nor
+    /// registering a peer changes it, and a backup holds it and a restore keeps it. Only the comparison of I-10 (<see cref="SiteLogic.HeldAt"/>), a seed's cursors and the number
+    /// that a registration again must acknowledge (K-4) read it; the admission of a received change reads the rows alone (D-7).
+    /// </summary>
+    public Dictionary<OriginStream, LogStart> LogStarts { get; private set; } = [];
+
     /// <summary>The current incarnation of each site and its adoption HLC (I-4, I-5).</summary>
     public Dictionary<SiteId, (IncarnationId Incarnation, Hlc Hlc)> CurrentIncarnations { get; private set; } = [];
 
@@ -790,6 +798,7 @@ internal sealed class ReferenceStore
         BaseRows = BaseRows,
         BaseHidden = BaseHidden,
         Cursors = new(Cursors),
+        LogStarts = new(LogStarts),
         CurrentIncarnations = new(CurrentIncarnations),
         Retired = new(Retired),
         Incarnation = Incarnation,
@@ -892,6 +901,7 @@ internal sealed class ReferenceStore
         BaseRows = other.BaseRows;
         BaseHidden = other.BaseHidden;
         Cursors = other.Cursors;
+        LogStarts = other.LogStarts;
         CurrentIncarnations = other.CurrentIncarnations;
         Retired = other.Retired;
         Incarnation = other.Incarnation;

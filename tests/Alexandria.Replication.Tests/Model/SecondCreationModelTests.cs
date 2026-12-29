@@ -85,7 +85,11 @@ public sealed class SecondCreationModelTests
         await w.Elapse(TimeSpan.FromDays(91));
         var pruned = await w.RunJob(holder, SiteJob.ChangeLogPruning);
         AssertSetup(pruned.ChangesPruned.Contains(held == "first" ? h.First : h.Second), "the creation held to be pruned");
-        await w.ActAssertCommitted(new ConfigurePeer(holder, w.Admin, other, PeerAction.Register));
+
+        // K-4: B lacks an acknowledgement of its deregistration alone; the restored A of the two changes of its adoption, the creation, the audit event that some kinds write with it, and the
+        // deregistration.
+        var asked = held == "first" ? 1 : kind is "ProjectMembership" or "ProjectModelPolicy" or "ProjectModelPolicyEntry" or "ModelProfileAccess" or "ModelProfileAccessEntry" or "RoleAssignment" or "LocalGroupMembership" ? 5 : 4;
+        await w.ActAssertCommitted(new ConfigurePeer(holder, w.Admin, other, PeerAction.Register) { AcknowledgedPrunedChanges = asked });
         await w.Heal(w.B, h.Restored);
 
         await w.Pull(holder, other);
@@ -229,7 +233,9 @@ public sealed class SecondCreationModelTests
                 await w.ActAssertCommitted(new ConfigurePeer(holder, w.Admin, other, PeerAction.Deregister));
                 await w.Elapse(TimeSpan.FromDays(91));
                 AssertSetup((await w.RunJob(holder, SiteJob.ChangeLogPruning)).ChangesPruned.Contains(held == "first" ? first : second), "the set held to be pruned");
-                await w.ActAssertCommitted(new ConfigurePeer(holder, w.Admin, other, PeerAction.Register));
+
+                // K-4: B's deregistration; or the two changes of the restored A's adoption, the set, the label and the deregistration.
+                await w.ActAssertCommitted(new ConfigurePeer(holder, w.Admin, other, PeerAction.Register) { AcknowledgedPrunedChanges = held == "first" ? 1 : 5 });
                 break;
             case Come.FromASeed or Come.FromABackupOfASeededInstance:
                 await w.Heal(a2, w.B);

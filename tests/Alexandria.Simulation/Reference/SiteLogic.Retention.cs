@@ -289,6 +289,13 @@ internal sealed partial class SiteLogic
             {
                 Store.Records.Remove(record);
             }
+
+            // K-1 (decision 122): "The transaction that prunes writes it with the rows it removes", for each stream, the copies of the peer's among them. What is no part of its
+            // stream (a forgery, a row above what the site has received: I-7, decision 126) starts no log.
+            foreach (var last in pruned.Where(r => !r.Forged && IsServed(r)).GroupBy(r => r.Stream).Select(s => s.MaxBy(r => r.Envelope.Coordinates.Sequence)!))
+            {
+                StartLogAt(last.Stream, last.Envelope.Coordinates.Sequence, last.Envelope.Id);
+            }
         }
 
         return new JobReport(SiteJob.ChangeLogPruning)
@@ -298,6 +305,34 @@ internal sealed partial class SiteLogic
                 .Select(r => new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc))),
         };
     }
+
+    /// <summary>K-1 (decision 122): the log start of a stream, which "never falls while the database runs on".</summary>
+    private void StartLogAt(OriginStream stream, Sequence sequence, ChangeId? change)
+    {
+        if (!Store.LogStarts.TryGetValue(stream, out var held) || held.Sequence < sequence)
+        {
+            Store.LogStarts[stream] = new LogStart(sequence, change);
+        }
+    }
+
+    /// <summary>
+    /// K-4 (decisions 122 and 152): "the number of changes of this site's own streams that lie at or below their log starts (K-1) and above what the peer last acknowledged",
+    /// over the retired streams too. The acknowledgement is taken as the peer's row gives it, whichever incarnation of this site recorded it, unlike in K-1. It counts for nothing
+    /// where the instance of the peer that gave it is no longer the peer's current one as this site knows it, nor where this site holds no row of the peer's site and so knows none
+    /// to be current; a stream for which none counts "is counted from its first change". Whether the row is held is looked at now, when the request is judged.
+    /// </summary>
+    private long PrunedUnacknowledged(SiteId peer, PeerRecord record)
+    {
+        var counts = record.AcknowledgedBy is { } by && Rows().SiteRows.ContainsKey(peer) && Store.CurrentIncarnations.TryGetValue(peer, out var current) && current.Incarnation == by;
+        return Store.LogStarts.Where(s => s.Key.Site == Site)
+            .Sum(s => Math.Max(0, s.Value.Sequence.Value - (counts && record.Acknowledged.TryGetValue(s.Key, out var acknowledged) ? acknowledged.Value : 0)));
+    }
+
+    /// <summary>
+    /// K-4 (decision 153): whether this site has itself deregistered <paramref name="peer"/> and not registered it again. A refusal of that peer's, as deregistered or as not
+    /// registered, that is recorded only now "records nothing": the site works without that peer by its own choice, and under a fence it could not register it again.
+    /// </summary>
+    private bool HasDeregistered(SiteId peer) => Store.Peers.TryGetValue(peer, out var record) && record.Status == PeerStatus.Deregistered;
 
     /// <summary>K-4: the age of the oldest change each registered peer is holding back.</summary>
     public ValueMap<SiteId, TimeSpan> OldestHeldBack()

@@ -171,7 +171,7 @@ public sealed class AnswersBesideEachOtherModelTests
         await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
         await w.Elapse(TimeSpan.FromDays(91));
         AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Contains(pruned), "B#1 to prune the project");
-        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = 2 }); // K-4: the project and the deregistration.
         await w.Cut(w.A, h.Instance);
         var a2 = await OlderInstanceGivesNoMarkModelTests.Restored(w, backup, acknowledged: false);
         var link = new Link(w.B, (await w.Replication(a2)).Site);
@@ -185,7 +185,8 @@ public sealed class AnswersBesideEachOtherModelTests
             await w.ActAssertCommitted(new ConfigurePeer(h.Instance, w.Admin, w.A, PeerAction.Deregister));
         }
 
-        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        // K-4: A has reported nothing since it was registered again, so all that B#1 has pruned is asked about: the three changes of its adoption, the project and the first deregistration.
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = 5 });
         link.Answers = hosts.HostOf(h.Instance);
         var before = await w.Replication(a2);
         link.Meanwhile = async () =>
@@ -355,7 +356,8 @@ public sealed class AnswersBesideEachOtherModelTests
                 needed = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "above", "Above the mark"))).Last();
             }
 
-            await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, w.B, needed);
+            // K-4: the project that A lacks and the deregistration; and the project above the mark, where there is one: A has not asked again since it received the first.
+            await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, w.B, needed, beside is Beside.PrunedAboveTheMark or Beside.PrunedOnceOpen ? 3 : 2);
             link.Answers = hosts.HostOf(w.B);
         }
 
@@ -421,7 +423,9 @@ public sealed class AnswersBesideEachOtherModelTests
             AssertSetup(
                 opened.HighWaterMark[pruned.Coordinates.Stream] >= pruned.Coordinates.Sequence && opened.CursorOf(pruned.Coordinates.Stream)?.Received < pruned.Coordinates.Sequence,
                 "the mark to stand, and not to be reached");
-            await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, h.Newer, pruned);
+
+            // K-4: A has asked B#2 for nothing: of B#1's stream the three changes of its adoption and the project, and of B#2's own the two of its adoption, the project and the deregistration.
+            await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, h.Newer, pruned, 8);
         };
 
         var completed = await hosts.HostOf(a2).CompleteRestore();
@@ -449,7 +453,7 @@ public sealed class AnswersBesideEachOtherModelTests
         var a2 = refused.Instance;
         var host = hosts.HostOf(a2);
         var unpruned = await w.TakeBackup(w.B);
-        await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, w.B, needed);
+        await OlderInstanceGivesNoMarkModelTests.AssertPrunesByAge(w, w.B, needed, 2);
         await host.Stop();
         var beside = default(RestoreReport);
         var watch = hosts.Of(a2);

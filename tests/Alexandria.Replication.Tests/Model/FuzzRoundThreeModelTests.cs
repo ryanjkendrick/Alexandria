@@ -210,7 +210,7 @@ public sealed class FuzzRoundThreeModelTests
         await w.Elapse(TimeSpan.FromDays(91));
         var pruned = (await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned;
         AssertSetup(pruned.Any(c => c.Coordinates == audit.Origin), "A to prune the deregistration's audit event, with no peer to wait for");
-        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 1 }); // K-4: that event, which B never acknowledged.
 
         await w.Pull(w.B, w.A);
 

@@ -282,6 +282,7 @@ internal sealed partial class SiteLogic
             LastHlc = Store.LastHlc,
             Incarnations = new ValueList<KnownIncarnation>(Entries().Select(e => new KnownIncarnation(e.Site, e.Incarnation, e.IsCurrent) { AdoptionHlc = e.Hlc, Fence = e.Fence })),
             Cursors = new ValueMap<OriginStream, StreamCursor>(cursors),
+            LogStarts = new ValueMap<OriginStream, LogStart>(Store.LogStarts),
             Buffer = new ValueList<BufferEntry>(buffered.Select(r => new BufferEntry(
                 new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc),
                 r.Envelope.Type,

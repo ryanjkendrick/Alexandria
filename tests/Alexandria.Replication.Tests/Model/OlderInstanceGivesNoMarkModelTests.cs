@@ -284,10 +284,10 @@ public sealed class OlderInstanceGivesNoMarkModelTests
         await using var w = await World();
         var pruned = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "pruned", "Pruned at B#1"))).Last();
         var h = await TwoInstancesOfB(w, knownToA: true);
-        await AssertPrunesByAge(w, w.B, pruned);
+        await AssertPrunesByAge(w, w.B, pruned, 2);
         if (theNewerToo)
         {
-            await AssertPrunesByAge(w, h.Newer, pruned);
+            await AssertPrunesByAge(w, h.Newer, pruned, 5); // the project of B#1's stream; of B#2's own the two changes of its adoption, its project and the deregistration.
         }
 
         await w.Heal(w.A, w.B);
@@ -317,7 +317,7 @@ public sealed class OlderInstanceGivesNoMarkModelTests
         await using var w = await World();
         var pruned = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "pruned", "Pruned at B#1"))).Last();
         var h = await TwoInstancesOfB(w, knownToA: false);
-        await AssertPrunesByAge(w, w.B, pruned);
+        await AssertPrunesByAge(w, w.B, pruned, 2);
         await w.Heal(w.A, w.B);
         await w.Handshake(w.A, w.B);
         (await w.Report(w.A)).AssertAlertActive(AlertKind.PrunedHistory);
@@ -399,12 +399,15 @@ public sealed class OlderInstanceGivesNoMarkModelTests
         Assert.True((await w.Registers(restored)).Projects.ContainsKey(h.Written.Id), "The restore holds what B#2 wrote.");
     }
 
-    /// <summary>A peer deregistered holds no retention (K-4): the instance prunes by age, and registers A again.</summary>
-    internal static async Task AssertPrunesByAge(SpecWorld w, SiteRef instance, ChangeRef change)
+    /// <summary>
+    /// A peer deregistered holds no retention (K-4): the instance prunes by age, and registers A again, acknowledging the changes of its own streams that A never acknowledged: two where
+    /// they are the project and the deregistration.
+    /// </summary>
+    internal static async Task AssertPrunesByAge(SpecWorld w, SiteRef instance, ChangeRef change, long unacknowledged)
     {
         await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Deregister));
         await w.Elapse(TimeSpan.FromDays(91));
         AssertSetup((await w.RunJob(instance, SiteJob.ChangeLogPruning)).ChangesPruned.Contains(change), $"{instance} to prune the project");
-        await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = unacknowledged });
     }
 }

@@ -81,6 +81,7 @@ internal static class ReferenceModel
         Local("SiteCounter", C("SiteId", ColumnRole.Key), C("Incarnation", ColumnRole.Key), C("NextSequence", ColumnRole.SiteFact), C("LastHlc", ColumnRole.SiteFact), C("RunTime", ColumnRole.SiteFact)),
         Local("ReplicationPeer", C("SiteId", ColumnRole.Key), C("IsEnabled", ColumnRole.SiteFact), C("LastSuccessAt", ColumnRole.SiteFact), C("LastReportedWatermarks", ColumnRole.SiteFact), C("LastReportedHeads", ColumnRole.SiteFact), C("LastReportedRuleVersion", ColumnRole.SiteFact), C("DeregisteredAt", ColumnRole.SiteFact), C("PurgedSinceDeregistered", ColumnRole.SiteFact)),
         Local("ReplicationCursor", C("OriginSiteId", ColumnRole.Key), C("OriginIncarnation", ColumnRole.Key), C("ReceivedSequence", ColumnRole.SiteFact), C("ReceivedChangeId", ColumnRole.SiteFact), C("AppliedWatermark", ColumnRole.SiteFact), C("AppliedCreatedAt", ColumnRole.SiteFact)),
+        Local("ChangeLogStart", C("OriginSiteId", ColumnRole.Key), C("OriginIncarnation", ColumnRole.Key), C("Sequence", ColumnRole.SiteFact), C("ChangeId", ColumnRole.SiteFact)),
         Local("BufferedChange", C("ChangeId", ColumnRole.Key), C("Reason", ColumnRole.SiteFact), C("MissingDependencies", ColumnRole.SiteFact), C("ReceivedAt", ColumnRole.SiteFact), C("BufferedRunTime", ColumnRole.SiteFact)),
         Local("Receipt", C("RecordKind", ColumnRole.Key), C("RecordKey", ColumnRole.Key), C("StoredAt", ColumnRole.SiteFact), C("StoredRunTime", ColumnRole.SiteFact)),
     ]);
