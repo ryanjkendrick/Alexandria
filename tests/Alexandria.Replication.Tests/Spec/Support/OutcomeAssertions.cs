@@ -209,6 +209,8 @@ public static class OutcomeAssertions
         {
             RefusalKind.ReadOnly => $"ReadOnly because {refusal.ReadOnlyReason?.ToString() ?? "(no reason given)"}",
             RefusalKind.Purged => $"Purged (X-2), naming {refusal.Entity?.ToString() ?? "no entity"}",
+            RefusalKind.Unacknowledged =>
+                $"Unacknowledged ({Rule(refusal.Kind)}): {refusal.PurgedEntities ?? 0} purged since the peer was deregistered, {refusal.PrunedChanges ?? 0} pruned that it never acknowledged",
             _ => $"{refusal.Kind} ({Rule(refusal.Kind)})",
         };
 
@@ -219,7 +221,7 @@ public static class OutcomeAssertions
         RefusalKind.Purged => "X-2: an entity of its purge scope or purge references is purged",
         RefusalKind.Forbidden => "the permissions checked at the origin",
         RefusalKind.Invalid => "validation, or a write into a project the site sees as deleted (P-6)",
-        RefusalKind.Unacknowledged => "K-4: the purges since the peer was deregistered are not acknowledged",
+        RefusalKind.Unacknowledged => "K-4: what registering the peer again asks about is not acknowledged",
         _ => "?",
     };
 

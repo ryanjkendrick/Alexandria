@@ -8,11 +8,18 @@ namespace Alexandria.Simulation;
 /// Registers, enables, disables or deregisters a peer at a site (K-4). Deregistering reports how
 /// many of the peer's changes this site has not received, from the head sequences the peer last
 /// reported (a site cannot count changes it never heard of). Registering again a peer this site
-/// deregistered is refused as <see cref="RefusalKind.Unacknowledged"/>, with the number of entities
-/// this site has purged by retention since it deregistered the peer
-/// (<see cref="Refusal.PurgedEntities"/>), until the request acknowledges that number
-/// (<see cref="AcknowledgedPurges"/>); where the number is none, nothing is asked and the request
-/// registers as it always did (K-4, decision 91).
+/// deregistered is refused as <see cref="RefusalKind.Unacknowledged"/> until the request acknowledges
+/// two numbers, each by itself: the entities this site has purged by retention since it deregistered
+/// the peer (<see cref="Refusal.PurgedEntities"/>, <see cref="AcknowledgedPurges"/>; decision 91), and
+/// the changes of this site's own streams that it has pruned and the peer never acknowledged
+/// (<see cref="Refusal.PrunedChanges"/>, <see cref="AcknowledgedPrunedChanges"/>; decisions 122 and
+/// 152). A number that is none is not asked for, and where both are, the request registers at once. A
+/// first registration is asked nothing. A refused registration changes nothing, the peer's row
+/// included. A registration that is not refused starts the peer with no report: what its current
+/// incarnation reported last is gone until it reports again. What an older instance of the peer said of
+/// the stream it writes under stays. No registration lifts the fence of a refusal as deregistered; a
+/// registration again finds none, since such a refusal records nothing where the peer is deregistered
+/// (K-4, decision 153).
 /// Logs: an administrative audit event (<see cref="AuditActions.PeerChanged"/>).
 /// </summary>
 public sealed record ConfigurePeer(SiteRef Site, EntityRef Actor, SiteRef Peer, PeerAction Action)
@@ -27,6 +34,22 @@ public sealed record ConfigurePeer(SiteRef Site, EntityRef Actor, SiteRef Peer, 
     /// acknowledgement given before a further purge does not cover it (decision 94).
     /// </summary>
     public long? AcknowledgedPurges { get; init; }
+
+    /// <summary>
+    /// The number of changes that the peer may lack and this site no longer holds, which the operator
+    /// acknowledges in registering the peer again (K-4, decisions 122 and 152): the number a refusal gave
+    /// (<see cref="Refusal.PrunedChanges"/>). It counts, over all streams of this site, the retired ones
+    /// included, the changes that lie at or below the stream's log start (K-1) and above what the peer last
+    /// acknowledged of that stream. The peer's own streams are no part of it. The acknowledgement is taken
+    /// as the peer's row gives it, whichever incarnation of this site recorded it. A stream of which none
+    /// counts is counted from its first change: one that the peer never acknowledged, and every stream
+    /// where the instance of the peer that gave the acknowledgement is no longer the peer's current one as
+    /// this site knows it, or where this site holds no row of the peer's site and so knows none to be
+    /// current. Null acknowledges nothing. As with <see cref="AcknowledgedPurges"/>, only
+    /// <see cref="PeerAction.Register"/> reads it, the number is counted when the request is judged, and any
+    /// other number, higher or lower, is refused.
+    /// </summary>
+    public long? AcknowledgedPrunedChanges { get; init; }
 }
 
 public enum PeerAction
@@ -225,8 +248,9 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// says so, and the puller, told so, has gone back. Of a stream of its own site that it does not write
 /// under, an instance is told so only by the peer's current incarnation; told so by an older one, it
 /// goes on and raises <see cref="AlertKind.StreamParted"/>. It asks an older instance of the peer for
-/// nothing of such a stream until the peer's current incarnation has reported to it since its load,
-/// nor while it has received less of the stream than that incarnation last reported (I-10).
+/// nothing of such a stream until the peer's current incarnation has reported to it since its load, or
+/// since it registered the peer again if that is later (K-4, decision 122), nor while it has received
+/// less of the stream than that incarnation last reported (I-10).
 /// Where the puller has stopped by the time a pull ends whose handshake was completed, the pull answers by that (I-9,
 /// decision 147). Whether it has gone back is asked first: the pull in which that was found answers
 /// <see cref="ExchangeResult.GoneBack"/>, and any other <see cref="ExchangeResult.Unreachable"/>. At a restore or a seed load
@@ -453,7 +477,7 @@ public abstract record Forgery
 
 // ---- Backup, restore, seed, instances --------------------------------------------------------
 
-/// <summary>Takes a backup of an instance: its database with the change log, counters and cursors.</summary>
+/// <summary>Takes a backup of an instance: its database with the change log, counters, cursors and log starts.</summary>
 public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 
 /// <summary>
@@ -467,7 +491,7 @@ public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 /// <see cref="StartInstance"/> starts it, a stopped instance too. The machine's clocks are not
 /// moved: the wall clock, the boot and both monotonic readings go on from where they are. What the
 /// database stored goes back with it: the last HLC and the evidence stored beside it (T-5), the
-/// running-time counter as last stored (K-2), the cursors, the peers and their reports. The backup
+/// running-time counter as last stored (K-2), the cursors, the log starts (K-1), the peers and their reports. The backup
 /// is kept, and can be put back again or restored. No race on PostgreSQL has it as an action, as
 /// none has <see cref="TakeBackup"/>: a copy there needs its source free of sessions.
 /// The earlier state is named by the backup artefact because a backup is the engine's copy of the
@@ -650,7 +674,9 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 
 /// <summary>
-/// Takes a seed export at an instance through the product's seed procedure: replicated rows and starting cursors.
+/// Takes a seed export at an instance through the product's seed procedure: replicated rows and starting cursors, each
+/// with the identifier of the change there where the exporter holds it, in its row, with its own cursor or at the
+/// stream's log start (I-10). It carries no log start of the exporter's (K-1).
 /// A seed carries rows and, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them (G-6, the data model); it carries nothing of
 /// a superseded source. A row that a purge removed at the exporter before the seed was taken never reaches the seeded site, which records no removal for it: the record of removals at an instance names
 /// rows that instance held (decision 55, findings 124 and 133).
@@ -679,8 +705,8 @@ public sealed record ForgeSeed(SeedRef Seed, EntityRef Generation, ValueList<Chu
 /// Rebuilds one of the world's two sites from a seed export taken at the other into a new instance
 /// (phase 0 worlds have two sites, ruling Q2): the earlier instance of that site is stopped, the new
 /// one starts with empty site-local tables but for the exporter, which its adoption registers as an
-/// enabled peer (K-4), serves no embedding space, loads the rows and starting cursors, adopts a
-/// fresh incarnation, then catches up and opens, or stops before catching up with the high-water
+/// enabled peer (K-4), serves no embedding space, loads the rows and starting cursors, of which each
+/// above zero is the log start of its stream there (K-1), adopts a fresh incarnation, then catches up and opens, or stops before catching up with the high-water
 /// mark captured. The adoption is judged by T-5 against the seed's HLC: a time beyond the skew
 /// bound is accepted on the operating system's flag or on the exporter's clock in the incarnation
 /// answer, and otherwise the adoption is refused as uncorroborated. The cursor of the rebuilt

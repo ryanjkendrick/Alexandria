@@ -60,7 +60,7 @@ public sealed class DecisionEightyModelTests
         await w.Elapse(NinetyOneDays);
         var pruned = await w.RunJob(w.B, SiteJob.ChangeLogPruning);
         AssertSetup(pruned.ChangesPruned.Contains(page.Changes[0]), "B#1 to prune its page");
-        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = 3 }); // K-4: the page, its revision and the deregistration.
         await LearnTheCurrentInstance(w, w.A, b2);
 
         var pulled = await w.Pull(w.A, w.B);
@@ -205,7 +205,9 @@ public sealed class DecisionEightyModelTests
         await w.Elapse(NinetyOneDays);
         var pruned = await w.RunJob(w.B, SiteJob.ChangeLogPruning);
         AssertSetup(pruned.ChangesPruned.Contains(page.Changes[0]), "B to prune its page");
-        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+
+        // K-4: A has acknowledged nothing: the three changes of B's adoption, the project, the page, its revision and the deregistration.
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = 7 });
 
         AssertSetup((await w.Pull(a2, w.B)).Result == ExchangeResult.Completed, "B to answer A#2's pull");
 

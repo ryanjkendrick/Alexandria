@@ -321,18 +321,32 @@ public sealed record DismissFlagStep(int Id, string Site, string Conversation, i
 
 // ---- Administration, jobs, builds ---------------------------------------------------------------
 
+/// <summary>Configures a peer (K-4). A registration gives the number of changes pruned that the peer may lack, and acknowledges no purge.</summary>
 public sealed record ConfigurePeerStep(int Id, string Site, string Peer, PeerAction Action) : Step(Id)
 {
+    /// <summary>
+    /// The changes of the site's own streams it has pruned and the peer never acknowledged (K-4, decisions 122 and 152), as a history built by hand states it from the rules. The step
+    /// gives it; where it is not stated the step gives the harness's own count (<see cref="RegisteredAgain"/>), and where it is and the two differ, that is a finding.
+    /// </summary>
+    public long? PrunedChanges { get; init; }
+
     public override Family Family => Family.Retention;
 }
 
 /// <summary>
 /// Registers a peer (K-4) with a number of purges acknowledged, worked out when the step runs from the last number this instance
 /// gave in refusing to register that peer: None acknowledges nothing; Exact gives that number; High and Low one above and one
-/// below it. Where no number was given, Exact, High and Low are skipped, the same in both worlds.
+/// below it. Where no number was given, Exact, High and Low are skipped, the same in both worlds. The number of changes
+/// pruned that the peer may lack (decision 122) is given exactly with each of the four.
 /// </summary>
 public sealed record RegisterPeerStep(int Id, string Site, string Peer, string Acknowledge) : Step(Id)
 {
+    /// <summary>
+    /// The changes of the site's own streams it has pruned and the peer never acknowledged (K-4, decisions 122 and 152), as a history built by hand states it from the rules. The step
+    /// gives it; where it is not stated the step gives the harness's own count (<see cref="RegisteredAgain"/>), and where it is and the two differ, that is a finding.
+    /// </summary>
+    public long? PrunedChanges { get; init; }
+
     public override Family Family => Family.GoneBack;
 }
 

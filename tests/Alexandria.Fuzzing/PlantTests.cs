@@ -1682,7 +1682,8 @@ public sealed class PlantTests(ITestOutputHelper output)
         new EnableReplicationStep(17, "A", false),
         new ClockChangeStep(20, null, "Elapse", 7862400, false, 0),
         new RunJobStep(24, "A", SiteJob.ChangeLogPruning),
-        new ConfigurePeerStep(25, "A", "B", PeerAction.Register),
+        // K-4: B never pulled, so it acknowledged nothing: the 7 changes of A's start with the deregistration (8), and the 2 A#2 wrote, all pruned at 24.
+        new ConfigurePeerStep(25, "A", "B", PeerAction.Register) { PrunedChanges = 10 },
         new RestoreBackupStep(36, "b12", true, false, false, false, null),
         new ConfigurePeerStep(37, "A", "B", PeerAction.Register),
         new PullStep(38, "B", "A", "Everything", [], 0, 0L, null, false, null),

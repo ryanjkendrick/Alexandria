@@ -38,6 +38,13 @@ public sealed record ReplicationState(
     /// <summary>Per origin incarnation, current and retired, the site's own retired ones included (D-5, I-7).</summary>
     public ValueMap<OriginStream, StreamCursor> Cursors { get; init; } = ValueMap<OriginStream, StreamCursor>.Empty;
 
+    /// <summary>
+    /// Where this site's log of each stream starts (K-1, decision 122), of its own streams and of its peer's, current
+    /// and retired. A stream that the site has written or received from its first change, and of which it has pruned
+    /// nothing, has none and is not listed.
+    /// </summary>
+    public ValueMap<OriginStream, LogStart> LogStarts { get; init; } = ValueMap<OriginStream, LogStart>.Empty;
+
     public ValueList<BufferEntry> Buffer { get; init; } = ValueList<BufferEntry>.Empty;
 
     public ValueList<PeerView> Peers { get; init; } = ValueList<PeerView>.Empty;
@@ -138,6 +145,13 @@ public sealed record KnownIncarnation(SiteId Site, IncarnationId Incarnation, bo
 /// (I-1).
 /// </summary>
 public sealed record StreamCursor(Sequence Received, Sequence Applied);
+
+/// <summary>
+/// The log start of a stream at a site (K-1): the last change below the site's rows of it, which is the last one
+/// pruned or the one a seed's starting cursor names. <paramref name="Change"/> is null where the seed named none;
+/// that is no evidence of anything (I-10).
+/// </summary>
+public sealed record LogStart(Sequence Sequence, ChangeId? Change);
 
 /// <summary>
 /// A buffered change and why it waits. That a change waits on an entity named by a purge buffered as

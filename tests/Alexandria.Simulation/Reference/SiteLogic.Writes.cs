@@ -974,11 +974,28 @@ internal sealed partial class SiteLogic
                     return Refused<PeerResult>(RefusalKind.Invalid);
                 }
 
-                // K-4 (decisions 91 and 94): a peer this site deregistered is registered again only once the request acknowledges the number of entities purged here by
-                // retention since, as it stands now, and no other; where it is none, nothing is asked. The refusal comes last of the refusals, and keeps nothing.
-                if (registered is { PurgedSinceDeregistered: > 0 and var purged } && write.AcknowledgedPurges != purged)
+                if (registered is not null)
                 {
-                    return new WriteOutcome<PeerResult>(default, new Refusal(RefusalKind.Unacknowledged) { PurgedEntities = purged }, ValueList<ChangeRef>.Empty);
+                    // K-4 (decisions 91 and 94): a peer this site deregistered is registered again only once the request acknowledges the number of entities purged here by
+                    // retention since, as it stands now, and no other; where it is none, nothing is asked. Decision 122: "in the same way" the number of changes of this site's
+                    // own streams that it has pruned and the peer never acknowledged. "Each number is acknowledged by itself, in one request", and the refusal gives each that is
+                    // asked for. It comes last of the refusals, and keeps nothing.
+                    long? purged = registered.PurgedSinceDeregistered is > 0 and var entities ? entities : null;
+                    long? pruned = PrunedUnacknowledged(peer, registered) is > 0 and var changes ? changes : null;
+                    if ((purged is not null && write.AcknowledgedPurges != purged) || (pruned is not null && write.AcknowledgedPrunedChanges != pruned))
+                    {
+                        return new WriteOutcome<PeerResult>(
+                            default, new Refusal(RefusalKind.Unacknowledged) { PurgedEntities = purged, PrunedChanges = pruned }, ValueList<ChangeRef>.Empty);
+                    }
+
+                    // K-4 (decision 122): "Registering a peer again starts it with no report", what it had received of this site's streams (I-10) among it, which this site's
+                    // own state holds. A first registration clears nothing: a restore's must not lose the answer it has just heard.
+                    if (Store.CurrentPeerReportBy is { } from && from.Peer == peer)
+                    {
+                        Store.CurrentPeerReport = null;
+                        Store.CurrentPeerReportBy = null;
+                        Store.CurrentPeerWaiting = [];
+                    }
                 }
 
                 // K-1, K-4 (decision 102): the registration starts the record anew but for one thing: that an older instance of the peer pruned what this site needs "stays

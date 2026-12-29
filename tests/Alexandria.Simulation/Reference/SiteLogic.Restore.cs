@@ -326,6 +326,10 @@ internal sealed partial class SiteLogic
             // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries; I-10: and the identifier of the change there.
             Store.Cursors[stream] = new CursorRecord(
                 sequence, seed.CreatedAt.TryGetValue(stream, out var created) ? created : null, seed.ReceivedIds.TryGetValue(stream, out var id) ? id : null);
+            if (sequence > Sequence.Zero)
+            {
+                StartLogAt(stream, sequence, Store.Cursors[stream].ReceivedId); // K-1 (decision 122): "The load of a seed, which brings no log, writes it for each starting cursor above zero."
+            }
         }
 
         foreach (var (site, incarnation, hlc) in seed.Current)

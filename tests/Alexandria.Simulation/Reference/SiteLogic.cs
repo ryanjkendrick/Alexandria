@@ -173,11 +173,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             : Store.Cursors.TryGetValue(stream, out var cursor) ? cursor.ReceivedId : null;
 
     /// <summary>
-    /// I-10: the change this site holds at <paramref name="sequence"/> of <paramref name="stream"/>, in its log, a stub included; null where it holds no row there. A
-    /// forged change is no part of its stream (Semantics.cs).
+    /// I-10: the change this site holds at <paramref name="sequence"/> of <paramref name="stream"/>: in its log, a stub included, and (decision 122) "at the stream's log start
+    /// (K-1), whose identifier it keeps though the row was pruned". Null where it holds no change there, below the log start or above what it has received, and where a seed
+    /// named none: neither is evidence. A forged change is no part of its stream (Semantics.cs).
     /// </summary>
     public ChangeId? HeldAt(OriginStream stream, Sequence sequence) =>
-        Store.Records.FirstOrDefault(r => !r.Forged && r.Stream == stream && r.Envelope.Coordinates.Sequence == sequence)?.Envelope.Id;
+        Store.Records.FirstOrDefault(r => !r.Forged && r.Stream == stream && r.Envelope.Coordinates.Sequence == sequence)?.Envelope.Id
+        ?? (Store.LogStarts.TryGetValue(stream, out var start) && start.Sequence == sequence ? start.Change : null);
 
     /// <summary>D-5: the applied watermark is the highest sequence below which nothing is buffered.</summary>
     public Sequence Applied(OriginStream stream, IReadOnlyList<ChangeRecord>? buffered = null)

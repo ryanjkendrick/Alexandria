@@ -20,8 +20,8 @@ namespace Alexandria.Replication.Tests.Spec.P1A_0;
 // deregistered, so it asks nothing of A and opens as a site with no peer. A minute later B#3 is
 // restored, rejoining, from the first backup, beside both, and B is stopped: A knows B#3 as B's
 // current incarnation (a later adoption, I-4), and knows nothing of B#2. B#2 writes two projects, 91 days pass on both clocks, and B#2 prunes what it wrote: no
-// registered peer holds it. It writes a third, registers A again, and exchanges with A, which tells it
-// that it is retired. A received nothing B#2 wrote. The tests write projects; a project's key names
+// registered peer holds it. It writes a third, registers A again, acknowledging how many of the changes
+// it pruned A never acknowledged (C-165), and exchanges with A, which tells it that it is retired. A received nothing B#2 wrote. The tests write projects; a project's key names
 // what it stands for.
 public sealed class RetiredPrunedHistoryTests
 {
@@ -93,7 +93,7 @@ public sealed class RetiredPrunedHistoryTests
         var holder = await w.Restore(new RestoreBackup(h.BeforePruning) { Rejoin = true, ReplaceInstance = false });
         AssertSetup(holder.Step == RestoreStep.Open, "B#4 to open");
         var b4 = holder.Instance;
-        await RegisterAAt(w, b4);
+        await RegisterAAt(w, b4, prunedChanges: null); // K-4: that backup is from before anything was pruned, so nothing is asked.
         (await w.Pull(w.A, b4)).AssertExchange(ExchangeResult.Completed);
 
         var projects = (await w.Registers(w.A)).Projects;
@@ -184,7 +184,10 @@ public sealed class RetiredPrunedHistoryTests
         var pruned = (await w.RunJob(b2, SiteJob.ChangeLogPruning)).ChangesPruned;
         AssertSetup(pruned.Any(c => c.Id == ofBWritten.Last().Id), "B#2 to prune B's project");
         AssertSetup(pruned.Any(c => c.Coordinates.Stream == streamB2), "B#2 to prune the start of its own stream");
-        await RegisterAAt(w, b2);
+
+        // K-4: B's project, which A did not receive, and the two changes B#2 wrote when it adopted. A has received those, but
+        // has asked B#2 for nothing since, and so has not acknowledged them.
+        await RegisterAAt(w, b2, prunedChanges: 3);
 
         var first = aPulls ? await w.Pull(w.A, b2) : await w.Pull(b2, w.A);
 
@@ -229,7 +232,10 @@ public sealed class RetiredPrunedHistoryTests
         var pruned = (await w.RunJob(b2, SiteJob.ChangeLogPruning)).ChangesPruned;
         AssertSetup(pruned.Count(c => c.Coordinates.Stream == streamB2) >= 2, "B#2 to prune what it wrote");
         written.Add((await w.ActAssertCommitted(new CreateProject(b2, w.Admin, "past", "Past the gap"))).Value);
-        await RegisterAAt(w, b2);
+
+        // K-4: of B's stream the event of A's deregistration; of its own the two changes B#2 wrote when it adopted, and the two
+        // projects. A acknowledged none of the five.
+        await RegisterAAt(w, b2, prunedChanges: 5);
         return new History(b2, b3, siteB, written, beforePruning);
     }
 
@@ -250,15 +256,13 @@ public sealed class RetiredPrunedHistoryTests
         (await w.Pull(older, w.A)).AssertExchange(ExchangeResult.Completed);
     }
 
-    /// <summary>K-4: registers A again at an instance of B whose rows hold it deregistered, acknowledging the purges the refusal counts, if any.</summary>
-    private static async Task RegisterAAt(SpecWorld w, SiteRef instance)
-    {
-        var outcome = await w.Act(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register));
-        if (!outcome.IsCommitted)
-        {
-            await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register) { AcknowledgedPurges = outcome.Refusal?.PurgedEntities });
-        }
-    }
+    /// <summary>
+    /// K-4: registers A again at an instance of B whose rows hold it deregistered, acknowledging the number of changes of B's
+    /// streams that the instance has pruned and A never acknowledged; null where there are none. Retention has purged nothing
+    /// in any of these histories.
+    /// </summary>
+    private static Task RegisterAAt(SpecWorld w, SiteRef instance, long? prunedChanges) =>
+        w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = prunedChanges });
 
     private static async Task<SiteRef> RestoreBeside(SpecWorld w, BackupRef backup)
     {

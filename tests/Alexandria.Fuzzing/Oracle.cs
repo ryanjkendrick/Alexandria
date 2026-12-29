@@ -93,6 +93,9 @@ public sealed class RunReport
 
     public int StepsSkipped { get; set; }
 
+    /// <summary>The registrations again of the product's world past changes it had pruned that the peer may lack (K-4), with the number counted and the one the history states.</summary>
+    public List<WorldRun.PastPruned> RegisteredPastPruned { get; } = [];
+
     /// <summary>With <see cref="OracleOptions.Watch"/>: per watched step, each world's fact (ruling V3 of the second review).</summary>
     public Dictionary<int, List<string>> Facts { get; } = [];
 
@@ -346,6 +349,11 @@ public static partial class Oracle
     public const string GoneBackReplacedKey = "Convergence I-10: a site gone back replaced by a seed from its peer";
 
     public const string RegisteredAcknowledgingKey = "Convergence K-4: a peer registered again with the purges acknowledged";
+
+    /// <summary>K-4 (decisions 122 and 152): a peer registered again where this site has pruned changes of its own streams that the peer never acknowledged, the number given.</summary>
+    public const string PastPrunedKey = "K-4 a peer registered again past pruned changes, by a step";
+
+    public const string PastPrunedAtRestKey = "K-4 a peer registered again past pruned changes, at a convergence point";
 
     public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
 
@@ -960,6 +968,12 @@ public static partial class Oracle
                 await CountBuffers(model, modelCoverage);
             }
 
+            NotePastPruned(step, product, coverage);
+            if (model is not null)
+            {
+                NotePastPruned(step, model, modelCoverage);
+            }
+
             if (_cross && model is not null)
             {
                 await PairExpunge(step, p, m!);
@@ -1043,6 +1057,45 @@ public static partial class Oracle
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// K-4 (decisions 122 and 152): each registration again of the step past changes this site has pruned that its peer may lack. A number the history states that is not the
+        /// harness's own count (<see cref="RegisteredAgain"/>) is a finding of the harness: one of the two is wrong, whatever either side takes.
+        /// </summary>
+        private void NotePastPruned(Step step, WorldRun world, Coverage coverage)
+        {
+            foreach (var asked in world.RegisteredPastPruned)
+            {
+                if (asked.Counted > 0)
+                {
+                    coverage.Count(step is ConvergeStep ? PastPrunedAtRestKey : PastPrunedKey);
+                }
+
+                if (asked.Stated is { } stated && stated != asked.Counted)
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} a registration again states another number of pruned changes than the harness counts", step.Id,
+                        string.Create(CultureInfo.InvariantCulture, $"stated {stated}, counted {asked.Counted}")));
+                }
+
+                if (asked.Unasked is { } unasked)
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} a registration again without the number of pruned changes is not refused with the harness's count", step.Id, unasked));
+                }
+
+                if (world.Implementation == Implementation.Product)
+                {
+                    report.RegisteredPastPruned.Add(asked);
+                }
+            }
+
+            world.RegisteredPastPruned.Clear();
+            foreach (var wrong in world.WrongNumbers)
+            {
+                Add(new Finding("invariant", $"{world.Implementation} a refusal of a registration again gives another number of pruned changes than the harness counts", step.Id, wrong));
+            }
+
+            world.WrongNumbers.Clear();
         }
 
         private static void CountOlderPeerReplays(WorldRun world, Coverage coverage)
@@ -1323,7 +1376,7 @@ public static partial class Oracle
                 result = step switch
                 {
                     RaceStep race => await Race(world, race),
-                    ConvergeStep => await Converge(world),
+                    ConvergeStep => await Converge(world, step.Id),
                     _ => await world.Execute(step),
                 };
             }
@@ -1822,7 +1875,7 @@ public static partial class Oracle
                     var result = step switch
                     {
                         RaceStep race => await Race(world, race, _modelRaceSeeds.GetValueOrDefault(race.Id)),
-                        ConvergeStep => await Converge(world),
+                        ConvergeStep => await Converge(world, step.Id),
                         _ => await world.Execute(step),
                     };
                     if (result.Error is { } error)
@@ -1886,11 +1939,20 @@ public static partial class Oracle
             var method = typeof(Lockstep).GetMethod(nameof(RaceTyped), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
                 .MakeGenericMethod(WorldRun.ResultType(first.Action!.GetType()), WorldRun.ResultType(second.Action!.GetType()));
             var runs = new List<RaceOutcomeRun>();
+            await world.RegisteredAgain.Before(first.Action, second.Action);
             IEnumerable<(int Repetitions, ulong Seed)> schedule = seeds is null ? [(race.Repetitions, (ulong)race.Seed)] : seeds.Select(s => (1, s));
             foreach (var (repetitions, seed) in schedule)
             {
                 var outcome = await (Task<RaceOutcome>)method.Invoke(null, [world, first.Action, second.Action, race, repetitions, seed])!;
                 runs.AddRange(outcome.Runs);
+            }
+
+            foreach (var run in runs)
+            {
+                // A pull in a race acknowledges as any other does (K-1), and a registration or a job in one is noted too. The two are taken in the order the race is written in, not the one they
+                // ran in, so the count may be wrong after a pull beside a registration (fuzzer.md, "What step 2 has to do", F4); nothing draws such a race.
+                await world.RegisteredAgain.After(first.Action, run.First);
+                await world.RegisteredAgain.After(second.Action, run.Second);
             }
 
             var all = new RaceOutcome(new ValueList<RaceOutcomeRun>(runs));
@@ -1930,8 +1992,9 @@ public static partial class Oracle
         /// the pruned-history check seeded again from its peer (<see cref="SeedExporter"/>); then settled, the skew deferred anywhere
         /// accepted, and settled again.
         /// </summary>
-        private static async Task<StepResult> Converge(WorldRun world)
+        private static async Task<StepResult> Converge(WorldRun world, int step)
         {
+            world.ConvergingAt = step;
             var outcomes = new List<object?>();
             var actions = new List<SimulationAction>();
 
@@ -2752,7 +2815,16 @@ public static partial class Oracle
                 var peer = state.Peers.FirstOrDefault(p => p.Peer == otherId);
                 if (peer is null || peer.Status == PeerStatus.Deregistered)
                 {
-                    await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register));
+                    // K-4 (decisions 122 and 152): the changes pruned here that the peer may lack are acknowledged by the harness's own count (RegisteredAgain). Where there are
+                    // any, the number of purges is given with it, by the same count, so that one request acknowledges both; where there are none, the purges are asked first, as before.
+                    var again = await world.WithPrunedChanges(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register), world.ConvergingAt, null);
+                    if (again.AcknowledgedPrunedChanges is not null && await world.RegisteredAgain.Purged(site) is > 0 and var purges)
+                    {
+                        again = again with { AcknowledgedPurges = purges };
+                        world.RegisteredWithPurgesAcknowledged++;
+                    }
+
+                    await perform(again);
 
                     // K-4 (decisions 91 and 94): a peer this site deregistered, where its retention has purged since, is
                     // registered only with that number acknowledged; an operator who means to register it gives the number
@@ -2760,7 +2832,7 @@ public static partial class Oracle
                     if (world.PurgesShown(site, other.Name) is { } shown
                         && (await world.Observe.Replication(site)).Peers.FirstOrDefault(p => p.Peer == otherId) is not { Status: PeerStatus.Enabled })
                     {
-                        await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register) { AcknowledgedPurges = shown });
+                        await perform(again with { AcknowledgedPurges = shown });
                         world.RegisteredWithPurgesAcknowledged++;
                     }
                 }

@@ -300,7 +300,9 @@ public sealed class DecisionSeventyEightModelTests
         await w.Elapse(NinetyOneDays);
         await w.RunJob(a2, SiteJob.ChangeLogPruning);
         await w.RunJob(w.B, SiteJob.ChangeLogPruning);
-        await w.ActAssertCommitted(new ConfigurePeer(a2, w.Admin, w.B, PeerAction.Register));
+
+        // K-4: B has acknowledged nothing: of A#1's stream the six changes of the first start, the registration and the deregistration, and the two of A#2's adoption.
+        await w.ActAssertCommitted(new ConfigurePeer(a2, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 10 });
         var second = await w.TakeBackup(a2);
         var a3 = (await w.Restore(new RestoreBackup(second) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));

@@ -12,8 +12,8 @@ internal sealed partial class SiteLogic
     /// <summary>
     /// I-10: what an instance <paramref name="by"/> of <paramref name="peer"/> reports of how far it has received the streams of this instance's own site shows that the
     /// instance has gone back: the peer has received more of the stream the instance writes under than the instance has written, or the instance holds another change at
-    /// the sequence reported. Nothing is concluded of a stream of another site, from a report with no identifier, or where the instance holds no row at the sequence
-    /// reported. Of a stream of this site that the instance does not write under, only the peer's current incarnation shows it (decision 97). It is read against the log
+    /// the sequence reported. Nothing is concluded of a stream of another site, from a report with no identifier, or where the instance holds no change at the sequence
+    /// reported, neither a row nor the stream's log start (K-1). Of a stream of this site that the instance does not write under, only the peer's current incarnation shows it (decision 97). It is read against the log
     /// as it stands now, which is after the report arrived and before anything else of the exchange is merged: the callers make it first. <paramref name="loaded"/>: the
     /// instance is a load that has not adopted, which writes under none, so that only another change at one sequence shows it (C-133).
     /// </summary>
@@ -86,7 +86,8 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void NoteReport(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> report, bool inExchange = true)
     {
-        // Decision 104: the streams whose incarnation the peer does not know are read by the alert for what an older instance holds above the fence, and by nothing else.
+        // Decision 104: the streams whose incarnation the peer does not know are read by the alert of a parted stream and by nothing else: for what an older instance holds
+        // above the fence, and for another change at one sequence, which needs no report of the peer's current incarnation (C-164).
         var reported = Known(report);
         Store.LastReportByOlder = KnownAsOlder(peer, by, reported);
         if (IsCurrentOnceMerged(peer, by, reported))
@@ -98,7 +99,7 @@ internal sealed partial class SiteLogic
         }
 
         var older = inExchange && KnownAsOlder(peer, by, reported);
-        foreach (var entry in reported.Where(e => older && !WritesUnder(e.Stream) && Differs(e.Stream, e.Head, e.Id)))
+        foreach (var entry in report.Where(e => older && !WritesUnder(e.Stream) && Differs(e.Stream, e.Head, e.Id)))
         {
             NoteParted(peer, entry.Stream, entry.Head);
         }

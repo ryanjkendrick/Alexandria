@@ -23,10 +23,14 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
     /// <summary>A model line that may stand without a product line, once every excuse has mapped it.</summary>
     public Func<string, bool>? ModelAlone { get; init; }
 
+    /// <summary>Where given, the excuse holds only in a comparison whose differing product lines meet this.</summary>
+    public Func<IReadOnlyList<string>, bool>? WhereProduct { get; init; }
+
     /// <summary>The differing lines left once every excuse has done what it covers, and how many each excused.</summary>
     public static (List<string> Product, List<string> Model, Dictionary<string, int> Excused) Apply(
         IReadOnlyList<KnownDisagreement> excuses, IReadOnlyList<string> product, IReadOnlyList<string> model)
     {
+        excuses = [.. excuses.Where(e => e.WhereProduct?.Invoke(product) != false)];
         var excused = new Dictionary<string, int>(StringComparer.Ordinal);
         (string Original, string Mapped, List<string> By) Map(string line, bool isProduct)
         {
@@ -270,11 +274,39 @@ public static partial class KnownDisagreements
         LoadedPeerView);
 
     /// <summary>
-    /// The excuses that stand: none, since the last of phase 1A's package P1A-1 came out. Findings 104 (a publication of embeddings
+    /// Decision 122, part A, while the model is ahead: the log starts an instance shows (K-1). The model keeps them, the product writes none before step 2 of the package. Covers
+    /// that field alone, and only as long as the product shows none at all: a log start on the product's side is compared, and so is every other line of the same observation.
+    /// What a side does because of its log starts, a stop, a refusal or an alert, is no part of it.
+    /// Taken out by: decision 122, part A, step 2 (the product writes the log starts).
+    /// </summary>
+    public static KnownDisagreement LogStartsOfTheModelAlone { get; } = new("D122A-log-starts-the-product-does-not-write-yet", _ => null, _ => null)
+    {
+        WhereProduct = lines => lines.Contains(NoLogStart, StringComparer.Ordinal),
+        ProductAlone = line => line == NoLogStart,
+        ModelAlone = line => line.StartsWith("Replication.LogStarts[", StringComparison.Ordinal),
+    };
+
+    private const string NoLogStart = "Replication.LogStarts = {}";
+
+    /// <summary>
+    /// Decision 122, part A, while the model is ahead: the number of pruned changes that a refusal of a registration again gives beside the number of purges (K-4, C-165). Covers that member of
+    /// an outcome alone, and only a null of the product's paired with one number of the model's: whether it is refused, why, and the number of purges are compared, and so is a number the product
+    /// gives. That the model's number is right is held by the harness's own count (<see cref="WorldRun.WrongNumbers"/>), not by this comparison.
+    /// Taken out by: decision 122, part A, step 2 (the product gives the number).
+    /// </summary>
+    public static KnownDisagreement PrunedChangesOfTheModelAlone { get; } = new(
+        "D122A-pruned-changes-the-product-does-not-give-yet",
+        line => line == PrunedMember + "null" ? PrunedMember + "*" : null,
+        line => line.StartsWith(PrunedMember, StringComparison.Ordinal) && line != PrunedMember + "null" ? PrunedMember + "*" : null);
+
+    private const string PrunedMember = "outcome.Refusal.PrunedChanges = ";
+
+    /// <summary>
+    /// The excuses that stand: the two of decision 122's part A, step 1. Before them none, since the last of phase 1A's package P1A-1 came out. Findings 104 (a publication of embeddings
     /// that writes no vector) and 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold
     /// afterwards, so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
-    public static IReadOnlyList<KnownDisagreement> All { get; } = [];
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [LogStartsOfTheModelAlone, PrunedChangesOfTheModelAlone];
 
     /// <summary>The known disagreements of these names (a reduced test names the excuses its reduction ran with, R8).</summary>
     public static IReadOnlyList<KnownDisagreement> Named(params string[] names)

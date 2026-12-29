@@ -513,7 +513,36 @@ public static class Facts
 
     private static string Text(Refusal refusal) =>
         (refusal.ReadOnlyReason is { } reason ? $"{refusal.Kind}/{reason}" : refusal.Kind.ToString())
-        + (refusal.PurgedEntities is { } purged ? string.Create(CultureInfo.InvariantCulture, $" ({purged} purged)") : string.Empty);
+        + (refusal.PurgedEntities is { } purged ? string.Create(CultureInfo.InvariantCulture, $" ({purged} purged)") : string.Empty)
+        + (refusal.PrunedChanges is { } pruned ? string.Create(CultureInfo.InvariantCulture, $" ({pruned} pruned)") : string.Empty);
+
+    /// <summary>
+    /// The log starts the site shows (K-1, decision 122): of each stream, named by the instance that writes under it, the sequence, and whether the change named there is the one each
+    /// running instance that holds a row there holds.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> LogStarts(string site) => async (world, _) =>
+    {
+        var writers = new Dictionary<OriginStream, string>();
+        var rows = new List<(string Holder, ChangeEnvelope Envelope)>();
+        foreach (var instance in world.Sim.Sites.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Instance))
+        {
+            var state = await world.Observe.Replication(instance);
+            writers.TryAdd(new OriginStream(state.Site, state.CurrentIncarnation), instance.ToString());
+            if (state.Mode != SiteMode.Stopped)
+            {
+                rows.AddRange((await world.Observe.Log(instance)).Changes.Select(c => (instance.ToString(), c.Envelope)));
+            }
+        }
+
+        var starts = (await world.Observe.Replication(world.Site(site)!)).LogStarts;
+        return starts.Count == 0 ? "no log start" : "log start " + string.Join(", ", starts.Select(s =>
+        {
+            var held = rows.Where(r => r.Envelope.Coordinates.Stream == s.Key && r.Envelope.Coordinates.Sequence == s.Value.Sequence)
+                .Select(r => (r.Envelope.Id == s.Value.Change ? "that of " : "not that of ") + r.Holder).Distinct().ToList();
+            var named = s.Value.Change is null ? "naming no change" : held.Count == 0 ? "naming a change no instance holds" : "naming " + string.Join(" and ", held);
+            return string.Create(CultureInfo.InvariantCulture, $"of {writers.GetValueOrDefault(s.Key, "another")} at {s.Value.Sequence.Value} {named}");
+        }).Order(StringComparer.Ordinal));
+    };
 
     /// <summary>The peers the site holds rows for, each named A or B, with its status (K-4). P1A-0.</summary>
     public static Func<WorldRun, StepResult, Task<string>> Peers(string site) => async (world, _) =>
