@@ -167,6 +167,10 @@ brought up to row 148 (1), where it is not already.
   responder; the answer to the incarnation call, at a load, an enabling, a completion and a start.
 - The identifier a site *gives* comes from it too, in two places: with each starting cursor of a seed, and
   with the cursor that a restore keeps for the incarnation it retires.
+- An older instance's word of another change at one sequence raises the alert at once, also where that
+  instance does not know the stream's incarnation (C-164's last sentence; I-10: a report gives every stream,
+  "whether or not it knows the stream's incarnation"). The product's check reads only the streams of the
+  incarnations the peer knows today. Only what lies above the fence waits for the current incarnation's report.
 - What a site reports of the head of its own stream is no third place. I-10 asks for an identifier from
   whatever says how far a side has *received* a stream, and each side compares only the streams of its own
   site, so nobody reads one there. It may stay empty where the log is pruned to the head. Nothing is built for
@@ -271,6 +275,7 @@ alike, and a fact fails; without that it is not finished.
 | History | The wrong reading |
 |---|---|
 | seeds 104,362 (C-152) and 105,422 (C-195), reduced | the log start is kept and not compared; its sequence is one off, and the stop does not come |
+| C-157 where the peer had received one change more than the site had written at its backup | the cursor of the retired stream names no change where the row was pruned, and two histories join in silence |
 | C-153 | a peer below the log start shows that the site has gone back |
 | C-154 | the log start has the right sequence and a neighbouring change's identifier, which gives a false stop |
 | C-155, the peer seeded and the peer pruned | only a site's own stream has a log start |
@@ -305,6 +310,9 @@ For each part, in the ledger's words and not in counts alone:
   could not drive, named; for part B the rows of row 150 (2), each shown to fail where the condition is
   taken out; and for the product each place that compares, each of the two places that give an identifier,
   and that a prune and its log start commit together or not at all.
+  For C-196, beside what its row names: the enabling for either refusal, the counter that a refused pull
+  stores, and a refusal as not registered recorded after the deregistration, which the race's second test
+  cannot tell.
 - **The wrong readings** in the table above, and the one below it that has no history, are each excluded by
   a named test on each side, and not by a history alone.
 - **The fuzzer:** its histories with their facts, both seeds clean and in the fixed set, no allowance left,
