@@ -52,9 +52,21 @@ public sealed record Refusal(RefusalKind Kind)
     /// <summary>
     /// For <see cref="RefusalKind.Unacknowledged"/>: the number of entities this site has purged by
     /// retention since it deregistered the peer the request registers again (K-4), counted when the
-    /// request was judged. It is never zero: where none was purged, nothing is asked.
+    /// request was judged. It is never zero: where none was purged, nothing is asked, and it is null. It is
+    /// given wherever it is asked for, also where the request acknowledged it and was refused for the other
+    /// number (<see cref="PrunedChanges"/>).
     /// </summary>
     public long? PurgedEntities { get; init; }
+
+    /// <summary>
+    /// For <see cref="RefusalKind.Unacknowledged"/>: the number of changes of this site's own streams that it
+    /// has pruned and the peer the request registers again never acknowledged (K-4, decisions 122 and 152),
+    /// counted when the request was judged, as <see cref="ConfigurePeer.AcknowledgedPrunedChanges"/> says. It
+    /// is never zero: where there is none, nothing is asked, and it is null. It is given wherever it is asked
+    /// for, also where the request acknowledged it and was refused for the other number
+    /// (<see cref="PurgedEntities"/>).
+    /// </summary>
+    public long? PrunedChanges { get; init; }
 }
 
 public enum RefusalKind
@@ -85,9 +97,11 @@ public enum RefusalKind
 
     /// <summary>
     /// The request has not acknowledged what it would accept: registering again a peer this site
-    /// deregistered, where retention has purged entities here since (K-4). The refusal carries the
-    /// number (<see cref="Refusal.PurgedEntities"/>), and the same request with that number in
-    /// <see cref="ConfigurePeer.AcknowledgedPurges"/> registers the peer.
+    /// deregistered, where retention has purged entities here since, or where this site has pruned
+    /// changes of its own streams that the peer never acknowledged (K-4). The refusal carries each number
+    /// that is asked for (<see cref="Refusal.PurgedEntities"/>, <see cref="Refusal.PrunedChanges"/>), and the
+    /// same request with those numbers in <see cref="ConfigurePeer.AcknowledgedPurges"/> and
+    /// <see cref="ConfigurePeer.AcknowledgedPrunedChanges"/> registers the peer.
     /// </summary>
     Unacknowledged,
 }
@@ -220,7 +234,10 @@ public enum ExchangeResult
     /// </summary>
     Unreachable,
 
-    /// <summary>The responder has deregistered the puller's site (K-4); the puller fenced itself.</summary>
+    /// <summary>
+    /// The responder has deregistered the puller's site (K-4); the puller fenced itself, unless it had itself deregistered
+    /// the responder by the time it recorded the refusal (decision 153).
+    /// </summary>
     RefusedDeregistered,
 
     /// <summary>One side's rule version is below the other's minimum compatible version (P-9).</summary>
@@ -231,7 +248,8 @@ public enum ExchangeResult
     /// (K-4); it refuses the read-only incarnation call the same way. Distinct from
     /// <see cref="RefusedDeregistered"/>: the puller does not fence itself. A running puller treats
     /// the responder as unreachable for this exchange and raises
-    /// <see cref="AlertKind.PeerNotRegistered"/>; a site loading a seed or restoring, and one being
+    /// <see cref="AlertKind.PeerNotRegistered"/>, unless it had itself deregistered the responder by
+    /// then (decision 153); a site loading a seed or restoring, and one being
     /// enabled, treats the refusal as a peer it cannot reach (I-6): to them it is no answer, and it
     /// raises no alert and ends none (K-4, decision 143).
     /// </summary>

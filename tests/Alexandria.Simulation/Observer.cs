@@ -272,7 +272,8 @@ public enum AlertKind
     /// call of an enabling or of a completion, but for an enabling refused at its fresh adoption (decision 142). It ends too where the instance stops because it has
     /// gone back, whichever instance of the peer showed it and whichever side asked (I-10, decision 143); the fence stands then.
     /// A refusal as not registered of a load's, a restore's or an enabling's call does not end it. The fence itself lifts only when the
-    /// peer has registered the site again and an exchange with it completes (K-4).
+    /// peer has registered the site again and an exchange with it completes (K-4). A refusal recorded once the site has itself deregistered
+    /// the peer, and not registered it again, raises neither the alert nor the fence (decision 153).
     /// </summary>
     DeregisteredByPeer,
 
@@ -285,7 +286,9 @@ public enum AlertKind
     /// decision 58, finding c42). It clears too at an exchange refused in another way; at such a call
     /// refused as deregistered, whose alert takes its place; and where the site stops because it has
     /// gone back, whichever instance of the peer showed it and whichever side asked (I-10, decision
-    /// 143). A load, a restore and an enabling so refused neither raise it nor end it. The site does
+    /// 143); and when the site deregisters that peer, after which such a refusal does not raise it
+    /// until the peer is registered again (decision 153). A load, a restore and an enabling so refused
+    /// neither raise it nor end it. The site does
     /// not fence itself: the peer has not registered it yet, which is configuration, not a fault.
     /// </summary>
     PeerNotRegistered,

@@ -40,8 +40,8 @@
 //   instance holds (I-10): no restore, the same instance, links, machine, build and incarnation. The
 //   instance is stopped if it runs, its database is overwritten, and its service starts again within
 //   the same boot; the machine's clocks are not moved, while everything the database stored (the
-//   last HLC with its evidence, the running-time counter, cursors, peers and their reports) is the
-//   backup's. The host is not told. Nothing is found until an exchange shows it.
+//   last HLC with its evidence, the running-time counter, cursors, log starts, peers and their
+//   reports) is the backup's. The host is not told. Nothing is found until an exchange shows it.
 // - **An instance that has gone back** (I-10) is stopped for good, `SiteMode.GoneBack`: it serves
 //   readers, refuses every write (`ReadOnly`, `GoneBack`; not adopted first where it adopted
 //   nothing), takes part in no exchange in either role and applies nothing of one under way when it
@@ -89,7 +89,13 @@
 //   (I-6): it records nothing, so it raises no alert and ends none, and a seed then opens, not
 //   degraded. A site that stops because it has gone back ends its alert of either refusal as it
 //   stops, whichever instance of the peer showed it and whichever side asked, and keeps the fence of
-//   a refusal as deregistered (I-10, decision 143). A rule version is below the other side's
+//   a refusal as deregistered (I-10, decision 143). A refusal of either kind that is recorded once
+//   the puller has itself deregistered the responder, and not registered it again, leaves nothing
+//   (K-4, decision 153): no fence and no alert, though the pull still answers with it; and an
+//   enabling whose call was so refused goes on as at a site with no peer. The alert of a refusal
+//   as not registered ends too when the site deregisters that peer. Where the refusal as
+//   deregistered was recorded first, the site is read-only and refuses the deregistration as any
+//   write. A rule version is below the other side's
 //   minimum (P-9, `RefusedRuleVersion`). Nothing else refuses an exchange.
 // - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
 //   withdrew N3). A responder that finds its own current incarnation in the retired map of the
@@ -108,8 +114,10 @@
 //   gone back stops, and the exchange ends `GoneBack`. A responder that finds it has gone back stops
 //   before it serves anything, and the puller finds it out of reach (`Unreachable`). A responder
 //   that finds a stream of the puller's site has gone back serves nothing of it and says so, and the
-//   puller, told so, has gone back. Nothing is concluded where either side has no identifier to give
-//   or the instance no longer holds a row at the sequence reported. A forged change
+//   puller, told so, has gone back. In each of these comparisons a side holds the change at a stream's
+//   log start (K-1, `ReplicationState.LogStarts`) as it holds one whose row is there. Nothing is
+//   concluded where either side has no identifier to give or the instance holds no change at the
+//   sequence reported, below its log start or above what it has received. A forged change
 //   (`DeliverForged`) moves no cursor and is no part of what is reported. Of a stream of its own
 //   site that it does not write under, only the peer's current incarnation shows it; an older
 //   instance that shows a change other than the one held at a sequence is reported
