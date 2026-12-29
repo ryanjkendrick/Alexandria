@@ -2303,6 +2303,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // I-10, K-1: A has pruned every row it held (A's 10 changes and B's 3) when it exports the seed B is built from; A is then put back to its state from just before that pruning and holds
         // the rows again. The changes are the same, so nothing is concluded and both pulls complete. The seed names the change at each starting cursor from A's log start (C-158, decision 122): B
         // has them as its log starts, and they are those of A's rows. The product keeps no log start yet, so its seed names none, which is evidence of nothing: this is where seeded fault I19-I10 is found.
+        // Taken out by: decision 122, part A, step 2: one text for both sides then, and the fault is found here no longer.
         ("i10-no-identifier", new History(7010UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -2579,7 +2580,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // lost stream. A's GoneBack is the notice that the audit event is held by B#1 alone: the ledger names it so. The seed's starting
         // cursor of that stream stands at the sequence B#1 holds the audit event at, and names B#2's change there, which is the new A's
         // log start (K-1): B#1 shows it another, so the alert of a parted stream is raised (I-10, C-140). The product keeps no log
-        // start yet and raises none: decision 122, part A, step 2.
+        // start yet and raises none. Taken out by: decision 122, part A, step 2.
         ("s100403-written-before-going-back-seeded", new History(100403UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
@@ -5271,7 +5272,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
     /// <summary>
     /// A history in which the model already does what decision 122, part A, asks and the product does not yet: the case it waits for, the model's facts where they are not the
-    /// product's, and the one difference that is excused in this history and in no other, where it shows one. Every use of it is taken out by: decision 122, part A, step 2.
+    /// product's, and the one difference that is excused in this history and in no other, where it shows one. The record goes with its last use.
+    /// Taken out by: decision 122, part A, step 2.
     /// </summary>
     public sealed record ModelAhead(string Case, params (int Step, string Wanted)[] Facts)
     {
@@ -5654,6 +5656,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["i10-no-identifier"] = new(13, 0)
         {
+            // Taken out by: decision 122, part A, step 2.
             Ahead = new("C-158: a seed of a pruned head names the change there, from the exporter's log start (I-10, K-1)",
                 (9, "restore Open; log start of A at 10 naming a change no instance holds, of B at 3 naming a change no instance holds"),
                 (11, "pull Completed: ; A Open, B Stopped, B#2 Open; log start of A at 10 naming that of A, of B at 3 naming that of A; no log start")),
@@ -5713,6 +5716,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Counters = [Ledger.BeforeGoingBackReported],
             Facts = [(117, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.AlertsNaming("B#1"), Fuzzing.Facts.LogStarts("A")),
                 "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert; no alert; alerts PrunedHistory naming A, SelfFenced naming none; no log start")],
+            // Taken out by: decision 122, part A, step 2.
             Ahead = new("C-140 by the log start of the instance seeded in the lost one's place (I-10, K-1)",
                 (117, "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; alerts StreamParted naming B; no alert; alerts PrunedHistory naming A, SelfFenced naming none; log start of A at 9 naming not that of B and that of B#2, of B at 3 naming that of B and that of B#2, of B#2 at 2 naming that of B#2"))
             {

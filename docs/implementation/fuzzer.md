@@ -2553,7 +2553,8 @@ model's `PullEverything` answered "completed" whatever became of that request, a
 ## Decision 122, part A, step 1: the model ahead of the product
 
 The model has the whole of part A; the product ignores the number of pruned changes, shows no log start and has none of the rule. The product
-follows in step 2. Until then the search goes on with the allowances below. Every one of them, in the code and here, says "Taken out by: decision 122, part A, step 2".
+follows in step 2. Until then the search goes on with the allowances below. In the code each of them says "Taken out by: decision 122, part A, step 2", and so does whatever else goes with that step, the two checks made of the model
+alone among it: that one search finds all there is to take out.
 
 **What is allowed for, by name.**
 
@@ -2562,9 +2563,9 @@ follows in step 2. Until then the search goes on with the allowances below. Ever
 | `D122A-log-starts-the-product-does-not-write-yet` (`KnownDisagreements.LogStartsOfTheModelAlone`) | the lines of `Replication.LogStarts` that the model shows, at an instance where the product shows none at all | every run | K-1 | decision 122, part A, step 2 |
 | `D122A-pruned-changes-the-product-does-not-give-yet` (`KnownDisagreements.PrunedChangesOfTheModelAlone`) | the member `outcome.Refusal.PrunedChanges` of a refusal, only a null of the product's paired with one number of the model's | every run, not in a race | C-165 | decision 122, part A, step 2 |
 | `D122A-s100403-stream-parted-at-a-log-start` (`Expectation.Ahead`) | the one alert of a parted stream, as it stands, at an instance where the product's report has no alert | `s100403-written-before-going-back-seeded` alone, in the suite and in the faults script | C-140, by the log start of the instance seeded in the lost one's place | decision 122, part A, step 2 |
-| `s105422-two-histories-joined-past-a-pruned-stream` (`KnownFindingTests`, `Parting`) | the model stops as gone back at step 61 and is replaced; the product goes on, and has the two findings it had | that history alone | C-195 | decision 122, part A, step 2: it is then clean and belongs in the fixed set |
+| `s105422-two-histories-joined-past-a-pruned-stream` (`KnownFindingTests`, `Parting`) | the model stops as gone back at step 61 and is replaced; the product goes on, and has the two findings it had; ten observations differ there, each named with its instance and the number of lines of each side | that history alone | C-195 | decision 122, part A, step 2: it is then clean and belongs in the fixed set |
 | `i10-no-identifier` (`Expectation.Ahead`) | nothing: its facts of the log starts are stated for each side | that history alone | C-158, that a seed names the change | decision 122, part A, step 2: one text for both |
-| `LogStartAllowanceTests` | nothing: they hold the first three to what they say | | | the tests of an allowance go with it; the one of a wrong number stays |
+| `LogStartAllowanceTests` | nothing: they hold the first three to what they say | | | decision 122, part A, step 2: the class goes whole. The tests of the harness's own count are in `RegisteredAgainTests` and stay |
 
 What a side does because of a log start is excused nowhere else: a stop, a refusal or an alert of the model alone is a finding, in a drawn seed too. The third row is not of that kind: both sides refuse, for
 the purges, and the model says one thing more.
@@ -2576,14 +2577,26 @@ the last report, the last change pruned of the stream the site writes under, and
 number a refusal gives nor the log starts. A side that counts another number refuses what it is given, and one that asks where the harness counts none refuses too: a difference where the other side registers, and where both refuse
 alike, the sites are left apart at a convergence point. A side that counts none would take any number, so a right one alone would hide it: wherever the harness counts one, the same request is
 made first without it, outside the history, and has to be refused with that very count. In step 1 the product passes the number over, so nothing is excused for it, and the first request is made
-of the model alone; it is made of both from step 2 on (`WorldRun.AskedForNothing`, "Asked of both by: decision 122, part A, step 2").
+of the model alone; it is made of both from step 2 on (`WorldRun.AskedForNothing`: the condition on the model is taken out by decision 122, part A, step 2).
 Every registration again gives it, by `ConfigurePeerStep`, by `RegisterPeerStep` whatever its word for the purges, and at the convergence point, which gives the number of purges with it where both are asked.
 A history built by hand states its number as a literal (`PrunedChanges`) with the reason; a literal that is not the count is a finding, and a fixed history that meets a number without
 stating it fails (`Expectation.PastPruned`). No weight of the generator changed, and every seed draws what it drew.
 
 A request with no number of purges, or a wrong one, at a site that has pruned as well is refused by both sides, and the model's refusal gives both numbers and the product's one (C-165). About one long seed in eight
 meets that and was compared no further, so the member is allowed for. The comparison then no longer holds the model's number, and the harness does: in every refusal of the model it has to be the
-harness's count, or none where it counts none (`WorldRun.WrongNumbers`, "Held of both by: decision 122, part A, step 2").
+harness's count, or none where it counts none (`WorldRun.WrongNumbers`: that it is held of the model alone is taken out by decision 122, part A, step 2).
+
+**Three wrong counts, found by a review of the step and corrected.** In each the model was right by K-4, and the harness would have called the product wrong in step 2. `RegisteredAgainTests` holds six histories whose
+number is counted by hand from the rules; the harness failed three of them before the correction, and the model has the number in each.
+
+| History | Number | The harness before | Why |
+|---|---|---|---|
+| an acknowledgement given before the row of the peer's site came | 1 | 8 | K-1: the report is kept, and counts once the row has come. The peer acknowledged A's 7 changes; the deregistration is left |
+| an acknowledgement at a site without the row of the peer's site | 8 | 8 | K-4: it counts for nothing as long as the row is not there |
+| an acknowledgement the row shows to be an older instance's | 8 | 8 | K-1: such a report is dropped when the row comes |
+| a request refused for the rule version reports nothing | 8 | 1 | P-9: nothing else of what the request reports is recorded, so the peer's new instance has acknowledged none of A's 7 changes and the deregistration |
+| an answer refused for the rule version leaves the report | 1 | 1 | P-9: here the puller refuses, and the responder has recorded the report. The result of the exchange is the same as in the row above; the versions of the two instances tell which refused |
+| a rejected change that is the lowest held of a retired stream | 3 | 4 | decision 126, C-167: the rejected change belongs to the stream and is still held. Pruned are the one before it that the peer has not acknowledged, and the 2 of the adoption |
 
 **The registrations again past pruned changes in the fixed set**, eleven, and one in `PlantTests`. No core seed has one.
 
@@ -2602,10 +2615,12 @@ harness's count, or none where it counts none (`WorldRun.WrongNumbers`, "Held of
 state wrong in the model, in the same observation is found; a log start the product shows is compared, a wrong one and one of two missing; and a log start wrong in the model alone (its
 sequence, its change, no change named, none shown) passes the comparison and fails the history's stated fact. The alert of `s100403` is found without its excuse, with another position, and beside another alert.
 A history that states 4 or 6 where the number is 5 is found by the harness for each side, and refused by the model.
-A model made to ask for nothing there, or for 4, and to take the right number, is found by the request made first.
+A model made to ask for nothing there, or for 4, and to take the right number, is found by the request made first (`RegisteredAgainTests`, both).
 For the pruned number of a refusal, `k4-acknowledge` with A's log pruned after its retention run, where 8 are counted: without the allowance it finds that member at step 10 and nothing else, with it it is clean to its end.
 With it these are found, on either side: a refusal where the other registers, another kind of refusal, another number of purges; and a number that the product gives and that differs. A number wrong in the model alone is found by the harness's count, in
 the request made first and in the step's own refusal, also where none was pruned.
+The parting of 105,422 passes the ten observations named and no other: with one alert more at the model's A, `KnownFindingTests` finds it. What it passes over is another value in a line that differs anyway; the instances
+and their modes, and the alerts of A, are stated for each side.
 
 **`i10-no-identifier` and seeded fault I19-I10.** By the rules the seed of a pruned head names the change there, from the exporter's log start, and the exporter put back holds the row of that same change, so
 nothing is concluded and both pulls complete, as before. The model's seeded site shows both log starts (A's stream at 10, B's at 3), and at step 11 they name A's rows. The product's seed still names none, so the fault,
@@ -2628,8 +2643,18 @@ No difference is of another kind. With the allowance the six of the first row ar
 The sample found one fault of the harness's own: at 108,407 a forged change at a sequence far above A's stream, logged there and pruned with the rest, was counted as the last change A had pruned. The request
 made first without the number showed it (the model asked for 3). It is corrected, and the seeds 108,401 and 108,407 are clean since.
 
-*Runs.* The whole fuzzing project passes, 762 tests in 1,365 s. The set of the faults script (281 histories) was clean but for `s100403-written-before-going-back-seeded`, before that had its excuse. I19-I10 was found with its patch in a scratch copy; the other
+**What step 2 has to do**, beside building the rule:
+
+- Take out what the search finds. The allowance of the log starts comes out first, at the start of the work and not at its end (**F5**). In a drawn seed nothing else compares the log starts: with every one the model shows made five too
+  high, three seeds ran clean to the end. In step 1 the facts of two histories hold them, and that is enough; in step 2 the allowance would excuse a product that shows none at one instance, having lost them all.
+- Give the harness's count the order in which the two actions of a race ran, or keep such races out (**F4**). `RegisteredAgain` takes them in the order the race is written in, whichever ran first; with a pull beside
+  a registration the count was wrong in 3 of 8 seeds. The generator draws no such race and no fixed history has one: a race drawn is a write or a pull beside a purge.
+- Give seeded fault I19-I10 a history of its own, or take it out (above).
+
+*Runs.* The whole fuzzing project passed at the end of the step, 762 tests in 1,365 s. The set of the faults script (281 histories) was clean but for `s100403-written-before-going-back-seeded`, before that had its excuse. I19-I10 was found with its patch in a scratch copy; the other
 seeded faults were not run. The 53 seeds took 3,096 s, before the correction of the count; the nine that register again past pruned changes ran again after it, seven of them once more with the allowance as committed (400 s).
+After the three counts were corrected: the eight fixed histories that state a number are clean, with the numbers they had; of the nine seeds eight are clean and compared to the end, and 104,362 stops at step 111 as before
+(488 s); and the whole project passes, 769 tests in 1,452 s.
 
 ## The rules of decision 149
 

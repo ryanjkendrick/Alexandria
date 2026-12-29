@@ -5,7 +5,7 @@ namespace Alexandria.Fuzzing;
 
 /// <summary>
 /// Decision 122, part A, step 1: what is excused while the model is ahead of the product is no wider than it says. Each test alters what one side shows of a history that runs clean.
-/// The tests of an allowance go with it. Taken out by: decision 122, part A, step 2.
+/// The whole class goes with the allowances; what holds the harness's own count of pruned changes is <see cref="RegisteredAgainTests"/>, and stays. Taken out by: decision 122, part A, step 2.
 /// </summary>
 public sealed class LogStartAllowanceTests(ITestOutputHelper output)
 {
@@ -13,13 +13,11 @@ public sealed class LogStartAllowanceTests(ITestOutputHelper output)
 
     private const string Parted = "s100403-written-before-going-back-seeded";
 
-    private const string PastPruned = "c142-retired-instance-pruned-its-own-stream";
-
     private async Task<RunReport> Run(string name, IReadOnlyList<KnownDisagreement> excuses, Implementation side = Implementation.Model,
-        Func<SiteRef, ReplicationState, ReplicationState>? replication = null, Func<SiteRef, SiteReport, SiteReport>? report = null, Func<History, History>? changed = null)
+        Func<SiteRef, ReplicationState, ReplicationState>? replication = null, Func<SiteRef, SiteReport, SiteReport>? report = null)
     {
         var history = FixedSeedRuns.Histories.Single(h => h.Name == name).History;
-        var run = await Oracle.Run(changed is null ? history : changed(history), new OracleOptions
+        var run = await Oracle.Run(history, new OracleOptions
         {
             MaxFindings = 50,
             Excuses = excuses,
@@ -230,52 +228,5 @@ public sealed class LogStartAllowanceTests(ITestOutputHelper output)
         Assert.DoesNotContain(run.Findings, f => f.Comparison == "product-model");
         Assert.Contains(run.Findings, f => f.Step == 10 && f.Signature.StartsWith("Model a refusal of a registration again gives another number", StringComparison.Ordinal));
         Assert.Equal(firstToo, run.Findings.Any(f => f.Step == 10 && f.Signature.StartsWith("Model a registration again without the number of pruned changes is not refused", StringComparison.Ordinal)));
-    }
-
-    /// <summary>
-    /// K-4: a side that asks for nothing, or gives another number, where changes were pruned that the peer may lack would take the right number all the same. It is found by the request made
-    /// first without the number.
-    /// </summary>
-    [Theory]
-    [InlineData(null)]
-    [InlineData(4L)]
-    public async Task A_side_that_asks_for_nothing_or_for_another_number_is_found(long? shown)
-    {
-        var history = FixedSeedRuns.Histories.Single(h => h.Name == PastPruned).History;
-        var run = await Oracle.Run(history, new OracleOptions
-        {
-            MaxFindings = 50,
-            Comparisons = Comparisons.All & ~Comparisons.Ledger,
-            Plant = (implementation, inner) => implementation != Implementation.Model ? inner : new PlantedWorld(inner)
-            {
-                Outcome = (action, result) => action is ConfigurePeer { Action: PeerAction.Register, AcknowledgedPrunedChanges: null } && result is WriteOutcome<PeerResult> { Refusal: { PrunedChanges: 5 } refusal } asked
-                    ? asked with { Refusal = shown is null ? null : refusal with { PrunedChanges = shown } } : result,
-            },
-        });
-        output.WriteLine(run.Summary());
-        var finding = Assert.Single(run.Findings);
-        Assert.StartsWith("Model a registration again without the number of pruned changes is not refused", finding.Signature, StringComparison.Ordinal);
-        Assert.Equal(15, finding.Step);
-    }
-
-    /// <summary>
-    /// K-4: the number of pruned changes a registration again gives is the harness's own. Where a history states another, both the harness says so, for each side, and the side that
-    /// keeps the rule refuses it: a wrong count on either side is a difference in the same way.
-    /// </summary>
-    [Theory]
-    [InlineData(4)]
-    [InlineData(6)]
-    public async Task A_wrong_number_of_pruned_changes_is_found(long number)
-    {
-        var run = await Run(PastPruned, KnownDisagreements.All, changed: history => history with
-        {
-            Steps = [.. history.Steps.Select(s => s is RegisterPeerStep { PrunedChanges: 5 } again ? again with { PrunedChanges = number } : s)],
-        });
-        foreach (var side in new[] { "Product", "Model" })
-        {
-            Assert.Contains(run.Findings, f => f.Comparison == "invariant" && f.Signature.StartsWith(side + " a registration again states another number", StringComparison.Ordinal));
-        }
-
-        Assert.Contains(run.Findings, f => f.Comparison == "product-model" && f.Step == 15 && f.Signature.StartsWith("outcome differs at", StringComparison.Ordinal));
     }
 }

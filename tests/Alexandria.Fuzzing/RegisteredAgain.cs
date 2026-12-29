@@ -78,7 +78,10 @@ public sealed class RegisteredAgain(WorldRun world)
         }
     }
 
-    /// <summary>K-1: "its applied watermark, reported on every pull": the puller acknowledges, where the responder knows it as its site's current instance.</summary>
+    /// <summary>
+    /// K-1: "its applied watermark, reported on every pull": the puller acknowledges, where the responder knows it as its site's current instance, and where it knows none of that site yet:
+    /// "it keeps the report, and counts no acknowledgement from it until the row arrives", which <see cref="Pruned"/> looks at when it is asked.
+    /// </summary>
     private async Task Reported(DeliveryReport exchange)
     {
         if (exchange.Result is ExchangeResult.Unreachable or ExchangeResult.NotRegistered or ExchangeResult.RefusedDeregistered)
@@ -88,9 +91,15 @@ public sealed class RegisteredAgain(WorldRun world)
 
         var puller = await world.Observe.Replication(exchange.Puller);
         var responder = await world.Observe.Replication(exchange.Responder);
-        if (responder.Peers.Any(p => p.Peer == puller.Site)
-            && responder.Incarnations.FirstOrDefault(i => i.Site == puller.Site && i.IsCurrent) is { } current
-            && current.Incarnation == puller.CurrentIncarnation)
+        // P-9: a request refused for the rule version records "nothing else of what it reports"; where the puller refused the answer instead, the responder had recorded the report. The one
+        // result stands for both, and which site refused is told by their versions: the responder did where the puller's lies below its minimum.
+        if (exchange.Result == ExchangeResult.RefusedRuleVersion && puller.Build.Rules.Current < responder.Build.Rules.MinimumCompatible)
+        {
+            return;
+        }
+
+        var current = responder.Incarnations.FirstOrDefault(i => i.Site == puller.Site && i.IsCurrent);
+        if (responder.Peers.Any(p => p.Peer == puller.Site) && (current is null || current.Incarnation == puller.CurrentIncarnation))
         {
             _instances[exchange.Responder] = Of(exchange.Responder) with { AcknowledgedBy = puller.CurrentIncarnation };
         }
@@ -121,7 +130,7 @@ public sealed class RegisteredAgain(WorldRun world)
             && state.Incarnations.Any(i => i.Site == peer.Peer && i.IsCurrent && i.Incarnation == by)
             && (await world.Observe.State(site)).Registers.SiteRows.ContainsKey(peer.Peer);
         var held = (await world.Observe.Log(site)).Changes
-            .Where(c => c.Envelope.Coordinates.Origin == state.Site && c.Disposition is not { Kind: DispositionKind.Rejected })
+            .Where(c => c.Envelope.Coordinates.Origin == state.Site)
             .GroupBy(c => c.Envelope.Coordinates.Stream)
             .ToDictionary(g => g.Key, g => g.Select(c => c.Envelope.Coordinates.Sequence.Value).Order().ToList());
         var own = new OriginStream(state.Site, state.CurrentIncarnation);
@@ -129,7 +138,8 @@ public sealed class RegisteredAgain(WorldRun world)
         foreach (var stream in state.Cursors.Keys.Where(s => s.Site == state.Site).Append(own).Concat(held.Keys).Distinct())
         {
             // K-1: "Pruning takes each stream from its start". Of the stream the instance writes under, the log start is the last it pruned. Of one it does not write under it holds the rows
-            // without a gap up to what it has received: below its lowest row lies the log start, and where it holds none it is all it has received.
+            // without a gap up to what it has received, a rejected change among them (decision 126): below its lowest row lies the log start, and where it holds none it is all it has
+            // received. A forged row above what it has received is no part of the stream.
             long start;
             if (stream == own)
             {

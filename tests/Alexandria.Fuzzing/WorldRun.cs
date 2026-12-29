@@ -445,7 +445,7 @@ public sealed class WorldRun : IAsyncDisposable
         await NoteAcknowledgementOfAnIsolatedLoad(action, result);
 
         // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none. A refusal changes nothing, so the count is still that of the request. Held of the
-        // model alone, since the product gives none yet. Held of both by: decision 122, part A, step 2.
+        // model alone, since the product gives none yet; from then on of both. Taken out by: decision 122, part A, step 2 (the condition on the model).
         if (Implementation == Implementation.Model && action is ConfigurePeer { Action: PeerAction.Register } asked
             && result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged } refused }
             && await RegisteredAgain.Pruned(asked.Site) is var due && (refused.PrunedChanges ?? 0) != due)
@@ -1136,8 +1136,8 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>
     /// K-4: "It is refused until the operator acknowledges that number". A site that counted none would take any number, so a right one given at once would hide it: the same request is made first
     /// without the number, and its refusal has to give the harness's count. A refusal of another kind comes before this one, and says nothing of it. The refused request changes nothing, which the
-    /// comparison holds. It is not a step's: neither the ledger nor what the harness keeps of the world hears of it. Asked of the model alone, since the product has no such rule yet.
-    /// Asked of both by: decision 122, part A, step 2.
+    /// comparison holds. It is not a step's: neither the ledger nor what the harness keeps of the world hears of it. Asked of the model alone, since the product has no such rule yet;
+    /// from then on of both. Taken out by: decision 122, part A, step 2 (the condition on the model).
     /// </summary>
     private async Task<string?> AskedForNothing(ConfigurePeer register, long counted)
     {
