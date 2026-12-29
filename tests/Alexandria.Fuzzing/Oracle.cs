@@ -1939,6 +1939,7 @@ public static partial class Oracle
             var method = typeof(Lockstep).GetMethod(nameof(RaceTyped), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
                 .MakeGenericMethod(WorldRun.ResultType(first.Action!.GetType()), WorldRun.ResultType(second.Action!.GetType()));
             var runs = new List<RaceOutcomeRun>();
+            await world.RegisteredAgain.Before(first.Action, second.Action);
             IEnumerable<(int Repetitions, ulong Seed)> schedule = seeds is null ? [(race.Repetitions, (ulong)race.Seed)] : seeds.Select(s => (1, s));
             foreach (var (repetitions, seed) in schedule)
             {

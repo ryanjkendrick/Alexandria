@@ -2586,8 +2586,8 @@ A request with no number of purges, or a wrong one, at a site that has pruned as
 meets that and was compared no further, so the member is allowed for. The comparison then no longer holds the model's number, and the harness does: in every refusal of the model it has to be the
 harness's count, or none where it counts none (`WorldRun.WrongNumbers`: that it is held of the model alone is taken out by decision 122, part A, step 2).
 
-**Three wrong counts, found by a review of the step and corrected.** In each the model was right by K-4, and the harness would have called the product wrong in step 2. `RegisteredAgainTests` holds six histories whose
-number is counted by hand from the rules; the harness failed three of them before the correction, and the model has the number in each.
+**Three wrong counts, found by a review of the step and corrected.** In each the model was right by K-4, and the harness would have called the product wrong in step 2. `RegisteredAgainTests` holds histories whose
+number is counted by hand from the rules, six of them for these; the harness failed three of the six before the correction, and the model has the number in each.
 
 | History | Number | The harness before | Why |
 |---|---|---|---|
@@ -2597,6 +2597,33 @@ number is counted by hand from the rules; the harness failed three of them befor
 | a request refused for the rule version reports nothing | 8 | 1 | P-9: nothing else of what the request reports is recorded, so the peer's new instance has acknowledged none of A's 7 changes and the deregistration |
 | an answer refused for the rule version leaves the report | 1 | 1 | P-9: here the puller refuses, and the responder has recorded the report. The result of the exchange is the same as in the row above; the versions of the two instances tell which refused |
 | a rejected change that is the lowest held of a retired stream | 3 | 4 | decision 126, C-167: the rejected change belongs to the stream and is still held. Pruned are the one before it that the peer has not acknowledged, and the 2 of the adoption |
+
+**A fourth, found by a survey of 600 seeds** (107,801 to 108,400), in four of them. K-1 has a watermark "reported on every pull", and a restore, a seed and an enabling replay by pulls of their own, which their report does not
+name. The harness heard only of the pulls that are steps, so the acknowledgement stayed with the peer's instance before, which is no longer the current one and counts for nothing. Most histories pull or settle after a
+restore, which hides it.
+
+| Seed | The history before the registration | By K-4, and the model | The harness before |
+|---|---|---|---|
+| 107,949 (step 73) | B pruned 1 to 3 of its stream (10). A was restored and replayed (68): its new instance reported 3. B deregistered A (70) and pruned nothing more | none | 3 |
+| 108,031 (67) | B was restored and replayed (58): its new instance reported 37 of A's stream. A deregistered B (60), wrote 38 to 40 and pruned all 40 (66) | 3 | 40 |
+| 108,109 (the convergence point, 136) | B pruned 1 to 18 of its stream (31). A was restored and replayed twice (121, 123): its last instance reported 25. B deregistered A (126) | none | 18 |
+| 108,226 (the convergence point, 132) | A, a seed, holds none of its retired stream and starts it at 6. B was restored and began its replay (79): its new instance reported 6. A deregistered B (130) | none | 6 |
+
+What differed besides at each of those steps followed from the wrong number. Where the model counts none, the request made first without a number registered the peer there, and the step's own was then refused as invalid; at 108,031 the
+model refused the 40. The product takes any number yet.
+
+The harness now looks, after each of those three actions, at what the instances of the peer show: one that has learnt of the new incarnation in the action, or whose row of the peer shows another acknowledgement than before, has
+been reported to. A call for the incarnations alone, that of a load or a completion, changes neither, and reports nothing. Six histories more in `RegisteredAgainTests`:
+
+| History | Number | The harness before |
+|---|---|---|
+| a restore that replays has reported; a seed that replays has reported; a restore enabled later has reported | 2, 2, 2 | 9, 9, 9 |
+| a restore that has reported to a site without the row, which comes afterwards | 1 | 8 |
+| a restore that only asks has not reported (stopped before its replay, then completed) | 2 | 2 |
+| an enabling that pulls nothing reports nothing | 8 | 8 |
+
+One case is still not told: at a site without the row of the peer's site, two restores of the peer from one backup, each reporting the same watermarks by its replay alone, and the row coming then by a pull of the site's own. The
+site shows nothing of the second report, so the harness leaves the acknowledgement with the first and counts too many. No seed has shown it.
 
 **The registrations again past pruned changes in the fixed set**, eleven, and one in `PlantTests`. No core seed has one.
 
@@ -2655,6 +2682,7 @@ made first without the number showed it (the model asked for 3). It is corrected
 seeded faults were not run. The 53 seeds took 3,096 s, before the correction of the count; the nine that register again past pruned changes ran again after it, seven of them once more with the allowance as committed (400 s).
 After the three counts were corrected: the eight fixed histories that state a number are clean, with the numbers they had; of the nine seeds eight are clean and compared to the end, and 104,362 stops at step 111 as before
 (488 s); and the whole project passes, 769 tests in 1,452 s.
+After the fourth: its four seeds are clean and compared to the end, the nine are as before (the thirteen in 628 s), and the whole project passes, 775 tests in 1,293 s.
 
 ## The rules of decision 149
 

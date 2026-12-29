@@ -15,6 +15,9 @@ public sealed class RegisteredAgain(WorldRun world)
     private readonly Dictionary<SiteRef, Kept> _instances = [];
     private readonly Dictionary<BackupRef, Kept> _backups = [];
 
+    /// <summary>What each instance showed of its peer before the action under way, where that is one whose own pulls are not reported.</summary>
+    private readonly Dictionary<SiteRef, (IncarnationId? Current, ValueMap<OriginStream, Sequence>? Acknowledged)> _before = [];
+
     /// <summary>What an instance's database holds that the contract does not show, and a backup of it holds too.</summary>
     private sealed record Kept
     {
@@ -29,6 +32,26 @@ public sealed class RegisteredAgain(WorldRun world)
     }
 
     private Kept Of(SiteRef site) => _instances.GetValueOrDefault(site) ?? new Kept();
+
+    /// <summary>
+    /// Before an action, or the two of a race: what the instances show of their peer, where the action replays by pulls of its own (a restore, a seed, an enabling). Its report does not name
+    /// those pulls. A completion only calls, and what it leaves to replay is pulled by steps.
+    /// </summary>
+    public async Task Before(params SimulationAction[] actions)
+    {
+        _before.Clear();
+        if (actions.Any(a => a is RestoreBackup or SeedSite or EnableReplication))
+        {
+            foreach (var site in world.Sim.Sites)
+            {
+                var state = await world.Observe.Replication(site);
+                _before[site] = (CurrentOther(state), state.Peers.FirstOrDefault()?.AcknowledgedWatermarks);
+            }
+        }
+    }
+
+    /// <summary>The incarnation of the peer's site that is current as the site knows it; none where it holds no row of that site.</summary>
+    private static IncarnationId? CurrentOther(ReplicationState state) => state.Incarnations.FirstOrDefault(i => i.Site != state.Site && i.IsCurrent)?.Incarnation;
 
     /// <summary>After an action: what it changed of the above.</summary>
     public async Task After(SimulationAction action, object? outcome)
@@ -75,6 +98,31 @@ public sealed class RegisteredAgain(WorldRun world)
         foreach (var exchange in outcome switch { DeliveryReport one => [one], ValueList<DeliveryReport> several => several, _ => (IEnumerable<DeliveryReport>)[] })
         {
             await Reported(exchange);
+        }
+
+        if (action is RestoreBackup or SeedSite or EnableReplication && outcome is RestoreReport replay)
+        {
+            await ReportedInAReplay(replay.Instance);
+        }
+    }
+
+    /// <summary>
+    /// K-1, for the pulls a restore, a seed or an enabling made itself (seeds 107,949, 108,031, 108,109 and 108,226): the instance has reported to each instance of the peer that has learnt of
+    /// its incarnation in the action, which only a request of its own tells it there, or whose row of the peer shows another acknowledgement than before. Where neither has changed, it has
+    /// asked at most for the incarnations, and that call reports nothing.
+    /// </summary>
+    private async Task ReportedInAReplay(SiteRef puller)
+    {
+        var by = (await world.Observe.Replication(puller)).CurrentIncarnation;
+        foreach (var (site, before) in _before.Where(b => b.Key.Name != puller.Name))
+        {
+            var state = await world.Observe.Replication(site);
+            var current = CurrentOther(state);
+            if (state.Peers.FirstOrDefault() is { } peer && (current is null || current == by)
+                && (current != before.Current || (before.Acknowledged is { } acknowledged && !acknowledged.Equals(peer.AcknowledgedWatermarks))))
+            {
+                _instances[site] = Of(site) with { AcknowledgedBy = by };
+            }
         }
     }
 

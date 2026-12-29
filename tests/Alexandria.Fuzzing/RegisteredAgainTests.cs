@@ -114,6 +114,95 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
             // The project, and the 2 of the adoption.
             new RegisterPeerStep(14, "A#2", "B", "None") { PrunedChanges = 3 },
         ])),
+
+        // K-1: a watermark is "reported on every pull", and a restore replays by pulls, which are no steps of the history. B#2 is restored from a backup with A's 7 changes of its start: its replay
+        // reports them, as B's current instance, and brings it the label, A's 8th (3), which it reports to nobody.
+        ["a restore that replays has reported"] = (20, new History(4UL, true,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new CreateLabelStep(3, "A", "l3", "not acknowledged"),
+            new RestoreBackupStep(4, "b2", true, false, true, false, null),
+            new ConfigurePeerStep(17, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(18, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(19, "A", SiteJob.ChangeLogPruning),
+            // The label and the deregistration.
+            new RegisterPeerStep(20, "A", "B", "None") { PrunedChanges = 2 },
+        ])),
+
+        // The same of a seed, exported before the label is written.
+        ["a seed that replays has reported"] = (20, new History(5UL, true,
+        [
+            new SettleStep(1, 20),
+            new ExportSeedStep(2, "A", "e2"),
+            new CreateLabelStep(3, "A", "l3", "not acknowledged"),
+            new SeedSiteStep(4, "e2", "B", false, null),
+            new ConfigurePeerStep(17, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(18, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(19, "A", SiteJob.ChangeLogPruning),
+            // The label and the deregistration.
+            new RegisterPeerStep(20, "A", "B", "None") { PrunedChanges = 2 },
+        ])),
+
+        // The same of an isolated restore, which replays once it is enabled.
+        ["a restore enabled later has reported"] = (20, new History(6UL, true,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new CreateLabelStep(3, "A", "l3", "not acknowledged"),
+            new RestoreBackupStep(4, "b2", false, false, true, false, null),
+            new EnableReplicationStep(5, "B#2", false),
+            new ConfigurePeerStep(17, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(18, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(19, "A", SiteJob.ChangeLogPruning),
+            // The label and the deregistration.
+            new RegisterPeerStep(20, "A", "B", "None") { PrunedChanges = 2 },
+        ])),
+
+        // A restore stopped before its replay, and its completion, ask A for its incarnations and pull nothing: a call reports no watermark. A knows B#1 as B's current instance still, and its
+        // acknowledgement of the 7 counts.
+        ["a restore that only asks has not reported"] = (20, new History(7UL, true,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new CreateLabelStep(3, "A", "l3", "not acknowledged"),
+            new RestoreBackupStep(4, "b2", true, true, true, false, null),
+            new CompleteRestoreStep(5, "B#2"),
+            new ConfigurePeerStep(17, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(18, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(19, "A", SiteJob.ChangeLogPruning),
+            // The label and the deregistration.
+            new RegisterPeerStep(20, "A", "B", "None") { PrunedChanges = 2 },
+        ])),
+
+        // B#2 opened degraded, out of A's reach. A learns of it by a pull of its own (6), so that B#1's acknowledgement counts for nothing. B#2 is open and has nothing to enable (7).
+        ["an enabling that pulls nothing reports nothing"] = (20, new History(8UL, true,
+        [
+            .. LearnsOfANewIncarnation(),
+            new EnableReplicationStep(7, "B#2", false),
+            new ConfigurePeerStep(17, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(18, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(19, "A", SiteJob.ChangeLogPruning),
+            // A's 7 changes of its start and the deregistration.
+            new RegisterPeerStep(20, "A", "B", "None") { PrunedChanges = 8 },
+        ])),
+
+        // K-1, the row coming after the report, with a restore: A holds no row of B's site when B#2's replay reports to it (11), and gets it by its own pull (4), with B#2 as B's current instance.
+        ["a restore that has reported to a site without the row"] = (20, new History(9UL, true,
+        [
+            new ConfigurePeerStep(1, "A", "B", PeerAction.Register),
+            Pull(2, "B", "A"),
+            Pull(3, "B", "A"),
+            new TakeBackupStep(10, "B", "b10"),
+            new RestoreBackupStep(11, "b10", true, false, true, false, null),
+            Pull(4, "A", "B#2"),
+            new ConfigurePeerStep(17, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(18, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(19, "A", SiteJob.ChangeLogPruning),
+            // The deregistration.
+            new RegisterPeerStep(20, "A", "B", "None") { PrunedChanges = 1 },
+        ])
+        { Unregistered = true }),
     };
 
     /// <summary>A registration again past 5 pruned changes, at step 15.</summary>

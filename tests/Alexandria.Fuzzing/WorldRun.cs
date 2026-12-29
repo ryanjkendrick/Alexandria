@@ -397,6 +397,7 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>Performs a contract action whatever its result type.</summary>
     public async Task<object?> Perform(SimulationAction action)
     {
+        await RegisteredAgain.Before(action);
         var resultType = ResultType(action.GetType());
         var method = typeof(WorldRun).GetMethod(nameof(Act), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .MakeGenericMethod(resultType);
