@@ -164,7 +164,7 @@ What is left out, and why. None was added to make a run pass; each is listed her
 - The known disagreements in `KnownDisagreements.cs`, each cancelling only lines of the exact shape it
   was reduced to (round three: F47 only; rounds four and five: none; round six: the eleven of "Named
   excuses" below, the lead's worklist, each to come out when its fix lands; phase 1A: four, while P1A-1 was built;
-  none stands now).
+  decision 122: two, while its part A is built, see "Decision 122, part A, step 1").
 - F104 and F105, left out of histories rather than excused, because each changes what the worlds hold
   afterwards: a publication of embeddings that would write no vector (another text, a source not
   current and live, a generation whose vectors in the space the site holds; decision 52 has both refuse
@@ -746,7 +746,7 @@ mode and its `GoneBack` alert. Each has a planted test (`PlantTests`).
 | `f159-fenced-then-gone-back` (7007, 12) | finding 159 with no planted fault: B, fenced by its own restore beside, is put back; both `SelfFenced` and `GoneBack` stand (steps 9, 11) |
 | `k4-acknowledge` (7008, 14) | retention purges one entity after B is deregistered; registering B with no number, one too high and one too low is refused `Unacknowledged (1 purged)`; the exact one registers it (steps 9 to 13) |
 | `k4-restore-registers` (7009, 13) | a restore that rejoins degraded with no row for its peer registers it at the peer's first answer (step 8); a second such restore, whose wait an operator ends by registering the peer by hand (step 11) |
-| `i10-no-identifier` (7010, 13) | B seeded from A after A pruned its head, so B holds no identifier for A's last change; A put back to a backup of that state: nothing is concluded, and both pulls complete (steps 11, 12) |
+| `i10-no-identifier` (7010, 13) | B seeded from A after A pruned its head, so B holds no identifier for A's last change; A put back to a backup of that state: nothing is concluded, and both pulls complete (steps 11, 12). Since decision 122 the model's seed names that change from A's log start, and the product's names none until step 2 of part A |
 
 The ledger's name `written after going back` is reached by the I-10 histories (14 there), and its floor raised from 0.
 
@@ -1892,6 +1892,7 @@ rule is corrected.
   writer shows its GoneBack alert; without that alert it stays a finding.
 - D: to be closed by a change of the rule, in a decision of its own: a site keeps the identifier of the last change it pruned from
   its own stream. 104,362 stays found until then, and has no name in the ledger or in the comparison of the sites.
+  (The model has the rule since decision 122; the product follows in step 2 of its part A.)
 - E, F and G: accepted as corrected. F and G add operator steps to the convergence point.
 - T-5, met in G: a site that accepted its time on a slow clock stops when the clock is corrected, and stays stopped until a reboot.
   Recorded as a question; nothing changes.
@@ -2549,6 +2550,87 @@ of the 36 long seeds has both in one pull.
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
 
+## Decision 122, part A, step 1: the model ahead of the product
+
+The model has the whole of part A; the product ignores the number of pruned changes, shows no log start and has none of the rule. The product
+follows in step 2. Until then the search goes on with the allowances below. Every one of them, in the code and here, says "Taken out by: decision 122, part A, step 2".
+
+**What is allowed for, by name.**
+
+| Name | What it allows | Where | Case | Taken out by |
+|---|---|---|---|---|
+| `D122A-log-starts-the-product-does-not-write-yet` (`KnownDisagreements.LogStartsOfTheModelAlone`) | the lines of `Replication.LogStarts` that the model shows, at an instance where the product shows none at all | every run | K-1 | decision 122, part A, step 2 |
+| `D122A-pruned-changes-the-product-does-not-give-yet` (`KnownDisagreements.PrunedChangesOfTheModelAlone`) | the member `outcome.Refusal.PrunedChanges` of a refusal, only a null of the product's paired with one number of the model's | every run, not in a race | C-165 | decision 122, part A, step 2 |
+| `D122A-s100403-stream-parted-at-a-log-start` (`Expectation.Ahead`) | the one alert of a parted stream, as it stands, at an instance where the product's report has no alert | `s100403-written-before-going-back-seeded` alone, in the suite and in the faults script | C-140, by the log start of the instance seeded in the lost one's place | decision 122, part A, step 2 |
+| `s105422-two-histories-joined-past-a-pruned-stream` (`KnownFindingTests`, `Parting`) | the model stops as gone back at step 61 and is replaced; the product goes on, and has the two findings it had | that history alone | C-195 | decision 122, part A, step 2: it is then clean and belongs in the fixed set |
+| `i10-no-identifier` (`Expectation.Ahead`) | nothing: its facts of the log starts are stated for each side | that history alone | C-158, that a seed names the change | decision 122, part A, step 2: one text for both |
+| `LogStartAllowanceTests` | nothing: they hold the first three to what they say | | | the tests of an allowance go with it; the one of a wrong number stays |
+
+What a side does because of a log start is excused nowhere else: a stop, a refusal or an alert of the model alone is a finding, in a drawn seed too. The third row is not of that kind: both sides refuse, for
+the purges, and the model says one thing more.
+
+**The number a registration again gives** (K-4, decisions 122 and 152). `RegisteredAgain` counts it for each world from the words of the rule: of each stream of the site's own that it does not
+write under, the changes below the lowest row it holds, or all it has received where it holds none; of the one it writes under, those it pruned; each above what the peer's row says it acknowledged; that acknowledgement counts only where the instance that gave it
+is still the peer's current one as the site knows it, and where the site holds the row of the peer's site. What no instance shows, the harness keeps itself: which instance of the peer gave
+the last report, the last change pruned of the stream the site writes under, and the entities retention purged since the deregistration; a backup carries the three with it. It reads neither the
+number a refusal gives nor the log starts. A side that counts another number refuses what it is given, and one that asks where the harness counts none refuses too: a difference where the other side registers, and where both refuse
+alike, the sites are left apart at a convergence point. A side that counts none would take any number, so a right one alone would hide it: wherever the harness counts one, the same request is
+made first without it, outside the history, and has to be refused with that very count. In step 1 the product passes the number over, so nothing is excused for it, and the first request is made
+of the model alone; it is made of both from step 2 on (`WorldRun.AskedForNothing`, "Asked of both by: decision 122, part A, step 2").
+Every registration again gives it, by `ConfigurePeerStep`, by `RegisterPeerStep` whatever its word for the purges, and at the convergence point, which gives the number of purges with it where both are asked.
+A history built by hand states its number as a literal (`PrunedChanges`) with the reason; a literal that is not the count is a finding, and a fixed history that meets a number without
+stating it fails (`Expectation.PastPruned`). No weight of the generator changed, and every seed draws what it drew.
+
+A request with no number of purges, or a wrong one, at a site that has pruned as well is refused by both sides, and the model's refusal gives both numbers and the product's one (C-165). About one long seed in eight
+meets that and was compared no further, so the member is allowed for. The comparison then no longer holds the model's number, and the harness does: in every refusal of the model it has to be the
+harness's count, or none where it counts none (`WorldRun.WrongNumbers`, "Held of both by: decision 122, part A, step 2").
+
+**The registrations again past pruned changes in the fixed set**, eleven, and one in `PlantTests`. No core seed has one.
+
+| History | Step | Number | Why |
+|---|---|---|---|
+| `m73` | 43 | 10 | B never pulled: A's 7 changes of its start, the deregistration, and the 2 of the first restore |
+| `c142-retired-instance-pruned-its-own-stream` | 15 | 5 | A acknowledged 3 of B's first stream, not the deregistration; and none of the 4 the restored instance pruned |
+| `s101596-lost-at-a-put-back-not-pruned` | 11 | 1 | the deregistration |
+| `d142-the-alert-ended-by-an-enabling-refused-at-pruned-history` | 8 | 1 | the deregistration |
+| `k1-holder-pruned-past-the-cursor`, `s100477-no-seed-from-an-instance-at-pruned-history` | the convergence point | 4 | A never pulled: B's 3 changes of its start and the deregistration |
+| `s101245-no-current-instance-left-to-f8-skew` | the convergence point | 1 | the deregistration |
+| `s103347-pruned-history-at-the-current-not-the-newest` | the convergence point, four times | 4 | as `k1-holder-pruned-past-the-cursor` |
+| `SeedBesideARetiredNewest` (`PlantTests`) | 25 | 10 | as `m73` |
+
+**No wider than they say** (`LogStartAllowanceTests`). Without the first allowance `i10-no-identifier` finds the log starts and nothing else. With it: a cursor wrong on either side, or a peer's
+state wrong in the model, in the same observation is found; a log start the product shows is compared, a wrong one and one of two missing; and a log start wrong in the model alone (its
+sequence, its change, no change named, none shown) passes the comparison and fails the history's stated fact. The alert of `s100403` is found without its excuse, with another position, and beside another alert.
+A history that states 4 or 6 where the number is 5 is found by the harness for each side, and refused by the model.
+A model made to ask for nothing there, or for 4, and to take the right number, is found by the request made first.
+For the pruned number of a refusal, `k4-acknowledge` with A's log pruned after its retention run, where 8 are counted: without the allowance it finds that member at step 10 and nothing else, with it it is clean to its end.
+With it these are found, on either side: a refusal where the other registers, another kind of refusal, another number of purges; and a number that the product gives and that differs. A number wrong in the model alone is found by the harness's count, in
+the request made first and in the step's own refusal, also where none was pruned.
+
+**`i10-no-identifier` and seeded fault I19-I10.** By the rules the seed of a pruned head names the change there, from the exporter's log start, and the exporter put back holds the row of that same change, so
+nothing is concluded and both pulls complete, as before. The model's seeded site shows both log starts (A's stream at 10, B's at 3), and at step 11 they name A's rows. The product's seed still names none, so the fault,
+which takes a row for another change where none is named, is found there as before: step 11, "outcome differs at exchange", its patch and its line unchanged. After step 2 no seed of this history names
+none, so it finds the fault no longer; the fault then needs a history of its own or goes.
+
+**A sample of drawn seeds**: the 51 long seeds of the rounds before (107,315 to 107,330; eleven of 107,801 to 108,365; 108,401 to 108,412; 109,001 to 109,012, with the fields of P1A-1), kept so that what is new in it is this step's,
+and 104,362 and 105,422 in full. Nine of the 53 register a peer again past pruned changes, all by a step and none at a convergence point: 104,362, 107,324, 107,326, 108,057, 108,064, 108,324, 108,401, 108,407 and 109,007.
+Before the pruned number of a refusal was allowed for, 44 were clean and compared to the end, and nine stopped comparing where the model does what part A asks:
+
+| Seed | The model | The product | Case |
+|---|---|---|---|
+| 107,324 (step 22), 107,326 (84), 108,057 (142), 108,064 (118), 108,324 (45), 109,007 (89) | a refusal for the purges gives the number of pruned changes too | it gives the purges alone | C-165 |
+| 104,362 (108, then 111) | the same; then A stops as gone back | the purges alone; A goes on | C-165, then C-152 |
+| 105,422 (61) | A stops as gone back and is replaced | A goes on, and the sites differ at rest | C-195 |
+| 108,408 (166) | A, which has registered B again, takes nothing of its own site's newer stream from an older instance of B before B's current one has reported | A takes it | C-164 |
+
+No difference is of another kind. With the allowance the six of the first row are clean and compared to the end, and 104,362 stops at step 111, where A stops as gone back (C-152). So 50 of the 53 are clean, and three stop, at C-152, C-164 and C-195.
+
+The sample found one fault of the harness's own: at 108,407 a forged change at a sequence far above A's stream, logged there and pruned with the rest, was counted as the last change A had pruned. The request
+made first without the number showed it (the model asked for 3). It is corrected, and the seeds 108,401 and 108,407 are clean since.
+
+*Runs.* The whole fuzzing project passes, 762 tests in 1,365 s. The set of the faults script (281 histories) was clean but for `s100403-written-before-going-back-seeded`, before that had its excuse. I19-I10 was found with its patch in a scratch copy; the other
+seeded faults were not run. The 53 seeds took 3,096 s, before the correction of the count; the nine that register again past pruned changes ran again after it, seven of them once more with the allowance as committed (400 s).
+
 ## The rules of decision 149
 
 The model, the product and the simulator each changed for one of its three rulings. Nothing is allowed for: the fixed set as it was is clean on the three together, and compared to its end.
@@ -3084,8 +3166,8 @@ the end. Of the 599 above, 105,422 was one such: it ends at step 96 of 126 with 
 change at 7. A is put back to its backup and creates a group, its change 7 again. 91 days pass and A prunes its log: it has no
 peer registered, so age alone counts (K-4), and row 7 goes. A then registers B. B asks from 7, A holds no row there and concludes
 nothing (I-10), and B takes change 8. B keeps the label, A the group, and no alert says so. By decision 122 A's log start keeps the
-identifier of the last pruned change, which is not the one B names, so A would stop as gone back. That is read from the rule, not
-run: neither side has it yet. C-152 and C-158 are the nearest cases; neither has a seed exported before the exporter is put back.
+identifier of the last pruned change, which is not the one B names, so A would stop as gone back. That was read from the rule, not
+run: neither side had it yet, and no case had a seed exported before the exporter is put back. It is C-195 now, and the model stops there ("Decision 122, part A, step 1").
 
 *105,131.* A directory group and a directory user with one external identifier derive one principal (N-2), which stays a group. The
 history then sets its credential. A local group shows the same in two steps. It is not the case of no name over no name (decision

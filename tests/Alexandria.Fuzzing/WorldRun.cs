@@ -47,6 +47,7 @@ public sealed class WorldRun : IAsyncDisposable
     {
         Implementation = implementation;
         Sim = simulation;
+        RegisteredAgain = new RegisteredAgain(this);
     }
 
     public Implementation Implementation { get; }
@@ -440,7 +441,17 @@ public sealed class WorldRun : IAsyncDisposable
         }
 
         NoteLineage(action, result);
+        await RegisteredAgain.After(action, result);
         await NoteAcknowledgementOfAnIsolatedLoad(action, result);
+
+        // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none. A refusal changes nothing, so the count is still that of the request. Held of the
+        // model alone, since the product gives none yet. Held of both by: decision 122, part A, step 2.
+        if (Implementation == Implementation.Model && action is ConfigurePeer { Action: PeerAction.Register } asked
+            && result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged } refused }
+            && await RegisteredAgain.Pruned(asked.Site) is var due && (refused.PrunedChanges ?? 0) != due)
+        {
+            WrongNumbers.Add(string.Create(CultureInfo.InvariantCulture, $"refused with {refused.PrunedChanges?.ToString(CultureInfo.InvariantCulture) ?? "no number"}, where {due} are counted"));
+        }
 
         // K-4 (P1A-0): the number of purges an instance gave in refusing, the last time it was asked, to register a peer
         // again, for the step that acknowledges it (RegisterPeerStep); any other answer leaves no number to give.
@@ -999,7 +1010,13 @@ public sealed class WorldRun : IAsyncDisposable
             return Built.Skip("unresolved reference");
         }
 
-        return await Guard(action) is { } why ? Built.Skip(why) : Built.Of(action);
+        if (await Guard(action) is { } why)
+        {
+            return Built.Skip(why);
+        }
+
+        return Built.Of(action is ConfigurePeer { Action: PeerAction.Register } register
+            ? await WithPrunedChanges(register, step.Id, (step as ConfigurePeerStep)?.PrunedChanges ?? (step as RegisterPeerStep)?.PrunedChanges) : action);
     }
 
     /// <summary>
@@ -1084,6 +1101,56 @@ public sealed class WorldRun : IAsyncDisposable
         }
 
         return state.Cursors.TryGetValue(stream, out var cursor) && cursor.Received >= original.Coordinates.Sequence;
+    }
+
+    /// <summary>The convergence point under way.</summary>
+    public int ConvergingAt { get; set; }
+
+    /// <summary>What registering a peer again has to acknowledge, by the harness's own count (K-4).</summary>
+    public RegisteredAgain RegisteredAgain { get; }
+
+    /// <summary>
+    /// A registration again past pruned changes: its step (a convergence point's own among them), the number counted, the one the history states, and what is wrong, if anything, with the
+    /// answer to the same request made first without the number.
+    /// </summary>
+    public sealed record PastPruned(int Step, long Counted, long? Stated, string? Unasked = null);
+
+    /// <summary>The registrations again of this world that had changes to acknowledge, in the order they were asked. The oracle reads and clears them after each step.</summary>
+    public List<PastPruned> RegisteredPastPruned { get; } = [];
+
+    /// <summary>The refusals of a registration again whose number of pruned changes is not the harness's count. The oracle reads and clears them after each step.</summary>
+    public List<string> WrongNumbers { get; } = [];
+
+    /// <summary>The registration with the number of changes pruned that the peer may lack: the one stated, or else the one counted (<see cref="RegisteredAgain"/>).</summary>
+    public async Task<ConfigurePeer> WithPrunedChanges(ConfigurePeer register, int step, long? stated)
+    {
+        var counted = await RegisteredAgain.Pruned(register.Site);
+        if (counted > 0 || stated is not null)
+        {
+            RegisteredPastPruned.Add(new PastPruned(step, counted, stated, counted > 0 ? await AskedForNothing(register, counted) : null));
+        }
+
+        return register with { AcknowledgedPrunedChanges = stated ?? (counted > 0 ? counted : null) };
+    }
+
+    /// <summary>
+    /// K-4: "It is refused until the operator acknowledges that number". A site that counted none would take any number, so a right one given at once would hide it: the same request is made first
+    /// without the number, and its refusal has to give the harness's count. A refusal of another kind comes before this one, and says nothing of it. The refused request changes nothing, which the
+    /// comparison holds. It is not a step's: neither the ledger nor what the harness keeps of the world hears of it. Asked of the model alone, since the product has no such rule yet.
+    /// Asked of both by: decision 122, part A, step 2.
+    /// </summary>
+    private async Task<string?> AskedForNothing(ConfigurePeer register, long counted)
+    {
+        if (Implementation != Implementation.Model)
+        {
+            return null;
+        }
+
+        var refusal = (await Sim.Act(register with { AcknowledgedPrunedChanges = null })).Refusal;
+        return refusal is null ? string.Create(CultureInfo.InvariantCulture, $"registered, where {counted} are counted")
+            : refusal.Kind == RefusalKind.Unacknowledged && refusal.PrunedChanges != counted
+                ? string.Create(CultureInfo.InvariantCulture, $"refused with {refusal.PrunedChanges?.ToString(CultureInfo.InvariantCulture) ?? "no number"}, where {counted} are counted")
+            : null;
     }
 
     private ConfigurePeer? RegisterOf(RegisterPeerStep step, SiteRef site, SiteRef peer, ref string? missing)
