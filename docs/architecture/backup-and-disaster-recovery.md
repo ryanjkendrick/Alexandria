@@ -484,6 +484,10 @@ A virtual machine reverted or a database file copied back goes on under its old 
 next exchange with the peer shows it, and the site stops for good with an alert that names the peer
 (rule I-10). What it wrote since it was put back is copied out by hand, since the site can still be
 read, and then the site is seeded from the peer or restored from a backup from before it went back.
+Where the peer shows pruned history of this site as well, it never received what the site had
+pruned, and a seed from it would not bring that back. The site is then restored from such a backup,
+if there is one, what the peer alone holds is copied out by hand, and the peer is seeded from the
+site.
 
 While the site is stopped it cannot write. Nor can a peer that asked it while it had that peer
 deregistered: the peer is fenced by the refusal, and only a completed exchange lifts the fence (rule

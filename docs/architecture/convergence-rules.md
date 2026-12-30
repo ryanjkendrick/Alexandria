@@ -412,87 +412,88 @@ the backup holds; at a seed, the sequence of that stream the seed holds. The fen
 incarnation is the highest sequence known (the loaded rows' own, the peer's head and its fence). The
 high-water mark the replay drains to is the highest sequence a holder in reach has received: what
 the loaded rows hold and the head the peer reports. An instance that the site knows to be an older
-one of its peer is no such holder for a restore (I-6). A fence bounds what is admitted and never the
-mark: what lies between the peer's head and a fence was never reported before its instance was lost
-(I-8), and a mark set there could never be reached. Fence and mark are kept apart from the cursor,
-so that a stream the peer holds further than the loaded rows is pulled from the cursor before the
-site opens. A mark is reached when the stream's applied watermark (D-5) reaches it. A seed opens
-short of a mark in one case. It has received every stream to its mark; and every change at or below
-a mark that it holds in the buffer, an embedding set waiting under step 9 of D-4 apart, which holds
-no watermark (D-5), waits for a missing dependency, for no entity that a buffered purge names
-(D-10), and is one that the exporter's current incarnation said, in the report the marks were taken
-from or a later one, that it holds in the buffer for a missing dependency as well (I-10). No seed
-from that exporter brings what such a change waits for, and waiting would keep the site closed for
-nothing. The seed then opens, and not degraded: its marks and watermarks stay as they are, and the
-changes stay in the buffer. One change at or below a mark that waits for anything else (clock skew,
-an unknown version, a purge that itself waits), or that the exporter does not name, keeps the seed
-in replay. A restore that is not a seed never opens so: it is reported and seeded (D-10). A
-responder serves every stream it holds, whoever its origin: that is what makes a site's own retired
-streams reachable. A puller takes the streams a responder reports in ascending order of site
-identifier, then of incarnation identifier, each to its extent, and a restore's replay takes them in
-the same order: what a change finds when it joins depends on the order, so the order is fixed. It
-serves a stream only from where it holds it without a gap (K-1): a request from below its lowest row
-is answered with nothing, and the handshake reports where each stream is served from, so that a
-puller which needs what was pruned learns it from the pruned-history check and is never sent changes
-across a gap. A request says the same of its sender, and the report counts wherever it arrived
-(K-1): a responder that needs what its puller has pruned learns it from the puller's request, and
-need not wait until a pull of its own is answered. What a site needs is judged against what it holds
-when it is asked, not against what it held when the report arrived: once it has received those
-changes, from whichever instance served them and whether or not that instance's answer is credited
-to the peer, it needs them no longer, and its alert of pruned history ends. Nor does it need what it
-would not admit: of a retired incarnation's stream it needs nothing above the fence it knows when it
-is asked (I-2), whatever head the report gives, and the need begins when that fence rises. In the
-check of a restore or a seed that follows here, the fence of a stream, of whatever site, counts as
-no lower than the head that the report gives. A handshake has merged the report before the check
-(I-3, I-5). The answer to a completion's call moves no fence of the site's own incarnations, but for
-a fresh adoption made on it (I-5). The mark is taken from such a head all the same, in that answer
-or an earlier one, and the next exchange raises the fence to it: a site that learns that an
-incarnation is retired sets the fence no lower than what it has received (I-3). So the fence spares
-a restore nothing up to its mark. A restore whose peer has pruned, since the check at its adoption,
-what its replay still needs stops at that check and is seeded; it does not replay for good. The
-check is made at every handshake, and on the answer to a completion's call, also where that finds a
-mark standing (I-6). The restore stops at the handshake or the answer that shows it, not when it is
-next completed. It stops only for what its replay still needs: a stream of which it has not yet
-received the changes up to its mark, or any stream while the mark is pending; what the peer has
-pruned above the mark stops nothing, also while a change at or below the mark still waits in the
-buffer: the site holds that change and needs nobody to serve it, though the mark may not be reached,
-nor the restore open, before it leaves the buffer. Nor, at the adoption or in the replay, does what
-an older instance of the peer has pruned of a stream it is not asked for (I-10), nor, at a restore,
-what it has pruned of any stream: the peer's current incarnation may serve it, and shows it itself
-where it cannot. While only such an instance answers, the restore waits as for a peer out of reach.
-A restore that holds no row yet of its peer's site knows an older instance for this check and for
-whether its peer is out of reach (I-6), and for nothing else: its answer still gives the mark (K-1).
-It knows it by the reports that the site has kept and that instance's answer, merged in their order
-(I-5), where they show its incarnation retired or another that wins over it. An enabling knows none
-so: where the check refuses it, the site stays open isolated and may be enabled again. A seed is
-stopped by what an older instance has pruned of a stream that it is asked for: the site has written
-nothing since that would be lost, and another seed is the remedy. A seed is checked at its
-handshakes alone: where the answer to its load's call shows already that its exporter has pruned
-what it needs, it adopts all the same. A completion asks nobody once the seed has adopted, and
-answers that it replays until a handshake shows it. Nor does the answer to a call that finds the
-seed adopted meanwhile (I-6) stop it for what the exporter has pruned. The peer's part of a mark is
-what the peer's current incarnation reports, and it falls with that report: where the peer reports
-less of any stream than the mark asks for, its own current one included, or no longer reports a
-stream at all, that part is what it now reports. The peer was seeded since, or was put back to an
-earlier state (I-10), and the changes above what it reports existed only in what it lost: no
-exchange with it can bring them. A peer whose own stream falls so has gone back, and nothing more is
-made of it here: where nobody received what it lost, what it writes there next parts from nothing.
-At a restore, a mark whose giver the site has since learned to be an older instance does not fall:
-it is pending (I-6), and the next completion takes another. A seed's falls, whichever instance gave
-it. The fall is of that part alone: a mark never falls below what the site itself has received of
-the stream, the loaded rows and what it has received since, which it holds already and has nothing
-to wait for. Nor does it ever raise one: a site that has received more of a stream than its mark
-asks for, some of it still waiting in its buffer, keeps the mark it has. The peer's part of the mark
-of a stream of the peer's own site is nothing where the peer's current incarnation answers a request
-for that stream that it holds another change at the sequence asked from (I-10): what it reports of
-the stream is of another history than the site holds, no exchange with it can bring what would
-follow the site's own rows, and the mark is what the site itself has received. Said while the mark
-is pending, it moves none: the replay asks again once a completion has taken the mark. That peer has
-gone back, and nothing more is made of it here: it is found as I-10 says once it knows this site's
-current incarnation, which a restore that went on waiting could never show it. Where the same
-handshake shows the instance retired, pruned history is the end that is shown, since a seed answers
-both; the retirement is reported beside it. It is not forwarding between three live sites, which is
-out of scope.
+one of its peer is no such holder for a restore (I-6), nor is any instance of the peer one for a
+stream of the site's own whose incarnation that instance does not know (I-10). A fence bounds what
+is admitted and never the mark: what lies between the peer's head and a fence was never reported
+before its instance was lost (I-8), and a mark set there could never be reached. Fence and mark are
+kept apart from the cursor, so that a stream the peer holds further than the loaded rows is pulled
+from the cursor before the site opens. A mark is reached when the stream's applied watermark (D-5)
+reaches it. A seed opens short of a mark in one case. It has received every stream to its mark; and
+every change at or below a mark that it holds in the buffer, an embedding set waiting under step 9
+of D-4 apart, which holds no watermark (D-5), waits for a missing dependency, for no entity that a
+buffered purge names (D-10), and is one that the exporter's current incarnation said, in the report
+the marks were taken from or a later one, that it holds in the buffer for a missing dependency as
+well (I-10). No seed from that exporter brings what such a change waits for, and waiting would keep
+the site closed for nothing. The seed then opens, and not degraded: its marks and watermarks stay as
+they are, and the changes stay in the buffer. One change at or below a mark that waits for anything
+else (clock skew, an unknown version, a purge that itself waits), or that the exporter does not
+name, keeps the seed in replay. A restore that is not a seed never opens so: it is reported and
+seeded (D-10). A responder serves every stream it holds, whoever its origin: that is what makes a
+site's own retired streams reachable. A puller takes the streams a responder reports in ascending
+order of site identifier, then of incarnation identifier, each to its extent, and a restore's replay
+takes them in the same order: what a change finds when it joins depends on the order, so the order
+is fixed. It serves a stream only from where it holds it without a gap (K-1): a request from below
+its lowest row is answered with nothing, and the handshake reports where each stream is served from,
+so that a puller which needs what was pruned learns it from the pruned-history check and is never
+sent changes across a gap. A request says the same of its sender, and the report counts wherever it
+arrived (K-1): a responder that needs what its puller has pruned learns it from the puller's
+request, and need not wait until a pull of its own is answered. What a site needs is judged against
+what it holds when it is asked, not against what it held when the report arrived: once it has
+received those changes, from whichever instance served them and whether or not that instance's
+answer is credited to the peer, it needs them no longer, and its alert of pruned history ends. Nor
+does it need what it would not admit: of a retired incarnation's stream it needs nothing above the
+fence it knows when it is asked (I-2), whatever head the report gives, and the need begins when that
+fence rises. In the check of a restore or a seed that follows here, the fence of a stream, of
+whatever site, counts as no lower than the head that the report gives. A handshake has merged the
+report before the check (I-3, I-5). The answer to a completion's call moves no fence of the site's
+own incarnations, but for a fresh adoption made on it (I-5). The mark is taken from such a head all
+the same, in that answer or an earlier one, and the next exchange raises the fence to it: a site
+that learns that an incarnation is retired sets the fence no lower than what it has received (I-3).
+So the fence spares a restore nothing up to its mark. A restore whose peer has pruned, since the
+check at its adoption, what its replay still needs stops at that check and is seeded; it does not
+replay for good. The check is made at every handshake, and on the answer to a completion's call,
+also where that finds a mark standing (I-6). The restore stops at the handshake or the answer that
+shows it, not when it is next completed. It stops only for what its replay still needs: a stream of
+which it has not yet received the changes up to its mark, or any stream while the mark is pending;
+what the peer has pruned above the mark stops nothing, also while a change at or below the mark
+still waits in the buffer: the site holds that change and needs nobody to serve it, though the mark
+may not be reached, nor the restore open, before it leaves the buffer. Nor, at the adoption or in
+the replay, does what an older instance of the peer has pruned of a stream it is not asked for
+(I-10), nor, at a restore, what it has pruned of any stream: the peer's current incarnation may
+serve it, and shows it itself where it cannot. While only such an instance answers, the restore
+waits as for a peer out of reach. A restore that holds no row yet of its peer's site knows an older
+instance for this check and for whether its peer is out of reach (I-6), and for nothing else: its
+answer still gives the mark (K-1). It knows it by the reports that the site has kept and that
+instance's answer, merged in their order (I-5), where they show its incarnation retired or another
+that wins over it. An enabling knows none so: where the check refuses it, the site stays open
+isolated and may be enabled again. A seed is stopped by what an older instance has pruned of a
+stream that it is asked for: the site has written nothing since that would be lost, and another seed
+is the remedy. A seed is checked at its handshakes alone: where the answer to its load's call shows
+already that its exporter has pruned what it needs, it adopts all the same. A completion asks nobody
+once the seed has adopted, and answers that it replays until a handshake shows it. Nor does the
+answer to a call that finds the seed adopted meanwhile (I-6) stop it for what the exporter has
+pruned. The peer's part of a mark is what the peer's current incarnation reports, and it falls with
+that report: where the peer reports less of any stream than the mark asks for, its own current one
+included, or no longer reports a stream at all, that part is what it now reports. The peer was
+seeded since, or was put back to an earlier state (I-10), and the changes above what it reports
+existed only in what it lost: no exchange with it can bring them. A peer whose own stream falls so
+has gone back, and nothing more is made of it here: where nobody received what it lost, what it
+writes there next parts from nothing. At a restore, a mark whose giver the site has since learned to
+be an older instance does not fall: it is pending (I-6), and the next completion takes another. A
+seed's falls, whichever instance gave it. The fall is of that part alone: a mark never falls below
+what the site itself has received of the stream, the loaded rows and what it has received since,
+which it holds already and has nothing to wait for. Nor does it ever raise one: a site that has
+received more of a stream than its mark asks for, some of it still waiting in its buffer, keeps the
+mark it has. The peer's part of the mark of a stream of the peer's own site is nothing where the
+peer's current incarnation answers a request for that stream that it holds another change at the
+sequence asked from (I-10): what it reports of the stream is of another history than the site holds,
+no exchange with it can bring what would follow the site's own rows, and the mark is what the site
+itself has received. Said while the mark is pending, it moves none: the replay asks again once a
+completion has taken the mark. That peer has gone back, and nothing more is made of it here: it is
+found as I-10 says once it knows this site's current incarnation, which a restore that went on
+waiting could never show it. Where the same handshake shows the instance retired, pruned history is
+the end that is shown, since a seed answers both; the retirement is reported beside it. It is not
+forwarding between three live sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -597,25 +598,32 @@ wrote after it went back, or what it wrote before, where only the older instance
 The alert stands for good, since nothing the site can see ends it; dismissing it is an operator's.
 The same alert is raised for what an older instance of the peer alone has received and cannot offer.
 A report of how far a side has received gives every stream it holds changes of, whether or not it
-knows the stream's incarnation (I-5). Where an older instance of the peer so shows, on either side
-of an exchange, that it has received more of a retired stream of the instance's own site, whose
-incarnation it does not know, than the fence the instance holds once that exchange is merged, the
-instance admits nothing above the fence (I-2) and reports it: the alert names the first sequence
-above the fence. An older instance that knows the incarnation raises its own fence to what it has
-received when it learns that the incarnation is retired, in that exchange if not before, and reports
-it (I-3), so that nothing is left above and the instance takes it as before: of such a stream
-nothing is reported, though the exchange that tells it shows more than the fence. One that holds no
-row of the site can never learn that (I-5). The alert is not raised before the peer's current
-incarnation has reported since the load, or since the peer was registered again (K-4) if that is
-later: the fence may still rise with that report. A showing made before it is not kept: the next
-exchange with the older instance makes it again. Of two changes at one sequence nothing is concluded
-where either side has no identifier to give or the instance holds no change there, below its log
-start or above what it has received: neither is evidence. A side that has received a stream only to
-below the other's log start lacks changes that were pruned, and the alert of pruned history shows
-that (I-7). It does not show whether the two histories had parted as well, which nothing left can
-show: before the one is seeded from the other, what it alone holds is looked for, and carried over
-by hand. The comparison is made under the exclusion that allocates sequences (T-1), against the head
-at that moment, and before anything else the exchange brings is merged.
+knows the stream's incarnation (I-5), and this rule compares each of them, whichever instance of the
+peer reports. A stream of the instance's own site whose incarnation the reporter does not know is
+reported for that alone: a restore takes no mark from it, no fence rises by it, and the site does
+not ask for the stream on it (I-7). So where the peer's current incarnation has received more of
+such a retired stream than the instance holds, nothing is concluded. If the peer has yet to receive
+the row of the instance's site, it will know the incarnation then and report its fence (I-3). If
+that row was pruned before the peer had it, the peer's alert of pruned history stands, and what the
+peer alone holds is looked for before either is seeded, as said below. Where an older instance of
+the peer so shows, on either side of an exchange, that it has received more of a retired stream of
+the instance's own site, whose incarnation it does not know, than the fence the instance holds once
+that exchange is merged, the instance admits nothing above the fence (I-2) and reports it: the alert
+names the first sequence above the fence. An older instance that knows the incarnation raises its
+own fence to what it has received when it learns that the incarnation is retired, in that exchange
+if not before, and reports it (I-3), so that nothing is left above and the instance takes it as
+before: of such a stream nothing is reported, though the exchange that tells it shows more than the
+fence. One that holds no row of the site can never learn that (I-5). The alert is not raised before
+the peer's current incarnation has reported since the load, or since the peer was registered again
+(K-4) if that is later: the fence may still rise with that report. A showing made before it is not
+kept: the next exchange with the older instance makes it again. Of two changes at one sequence
+nothing is concluded where either side has no identifier to give or the instance holds no change
+there, below its log start or above what it has received: neither is evidence. A side that has
+received a stream only to below the other's log start lacks changes that were pruned, and the alert
+of pruned history shows that (I-7). It does not show whether the two histories had parted as well,
+which nothing left can show: before the one is seeded from the other, what it alone holds is looked
+for, and carried over by hand. The comparison is made under the exclusion that allocates sequences
+(T-1), against the head at that moment, and before anything else the exchange brings is merged.
 
 Of a stream of its own site that it does not write under, an instance asks an older instance of the
 peer for nothing, and admits nothing from one, until the peer's current incarnation has reported to
@@ -2082,20 +2090,20 @@ deregistered or as not registered, and this site has deregistered that peer by t
 the refusal, and not registered it again, it records nothing of the refusal: it is not fenced by it
 and raises no alert. It works without that peer by its own choice, and under a fence it could not
 register the peer again. Once it has done so, the next exchange tells it whether the peer still
-refuses it. An enabling whose call was so refused does not stay isolated for it: it finds the peer
-deregistered, and goes on as one that began after the deregistration, at a site with no peer. Where
-the refusal as deregistered is recorded first, the site is read-only, and the deregistration is
-refused as any write is. Registering a peer again starts it with no report. What its current
-incarnation reported last is gone: the acknowledgement, the heads, the versions, from where it
-serves each stream, the pull it answered last, its last refusal, and what it had received of this
-site's streams (I-10). The fence of a refusal as deregistered is not a report, and no registration
-lifts it. A first registration may be made under one, by a restore; a registration again finds none,
-as said above. Whatever reads that report waits for the first exchange, whichever side asks, in
-which that incarnation says it again; an alert of pruned history that rested on it returns there, if
-the site still needs the changes. What an older instance of the peer said of the stream it writes
-under (K-1) stays with the peer's row, and its alert stands from the registration on, because that
-instance may never report again. A site with no peer has no acknowledgement to wait for, and only
-the age conditions apply.
+refuses it. An enabling whose call was so refused, or was not answered, does not stay isolated for
+it: it finds the peer deregistered, and goes on as one that began after the deregistration, at a
+site with no peer. Where the refusal as deregistered is recorded first, the site is read-only, and
+the deregistration is refused as any write is. Registering a peer again starts it with no report.
+What its current incarnation reported last is gone: the acknowledgement, the heads, the versions,
+from where it serves each stream, the pull it answered last, its last refusal, and what it had
+received of this site's streams (I-10). The fence of a refusal as deregistered is not a report, and
+no registration lifts it. A first registration may be made under one, by a restore; a registration
+again finds none, as said above. Whatever reads that report waits for the first exchange, whichever
+side asks, in which that incarnation says it again; an alert of pruned history that rested on it
+returns there, if the site still needs the changes. What an older instance of the peer said of the
+stream it writes under (K-1) stays with the peer's row, and its alert stands from the registration
+on, because that instance may never report again. A site with no peer has no acknowledgement to wait
+for, and only the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
@@ -2366,7 +2374,7 @@ named after the rules it exercises.
 | C-154 | Two sites that are up to date have each pruned every row they held of every stream, so that each stream's log start is its head. Exchanges both ways conclude nothing and raise no alert. Nor do they after one has deregistered the other and registered it again, where it pruned nothing between and the other did not ask meanwhile, which would have fenced it. Later changes are taken as before. So it is with a first seed, and with a site that has never pruned, which has no log start for a stream it has held from its first change | K-1, I-10, I-7 | 1A |
 | C-155 | A site that went back and wrote is backed up before any exchange shows it, and restored with rejoin. Its peer has received more of that stream than the backup holds, and its log start of it is exactly the backup's last sequence, whether it pruned its copy to there or was seeded there. Asked for the stream from that sequence, the peer says that it holds another change there and serves nothing of it; the restore stops and does not open | I-10, K-1 | 1A |
 | C-156 | The site of C-152, backed up after it registered the peer again and before the next exchange, and restored with rejoin. The backup holds the log start and the row of the peer's site; the peer's answer to the incarnation call names another change there, and the restore stops before its adoption and adopts nothing | I-10, K-1 | 1A |
-| C-157 | The site of C-152, backed up after it pruned and before it registered the peer again, and restored. The restore asks nothing of the peer and opens. The new instance registers the peer, acknowledging what that asks (C-165), and stops at the next exchange, whichever side asks, by the log start of the stream it no longer writes under. Where the backup holds no row of the peer's site the stop comes at the first exchange that begins after that row has arrived | I-10, K-1, K-4 | 1A |
+| C-157 | The site of C-152, backed up after it pruned and before it registered the peer again, and restored. The restore asks nothing of the peer and opens. The new instance registers the peer, acknowledging what that asks (C-165), and stops at the next exchange, whichever side asks, by the log start of the stream it no longer writes under. Where the site had given the sequence before the last that the peer had received to another change, and pruned to there, an exchange in which the peer asks concludes nothing and completes; the instance stops when it asks itself, since its request names the change at its log start and the peer says that it holds another there. Where the backup holds no row of the peer's site the stop comes at the first exchange that begins after that row has arrived | I-10, K-1, K-4 | 1A |
 | C-158 | A site prunes its own stream to its head, once its registered peer has acknowledged all of it or while it has no peer, and exports a seed before it writes again. The starting cursor of that stream names the change there, from the exporter's log start, and is the seeded site's log start. The exporter is then put back to a state from before it wrote that change, in which the seeded site is already registered, or is registered there afterwards, and gives that sequence to another change. At the next exchange, whichever side asks, it finds another change there and stops as gone back | I-10, K-1 | 1A |
 | C-159 | A site that holds no row of its peer's site has answered the peer's current incarnation, and kept its report. That incarnation then deregisters the site and refuses its pull, which fences it. An older instance of the peer, which still has the site registered, answers the next pull and brings the row: the fence stands, before the row is applied and after. Where the peer's current incarnation has registered the site again and answers the pull that brings the row, the fence lifts as it does at a site that held the row | K-1, K-4, I-5 | 1A |
 | C-160 | A site that holds no row of its peer's site is refused as not registered by the peer's current incarnation, whose report it has kept. An older instance of the peer, which has it registered, answers the next pull and brings the row: the alert stands. Where the peer's current incarnation answers the pull that brings the row, the alert ends as it does at a site that held the row. Where the row waited in the buffer for clock skew and the override of T-6 applies it, the alert stands until the next exchange, which decides | K-1, K-4, I-5, T-6 | 1A |
@@ -2406,3 +2414,4 @@ named after the rules it exercises.
 | C-194 | A restore that rejoins has adopted while its peer was out of reach, and its mark is pending. The peer has pruned a change that the restore lacks, and holds what the restore could still take: a later change of another stream, a chunk set that the restore wants, or both. The first pull that the peer answers stops the restore at pruned history in its handshake. That pull answers as completed, and brings neither the change nor the chunk set; the next one finds the peer out of reach | I-9, I-7, G-8 | 1A |
 | C-195 | A site that has registered no peer is backed up, writes a change and exports a seed, from which its peer is seeded. It is then put back to that backup without the restore tool, gives the sequence of that change to another one, and prunes its log by age to exactly that sequence. It registers the peer, for the first time, which asks nothing. At the next exchange, whichever side asks, it finds another change at its log start than the peer names, stops as gone back and raises the alert, which names the peer; the peer takes nothing of the stream from it | I-10, K-1, K-4 | 1A |
 | C-196 | A site pulls from its peer, which has deregistered it, while an administrator of the site deregisters that peer. What then holds follows from whether that deregistration was accepted. Refused, it was refused as read-only: the site is fenced, the alert of the peer's refusal stands, and the peer is still registered. Accepted, the site writes and no alert of a refusal stands; it registers the peer again and still writes; and only its next pull, refused as deregistered, fences it, with the alert. In both, once the peer has registered the site again and a pull from it completes, the site writes | K-4, K-2 | 1A |
+| C-197 | The peer of a site holds changes of the stream the site writes under and no row of the site, since the site had pruned the change that created it before the peer received any, and was restored after that, so that its new stream reaches the peer; the peer shows the alert of pruned history. The site is put back without the restore tool to before the last change the peer received, and gives that sequence to another one. At the next exchange, whichever side asks, it stops as gone back and raises the alert, which names the peer; so it does where it has written nothing since. A backup of the site that gave the sequence to another change, taken before that exchange and holding the row of the peer's site, is restored with rejoin: the peer's answer to the incarnation call names another change there, and the restore stops before its adoption. Where the peer had received one change more of that stream than such a backup holds, the restore opens, takes none of it and raises no alert, and the peer's alert stands | I-10, I-7 | 1A |
