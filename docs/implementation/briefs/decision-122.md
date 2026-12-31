@@ -196,10 +196,12 @@ brought up to row 148 (1), where it is not already; and the alert of row 154 (4)
 - That check stands where a refused *call* is recorded as well as where a refused exchange is. At an enabling
   the product today takes a deregistered peer for one it holds no row of, fences the site's state, and opens
   read-only for good. The state is for a site that holds no row at all.
-- An enabling looks in its transaction whether the peer is still registered here, after the comparison of
-  I-10 and before it makes anything else of the answer (row 155). If not, it goes on as at a site with no
-  peer: no mark, no incarnations, no check for pruned history, whoever answered. Today an older instance's
-  answer leaves it isolated, and the current one's puts it into maintenance for good.
+- An enabling looks in its transaction whether the site has deregistered the peer meanwhile, after the
+  comparison of I-10 and before it makes anything else of the answer (row 155). If so, it goes on as at a site
+  with no peer, the answer set aside whole, whoever gave it: no mark and no giver of one, no report, no
+  incarnations, no check for pruned history. A site that holds no row for the peer is not meant: its enabling
+  registers the peer at the answer, as it does today. Today an older instance's answer leaves the site
+  isolated, and the current one's puts it into maintenance for good.
 - The comparison of I-10 asks that a row lie no higher than what the site has received of the stream: a row
   above that is no evidence. Only a forged delivery puts one there.
 

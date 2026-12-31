@@ -342,10 +342,11 @@ made on it (I-6, I-7): a completion or an enabling that adopts nothing judges it
 merged, and learns it at its next exchange, if it has one. What it says of another site's
 incarnations is merged as from an exchange, or kept where the site holds no row of that site: by an
 adoption made on it, by a completion that it does not stop, though its fresh adoption be refused
-(I-6), and by an enabling that goes ahead. One that is refused, or that only an instance answers
-which the site knows to be an older one (I-6), takes in nothing. A load that adopts nothing stores
-none of either. What else is recorded of such an answer, the end of an alert and the registration
-(K-4), the mark (I-6) and the report (I-10), is recorded as those rules say.
+(I-6), and by an enabling that goes ahead, unless the site has deregistered the peer meanwhile
+(K-4). One that is refused, or that only an instance answers which the site knows to be an older one
+(I-6), takes in nothing. A load that adopts nothing stores none of either. What else is recorded of
+such an answer, the end of an alert and the registration (K-4), the mark (I-6) and the report
+(I-10), is recorded as those rules say.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
@@ -374,8 +375,9 @@ in an adoption: the peer's current incarnation may hold what the older one never
 answer does all else that an answer does, a fresh adoption included, and the mark is pending after
 it. To an enabling after an isolated restore its answer is no answer: unless it shows that the site
 has gone back (I-10), the enabling records nothing and the site stays open isolated, as where its
-peer is out of reach (K-2). At a restore that has not opened, a mark that an instance gave before
-the site knew it to be an older one is pending again from then on. Where the answer to a
+peer is out of reach (K-2). Where the site has deregistered the peer meanwhile, it goes on instead
+as at a site with no peer (K-4). At a restore that has not opened, a mark that an instance gave
+before the site knew it to be an older one is pending again from then on. Where the answer to a
 completion's call is what shows it, that answer gives the mark, unless its sender is such an
 instance too; otherwise the next completion asks. A completion that found a mark standing, and so
 asked nobody, does not open the restore degraded where that mark is pending by its end: it answers
@@ -1962,18 +1964,18 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   answers: the one at which the restore stops for either among them, and one that finds the instance
   retired (I-8). So does an enabling that is refused for either, also where one was refused at
   pruned history before, since the peer is asked and the refusal recorded again. An enabling that is
-  refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a
-  refusal as deregistered is recorded as K-4 says. An instance that has adopted no incarnation runs
-  no job and makes no transaction at the interval, so neither stores anything there. What it does
-  commit stores the counter as any transaction does: the load, an attempt at adoption that records
-  why it was refused, an event of the index feed; and so does its service when it stops. A responder
-  that refuses a request as deregistered or as not registered records nothing and stores nothing,
-  wherever in its handling the refusal is found; the puller that is refused records the refusal and
-  stores the counter, unless it has gone back meanwhile (I-10); where it has deregistered the peer
-  meanwhile, it stores the counter and nothing of the refusal (K-4). A refusal by rule version
-  stores it, and records the caller's rule versions (P-9) unless this site knows the caller to be an
-  old instance of the peer: a request from one says nothing of what the peer now runs (K-1), and the
-  versions recorded stay as they were.
+  refused for anything else, or that cannot reach its peer and leaves its site open isolated for
+  that, records nothing and stores nothing; a refusal as deregistered is recorded as K-4 says. An
+  instance that has adopted no incarnation runs no job and makes no transaction at the interval, so
+  neither stores anything there. What it does commit stores the counter as any transaction does: the
+  load, an attempt at adoption that records why it was refused, an event of the index feed; and so
+  does its service when it stops. A responder that refuses a request as deregistered or as not
+  registered records nothing and stores nothing, wherever in its handling the refusal is found; the
+  puller that is refused records the refusal and stores the counter, unless it has gone back
+  meanwhile (I-10); where it has deregistered the peer meanwhile, it stores the counter and nothing
+  of the refusal (K-4). A refusal by rule version stores it, and records the caller's rule versions
+  (P-9) unless this site knows the caller to be an old instance of the peer: a request from one says
+  nothing of what the peer now runs (K-1), and the versions recorded stay as they were.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
@@ -2144,32 +2146,32 @@ Every replication request from a site that was never registered is refused as no
 read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
 A site that is loading a seed or restoring treats "not registered" as a peer it cannot reach (I-6),
 whichever request met it, and so does an enabling, which records nothing and leaves its site open
-isolated (K-2). To them that refusal is no answer: it raises no alert and ends none, so that the
-fence and the alert of an earlier refusal as deregistered stand. Nor is the answer of an instance
-that the site knows to be an older one of its peer an answer to an enabling, unless it shows that
-the site has gone back (I-6, I-10): it ends no alert and registers nothing. A refusal as
-deregistered is not such an answer: it names no sender (P-9), and is recorded whichever instance of
-the peer gives it, at an enabling as at any other call or exchange. What an operator has to do is
-the same for both refusals: have the peer register the site. A running site that receives it does
-the same for that exchange and raises an alert, and does not fence itself: the other site has not
-registered it yet, which is a state of configuration and not a fault. The alert ends at an answer
-credited to the peer's current incarnation (K-1), the answer to a read-only incarnation call
-included; at an exchange refused in another way, as deregistered or for a rule version; and at such
-a call refused as deregistered, whichever instance of the peer refuses: that refusal takes its
-place, since the site has then been told something else of where it stands. It ends as well when the
-site deregisters the peer. A completed exchange answered by an old instance of the peer does not end
-it: it says nothing of whether the current one has registered this site. An instance that stops
-because it has gone back (I-10) ends the alert of either refusal, as not registered or as
-deregistered, as it stops, whichever instance of the peer showed it, in an answer to a call or in an
-exchange, whichever side asked. The fence of a refusal as deregistered stands. No answer is credited
-there, since nothing of what shows it is merged: the alert ends because what it asks for no longer
-helps. The instance takes part in no exchange again, whoever registers it, so nothing could end the
-alert later either, and the restore or seed that replaces it finds for itself whether its site is
-registered. An instance that learns that it is retired before it has registered its peer cannot
-register it any more, since a registration writes an audit event and a retired instance writes
-nothing (I-8). It goes on refusing that peer, so what it wrote reaches nobody and is carried over by
-hand; the alert of its retirement, which stands for good, is the notice, and the peer it refuses
-raises its own.
+isolated (K-2), unless the site has deregistered the peer meanwhile, as said above. To them that
+refusal is no answer: it raises no alert and ends none, so that the fence and the alert of an
+earlier refusal as deregistered stand. Nor is the answer of an instance that the site knows to be an
+older one of its peer an answer to an enabling, unless it shows that the site has gone back (I-6,
+I-10): it ends no alert and registers nothing. A refusal as deregistered is not such an answer: it
+names no sender (P-9), and is recorded whichever instance of the peer gives it, at an enabling as at
+any other call or exchange. What an operator has to do is the same for both refusals: have the peer
+register the site. A running site that receives it does the same for that exchange and raises an
+alert, and does not fence itself: the other site has not registered it yet, which is a state of
+configuration and not a fault. The alert ends at an answer credited to the peer's current
+incarnation (K-1), the answer to a read-only incarnation call included; at an exchange refused in
+another way, as deregistered or for a rule version; and at such a call refused as deregistered,
+whichever instance of the peer refuses: that refusal takes its place, since the site has then been
+told something else of where it stands. It ends as well when the site deregisters the peer. A
+completed exchange answered by an old instance of the peer does not end it: it says nothing of
+whether the current one has registered this site. An instance that stops because it has gone back
+(I-10) ends the alert of either refusal, as not registered or as deregistered, as it stops,
+whichever instance of the peer showed it, in an answer to a call or in an exchange, whichever side
+asked. The fence of a refusal as deregistered stands. No answer is credited there, since nothing of
+what shows it is merged: the alert ends because what it asks for no longer helps. The instance takes
+part in no exchange again, whoever registers it, so nothing could end the alert later either, and
+the restore or seed that replaces it finds for itself whether its site is registered. An instance
+that learns that it is retired before it has registered its peer cannot register it any more, since
+a registration writes an audit event and a retired instance writes nothing (I-8). It goes on
+refusing that peer, so what it wrote reaches nobody and is carried over by hand; the alert of its
+retirement, which stands for good, is the notice, and the peer it refuses raises its own.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
