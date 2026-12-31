@@ -259,6 +259,27 @@ public sealed class MistakenPeerDirectTests
         Assert.DoesNotContain(await restored.Read(r => r.Peers(Cancel)), p => p.Site == NeverRegistered);
     }
 
+    // I-6 (decision 146): a mark is pending again where its giver turns out to be an older instance. A peer gave that one, so the restore has
+    // a peer, though the completion's link leads to one that is deregistered. The mark and its giver are written by the test: it takes a
+    // third site to get there.
+    // Catches: every pending mark taken from the restore's own rows, so that it opens without what the current instance of the giver holds.
+    [Fact]
+    public async Task A_mark_whose_giver_turned_out_to_be_an_older_instance_is_not_taken_from_the_restores_own_rows()
+    {
+        var (a, b, _) = await BesideAMistakenOne();
+        await using var siteA = a;
+        await using var siteB = b;
+        await using var restored = await a.Backup();
+        await Load(restored, rejoin: true, null, peer: null);
+        var giver = new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f0158"));
+        await restored.Store.Transactions.Run(new GivenByAnOlderInstance(giver), Cancel);
+
+        var completed = await restored.Site.CompleteRestore(Counting(b), Cancel);
+
+        Assert.Equal((RestorePhase.Replaying, ServiceMode.Maintenance), (completed.Phase, completed.Mode));
+        Assert.Equal(giver, (await StateOf(restored)).MarkGivenBy);
+    }
+
     // K-4: a load "takes no mark from its answer": the row asked for is that of the site that answered, which a link that names nobody, or a
     // wrong site, does not tell. So at the completion that is the first to be answered; and so at an enabling (decision 155).
     // Catches: the question asked of the site the link names alone, or of all rows where it names none, so that the restore takes a mark
@@ -486,6 +507,23 @@ public sealed class MistakenPeerDirectTests
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
+
+    /// <summary>The restore's mark given by an incarnation that another site's row says is retired.</summary>
+    private sealed class GivenByAnOlderInstance(IncarnationId giver) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            var other = (await writer.Sites(cancellationToken)).Single(s => s.Id == DirectSite.SiteB);
+            writer.Replace(other with
+            {
+                RetiredIncarnations = new ValueMap<IncarnationId, Sequence>(other.RetiredIncarnations.Append(KeyValuePair.Create(giver, new Sequence(1)))),
+            });
+            await writer.Put((await writer.State(cancellationToken))! with { MarkPending = false, MarkGivenBy = giver }, cancellationToken);
+            return TransactionEnd<bool>.Committed(true, null);
+        }
+    }
 
     /// <summary>A link that names what the test says as the site it leads to, whoever answers over it.</summary>
     private sealed class Naming(IPeerLink inner, SiteId? site) : IPeerLink
