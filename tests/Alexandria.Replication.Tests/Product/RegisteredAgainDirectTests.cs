@@ -91,7 +91,8 @@ public sealed class RegisteredAgainDirectTests
 
     // Row 122 (3): "The clearing depends on a deregistered row being there, since the same write serves a restore's first registration,
     // which must not discard the answer it has just heard." An enabling registers the peer that answered it, in the transaction that heard it.
-    // Catches: the report cleared by every registration.
+    // The report is kept twice over: the write clears nothing where no deregistered row is there, and a restore writes the state it holds
+    // after it registers. So this catches only the loss of both.
     [Fact]
     public async Task A_first_registration_keeps_the_report_of_the_answer_that_brought_it()
     {
