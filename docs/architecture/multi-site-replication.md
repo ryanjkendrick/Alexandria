@@ -396,14 +396,14 @@ only needs outbound access), resumable, and works across firewalls that allow on
    responder's embedding backlog per space (see the reconciler in the pipeline document). The puller
    keeps the head sequences and the rule version of its last completed pull on `ReplicationPeer`,
    which the currency and same-version conditions of retention read (X-3). A responder serves every
-   stream it holds, whoever its origin (I-7). Every pull request carries the puller's retired map
-   with its fences, and its current incarnation with its adoption HLC, which the responder merges as
-   any incarnation update; the answer carries the responder's in the same way (I-5). A responder
-   that finds its own current incarnation there fences itself before it answers: it stops writing,
-   raises its fence to what it has written, and reports that fence in the same answer, which the
-   puller merges before it admits the changes (I-8). A separate, read-only
-   `GET /replication/incarnations` returns the same incarnation list **without** recording anything
-   about the caller; it is what an isolated restore uses, so that asking does not announce a new
+   stream it holds, whoever its origin (I-7). Every pull request carries the same list from the
+   puller: every incarnation it knows for each site, the current one with its adoption HLC and the
+   retired ones with their fences, which the responder merges as any incarnation update (I-5). A
+   responder that finds its own current incarnation retired there fences itself before it answers:
+   it stops writing, raises its fence to what it has written, and reports that fence in the same
+   answer, which the puller merges before it admits the changes (I-8). A separate, read-only `GET
+   /replication/incarnations` returns the same incarnation list **without** recording anything about
+   the caller; it is what an isolated restore uses, so that asking does not announce a new
    incarnation or acknowledge anything. Its answer, like a seed export, is read in one transaction,
    so that the heads, fences and adoption HLCs it reports are one consistent state. A request of
    either kind from a site that is not a registered peer is refused as not registered, and a site
