@@ -18,40 +18,52 @@ namespace Alexandria.Replication.Tests.Model;
 public sealed class ReportOfRetiredIncarnationsAloneModelTests
 {
     [RuleTheory("I-5", "K-1")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task I5_a_site_told_that_the_incarnation_it_holds_as_current_is_retired_and_of_no_other_knows_none_until_an_update_brings_one(bool inTheRequest)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task I5_a_site_told_that_the_incarnation_it_holds_as_current_is_retired_and_of_no_other_knows_none_until_an_update_brings_one(bool inTheRequest, bool learnedByAnExchangeAlone)
     {
         var hosts = new JudgingInPartsModelTests.WatchedHosts();
         await using var w = await World(hosts);
-        var (siteA, siteB, first) = await Sites(w);
-        var before = await w.Replication(w.B);
-        AssertSetup(before.IncarnationOf(first)?.IsCurrent == true, "B to hold A#1 as A's current incarnation");
-        await w.Elapse(TimeSpan.FromMinutes(1));
-
-        // What A says of its own site is that A#1 is retired, and nothing else.
-        var told = inTheRequest
-            ? await Open(hosts, w.A, w.B, siteA, request: m => Retire(m, siteA, first))
-            : await Open(hosts, w.B, w.A, siteB, answer: m => Retire(m, siteA, first));
-
-        await AssertNoneIsCurrent(w, siteA, first, before);
-        if (inTheRequest)
+        var (siteA, siteB, held) = await Sites(w);
+        var a = w.A;
+        if (learnedByAnExchangeAlone)
         {
-            AssertTellsTheRetiredAlone(told.Answer, siteA, first);
+            // B has been told of A#2, and has none of its changes: the row that B's own log gives shows A#1.
+            var second = await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true });
+            (a, held) = (second.Instance, second.Incarnation!.Value);
+            await w.Handshake(w.B, a);
+            AssertSetup((await w.Replication(w.B)).CursorOf(new OriginStream(siteA, held)) is null or { Received.Value: 0 }, "B to hold no change of A#2");
         }
 
-        // B sends what it knows, in request and answer alike; and A#1, which names itself as current, is one that is already retired here.
-        AssertTellsTheRetiredAlone((await Open(hosts, w.B, w.A, siteB)).Request, siteA, first);
-        await AssertNoneIsCurrent(w, siteA, first, before);
-        AssertTellsTheRetiredAlone((await Open(hosts, w.A, w.B, siteA)).Answer, siteA, first);
+        var before = await w.Replication(w.B);
+        AssertSetup(before.IncarnationOf(held)?.IsCurrent == true, "B to hold the incarnation as A's current one");
+        await w.Elapse(TimeSpan.FromMinutes(1));
+
+        // What A says of its own site is that this incarnation is retired, and names none as current.
+        var told = inTheRequest
+            ? await Open(hosts, a, w.B, siteA, request: m => Retire(m, siteA, held))
+            : await Open(hosts, w.B, a, siteB, answer: m => Retire(m, siteA, held));
+
+        await AssertNoneIsCurrent(w, siteA, held, before);
+        if (inTheRequest)
+        {
+            AssertTellsTheRetiredAlone(told.Answer, siteA, held);
+        }
+
+        // B sends what it knows, in request and answer alike; and the instance, which names itself as current, is one that is already retired here.
+        AssertTellsTheRetiredAlone((await Open(hosts, w.B, a, siteB)).Request, siteA, held);
+        await AssertNoneIsCurrent(w, siteA, held, before);
+        AssertTellsTheRetiredAlone((await Open(hosts, a, w.B, siteA)).Answer, siteA, held);
 
         // An update brings one.
-        var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true });
+        var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(a)) { Rejoin = true });
         await w.Handshake(w.B, restored.Instance);
         var after = await w.Replication(w.B);
         Assert.Equal(restored.Incarnation, after.Incarnations.Single(i => i.Site == siteA && i.IsCurrent).Incarnation);
         Assert.Equal(restored.Incarnation, (await w.Registers(w.B)).SiteRows[siteA].CurrentIncarnation);
-        Assert.False(after.IncarnationOf(first)?.IsCurrent);
+        Assert.False(after.IncarnationOf(held)?.IsCurrent);
     }
 
     // I-8: "an instance that learns its incarnation is retired" fences itself, whether or not it is told which one is current; and it does not go on telling of its own as the current one.
@@ -81,9 +93,8 @@ public sealed class ReportOfRetiredIncarnationsAloneModelTests
     {
         var instance = at ?? w.B;
         var state = await w.Replication(instance);
-        var known = Assert.Single(state.Incarnations, i => i.Site == site);
-        Assert.Equal((retired, false), (known.Incarnation, known.IsCurrent));
-        Assert.NotNull(known.Fence);
+        Assert.DoesNotContain(state.Incarnations, i => i.Site == site && i.IsCurrent);
+        Assert.NotNull(state.IncarnationOf(retired)?.Fence);
         var row = (await w.Registers(instance)).SiteRows[site];
         Assert.Equal(retired, row.CurrentIncarnation);
         Assert.Equal(before.IncarnationOf(retired)!.AdoptionHlc, row.CurrentIncarnationHlc);
@@ -98,21 +109,19 @@ public sealed class ReportOfRetiredIncarnationsAloneModelTests
 
     private static void AssertTellsTheRetiredAlone(JsonObject message, SiteId site, IncarnationId retired)
     {
-        var told = Assert.Single(EntriesOf(message, site));
-        Assert.Equal(retired.Value, Guid.Parse((string)told["I"]!));
-        Assert.False((bool)told["C"]!);
-        Assert.NotNull(told["Fence"]);
-        Assert.Null(told["Hlc"]);
+        var told = EntriesOf(message, site);
+        Assert.Contains(told, e => Guid.Parse((string)e["I"]!) == retired.Value);
+        Assert.All(told, e => Assert.Equal((false, true, false), ((bool)e["C"]!, e["Fence"] is not null, e["Hlc"] is not null)));
     }
 
     private static List<JsonObject> EntriesOf(JsonObject message, SiteId site) =>
         [.. ((JsonArray)message["Incs"]!).Select(n => (JsonObject)n!).Where(e => Guid.Parse((string)e["S"]!) == site.Value)];
 
-    /// <summary>What the message says of the site is that the incarnation is retired at the head it reports, and no more.</summary>
+    /// <summary>What the message says of the site is that the incarnation is retired at the head it reports, beside those it tells of as retired already.</summary>
     private static JsonObject Retire(JsonObject message, SiteId site, IncarnationId incarnation)
     {
-        var entry = Assert.Single(EntriesOf(message, site));
-        AssertSetup(Guid.Parse((string)entry["I"]!) == incarnation.Value, "the message to speak of the incarnation");
+        var entry = Assert.Single(EntriesOf(message, site), e => (bool)e["C"]!);
+        AssertSetup(Guid.Parse((string)entry["I"]!) == incarnation.Value, "the message to name the incarnation as the current one");
         entry["C"] = false;
         entry.Remove("Hlc");
         entry["Fence"] = (long)entry["Head"]!;
