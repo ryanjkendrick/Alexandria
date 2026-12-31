@@ -419,7 +419,7 @@ adoption. Restored without `--rejoin`, the site opens isolated; the peer is regi
 and the site at the peer, before `alexandria replication enable`, which then asks the peer and
 adopts above what it names. A site that has been retired so already has two more ways out. Once the
 peer has pulled what the site wrote, a backup of the site as it stands is restored with `--rejoin`,
-since its rows hold the peer registered; or the site is seeded.
+since its rows do not hold the peer deregistered; or the site is seeded.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of

@@ -399,8 +399,8 @@ or from its own rows, or it may be retired in the same way. A backup whose rows 
 deregistered, restored with rejoin, asks nobody (K-4), and where its rows do not name that
 incarnation it is retired again, until the site's clock has passed the later adoption. Such a backup
 is restored isolated, and the peer is registered before the enabling, whose call then asks it. Or a
-later backup is restored with rejoin, whose rows hold the peer registered. A backup of the retired
-instance itself is such a one, and its rows name the later incarnation too once the peer has
+later backup is restored with rejoin, whose rows do not hold the peer deregistered. A backup of the
+retired instance itself is such a one, and its rows name the later incarnation too once the peer has
 answered a pull of it with that. A restore that rejoins does not open before the peer's current
 incarnation has reported to it as I-10 asks, whatever its mark says. While only an instance answers
 that the site knows to be an older one of its peer, the peer is out of reach, and the restore opens
