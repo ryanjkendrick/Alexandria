@@ -43,13 +43,13 @@ public sealed partial class SiteService
                 var atHead = head > Sequence.Zero
                     ? await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken)
                     : null;
-                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = await ChangeAtCursor(own, head) } };
+                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = await HeldAt(own, head) } };
                 foreach (var cursor in (await reader.Cursors(cancellationToken)).Where(c => c.Stream != own))
                 {
                     var at = cursor.AppliedWatermark;
                     cursors.Add(new StartingCursor(cursor.Stream, at, cursor.AppliedCreatedAt)
                     {
-                        ChangeId = await ChangeAtCursor(cursor.Stream, at) ?? (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null),
+                        ChangeId = (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null) ?? await HeldAt(cursor.Stream, at),
                     });
                 }
 
@@ -57,9 +57,12 @@ public sealed partial class SiteService
                 var rows = await reader.ReplicatedRows(cancellationToken);
                 return new SeedRead(own, exportedAt, counter.LastHlc, cursors, rows, await CarriedGenerations(reader, rows, cancellationToken));
 
-                // I-10 (decisions 96 and 122): each starting cursor names the change where it starts, where this
-                // site holds it: in its row, at the log start where that row was pruned, or with its own cursor.
-                async Task<ChangeId?> ChangeAtCursor(OriginStream stream, Sequence at) =>
+                // I-10 (decisions 96 and 122): each starting cursor names the change received where it starts, where
+                // this site holds it. Where the site's own cursor has received exactly that far, that cursor names it:
+                // the row at the sequence, and the log start that such a row left, may be another change, which a
+                // faulty peer brought first and for which the genuine one was turned away (D-5, D-7). Elsewhere, and
+                // where the cursor names none, the row names it, or the log start where that row was pruned.
+                async Task<ChangeId?> HeldAt(OriginStream stream, Sequence at) =>
                     at > Sequence.Zero ? await GoneBackCheck.HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) : null;
             },
             cancellationToken);
@@ -157,7 +160,7 @@ public sealed partial class SiteService
             _environment.Log.Write(ReplicationEvents.SeedChunksAtFault, LogValue.Of(generation.Id));
         }
 
-        return await Adopt(peer, cancellationToken) with { ChunkSetsAtFault = atFault };
+        return await Adopt(peer, peer.Site, cancellationToken) with { ChunkSetsAtFault = atFault };
     }
 
     private sealed class LoadSeedTransaction(SiteService site, SeedDocument seed) : ISiteTransaction<ValueSet<EntityRef>>

@@ -65,11 +65,13 @@ public sealed class PruneChangesTests
     // K-1 (decision 122): "It is written in the transaction that prunes", so that neither the rows go without it nor it stands without
     // the rows gone, whether the transaction says that nothing is to be kept or fails; "it never falls".
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task What_is_pruned_and_the_log_start_are_kept_together_or_not_at_all(bool fails)
+    [InlineData(SequenceMechanism.RowLock, true)]
+    [InlineData(SequenceMechanism.RowLock, false)]
+    [InlineData(SequenceMechanism.SingleCommitter, true)]
+    [InlineData(SequenceMechanism.SingleCommitter, false)]
+    public async Task What_is_pruned_and_the_log_start_are_kept_together_or_not_at_all(SequenceMechanism mechanism, bool fails)
     {
-        await using var database = await Database.Open(SequenceMechanism.RowLock);
+        await using var database = await Database.Open(mechanism);
         var store = database.Store;
         var stream = new OriginStream(Site, Incarnation);
         await store.Transactions.Run(new Fill(10), TestContext.Current.CancellationToken);

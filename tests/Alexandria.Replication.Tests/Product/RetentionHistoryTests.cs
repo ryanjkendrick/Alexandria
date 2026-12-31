@@ -393,7 +393,8 @@ public sealed class RetentionHistoryTests
             }
 
             var again = await w.Act(new ConfigurePeer(w.A, w.Admin, B, PeerAction.Register));
-            if (again.Refusal is { Kind: RefusalKind.Unacknowledged } asked)
+            Assert.True(again.Refusal is null or { Kind: RefusalKind.Unacknowledged }, $"The registration was refused as {again.Refusal}.");
+            if (again.Refusal is { } asked)
             {
                 await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, B, PeerAction.Register)
                 {

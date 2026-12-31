@@ -1296,8 +1296,9 @@ public sealed partial class SiteService
     /// peer's current incarnation (it holds no row of the puller's site, knows the puller as an older
     /// instance, or the request names none), and answers that it holds another change there, serving
     /// nothing of the stream (decision 104); where the puller is an older instance of the peer, the
-    /// stream has also parted, and the alert names it (decision 98). Where the row has been pruned
-    /// meanwhile nothing is concluded and the answer is empty; in every case nothing is served.
+    /// stream has also parted, and the alert names it (decision 98). The change is compared by its row or, where
+    /// that has been pruned meanwhile and was the last one pruned, at the log start (K-1); where it lies below the
+    /// log start by now nothing is concluded and the answer is empty. In every case nothing is served.
     /// </summary>
     private sealed class ResponderGoneBack(SiteService site, SiteId caller, ChangesRequest request) : ISiteTransaction<ReplicationMessage>
     {

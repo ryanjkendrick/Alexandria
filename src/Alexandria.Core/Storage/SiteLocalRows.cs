@@ -316,7 +316,9 @@ public sealed record SiteStateRow
     /// <summary>
     /// The incarnation of the peer whose answer gave the high-water mark (I-6; decision 146); null while
     /// the mark is pending, at an isolated restore, where no peer was asked, and where the answer named
-    /// none. Written together with the mark, by an adoption, an enabling and a completion.
+    /// none. Written together with the mark, by an adoption, an enabling and a completion. So a restore that rejoins
+    /// and holds a mark that is not pending and names no giver is one that no peer was left to, where a peer's row
+    /// says deregistered (K-4; decisions 48 and 155).
     /// </summary>
     public IncarnationId? MarkGivenBy { get; init; }
 
