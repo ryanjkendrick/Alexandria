@@ -5383,7 +5383,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // Seeds 110,076, 110,315 and 110,419 (I-10, K-1, K-4): "below the log start it is pruned history, which does not say that the site has gone back".
         // B receives A's label; A is put back and gives the sequence to another; with B deregistered it prunes past everything it wrote since,
         // and registers B again. B has received the stream only to below A's log start: it raises the alert of pruned history, and A no GoneBack.
-        // B is restored beside itself, so that at the convergence point only the older instance of B holds the first label, which nobody owes.
+        // B is restored beside itself, so that at the convergence point only the older instance of B holds the first label, which no exchange owes: it is looked for, and carried over by hand.
         ("s110315-parted-below-the-log-start", new History(8185UL, false,
         [
             new SettleStep(1, 20),
@@ -5403,7 +5403,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ])),
         // Seeds 110,221 and 110,227 (I-5, I-6, K-4): a backup whose rows hold the peer deregistered. A restore of it asks the peer nothing and adopts above
         // what those rows know. B#2 so adopts two hours ahead, registers A and is known there; B#3, restored from the same backup at the
-        // true time, adopts below it and is retired at its first exchange, as every restore of that backup would be. The convergence point
+        // true time, asks nobody, adopts below it and is retired at its first exchange. So is a repeat while B's clock is below that adoption. The convergence point
         // restores it once more and then has the site seeded, which asks the exporter.
         ("s110227-restored-below-what-the-peer-knows", new History(8186UL, false,
         [
