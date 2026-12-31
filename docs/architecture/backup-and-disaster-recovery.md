@@ -356,7 +356,9 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    back what this site wrote after the backup, though the peer may hold it (rule I-10). The site
    opens and raises an alert that names the peer and the stream. The peer shows pruned history then,
    and asks to be seeded: what it holds of that stream is copied out by hand before that, since the
-   seed overwrites it.
+   seed overwrites it. Where the mark of a stream falls during the replay, since the peer no longer
+   holds what it had reported (rule I-7), the tool's report names the stream and says from what to
+   what: those changes are lost with what the peer lost.
 5. **Open.** Once the high-water mark is reached and the buffer holds nothing below it, the site
    opens for users and jobs resume; derived indexes rebuild in the background and the dashboard
    shows the warming state. It opens only once the peer's current incarnation has told it what it

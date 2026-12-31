@@ -430,13 +430,14 @@ waits for, and waiting would keep the site closed for nothing. The seed then ope
 degraded: its marks and watermarks stay as they are, and the changes stay in the buffer. One change
 at or below a mark that waits for anything else (clock skew, an unknown version, a purge that itself
 waits), or that the exporter does not name, keeps the seed in replay. A restore that is not a seed
-never opens so: it is reported and seeded (D-10). A responder serves every stream it holds, whoever
-its origin: that is what makes a site's own retired streams reachable. A puller takes the streams a
-responder reports in ascending order of site identifier, then of incarnation identifier, each to its
-extent, and a restore's replay takes them in the same order: what a change finds when it joins
-depends on the order, so the order is fixed. It serves a stream only from where it holds it without
-a gap (K-1): a request from below its lowest row is answered with nothing, and the handshake reports
-where each stream is served from, so that a puller which needs what was pruned learns it from the
+opens so only where it is left with no peer (K-4), and then whatever anyone named; any other is
+reported and seeded (D-10). A responder serves every stream it holds, whoever its origin: that is
+what makes a site's own retired streams reachable. A puller takes the streams a responder reports in
+ascending order of site identifier, then of incarnation identifier, each to its extent, and a
+restore's replay takes them in the same order: what a change finds when it joins depends on the
+order, so the order is fixed. It serves a stream only from where it holds it without a gap (K-1): a
+request from below its lowest row is answered with nothing, and the handshake reports where each
+stream is served from, so that a puller which needs what was pruned learns it from the
 pruned-history check and is never sent changes across a gap. A request says the same of its sender,
 and the report counts wherever it arrived (K-1): a responder that needs what its puller has pruned
 learns it from the puller's request, and need not wait until a pull of its own is answered. What a
@@ -1261,28 +1262,31 @@ With purged entities settled by X-2 and D-2, what is left is lost history, or a 
 as the one that D-7 names. The outcome of lost history is to reseed the lagging site. For the change
 that D-7 names, an expunge of the source it names, at a site that can still name that source's purge
 (X-6), ends its wait and removes what it carries (X-7, X-5). A restore that a change waiting so
-keeps short of its mark does not open: it is reported as any other site is, and is seeded. A seed is
-the exception where its exporter waits as it does: a seed that has received every stream to its
-mark, and that only such changes keep short of one, opens where the exporter's current incarnation
-holds each of them waiting too (I-7). A reseed is then no remedy at either site. The seed reports
-those changes when it opens, without waiting for the bound, and the exporter reports them at the
-bound as it does any other. Both keep them in the buffer, and each applies them if what they wait
-for arrives; until then what is lost is carried over by hand (I-10). A change buffered as unknown
-(D-9) or for clock skew (T-4) is reported as that, with its own remedy, and never as lost history;
-and the time it spent so buffered does not count towards the bound if it then waits on for a missing
-dependency: the bound runs from when it began to wait for that. That is the only time taken again: a
-change that passes from waiting for skew to waiting as unknown, or back, has no bound to restart and
-keeps the time of its receipt. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`)
-is never reported as lost history either: it ends under D-4's own re-judging. A change waiting for
-an entity named by a purge that waits in the buffer, as unknown or deferred for skew, is reported
-with that purge, after the same bound, and not as lost history: the purge settles it once it applies
-(D-2). Beside a purge buffered as unknown that report is one of its own, with the shape of lost
-history's, one for each origin, with the purge beside the waiting changes. Beside a purge deferred
-for skew it is that purge's own report of skew (T-4), which the waiting change joins at the bound,
-and no other report is made. Where purges of both kinds name what it waits for, the report beside
-the unknown ones is the one made; where more than one purge deferred for skew names it, it joins the
-report of one, the first in the order in which the buffer is taken (D-5). Its buffer reason stays
-the missing dependency; that it waits on such a purge is worked out when it is reported, not stored.
+keeps short of its mark does not open: it is reported as any other site is, and is seeded. One that
+is left with no peer (K-4) opens over such changes, for no entity that a buffered purge names, and
+reports them when it opens, without waiting for the bound. They stay in the buffer, and are applied
+if the peer is registered again and what they wait for arrives. A seed is the exception where its
+exporter waits as it does: a seed that has received every stream to its mark, and that only such
+changes keep short of one, opens where the exporter's current incarnation holds each of them waiting
+too (I-7). A reseed is then no remedy at either site. The seed reports those changes when it opens,
+without waiting for the bound, and the exporter reports them at the bound as it does any other. Both
+keep them in the buffer, and each applies them if what they wait for arrives; until then what is
+lost is carried over by hand (I-10). A change buffered as unknown (D-9) or for clock skew (T-4) is
+reported as that, with its own remedy, and never as lost history; and the time it spent so buffered
+does not count towards the bound if it then waits on for a missing dependency: the bound runs from
+when it began to wait for that. That is the only time taken again: a change that passes from waiting
+for skew to waiting as unknown, or back, has no bound to restart and keeps the time of its receipt.
+An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is never reported as lost
+history either: it ends under D-4's own re-judging. A change waiting for an entity named by a purge
+that waits in the buffer, as unknown or deferred for skew, is reported with that purge, after the
+same bound, and not as lost history: the purge settles it once it applies (D-2). Beside a purge
+buffered as unknown that report is one of its own, with the shape of lost history's, one for each
+origin, with the purge beside the waiting changes. Beside a purge deferred for skew it is that
+purge's own report of skew (T-4), which the waiting change joins at the bound, and no other report
+is made. Where purges of both kinds name what it waits for, the report beside the unknown ones is
+the one made; where more than one purge deferred for skew names it, it joins the report of one, the
+first in the order in which the buffer is taken (D-5). Its buffer reason stays the missing
+dependency; that it waits on such a purge is worked out when it is reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The site
@@ -2086,34 +2090,37 @@ enabled break-glass account has a name that belongs to it. A running site that h
 peer that refuses it fences itself and raises the alert as any site does, since what it writes
 reaches nobody either. The other way round, a restore or a seed load asks nothing of a peer that its
 own loaded rows hold deregistered, and takes no mark from its answer: what the loaded rows
-themselves hold of a stream is its mark still (I-7), and is reached at once. For the load that site
-is not a peer, since the loaded site will pull nothing from it and a mark taken from its answer
-could never be reached. A site so left with no peer restores as a site with no peer does. A site
-that holds no peer row at all is not so left: it asks the peer its restore was pointed at, and while
-that peer is out of reach its mark is pending (I-6). When that peer answers the call of a
-completion, the restore takes its mark from the answer, as I-6 says, and goes on as any restore
-does. Registering a peer makes it enabled. While a site is deregistered nothing it reported is read,
-and no alert of pruned history rests on it. Where a peer refuses a call or a request, as
-deregistered or as not registered, and this site has deregistered that peer by the time it records
-the refusal, and not registered it again, it records nothing of the refusal: it is not fenced by it
-and raises no alert. It works without that peer by its own choice, and under a fence it could not
-register the peer again. Once it has done so, the next exchange tells it whether the peer still
-refuses it. An enabling that finds, when it comes to its transaction, that the site has deregistered
-the peer meanwhile goes on as one that began after the deregistration, at a site with no peer,
-whatever became of its call: refused, not answered, or answered by any instance of the peer. It
-takes nothing from an answer, no mark and no word on incarnations, but one that shows that the site
-has gone back stops it first (I-10). Where the refusal as deregistered is recorded first, the site
-is read-only, and the deregistration is refused as any write is. Registering a peer again starts it
-with no report. What its current incarnation reported last is gone: the acknowledgement, the heads,
-the versions, from where it serves each stream, the pull it answered last, its last refusal, and
-what it had received of this site's streams (I-10). The fence of a refusal as deregistered is not a
-report, and no registration lifts it. A first registration may be made under one, by a restore; a
-registration again finds none, as said above. Whatever reads that report waits for the first
-exchange, whichever side asks, in which that incarnation says it again; an alert of pruned history
-that rested on it returns there, if the site still needs the changes. What an older instance of the
-peer said of the stream it writes under (K-1) stays with the peer's row, and its alert stands from
-the registration on, because that instance may never report again. A site with no peer has no
-acknowledgement to wait for, and only the age conditions apply.
+themselves hold of a stream is its mark still (I-7), and is reached at once. A change that waits in
+the buffer for a missing dependency does not keep it closed: no exchange can bring what it waits
+for, and a closed site could not register the peer again. The site opens over it, not degraded, as a
+seed does (I-7), and reports it as lost history (D-10). For the load that site is not a peer, since
+the loaded site will pull nothing from it and a mark taken from its answer could never be reached. A
+site so left with no peer restores as a site with no peer does. A site that holds no peer row at all
+is not so left: it asks the peer its restore was pointed at, and while that peer is out of reach its
+mark is pending (I-6). When that peer answers the call of a completion, the restore takes its mark
+from the answer, as I-6 says, and goes on as any restore does. Registering a peer makes it enabled.
+While a site is deregistered nothing it reported is read, and no alert of pruned history rests on
+it. Where a peer refuses a call or a request, as deregistered or as not registered, and this site
+has deregistered that peer by the time it records the refusal, and not registered it again, it
+records nothing of the refusal: it is not fenced by it and raises no alert. It works without that
+peer by its own choice, and under a fence it could not register the peer again. Once it has done so,
+the next exchange tells it whether the peer still refuses it. An enabling that finds, when it comes
+to its transaction, that the site has deregistered the peer meanwhile goes on as one that began
+after the deregistration, at a site with no peer, whatever became of its call: refused, not
+answered, or answered by any instance of the peer. It takes nothing from an answer, no mark and no
+word on incarnations, but one that shows that the site has gone back stops it first (I-10). Where
+the refusal as deregistered is recorded first, the site is read-only, and the deregistration is
+refused as any write is. Registering a peer again starts it with no report. What its current
+incarnation reported last is gone: the acknowledgement, the heads, the versions, from where it
+serves each stream, the pull it answered last, its last refusal, and what it had received of this
+site's streams (I-10). The fence of a refusal as deregistered is not a report, and no registration
+lifts it. A first registration may be made under one, by a restore; a registration again finds none,
+as said above. Whatever reads that report waits for the first exchange, whichever side asks, in
+which that incarnation says it again; an alert of pruned history that rested on it returns there, if
+the site still needs the changes. What an older instance of the peer said of the stream it writes
+under (K-1) stays with the peer's row, and its alert stands from the registration on, because that
+instance may never report again. A site with no peer has no acknowledgement to wait for, and only
+the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
@@ -2427,3 +2434,4 @@ named after the rules it exercises.
 | C-197 | The peer of a site holds changes of the stream the site writes under and no row of the site, since the site had pruned the change that created it before the peer received any, and was restored after that, so that its new stream reaches the peer; the peer shows the alert of pruned history. The site is put back without the restore tool to before the last change the peer received, and gives that sequence to another one. At the next exchange, whichever side asks, it stops as gone back and raises the alert, which names the peer; so it does where it has written nothing since. A backup of the site that gave the sequence to another change, taken before that exchange and holding the row of the peer's site, is restored with rejoin: the peer's answer to the incarnation call names another change there, and the restore stops before its adoption. Where the peer had received one change more of that stream than such a backup holds, the restore opens, takes none of it, and raises the alert that names the peer, the stream and the first sequence it lacks; the same where the backup is a sound one and the site was not put back. That alert ends once the peer has been seeded from the site and has reported | I-10, I-7 | 1A |
 | C-198 | The peer of a site was restored from a backup from before it had received anything of the site, and its older instance, which holds the site's row, still runs. The peer's current incarnation cannot receive that row, whose change the site has pruned; it receives the stream the site writes under, since the site was restored after that pruning. A sound backup of the site is taken; the site then writes a change that the current incarnation receives, is put back without the restore tool, and gives that sequence to another change, which the older instance alone receives. The site is restored from the sound backup. Once the peer's current incarnation has reported, the restore takes nothing of that stream from the older instance, is stopped by no later exchange with either, and goes on; the alert of C-197 for changes it lacks stands | I-10, I-7 | 1A |
 | C-199 | A restore that rejoins has taken its mark from the peer's current incarnation, which had received more of the site's retired stream than the backup holds. Before the restore has pulled it the peer is put back without the restore tool to a state in which it has the site registered and holds no row of it and no change of that stream; of what it lost of its own, nobody had received anything. With the peer's next report the mark of that stream falls to what the restore has received, and the next completion opens it | I-7, I-10 | 1A |
+| C-200 | A site holds in the buffer a change that waits for a missing dependency, and has deregistered its peer, which holds what is missing. A backup of it is restored with rejoin. It asks nothing of the peer, opens, not degraded, keeps the change in the buffer and reports it as lost history at once. The same where the backup is restored isolated and its replication is then enabled. The site registers the peer again and pulls: what was missing is applied, then the change that waited, and the report ends. Where the change waits for clock skew instead, the restore replays until it is applied, and opens then | K-4, I-7, D-10 | 1A |
