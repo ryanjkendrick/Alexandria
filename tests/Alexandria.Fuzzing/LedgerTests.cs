@@ -620,6 +620,41 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Seeds 110,076, 110,315 and 110,419 (I-10, K-1): a change its writer lost at a put back, held only by an older instance, the parting below the log start, is named
+    /// reported by the peer's alert of pruned history. With that alert hidden, or shown naming another site, it is owed, a finding.
+    /// </summary>
+    [Fact]
+    public async Task A_change_lost_at_a_put_back_below_the_log_start_is_named_so_only_where_PrunedHistory_reports_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s110315-parted-below-the-log-start").History;
+        var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
+        output.WriteLine(plain.Summary());
+        Assert.False(plain.Failed, plain.Summary());
+        Assert.True(plain.Coverage[Ledger.PartedBelowTheLogStartReported] > 0, "the change was not named reported by PrunedHistory");
+
+        foreach (var (plant, what) in new (Func<ISimulation, PlantedWorld>, string)[]
+        {
+            (inner => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts.Where(a => a.Kind != AlertKind.PrunedHistory)]) },
+            }, "PrunedHistory hidden"),
+            (inner => new PlantedWorld(inner)
+            {
+                Report = (_, report) => report with
+                {
+                    Alerts = new ValueList<Alert>([.. report.Alerts.Select(a => a.Kind == AlertKind.PrunedHistory ? a with { Origin = new SiteId(Guid.CreateVersion7()) } : a)]),
+                },
+            }, "PrunedHistory shown naming another site"),
+        })
+        {
+            var planted = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger, MaxFindings = 50, Plant = (_, inner) => plant(inner) });
+            output.WriteLine($"{what}: {planted.Summary()}");
+            Assert.Contains(planted.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)
+                && f.Detail.Contains("held by B", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
     /// Seed 104,136 (the lead's ruling; decision 100 (3)): a change written before its writer went back, where only an older instance of
     /// the writer's own site still answers with it, is named reported by the writer's GoneBack. With that alert hidden it is owed, a finding; and so it is
     /// where the newest instances are shown to have received nothing of the writer's stream, so that they would still ask for it.

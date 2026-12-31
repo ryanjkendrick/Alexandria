@@ -2336,4 +2336,20 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(0, clean.ModelCoverage[Oracle.RetiredPeerHolderGoneKey]);
         Assert.True(planted.UncomparedModelCoverage[Oracle.RetiredPeerHolderGoneKey] > 0, "the ruling's excuse was not counted");
     }
+
+    /// <summary>
+    /// Seed 110,343, no wider (I-10): an instance gone back beside another of its site that was put back is still a finding where it shows nothing received of
+    /// the stream that one writes: then nothing it holds can be another change than the one the peer tells of.
+    /// </summary>
+    [Fact]
+    public Task An_instance_gone_back_that_holds_nothing_of_the_put_back_instances_stream_is_still_reported() =>
+        AssertReported(Fixed("s110343-gone-back-by-another-instance-put-back"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site != new SiteRef("B", 1) || state.Mode != SiteMode.GoneBack ? state : state with
+            {
+                Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.Where(c => c.Key.Site != state.Site || c.Key.Incarnation == state.CurrentIncarnation)),
+            },
+        },
+            "invariant", "Model I-10 an instance gone back with no put back in its past");
 }
