@@ -228,6 +228,8 @@ internal sealed class TransactionHook : DbTransactionInterceptor
 /// <summary>The link of a puller to its peer: the peer answers the puller's site as the caller.</summary>
 internal sealed class DirectLink(SiteService peer, SiteId caller) : IPeerLink
 {
+    public SiteId? Site => peer.Environment.Site;
+
     public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => await peer.Respond(caller, request, cancellationToken);
 }
 
@@ -235,6 +237,8 @@ internal sealed class DirectLink(SiteService peer, SiteId caller) : IPeerLink
 internal sealed class Meanwhile<TRequest>(IPeerLink inner, Func<byte[]?, Task<byte[]?>> meanwhile) : IPeerLink
     where TRequest : ReplicationMessage
 {
+    public SiteId? Site => inner.Site;
+
     public int Met { get; private set; }
 
     public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
@@ -254,6 +258,8 @@ internal sealed class Meanwhile<TRequest>(IPeerLink inner, Func<byte[]?, Task<by
 internal sealed class Beforehand<TRequest>(IPeerLink inner, Func<Task> before) : IPeerLink
     where TRequest : ReplicationMessage
 {
+    public SiteId? Site => inner.Site;
+
     public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
     {
         if (ReplicationMessage.FromBytes(request) is TRequest)

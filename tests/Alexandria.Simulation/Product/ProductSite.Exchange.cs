@@ -35,7 +35,7 @@ public sealed partial class ProductSiteHost
     public async Task<PullHandshake> OpenPull(IPeerChannel responder)
     {
         ArgumentNullException.ThrowIfNull(responder);
-        var handshake = await _site.OpenPull(PeerOf(responder), new ChannelLink(responder));
+        var handshake = await _site.OpenPull(PeerOf(responder), LinkTo(responder));
         if (handshake.Outcome != ExchangeOutcome.Unreachable)
         {
             Reached(responder);
@@ -63,7 +63,7 @@ public sealed partial class ProductSiteHost
         var crash = fetch.StopAfterApplying is { } count ? new Crash(count) : null;
         try
         {
-            var batch = await _site.PullChanges(PeerOf(responder), new ChannelLink(responder), fetch.Stream, fetch.Through, fetch.Limit, crash);
+            var batch = await _site.PullChanges(PeerOf(responder), LinkTo(responder), fetch.Stream, fetch.Through, fetch.Limit, crash);
             if (crash is not null && batch.Outcome == ExchangeOutcome.Completed)
             {
                 // A batch that brought nothing to apply ends with the stop all the same.
@@ -81,14 +81,14 @@ public sealed partial class ProductSiteHost
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
     {
         ArgumentNullException.ThrowIfNull(responder);
-        var chunks = await _site.PullChunkSets(PeerOf(responder), new ChannelLink(responder));
+        var chunks = await _site.PullChunkSets(PeerOf(responder), LinkTo(responder));
         return new ChunkSetOutcome(new ValueList<EntityRef>(chunks.ChunkSetsObtained)) { Result = Map(chunks.Outcome), FromBuffer = Map(chunks.FromBuffer) };
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
     {
         ArgumentNullException.ThrowIfNull(responder);
-        var pull = await _site.Pull(PeerOf(responder), new ChannelLink(responder));
+        var pull = await _site.Pull(PeerOf(responder), LinkTo(responder));
         if (pull.Outcome != ExchangeOutcome.Unreachable)
         {
             Reached(responder);

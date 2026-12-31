@@ -12,6 +12,12 @@ namespace Alexandria.Replication.Protocol;
 /// </summary>
 public interface IPeerLink
 {
+    /// <summary>
+    /// The site the link leads to, as the transport knows it; null where it does not say. A restore or an enabling
+    /// asks by it whether this site has deregistered that peer, whatever other peers it holds (K-4).
+    /// </summary>
+    SiteId? Site => null;
+
     Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken);
 }
 

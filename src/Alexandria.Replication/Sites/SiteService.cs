@@ -74,7 +74,7 @@ public sealed partial class SiteService
 
         if (counter is not null && state is { RestorePhase: RestorePhase.Loaded, GoneBack: false } && !StoppedAtPrunedHistory(state))
         {
-            await Adopt(peer, cancellationToken);
+            await Adopt(peer, peer?.Site, cancellationToken);
         }
         else if (counter?.Incarnation is not null)
         {

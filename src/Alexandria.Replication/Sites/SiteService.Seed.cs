@@ -157,7 +157,7 @@ public sealed partial class SiteService
             _environment.Log.Write(ReplicationEvents.SeedChunksAtFault, LogValue.Of(generation.Id));
         }
 
-        return await Adopt(peer, cancellationToken) with { ChunkSetsAtFault = atFault };
+        return await Adopt(peer, peer.Site, cancellationToken) with { ChunkSetsAtFault = atFault };
     }
 
     private sealed class LoadSeedTransaction(SiteService site, SeedDocument seed) : ISiteTransaction<ValueSet<EntityRef>>
