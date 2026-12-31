@@ -316,7 +316,10 @@ public sealed class PublishGenerationWrite(
 /// lexically active generation empty among other reasons (G-5; decision 80). The set is judged as D-4 and G-4 would judge it at
 /// a receiver, here: one that would write no vector, because D-4 would discard it or every vector
 /// loses to one held of that generation in that space, is refused as invalid (decisions 51 and 52).
-/// Published, it takes its source off the queue for local embedding in the space.
+/// The entry of its source in the queue for local embedding, in the space, asks for the vectors of the
+/// generation that is the source's lexically active one (P-8) as they are published, whichever was
+/// when the reconciler queued it (G-7; decision 158): published for that generation, the set takes the
+/// entry off; published for another, it leaves the entry, whose work is still owed.
 /// </summary>
 public sealed class PublishEmbeddingsWrite(
     SiteEnvironment environment,
@@ -331,6 +334,7 @@ public sealed class PublishEmbeddingsWrite(
     Func<ChunkRow, byte[]> embed) : LocalWrite<bool>(environment, runTime)
 {
     private DerivationGenerationRow? _row;
+    private bool _isLexicallyActive;
     private IReadOnlyList<ChunkRow> _chunks = [];
 
     protected override BuildProfile? Build => build;
@@ -363,6 +367,7 @@ public sealed class PublishEmbeddingsWrite(
         }
 
         _row = row;
+        _isLexicallyActive = lexical?.Id == generation;
         _chunks = await reader.ChunksOf(generation, cancellationToken);
         return _chunks.Count == 0 ? WriteRefusal.Invalid : null;
     }
@@ -400,7 +405,14 @@ public sealed class PublishEmbeddingsWrite(
             actor,
             new ValueSet<EntityRef>([source, new EntityRef(EntityKind.EmbeddingSpace, space)]),
             belongsTo: [source, root]);
-        await writer.Data.RemoveDueEmbedding(source, space, cancellationToken);
+
+        // G-7 (decision 158): which generation is lexically active was read under this transaction's
+        // exclusion, and an embedding set changes no generation and no configuration.
+        if (_isLexicallyActive)
+        {
+            await writer.Data.RemoveDueEmbedding(source, space, cancellationToken);
+        }
+
         return true;
     }
 
