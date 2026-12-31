@@ -5448,6 +5448,186 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(108, "b106", true, true, true, false, null),
             new ConvergeStep(180),
         ])),
+        // C-156 (I-10, K-1): the site of C-152, backed up after it registered the peer again and before the next exchange, and restored to rejoin. Its log start of its stream and the row of B's site
+        // are in the backup; B's answer to the incarnation call names another change there, and the restore stops before its adoption and adopts nothing.
+        ("c156-backed-up-registered-again-and-restored", new History(12218UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            Pull(4, "B", "A"),
+            new PutBackStep(5, "b2"),
+            new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(8, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(9, "A", "B", "None") { PrunedChanges = 1 },
+            new TakeBackupStep(10, "A", "b10"),
+            new RestoreBackupStep(11, "b10", true, false, true, false, null),
+            new ConvergeStep(12),
+        ])),
+        // I-10, "in every comparison of this rule", at an enabling: the backup of C-156 opened isolated, which asks nobody. No row stands at the sequence B reports of the retired stream; the log start
+        // alone shows the enabling that the loaded rows had gone back.
+        ("i10-an-enabling-meets-the-log-start-alone", new History(12219UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            Pull(4, "B", "A"),
+            new PutBackStep(5, "b2"),
+            new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(8, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(9, "A", "B", "None") { PrunedChanges = 1 },
+            new TakeBackupStep(10, "A", "b10"),
+            new LinkStep(11, "A", "B", false),
+            new RestoreBackupStep(12, "b10", false, false, true, false, null),
+            new LinkStep(13, "A", "B", true),
+            new EnableReplicationStep(14, "A", false),
+            new CreateLabelStep(15, "A", "l15", "refused"),
+            new ConvergeStep(16),
+        ])),
+        // I-10 at the call of a completion: the backup of C-156 restored to rejoin with B out of reach, so that the restore adopts and waits for its mark. B's answer to the completion names another change
+        // at the log start of the stream the restore retired.
+        ("i10-a-completion-meets-the-log-start-alone", new History(12220UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            Pull(4, "B", "A"),
+            new PutBackStep(5, "b2"),
+            new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(8, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(9, "A", "B", "None") { PrunedChanges = 1 },
+            new TakeBackupStep(10, "A", "b10"),
+            new LinkStep(11, "A", "B", false),
+            new RestoreBackupStep(12, "b10", true, false, true, false, null),
+            new LinkStep(13, "A", "B", true),
+            new CompleteRestoreStep(14, "A"),
+            new ConvergeStep(15),
+        ])),
+        // K-1: "The transaction that prunes writes it with the rows it removes, so that no state of the database has the one without the other". B holds A's 8th change, and A, put back to its 7th, gives
+        // the 8th to another one. B prunes its copy to exactly there while A asks: wherever the exchange falls beside the prune, B holds either the row or the log start, and A stops.
+        ("k1-a-prune-beside-the-exchange-that-needs-its-log-start", new History(12221UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            new SettleStep(4, 20),
+            new PutBackStep(5, "b2"),
+            new CreateLabelStep(6, "A", "l6", "another change there"),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RaceStep(10, new RunJobStep(8, "B", SiteJob.ChangeLogPruning), Pull(9, "A", "B"), 1, 1L),
+            new ConvergeStep(11),
+        ])),
+        // K-4, K-1: an acknowledgement "counts for nothing where the instance that gave it is no longer the peer's current one as this site knows it". B#1 has acknowledged 7 of A's changes. B#2, restored
+        // with A out of reach and opened degraded, has asked A for nothing yet, and A learns of it by its own pull (8). A then deregisters B and prunes: the number is 8, those and the deregistration, and
+        // not 1.
+        ("c165-the-instance-that-acknowledged-is-no-longer-current", new History(12222UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new LinkStep(3, "A", "B", false),
+            new RestoreBackupStep(4, "b2", true, false, true, true, null),
+            new CompleteRestoreStep(5, "B"),
+            new LinkStep(7, "A", "B", true),
+            Pull(8, "A", "B"),
+            new ConfigurePeerStep(9, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(10, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(11, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(12, "A", "B", "None") { PrunedChanges = 8, PrunedOff = -7 },
+            new RegisterPeerStep(13, "A", "B", "None") { PrunedChanges = 8 },
+            new ConvergeStep(14),
+        ])),
+        // C-196, K-4 (decision 153): B has deregistered A. A's pull is refused while A deregisters B: where A had done so by the time it records the refusal, it records nothing of it. It writes, registers
+        // B again and still writes; its next pull is refused, which fences it, with the alert. Once B has registered it again, a pull that completes lifts the fence.
+        ("c196-a-refusal-as-deregistered-beside-the-deregistration", new History(12223UL, false,
+        [
+            new SettleStep(1, 20),
+            new ConfigurePeerStep(2, "B", "A", PeerAction.Deregister),
+            new RaceStep(5, Pull(3, "A", "B"), new ConfigurePeerStep(4, "A", "B", PeerAction.Deregister), 1, 3L),
+            new CreateLabelStep(6, "A", "l6", "without the peer"),
+            new RegisterPeerStep(7, "A", "B", "None"),
+            new CreateLabelStep(8, "A", "l8", "registered again"),
+            Pull(9, "A", "B"),
+            new RegisterPeerStep(10, "B", "A", "None"),
+            Pull(11, "A", "B"),
+            new CreateLabelStep(12, "A", "l12", "the fence lifted"),
+            new ConvergeStep(13),
+        ])),
+        // K-4 (decision 153 (1)), the other refusal: A has never registered B. It raises an alert and fences nothing (K-4); where B has deregistered A by the time it records it, no alert stands.
+        ("c196-a-refusal-as-not-registered-beside-the-deregistration", new History(12224UL, false,
+        [
+            new RaceStep(3, Pull(1, "B", "A"), new ConfigurePeerStep(2, "B", "A", PeerAction.Deregister), 1, 3L),
+            new CreateLabelStep(4, "B", "l4", "without the peer"),
+            new ConvergeStep(5),
+        ]) { Unregistered = true }),
+        // K-4 (decision 153 (5)): an alert of a refusal as not registered that stands when the site deregisters the peer ends with it, and does not stand again from a registration on, since that starts
+        // the peer with no report, "its last refusal" among what is gone: the next exchange raises it.
+        ("k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration", new History(12229UL, false,
+        [
+            Pull(1, "B", "A"),
+            new ConfigurePeerStep(2, "B", "A", PeerAction.Deregister),
+            new RegisterPeerStep(3, "B", "A", "None"),
+            Pull(4, "B", "A"),
+            new ConvergeStep(5),
+        ]) { Unregistered = true }),
+        // K-4 (decision 155): an enabling that finds, when it comes to its transaction, that the site has deregistered the peer meanwhile goes on as at a site with no peer, "whatever became of its call". Here
+        // B's current incarnation answers it, and holds a label that A lacks: a mark taken from that answer could never be reached. A opens, writes, and registers B again.
+        ("k4-an-enabling-answered-beside-the-deregistration", new History(12225UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new RestoreBackupStep(3, "b2", false, false, true, false, null),
+            new CreateLabelStep(4, "B", "l4", "more than the site holds"),
+            new RaceStep(7, new EnableReplicationStep(5, "A", false), new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister), 1, 3L),
+            new CreateLabelStep(8, "A", "l8", "without the peer"),
+            new RegisterPeerStep(9, "A", "B", "None"),
+            new SettleStep(10, 20),
+            new ConvergeStep(11),
+        ])),
+        // K-4 (decision 155), a call that is not answered: B is out of reach. Where the peer is still registered at the enabling's transaction the site stays open isolated (I-6); here it goes on.
+        ("k4-an-enabling-unanswered-beside-the-deregistration", new History(12226UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new RestoreBackupStep(3, "b2", false, false, true, false, null),
+            new LinkStep(4, "A", "B", false),
+            new RaceStep(7, new EnableReplicationStep(5, "A", false), new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister), 1, 3L),
+            new LinkStep(8, "A", "B", true),
+            new RegisterPeerStep(9, "A", "B", "None"),
+            new SettleStep(10, 20),
+            new ConvergeStep(11),
+        ])),
+        // K-4 (decisions 153 (4) and 155), a call that is refused: B has deregistered A. The enabling records nothing of the refusal, and goes on.
+        ("k4-an-enabling-refused-beside-the-deregistration", new History(12227UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new RestoreBackupStep(3, "b2", false, false, true, false, null),
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Deregister),
+            new RaceStep(7, new EnableReplicationStep(5, "A", false), new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister), 1, 3L),
+            new CreateLabelStep(8, "A", "l8", "without the peer"),
+            new RegisterPeerStep(9, "A", "B", "None"),
+            new ConvergeStep(11),
+        ])),
+        // K-4 (decision 155), a call that an instance answers that the site knows to be an older one, B#1, with B#2 out of reach: where the peer is still registered that is no answer, and the site stays open
+        // isolated (I-6); here it goes on.
+        ("k4-an-enabling-an-older-instance-answers-beside-the-deregistration", new History(12228UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new RestoreBackupStep(3, "b2", true, false, false, false, null),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b5"),
+            new StopInstanceStep(6, "B"),
+            new RestoreBackupStep(7, "b5", false, false, true, false, null),
+            new RaceStep(10, new EnableReplicationStep(8, "A", false), new ConfigurePeerStep(9, "A", "B", PeerAction.Deregister), 1, 3L),
+            new StartInstanceStep(11, "B"),
+            new RegisterPeerStep(12, "A", "B", "None"),
+            new SettleStep(13, 20),
+            new ConvergeStep(14),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -7309,6 +7489,118 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.ReplayHeldForLostDependencyKey, Oracle.DependencyHeldOnlyPastAGapKey],
             Facts = [(180, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Buffer("B")), "mode Maintenance, restore Replaying, high-water mark of 4 streams; buffer Project.Update MissingDependencies")],
+        },
+        ["c156-backed-up-registered-again-and-restored"] = new(12, 0)
+        {
+            PastPruned = [(9, 1)],
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "restore GoneBack, refused NotAdopted; mode GoneBack, restore GoneBack, high-water mark of 0 streams; own incarnations 1 current, 0 retired, writes under none; alerts GoneBack naming B")],
+        },
+        ["i10-an-enabling-meets-the-log-start-alone"] = new(16, 0)
+        {
+            PastPruned = [(9, 1)],
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.LogStarts("A")),
+                    "restore OpenIsolated; log start of A at 8 naming not that of B, of B at 3 naming that of B"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B"),
+                (15, Fuzzing.Facts.Outcome("A"),
+                    "refused ReadOnly/GoneBack, nothing logged")],
+        },
+        ["i10-a-completion-meets-the-log-start-alone"] = new(15, 0)
+        {
+            PastPruned = [(9, 1)],
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.LogStarts("A")),
+                    "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 0 streams; log start of A at 8 naming not that of B, of B at 3 naming that of B"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B")],
+        },
+        ["k1-a-prune-beside-the-exchange-that-needs-its-log-start"] = new(9, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.LogStarts("B")),
+                    "RaceOutcome; A GoneBack, B Open; alerts GoneBack naming B; log start of A at 8 naming not that of A, of B at 3 naming that of A")],
+        },
+        ["c165-the-instance-that-acknowledged-is-no-longer-current"] = new(13, 0)
+        {
+            PastPruned = [(12, 8), (13, 8)],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.KnownOf("A", "B")),
+                    "pull Completed: Site.Update Applied, AuditEvent.Create Applied; incarnations of B 1 current, 1 retired, the latest current"),
+                (12, Fuzzing.Facts.Outcome("A"),
+                    "refused Unacknowledged (8 pruned), nothing logged"),
+                (13, Fuzzing.Facts.Outcome("A"),
+                    "committed: PeerChanged")],
+        },
+        ["c196-a-refusal-as-deregistered-beside-the-deregistration"] = new(11, 0)
+        {
+            Facts = [(5, Fuzzing.Facts.All(Fuzzing.Facts.RacedWithADeregistration(), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Peers("A")),
+                    "pull RefusedDeregistered with 0, deregistered, under way at once; A Open, B Open; no alert; peers B Deregistered"),
+                (6, Fuzzing.Facts.Outcome("A"),
+                    "committed: Label Create"),
+                (7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "committed: PeerChanged; A Open, B Open; no alert"),
+                (8, Fuzzing.Facts.Outcome("A"),
+                    "committed: Label Create"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull RefusedDeregistered: ; A Open, read-only DeregisteredByPeer, B Open; alerts DeregisteredByPeer naming none"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull Completed: AuditEvent.Create Applied, AuditEvent.Create Applied; A Open, B Open; no alert"),
+                (12, Fuzzing.Facts.Outcome("A"),
+                    "committed: Label Create")],
+        },
+        ["c196-a-refusal-as-not-registered-beside-the-deregistration"] = new(3, 0)
+        {
+            Facts = [(3, Fuzzing.Facts.All(Fuzzing.Facts.RacedWithADeregistration(), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.Peers("B")),
+                    "pull NotRegistered with 0, deregistered, under way at once; A Open, B Open; no alert; peers A Deregistered"),
+                (4, Fuzzing.Facts.Outcome("B"),
+                    "committed: Label Create")],
+        },
+        ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
+        {
+            Facts = [(1, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull NotRegistered: ; alerts PeerNotRegistered naming none"),
+                (2, Fuzzing.Facts.AlertsNaming("B"),
+                    "no alert"),
+                (3, Fuzzing.Facts.AlertsNaming("B"),
+                    "no alert"),
+                (4, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull NotRegistered: ; alerts PeerNotRegistered naming none")],
+        },
+        ["k4-an-enabling-answered-beside-the-deregistration"] = new(9, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.RacedWithADeregistration(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Peers("A")),
+                    "restore Open, deregistered, under way at once; A Stopped, A#2 Open, B Open; mode Open, restore Open, high-water mark of 2 streams; no alert; peers B Deregistered"),
+                (8, Fuzzing.Facts.Outcome("A"),
+                    "committed: Label Create"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "A Stopped, A#2 Open, B Open; no alert")],
+        },
+        ["k4-an-enabling-unanswered-beside-the-deregistration"] = new(9, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.RacedWithADeregistration(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Peers("A")),
+                    "restore Open, deregistered, under way at once; A Stopped, A#2 Open, B Open; mode Open, restore Open, high-water mark of 2 streams; no alert; peers B Deregistered"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "A Stopped, A#2 Open, B Open; no alert")],
+        },
+        ["k4-an-enabling-refused-beside-the-deregistration"] = new(8, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.RacedWithADeregistration(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Peers("A")),
+                    "restore Open, deregistered, under way at once; A Stopped, A#2 Open, B Open; mode Open, restore Open, high-water mark of 2 streams; no alert; peers B Deregistered"),
+                (8, Fuzzing.Facts.Outcome("A"),
+                    "committed: Label Create"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()),
+                    "committed: PeerChanged; A Stopped, A#2 Open, B Open")],
+        },
+        ["k4-an-enabling-an-older-instance-answers-beside-the-deregistration"] = new(12, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.RacedWithADeregistration(), Fuzzing.Facts.Instances(), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Peers("A")),
+                    "restore Open, deregistered, under way at once; A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Stopped; mode Open, restore Open, high-water mark of 3 streams; no alert; peers B Deregistered"),
+                (12, Fuzzing.Facts.Outcome("A"),
+                    "committed: PeerChanged"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert")],
         },
     };
 

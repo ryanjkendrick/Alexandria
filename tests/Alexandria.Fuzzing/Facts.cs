@@ -288,6 +288,19 @@ public static class Facts
                 + (UnderWayAtOnce(run.Schedule) ? ", under way at once" : ", one after the other")))
         : "no race");
 
+    /// <summary>
+    /// A pull or an enabling beside a deregistration (C-196, decisions 153 and 155): what the first came to, whether the deregistration was accepted, and whether both were under way at once, as
+    /// <see cref="RacedRestores"/> says it. Beside one that was accepted, a pull that was refused by the peer had asked before it: afterwards the site asks a peer that it has deregistered nothing.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> RacedWithADeregistration() => (_, result) => Task.FromResult(result.Outcome is RaceOutcome race
+        ? string.Join("; ", race.Runs.Select(run => (run.First switch
+        {
+            DeliveryReport pull => $"pull {pull.Result} with {pull.Delivered.Count}",
+            RestoreReport restore => $"restore {restore.Step}",
+            _ => "neither",
+        }) + (run.Second is WriteOutcome<PeerResult> { Refusal: null } ? ", deregistered" : ", not deregistered") + (UnderWayAtOnce(run.Schedule) ? ", under way at once" : ", one after the other")))
+        : "no race");
+
     /// <summary>Whether the turns of a schedule, F for the first of the race and S for the second, are not all of one and then all of the other.</summary>
     private static bool UnderWayAtOnce(string schedule)
     {

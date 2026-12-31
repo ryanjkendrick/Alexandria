@@ -358,6 +358,9 @@ public static partial class Oracle
     /// <summary>K-4 (decision 122): a step's registration again that gives another number of pruned changes than is counted, and is refused.</summary>
     public const string AnotherNumberRefusedKey = "K-4 a peer not registered again with another number of pruned changes";
 
+    /// <summary>K-1: a site that has not deregistered its peer pruned changes, each of which the harness then holds against what that peer had acknowledged.</summary>
+    public const string PrunedBesideAPeerKey = "K-1 pruned beside a registered peer";
+
     /// <summary>
     /// I-10, K-1 (decision 122): a site that stops as gone back where its log start of a stream of its own names another change than an instance of its peer holds there, in its row or at its
     /// own log start: what no row of the site could show.
@@ -797,6 +800,8 @@ public static partial class Oracle
         {
             var beforeP = Compare(Comparisons.Invariants) ? await BeforeRetention(product, step) : null;
             var beforeM = Compare(Comparisons.Invariants) && model is not null ? await BeforeRetention(model, step) : null;
+            var pruningP = Compare(Comparisons.Invariants) ? await BeforePruning(product, step) : null;
+            var pruningM = Compare(Comparisons.Invariants) && model is not null ? await BeforePruning(model, step) : null;
             _logBefore = step is RunJobStep { Job: SiteJob.Retention } run && model is not null && _cross && product.Site(run.Site) is { } ran
                 ? (await LastOwnSequence(product, ran), await LastOwnSequence(model, ran))
                 : null;
@@ -973,11 +978,13 @@ public static partial class Oracle
                 await CheckInvariants(product, step, p, coverage);
                 await CheckExpungeOrder(product, step, p);
                 CheckRetention(product, step.Id, beforeP, p.Outcome);
+                CheckPruning(product, step.Id, pruningP, p.Outcome, coverage);
                 if (model is not null)
                 {
                     await CheckInvariants(model, step, m!, modelCoverage);
                     await CheckExpungeOrder(model, step, m!);
                     CheckRetention(model, step.Id, beforeM, m!.Outcome);
+                    CheckPruning(model, step.Id, pruningM, m.Outcome, modelCoverage);
                 }
             }
 
@@ -4249,6 +4256,32 @@ public static partial class Oracle
                     Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged before the minimum age", step,
                         $"{held.Replication.Instance} purged {entity}, whose latest delete was stored at {young.StoredAt:O} (run time {young.StoredRunTime.Elapsed}) and the site read {held.Replication.Clocks.WallClock:O} (run time {held.Replication.Clocks.RunningTime.Elapsed})"));
                 }
+            }
+        }
+
+        private static async Task<RegisteredAgain.BeforePruning?> BeforePruning(WorldRun world, Step step) =>
+            step is RunJobStep { Job: SiteJob.ChangeLogPruning } run && world.Site(run.Site) is { } site && await world.IsRunning(site)
+                ? await world.RegisteredAgain.OfPruning(site)
+                : null;
+
+        /// <summary>
+        /// K-1 around a pruning run of a site that has not deregistered its peer: no change is pruned that the peer has not acknowledged, as the harness itself counts an acknowledgement
+        /// (<see cref="RegisteredAgain.NotAcknowledged"/>). A side that prunes too far beside one that does not is a difference; this holds where both do. A run raced with an exchange is not judged:
+        /// which report it read is not known.
+        /// </summary>
+        private void CheckPruning(WorldRun world, int step, RegisteredAgain.BeforePruning? before, object? outcome, Coverage coverage)
+        {
+            if (before is null || outcome is not JobReport { ChangesPruned.Count: > 0 } job)
+            {
+                return;
+            }
+
+            coverage.Count(PrunedBesideAPeerKey);
+            var tooFar = RegisteredAgain.NotAcknowledged(before, job).ToList();
+            if (tooFar.Count > 0)
+            {
+                Add(new Finding("invariant", $"{world.Implementation} K-1 pruned what a registered peer had not acknowledged", step,
+                    $"{before.State.Instance} pruned {string.Join(", ", tooFar.Select(c => Canon.Render(c, Names.Identity)))}; the peer's acknowledgement {(before.Counts ? "is " + Canon.Render(before.Peer.AcknowledgedWatermarks, Names.Identity) : "counts for nothing")}"));
             }
         }
 
