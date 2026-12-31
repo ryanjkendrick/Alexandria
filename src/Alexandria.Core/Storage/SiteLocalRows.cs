@@ -412,7 +412,8 @@ public sealed record SiteStateRow
     /// K-4 for a site that holds no row for the site that refused it as deregistered (decision 61,
     /// the fuzzer's l59): the fence that <see cref="ReplicationPeerRow.FencedAsDeregistered"/> keeps
     /// where the row is held. Set when that refusal is recorded, at an exchange or at a restore's or
-    /// an enable's incarnation call, and cleared only when an exchange answered by that site's
+    /// an enable's incarnation call, but not where the site holds the refuser's row and has deregistered it
+    /// (decision 153); and cleared only when an exchange answered by that site's
     /// current incarnation completes. Phase 0 has one other site, so the refuser is not named.
     /// </summary>
     public bool FencedAsDeregisteredWithoutPeerRow { get; init; }
@@ -514,7 +515,7 @@ public sealed record ReplicationPeerRow
     /// is recorded, and cleared only when a pull its current incarnation answers completes. It is
     /// apart from <see cref="LastError"/>, which the alert follows: a later refusal of another kind
     /// ends the alert, and completes no exchange, so the fence stands (decision 59, the fuzzer's
-    /// n134).
+    /// n134). Never set on the row of a peer this site has deregistered (decision 153).
     /// </summary>
     public bool FencedAsDeregistered { get; init; }
 

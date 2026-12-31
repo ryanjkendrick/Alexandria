@@ -92,7 +92,9 @@ public sealed partial class SiteService
     /// refused at its fresh adoption records nothing, and neither does one whose peer has not registered the
     /// site, nor one that only an instance answers which the site knows to be an older one of its peer, unless
     /// that answer shows that the site has gone back; what is returned tells each from a peer out of reach (K-4,
-    /// K-2, I-6; decisions 142, 143 and 146).
+    /// K-2, I-6; decisions 142, 143 and 146). One whose call was refused, and which finds that the site has
+    /// deregistered the peer meanwhile, records nothing of the refusal and goes on as at a site with no peer
+    /// (K-4; decision 153).
     /// </summary>
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
@@ -280,7 +282,8 @@ public sealed partial class SiteService
     /// from the moment it opens, until an exchange with that peer completes. A restore's or an
     /// enable's peer is the one its call reached; phase 0 has one, so every registered peer is marked
     /// (<paramref name="only"/> names one where it is known). An instance found gone back while the refusal
-    /// was on its way records nothing of it, as in an exchange (K-4, I-10; decision 143).
+    /// was on its way records nothing of it, as in an exchange (K-4, I-10; decision 143), and neither does a
+    /// site that has deregistered the peer by now (decision 153).
     /// </summary>
     private sealed class DeregisteredRefusal(SiteId? only) : ISiteTransaction<bool>
     {
@@ -305,19 +308,19 @@ public sealed partial class SiteService
 
     /// <summary>
     /// Records the deregistered refusal on the registered peers' rows, or on the one named (K-4).
-    /// False where no such row is held: the caller keeps the refusal on the state (decision 61, the
-    /// fuzzer's l59).
+    /// False only where no row is held at all: the caller keeps the refusal on the state (decision 61, the
+    /// fuzzer's l59). Where the row says that this site has itself deregistered the peer, as it may have
+    /// while its call was under way, nothing is recorded, here or on the state (decision 153).
     /// </summary>
     private static async Task<bool> MarkDeregistered(ISiteWriter writer, SiteId? only, CancellationToken cancellationToken)
     {
-        var marked = false;
-        foreach (var peer in (await writer.Peers(cancellationToken)).Where(p => p.IsPeer && (only is null || p.Site == only)))
+        var rows = (await writer.Peers(cancellationToken)).Where(p => only is null || p.Site == only).ToList();
+        foreach (var peer in rows.Where(p => p.IsPeer))
         {
             await writer.Put(peer with { LastError = PeerError.Deregistered, FencedAsDeregistered = true }, cancellationToken);
-            marked = true;
         }
 
-        return marked;
+        return rows.Count != 0;
     }
 
     /// <summary>
@@ -402,7 +405,7 @@ public sealed partial class SiteService
         // loaded rows' streams: the link may lead to an older instance (decision 97).
         if (!fresh && call is not null)
         {
-            var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken);
+            var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, call.UnknownStreams, cancellationToken);
             if (verdict.GoneBack)
             {
                 var stopped = await GoneBackCheck.Stopped(writer, state with { AdoptionRefusal = null }, call.Responder, cancellationToken);
@@ -959,7 +962,7 @@ public sealed partial class SiteService
             // (decision 97, finding 161). Its mode is left as it was: it serves readers as before.
             if (call is not null)
             {
-                var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, cancellationToken);
+                var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, call.UnknownStreams, cancellationToken);
                 if (verdict.GoneBack)
                 {
                     var stoppedGoneBack = await GoneBackCheck.Stopped(writer, state with { RestorePhase = RestorePhase.Replaying }, call.Responder, cancellationToken);
@@ -1079,7 +1082,7 @@ public sealed partial class SiteService
 
             // I-10: the answer is compared with this site's log before anything else it brings is
             // used; having gone back in its replay, the restore stops where it stands.
-            var verdict = await GoneBackCheck.Judge(writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, cancellationToken);
+            var verdict = await GoneBackCheck.Judge(writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, call.UnknownStreams, cancellationToken);
             if (verdict.GoneBack)
             {
                 await writer.Put(await GoneBackCheck.Stopped(writer, state, call.Responder, cancellationToken), cancellationToken);

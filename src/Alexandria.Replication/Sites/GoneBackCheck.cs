@@ -25,26 +25,14 @@ namespace Alexandria.Replication.Sites;
 internal static class GoneBackCheck
 {
     /// <summary>
-    /// Whether a report of how far the peer has received the streams of this site, sent by the
-    /// instance of <paramref name="peer"/> that writes under <paramref name="sender"/>, shows that this
-    /// instance has gone back. The report is the one the message gives of every incarnation it
-    /// knows, so it also says what the sender is.
-    /// </summary>
-    public static async Task<bool> Shown(
-        ISiteReader reader,
-        SiteCounter? counter,
-        SiteId self,
-        SiteId? peer,
-        IncarnationId? sender,
-        IReadOnlyList<ReportedIncarnation> reported,
-        CancellationToken cancellationToken) =>
-        (await Judge(reader, counter, self, peer, sender, reported, cancellationToken)).GoneBack;
-
-    /// <summary>
-    /// The comparison of <see cref="Shown"/>, with what else it finds of the sender (decision 98):
-    /// whether the sender is the peer's current incarnation as this site knows it once the report is
-    /// merged, or an instance it knows to be an older one; and, where it is an older one, the streams
-    /// of this site that instance holds other changes of, each at the sequence it told of.
+    /// Whether a report of how far the peer has received the streams of this site, sent by the instance
+    /// of <paramref name="peer"/> that writes under <paramref name="sender"/>, shows that this instance
+    /// has gone back; and what else it shows of the sender (decision 98): whether the sender is the
+    /// peer's current incarnation as this site knows it once the report is merged, or an instance it
+    /// knows to be an older one; and, where it is an older one, the streams of this site that instance
+    /// holds other changes of, each at the sequence it told of. A report gives every stream its side holds
+    /// changes of, those of an incarnation it does not know in <paramref name="unknown"/>, and all of them
+    /// are compared: of two changes at one sequence nothing waits for another report (I-10, I-5).
     /// </summary>
     public static async Task<Verdict> Judge(
         ISiteReader reader,
@@ -53,27 +41,30 @@ internal static class GoneBackCheck
         SiteId? peer,
         IncarnationId? sender,
         IReadOnlyList<ReportedIncarnation> reported,
+        IReadOnlyList<ReceivedStream> unknown,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reported);
+        ArgumentNullException.ThrowIfNull(unknown);
         var fromCurrent = await FromPeersCurrent(reader, peer, sender, reported, cancellationToken);
         var fromOlder = !fromCurrent && await KnownAsOlder(reader, peer, sender, cancellationToken);
         var parted = new List<(OriginStream, Sequence)>();
-        foreach (var report in reported.Where(r => r.Site == self))
+        var told = reported.Select(r => (r.Stream, r.Head, r.HeadChangeId)).Concat(unknown.Select(u => (u.Stream, u.Head, u.HeadChangeId)));
+        foreach (var (stream, head, headChange) in told.Where(t => t.Stream.Site == self))
         {
-            if (!await Differs(reader, counter, report.Stream, report.Head, report.HeadChangeId, cancellationToken))
+            if (!await Differs(reader, counter, stream, head, headChange, cancellationToken))
             {
                 continue;
             }
 
-            if (counter?.Stream == report.Stream || fromCurrent)
+            if (counter?.Stream == stream || fromCurrent)
             {
                 return new Verdict(true, fromCurrent, fromOlder, []);
             }
 
             if (fromOlder)
             {
-                parted.Add((report.Stream, report.Head));
+                parted.Add((stream, head));
             }
         }
 
@@ -384,7 +375,8 @@ internal static class GoneBackCheck
     /// ever. Not before the peer's current incarnation has reported since the load, since the fence
     /// may still rise with that report; a showing made before it is not kept. An older instance that
     /// knows the incarnation reports it among the incarnations it knows, retired with the fence it
-    /// raised to what it has received (I-3), which the merge takes, and is not read here.
+    /// raised to what it has received (I-3), which the merge takes, and is not read here. Another change
+    /// held at the sequence told waits for nothing: <see cref="Judge"/> finds it.
     /// </summary>
     public static async Task RecordAboveFence(
         ISiteWriter writer, SiteId self, SiteId peer, Verdict verdict, IReadOnlyList<ReceivedStream> unknown, CancellationToken cancellationToken)

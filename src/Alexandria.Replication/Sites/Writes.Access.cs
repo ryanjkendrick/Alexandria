@@ -410,13 +410,16 @@ public sealed class SetGlobalSettingWrite(SiteEnvironment environment, Func<Runn
 /// <summary>
 /// Registers a site as a peer (K-4): a site-local <c>ReplicationPeer</c> row, enabled, and an
 /// administrative audit event (<see cref="AuditActions.PeerChanged"/>). Registering a site that is
-/// already a peer, or this site itself, is invalid. Registering again a peer this site deregistered,
-/// where its retention has purged since, is refused with that number until the request acknowledges
-/// it, the number as it stands now and no other; that refusal comes last (K-4; decisions 91 and 94).
+/// already a peer, or this site itself, is invalid. Registering again a peer this site deregistered is
+/// refused until the request acknowledges two numbers, each by itself, as it stands now and no other:
+/// the purges this site's retention issued since, and the changes of its own streams that it no longer
+/// holds and the peer may lack (<see cref="PrunedAndNotAcknowledged"/>). The refusal gives each number that
+/// is asked for; one that is none is not asked for, whatever the request gives. It comes last and changes
+/// nothing (K-4; decisions 91, 94, 122 and 152).
 /// The result is the number of the peer's changes not received, which for a new registration is
 /// none this site can count.
 /// </summary>
-public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, SiteId peer, long? acknowledgedPurges = null)
+public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, SiteId peer, long? acknowledgedPurges = null, long? acknowledgedPrunedChanges = null)
     : LocalWrite<long>(environment, runTime)
 {
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
@@ -427,13 +430,45 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
         }
 
         var existing = (await reader.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
-        return existing switch
+        if (existing is not { } deregistered)
         {
-            { IsPeer: true } => WriteRefusal.Invalid,
-            { PurgedSinceDeregistered: > 0 and var purged } when acknowledgedPurges != purged =>
-                new WriteRefusal(WriteRefusalKind.Unacknowledged) { PurgedEntities = purged },
-            _ => null,
-        };
+            return null;
+        }
+
+        if (deregistered.IsPeer)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        var purged = deregistered.PurgedSinceDeregistered;
+        var pruned = await PrunedAndNotAcknowledged(reader, Environment.Site, deregistered, cancellationToken);
+        return (purged == 0 || acknowledgedPurges == purged) && (pruned == 0 || acknowledgedPrunedChanges == pruned)
+            ? null
+            : new WriteRefusal(WriteRefusalKind.Unacknowledged)
+            {
+                PurgedEntities = purged == 0 ? null : purged,
+                PrunedChanges = pruned == 0 ? null : pruned,
+            };
+    }
+
+    /// <summary>
+    /// K-4 (decisions 122 and 152): how many changes of this site's own streams, its retired ones among them,
+    /// lie at or below their log starts and above what the peer last acknowledged of the stream, each stream
+    /// counted by itself. The acknowledgement is taken as the peer's row gives it, whichever incarnation of
+    /// this site recorded it, unlike in K-1. It counts for nothing where the instance that gave it is no
+    /// longer the peer's current one as this site knows it, nor at a site that holds no row of the peer's
+    /// site and so knows none to be current; a stream of which none counts is counted from its first change.
+    /// </summary>
+    private static async Task<long> PrunedAndNotAcknowledged(ISiteReader reader, SiteId self, ReplicationPeerRow peer, CancellationToken cancellationToken)
+    {
+        var acknowledged = peer.WatermarksReportedBy is { } reporter
+            && await reader.Find<SiteRow>(new EntityId(peer.Site.Value), cancellationToken) is { } site
+            && site.CurrentIncarnation == reporter && !site.RetiredIncarnations.ContainsKey(reporter)
+                ? peer.LastReportedWatermarks
+                : ValueMap<OriginStream, Sequence>.Empty;
+        return (await reader.LogStarts(cancellationToken))
+            .Where(s => s.OriginSite == self)
+            .Sum(s => Math.Max(0, s.Sequence.Value - acknowledged.GetValueOrDefault(s.Stream, Sequence.Zero).Value));
     }
 
     protected override async Task<long> Write(StampedWriter writer, CancellationToken cancellationToken)
@@ -445,7 +480,10 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
     /// <summary>
     /// What a registration writes: the enabled peer row and its administrative audit event. A
     /// registration of the peer a restore waits to register, an operator's by hand included, ends the
-    /// wait (K-4; decision 96).
+    /// wait (K-4; decision 96). One that finds the peer deregistered starts it with no report: the new row
+    /// has none, and what its current incarnation last reported of this site's streams goes from the state
+    /// (I-10; decision 122). A first registration clears nothing of it: a restore's may follow the answer
+    /// it has just heard, in the same transaction.
     /// </summary>
     internal static async Task WriteRegistration(StampedWriter writer, EntityId? actor, SiteId peer, CancellationToken cancellationToken)
     {
@@ -479,6 +517,16 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
                 FencedAsDeregisteredWithoutPeerRow = false,
                 LastAnsweredDeregisteredWithoutPeerRow = false,
             };
+            if (deregistered is not null)
+            {
+                next = next with
+                {
+                    PeerReportedBy = null,
+                    PeerReportedHeads = ValueMap<OriginStream, Sequence>.Empty,
+                    PeerReportedWaiting = ValueList<WaitingChange>.Empty,
+                };
+            }
+
             if (next != state)
             {
                 await writer.Data.Put(next, cancellationToken);
