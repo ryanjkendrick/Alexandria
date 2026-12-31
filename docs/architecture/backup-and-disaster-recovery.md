@@ -317,13 +317,16 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    document). The identifier is random, not an increment of the snapshot's value, so restoring the
    same backup twice produces two distinct incarnations; the later one supersedes the earlier by HLC
    among the non-retired incarnations, and the peer retires the earlier automatically with a fence
-   covering what it received. Fencing is a high-water mark: changes under a retired incarnation at
-   or below its fence are still accepted, so the restored site's own unreplicated changes from the
-   backup are not lost; a stale instance that is still running self-fences when it learns of the
-   retirement, and what it wrote until then is under the fence it reports and reaches the peer (rule
-   I-8). The site also records a cursor for each incarnation of its own that it has just retired, at
-   the sequence the backup had reached, so that its own earlier changes count as applied (rule I-7).
-   Without it, a project deleted later would report all of its older content as unseen.
+   covering what it received. It is the other way round only where the earlier was adopted at a time
+   that the site's clock has not reached yet, and the later restore does not learn of it from the
+   peer before the two exchange (rule I-6). Fencing is a high-water mark: changes under a retired
+   incarnation at or below its fence are still accepted, so the restored site's own unreplicated
+   changes from the backup are not lost; a stale instance that is still running self-fences when it
+   learns of the retirement, and what it wrote until then is under the fence it reports and reaches
+   the peer (rule I-8). The site also records a cursor for each incarnation of its own that it has
+   just retired, at the sequence the backup had reached, so that its own earlier changes count as
+   applied (rule I-7). Without it, a project deleted later would report all of its older content as
+   unseen.
 3. **Check for pruned history** (before any replay, and before the adoption writes anything). Each
    side reports, for every stream it holds, the lowest sequence from which it can serve: its first
    log row, or one past what it holds where it has no row of the stream, as a site seeded from its
