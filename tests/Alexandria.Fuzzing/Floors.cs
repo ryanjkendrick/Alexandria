@@ -159,6 +159,12 @@ public static class Floors
         [Oracle.GoneBackBeforeTheCurrentReplacedKey] = 1,
         [Ledger.RetiredWhereNoPeerAnswers] = 1,
         [Oracle.RebootedAtTheTrueTimeKey] = 1,
+        // The survey of 110,001 to 110,600: seed 110,343 (I-10), an instance gone back by the stream of another one that was put back; seed 110,315, a
+        // parting below the log start, reported by PrunedHistory; seed 110,227 (I-6, K-4), a repeated restore retired in its turn and the
+        // site then seeded. Each held by the fixed history that carries its seed's number.
+        [Oracle.GoneBackByAnotherInstanceKey] = 1,
+        [Ledger.PartedBelowTheLogStartReported] = 1,
+        [Oracle.SeededAfterARestoreRetiredAgainKey] = 1,
         // Seed 106,817 (T-5): held by s106817-a-jumped-clock-behind-maintenance.
         [Oracle.RebootedOnceOpenKey] = 1,
         // Seed 107,463 (I-10): held by s107463-a-seed-beside-its-exporter-gone-back.
@@ -239,6 +245,10 @@ public static class Floors
         ["Step RegisterPeer"] = 4,
         [Oracle.GoneBackReplacedKey] = 5,
         [Oracle.GoneBackAtRestKey] = 1,
+        // Decision 122, part A: held by the histories named c152 to c165, and by seed 110,001's kind among the long seeds.
+        [Oracle.PastPrunedKey] = 1,
+        [Oracle.AnotherNumberRefusedKey] = 1,
+        [Oracle.GoneBackAtALogStartKey] = 1,
         ["Mode Maintenance"] = 196,
         ["Mode OpenDegraded"] = 14,
         ["Mode OpenIsolated"] = 54,
@@ -301,10 +311,12 @@ public static class Floors
         // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state; and the two that the
         // restore of s107497-an-isolated-restore-behind-a-retired-newest writes as it adopts, held only by it while it replays;
         // and the two that the restore of d143-a-completion-whose-fresh-adoption-is-refused wrote as it first adopted: the pull of the convergence
-        // point tells it that its incarnation is retired, so it adopts nothing afresh and stays replaying (I-8).
-        [Ledger.HeldWhereNothingAnswers] = 20,
-        // The fourth is A's restore in s107598-each-site-to-be-seeded-from-the-other, before D-10's remedy.
-        [Oracle.ReplayHeldForLostDependencyKey] = 4,
+        // point tells it that its incarnation is retired, so it adopts nothing afresh and stays replaying (I-8); and the two that the restore of
+        // s110230-restore-held-the-waiting-change-applied-elsewhere, of the shape of seed 103,109, writes as it adopts.
+        [Ledger.HeldWhereNothingAnswers] = 22,
+        // The fourth is A's restore in s107598-each-site-to-be-seeded-from-the-other, before D-10's remedy; the fifth is B's in
+        // s110230-restore-held-the-waiting-change-applied-elsewhere.
+        [Oracle.ReplayHeldForLostDependencyKey] = 5,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
         // Seed 100,290: s100290-isolated-beside-an-older-peer-instance leaves B gone back beside A's isolated newest, which an older

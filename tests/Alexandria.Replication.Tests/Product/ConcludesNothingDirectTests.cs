@@ -150,8 +150,9 @@ public sealed class ConcludesNothingDirectTests
         Assert.Equal(fence, await FenceOf(restored, old));
     }
 
-    // (2), I-10: shown at the fence and no further, nothing lies above it and nothing is raised; one more
-    // raises the alert at the first sequence above the fence.
+    // (2), I-10: shown at the fence and no further, and naming the change A#2 holds there, nothing lies above
+    // it and nothing is raised; one more raises the alert at the first sequence above the fence. Another
+    // change named at the fence is C-164's.
     [Fact]
     public async Task The_alert_is_not_raised_where_nothing_lies_above_the_fence()
     {
@@ -161,7 +162,8 @@ public sealed class ConcludesNothingDirectTests
         await using var restored = a2;
         Assert.Equal(ExchangeOutcome.Completed, (await restored.PullFrom(b)).Outcome);
 
-        Assert.Equal(ExchangeOutcome.Completed, (await restored.Site.OpenPull(DirectSite.SiteB, OlderShowing(b, old, fence), Cancel)).Outcome);
+        var held = (await restored.Read(r => r.ChangeAt(new Coordinates(old.Site, old.Incarnation, fence), default)))!.Id;
+        Assert.Equal(ExchangeOutcome.Completed, (await restored.Site.OpenPull(DirectSite.SiteB, OlderShowing(b, old, fence, held), Cancel)).Outcome);
         await AssertParted(restored, null);
 
         Assert.Equal(ExchangeOutcome.Completed, (await restored.Site.OpenPull(DirectSite.SiteB, OlderShowing(b, old, new Sequence(fence.Value + 1)), Cancel)).Outcome);
@@ -273,13 +275,13 @@ public sealed class ConcludesNothingDirectTests
     /// <summary>
     /// A link to B whose handshake answers come from an older instance of B, as the answer names it, which
     /// reports that it has received <paramref name="stream"/> to <paramref name="head"/> without knowing
-    /// its incarnation.
+    /// its incarnation, and names <paramref name="named"/> there, or <see cref="Forged"/>.
     /// </summary>
-    private static RewritingAnswerLink OlderShowing(DirectSite b, OriginStream stream, Sequence head) =>
+    private static RewritingAnswerLink OlderShowing(DirectSite b, OriginStream stream, Sequence head, ChangeId? named = null) =>
         new(new DirectLink(b.Site, DirectSite.SiteA), answer => answer with
         {
             Reporter = OlderInstance,
-            UnknownStreams = [new ReceivedStream(stream, head) { HeadChangeId = Forged }],
+            UnknownStreams = [new ReceivedStream(stream, head) { HeadChangeId = named ?? Forged }],
         });
 
     private static async Task OpenDegraded(DirectSite restored, SiteId peer)

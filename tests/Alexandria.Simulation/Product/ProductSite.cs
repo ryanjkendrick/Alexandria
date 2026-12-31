@@ -204,7 +204,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     private volatile IPeerLink? _peer;
 
     /// <summary>The peer's instance answered an exchange over this channel: it is where the peer site answers now.</summary>
-    private void Reached(IPeerChannel responder) => _peer = new ChannelLink(responder);
+    private void Reached(IPeerChannel responder) => _peer = LinkTo(responder);
 
     public ProductSiteHost(SiteHostContext context)
         : this(context, [])
@@ -332,7 +332,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     {
         ArgumentNullException.ThrowIfNull(restore);
         ArgumentNullException.ThrowIfNull(peer);
-        _peer = new ChannelLink(peer);
+        _peer = LinkTo(peer);
         var options = new RestoreOptions(restore.Rejoin, restore.OpenDegradedIfUnreachable, restore.StopBeforeReplay) { Peer = PeerOf(peer) };
         return Map(await _site.RestoreBackup(options, _peer));
     }
@@ -341,7 +341,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     {
         ArgumentNullException.ThrowIfNull(enable);
         ArgumentNullException.ThrowIfNull(peer);
-        _peer = new ChannelLink(peer);
+        _peer = LinkTo(peer);
         return Map(await _site.EnableReplication(_peer));
     }
 
@@ -363,7 +363,7 @@ public sealed partial class ProductSiteHost : ISiteHost
         ArgumentNullException.ThrowIfNull(seed);
         ArgumentNullException.ThrowIfNull(peer);
         await _store.CreateSchema(CancellationToken.None);
-        _peer = new ChannelLink(peer);
+        _peer = LinkTo(peer);
         return Map(await _site.LoadSeed(seed.Content.ToArray(), _peer));
     }
 
@@ -422,9 +422,13 @@ public sealed partial class ProductSiteHost : ISiteHost
 
     private static SiteHostNotImplementedException Missing(string member, string package) => ProductSite.Missing(member, package);
 
+    private ChannelLink LinkTo(IPeerChannel channel) => new(channel, PeerOf(channel));
+
     /// <summary>The engine's channel as the product's link to its peer: bytes out, bytes or nothing back.</summary>
-    private sealed class ChannelLink(IPeerChannel channel) : IPeerLink
+    private sealed class ChannelLink(IPeerChannel channel, SiteId peer) : IPeerLink
     {
+        public SiteId? Site => peer;
+
         public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) =>
             (await channel.Send(new ExchangeMessage(request)))?.Content.ToArray();
     }

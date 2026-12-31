@@ -141,7 +141,8 @@ public sealed class FuzzerRound3Tests
         await w.Elapse(PastTheAge);
         var pruned = (await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned;
         AssertSetup(pruned.Any(c => c.Id == deregistered.Id) && pruned.Any(c => c.Id == later.Id), "A to prune what B never received");
-        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        // Both are asked about, since B acknowledged neither (decision 122).
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register) { AcknowledgedPrunedChanges = 2 });
 
         await w.Pull(w.B, w.A);
         await w.Settle();

@@ -777,7 +777,7 @@ public sealed partial class SiteService
             // site's own log, against the head read here under the exclusion, before anything else
             // the answer brings is merged; of a stream this instance does not write under, only if the
             // responder is the peer's current incarnation once the answer were merged (decision 97).
-            var verdict = await GoneBackCheck.Judge(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
+            var verdict = await GoneBackCheck.Judge(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, answer.UnknownStreams, cancellationToken);
             if (verdict.GoneBack)
             {
                 await GoneBackCheck.Stop(writer, peer, cancellationToken);
@@ -1088,7 +1088,8 @@ public sealed partial class SiteService
     /// it is not, only a refusal as deregistered is kept, on the state, and any other refusal ends
     /// the alert of one (K-4; decision 61, the fuzzer's l59). An instance that has gone back ended the alert
     /// of either refusal as it stopped, and nothing could end one recorded after that, so it records none
-    /// (K-4, I-10; decision 143). Returns whether the instance still takes part.
+    /// (K-4, I-10; decision 143). Nor does a site that has deregistered the peer by now (decision 153); the
+    /// pull answers with the refusal all the same. Returns whether the instance still takes part.
     /// </summary>
     private sealed class RefusalRecord(SiteId peer, PeerError error) : ISiteTransaction<bool>
     {
@@ -1110,10 +1111,18 @@ public sealed partial class SiteService
                 return TransactionEnd<bool>.Committed(true, null);
             }
 
+            // K-4 (decision 153): a site that has deregistered the peer meanwhile, and not registered it
+            // again, works without it by its own choice, so the refusal records nothing, on the row or on
+            // the state, whose fields are for a site that holds no row at all. A fence here could not be
+            // lifted: no exchange is made with the peer, and to register it is a write.
             var deregistered = error == PeerError.Deregistered;
             if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
             {
-                await writer.Put(row with { LastError = error, FencedAsDeregistered = row.FencedAsDeregistered || deregistered }, cancellationToken);
+                if (row.IsPeer)
+                {
+                    await writer.Put(row with { LastError = error, FencedAsDeregistered = row.FencedAsDeregistered || deregistered }, cancellationToken);
+                }
+
                 return TransactionEnd<bool>.Committed(true, null);
             }
 
@@ -1287,8 +1296,9 @@ public sealed partial class SiteService
     /// peer's current incarnation (it holds no row of the puller's site, knows the puller as an older
     /// instance, or the request names none), and answers that it holds another change there, serving
     /// nothing of the stream (decision 104); where the puller is an older instance of the peer, the
-    /// stream has also parted, and the alert names it (decision 98). Where the row has been pruned
-    /// meanwhile nothing is concluded and the answer is empty; in every case nothing is served.
+    /// stream has also parted, and the alert names it (decision 98). The change is compared by its row or, where
+    /// that has been pruned meanwhile and was the last one pruned, at the log start (K-1); where it lies below the
+    /// log start by now nothing is concluded and the answer is empty. In every case nothing is served.
     /// </summary>
     private sealed class ResponderGoneBack(SiteService site, SiteId caller, ChangesRequest request) : ISiteTransaction<ReplicationMessage>
     {
@@ -1367,7 +1377,7 @@ public sealed partial class SiteService
             // tells the caller nothing.
             var verdict = counter?.Incarnation is null
                 ? null
-                : await GoneBackCheck.Judge(writer, counter, environment.Site, caller, request.Reporter, request.Incarnations, cancellationToken);
+                : await GoneBackCheck.Judge(writer, counter, environment.Site, caller, request.Reporter, request.Incarnations, request.UnknownStreams, cancellationToken);
             if (verdict?.GoneBack == true)
             {
                 await GoneBackCheck.Stop(writer, caller, cancellationToken);

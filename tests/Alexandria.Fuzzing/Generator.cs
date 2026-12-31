@@ -60,6 +60,12 @@ public sealed record Weights
     /// </summary>
     public int SliceFields { get; init; } = 10;
 
+    /// <summary>
+    /// Decision 122, part A: a peer deregistered and registered again past what was pruned meanwhile. Drawn only for seeds from
+    /// <see cref="Generator.FirstSeedThatPrunesAndRegisters"/> up, whatever this weight.
+    /// </summary>
+    public int PrunedPeers { get; init; } = 6;
+
     /// <summary>How many steps a history has before its final convergence.</summary>
     public int Steps { get; init; } = 60;
 
@@ -83,6 +89,7 @@ public sealed record Weights
         Family.MoreShapes => MoreShapes,
         Family.GoneBack => GoneBack,
         Family.SliceFields => SliceFields,
+        Family.PrunedPeers => PrunedPeers,
         _ => 0,
     };
 
@@ -121,6 +128,7 @@ public sealed record Weights
                 "Unregistered" => weights with { Unregistered = n },
                 "GoneBack" => weights with { GoneBack = n },
                 "SliceFields" => weights with { SliceFields = n },
+                "PrunedPeers" => weights with { PrunedPeers = n },
                 "Steps" => weights with { Steps = n },
                 "ConvergeEvery" => weights with { ConvergeEvery = n },
                 _ => throw new ArgumentException($"ALEXANDRIA_FUZZ_WEIGHTS names no family {kv[0]}."),
@@ -185,6 +193,12 @@ public sealed class Generator
     /// what it drew before, the fixed seeds and the seeds of the known findings (104,362, 105,131 and 105,422) among them.
     /// </summary>
     public const ulong FirstSeedThatNamesFields = 106_001;
+
+    /// <summary>
+    /// The first seed that draws the shape of decision 122's part A (<see cref="Family.PrunedPeers"/>). As above: every seed below draws exactly what it drew before, the hosted range from
+    /// 107,801 up among them.
+    /// </summary>
+    public const ulong FirstSeedThatPrunesAndRegisters = 110_001;
 
     public Generator(ulong seed, Weights weights)
     {
@@ -268,6 +282,7 @@ public sealed class Generator
     {
         Family.GoneBack when Seed < FirstSeedThatGoesBack => 0,
         Family.SliceFields when Seed < FirstSeedThatNamesFields => 0,
+        Family.PrunedPeers when Seed < FirstSeedThatPrunesAndRegisters => 0,
         _ => _weights.Of(family),
     };
 
@@ -308,6 +323,7 @@ public sealed class Generator
         Family.MoreShapes => DrawMoreShape(),
         Family.GoneBack => DrawGoneBack(),
         Family.SliceFields => DrawSliceFields(),
+        Family.PrunedPeers => DrawPrunedPeers(),
         _ => null,
     };
 
@@ -1898,6 +1914,85 @@ public sealed class Generator
         {
             Settle();
         }
+    }
+
+    // ---- Registered again past what was pruned (decision 122, part A) ------------------------------
+    //
+    // Drawn only for seeds from FirstSeedThatPrunesAndRegisters up.
+
+    /// <summary>
+    /// K-1, K-4, I-10: a site deregisters its peer and prunes what the peer may lack, and registers it again with the number, now and then with one beside it first. In half of them the site was
+    /// put back before, with a change its peer has received given up, so that its log start alone may tell of it; what it writes before and after the deregistration moves its log start past the
+    /// sequence the peer has received, or leaves it there. Now and then a restore comes between, whose loaded rows hold the pruned stream as a retired one.
+    /// </summary>
+    private Step? DrawPrunedPeers()
+    {
+        if (_projects.Count == 0)
+        {
+            return null;
+        }
+
+        var site = Site();
+        var peer = Other(site);
+        if (Chance(2))
+        {
+            Settle();
+            var backup = BackupOf(site);
+            GoneBackWrite(site);
+            if (Chance(2))
+            {
+                GoneBackWrite(site);
+            }
+
+            Add(new PullStep(_next, peer, site, "Everything", [], 0, 0, null, false, null));
+            Add(new PutBackStep(_next, backup));
+        }
+
+        if (Chance(4))
+        {
+            GoneBackWrite(site);
+        }
+
+        Add(new ConfigurePeerStep(_next, site, peer, PeerAction.Deregister));
+        if (Chance(3))
+        {
+            GoneBackWrite(site);
+        }
+
+        Add(new ClockChangeStep(_next, null, "Elapse", 91 * 86400, false, 0));
+        if (Chance(4))
+        {
+            Add(new RunJobStep(_next, site, SiteJob.Retention));
+        }
+
+        Add(new RunJobStep(_next, site, SiteJob.ChangeLogPruning));
+        if (Chance(4))
+        {
+            var pruned = BackupOf(site);
+            Add(new RestoreBackupStep(_next, pruned, Rejoin: true, Stop: false, Replace: true, Degraded: Chance(2), OffsetSeconds: null));
+            _instances[site == "A" ? 0 : 1]++;
+        }
+
+        if (Chance(2))
+        {
+            Add(new RegisterPeerStep(_next, site, peer, "None") { PrunedOff = Pick(new long[] { -1, 1, 7 }) });
+        }
+
+        if (Chance(4))
+        {
+            // Now and then left deregistered, for the convergence point to register as an operator would, with the number.
+            return null;
+        }
+
+        Add(new RegisterPeerStep(_next, site, peer, "None"));
+        Add(new RegisterPeerStep(_next, site, peer, "Exact"));
+        ExchangeAfterPutBack(site);
+        if (Chance(3))
+        {
+            ReplaceAfterGoingBack(site);
+        }
+
+        return null;
     }
 
     // ---- The fields of P1A-1 --------------------------------------------------------------------

@@ -355,6 +355,15 @@ public static partial class Oracle
 
     public const string PastPrunedAtRestKey = "K-4 a peer registered again past pruned changes, at a convergence point";
 
+    /// <summary>K-4 (decision 122): a step's registration again that gives another number of pruned changes than is counted, and is refused.</summary>
+    public const string AnotherNumberRefusedKey = "K-4 a peer not registered again with another number of pruned changes";
+
+    /// <summary>
+    /// I-10, K-1 (decision 122): a site that stops as gone back where its log start of a stream of its own names another change than an instance of its peer holds there, in its row or at its
+    /// own log start: what no row of the site could show.
+    /// </summary>
+    public const string GoneBackAtALogStartKey = "I-10 a site gone back whose log start names another change than its peer holds there";
+
     public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
 
     /// <summary>What a site gone back was left beside, by the instance of the peer and its mode. Not an exclusion: GoneBackLeftKey counts it.</summary>
@@ -473,6 +482,13 @@ public static partial class Oracle
     public const string SeededAgainWithoutCurrentKey = "Convergence I-6: a site with no current instance and no restore to repeat seeded again";
 
     /// <summary>
+    /// Seed 110,227 (I-5, I-6, K-4): a site with no current instance whose restore this convergence point has repeated already, and whose new
+    /// instance was retired in its turn, seeded again. The backup's rows hold the peer deregistered, so the restore asks it nothing
+    /// (K-4); the peer knows a later adoption than the one it made. Nothing else is seeded so.
+    /// </summary>
+    public const string SeededAfterARestoreRetiredAgainKey = "Convergence I-6: a site whose repeated restore was retired in its turn seeded again";
+
+    /// <summary>
     /// Seed 104,311 (I-10): a site whose current instance has gone back behind a newest-numbered instance fenced as retired, the
     /// instance gone back replaced by a seed from its peer.
     /// </summary>
@@ -501,6 +517,9 @@ public static partial class Oracle
     /// between them serve its stream without a gap from just above the restore's cursor; counted beside the excuse's own key.
     /// </summary>
     public const string DependencyHeldOnlyPastAGapKey = "Convergence D-10: a restore held by a dependency held only past a gap";
+
+    /// <summary>Seed 110,343 (I-10): an instance gone back by a retired stream of its own site whose writer, another instance, was put back.</summary>
+    public const string GoneBackByAnotherInstanceKey = "Invariant I-10: an instance gone back by the stream of another instance of its site that was put back";
 
     /// <summary>
     /// Seed 100,290: an isolated newest instance beside a peer gone back not restored again, because an older instance of the peer
@@ -951,12 +970,12 @@ public static partial class Oracle
 
             if (Compare(Comparisons.Invariants))
             {
-                await CheckInvariants(product, step, p);
+                await CheckInvariants(product, step, p, coverage);
                 await CheckExpungeOrder(product, step, p);
                 CheckRetention(product, step.Id, beforeP, p.Outcome);
                 if (model is not null)
                 {
-                    await CheckInvariants(model, step, m!);
+                    await CheckInvariants(model, step, m!, modelCoverage);
                     await CheckExpungeOrder(model, step, m!);
                     CheckRetention(model, step.Id, beforeM, m!.Outcome);
                 }
@@ -968,10 +987,10 @@ public static partial class Oracle
                 await CountBuffers(model, modelCoverage);
             }
 
-            NotePastPruned(step, product, coverage);
+            NotePastPruned(step, product, p.Outcome, coverage);
             if (model is not null)
             {
-                NotePastPruned(step, model, modelCoverage);
+                NotePastPruned(step, model, m!.Outcome, modelCoverage);
             }
 
             if (_cross && model is not null)
@@ -1063,13 +1082,17 @@ public static partial class Oracle
         /// K-4 (decisions 122 and 152): each registration again of the step past changes this site has pruned that its peer may lack. A number the history states that is not the
         /// harness's own count (<see cref="RegisteredAgain"/>) is a finding of the harness: one of the two is wrong, whatever either side takes.
         /// </summary>
-        private void NotePastPruned(Step step, WorldRun world, Coverage coverage)
+        private void NotePastPruned(Step step, WorldRun world, object? outcome, Coverage coverage)
         {
             foreach (var asked in world.RegisteredPastPruned)
             {
                 if (asked.Counted > 0)
                 {
                     coverage.Count(step is ConvergeStep ? PastPrunedAtRestKey : PastPrunedKey);
+                    if (step is RegisterPeerStep { PrunedOff: not (null or 0) } && outcome is WriteOutcome<PeerResult> { Refusal.PrunedChanges: > 0 })
+                    {
+                        coverage.Count(AnotherNumberRefusedKey);
+                    }
                 }
 
                 if (asked.Stated is { } stated && stated != asked.Counted)
@@ -1092,7 +1115,7 @@ public static partial class Oracle
             world.RegisteredPastPruned.Clear();
             foreach (var wrong in world.WrongNumbers)
             {
-                Add(new Finding("invariant", $"{world.Implementation} a refusal of a registration again gives another number of pruned changes than the harness counts", step.Id, wrong));
+                Add(new Finding("invariant", $"{world.Implementation} a registration again is answered by another number of pruned changes than the harness counts", step.Id, wrong));
             }
 
             world.WrongNumbers.Clear();
@@ -1140,6 +1163,8 @@ public static partial class Oracle
             coverage.Count(RebootedOnceOpenKey, world.RebootedOnceOpen);
             world.RebootedOnceOpen = 0;
             coverage.Count(SeededAgainWithoutCurrentKey, world.SeededAgainWithoutCurrent);
+            coverage.Count(SeededAfterARestoreRetiredAgainKey, world.SeededAfterARestoreRetiredAgain);
+            world.SeededAfterARestoreRetiredAgain = 0;
             world.SeededAgainWithoutCurrent = 0;
             coverage.Count(GoneBackBehindARetiredReplacedKey, world.GoneBackBehindARetiredReplaced);
             world.GoneBackBehindARetiredReplaced = 0;
@@ -1949,10 +1974,8 @@ public static partial class Oracle
 
             foreach (var run in runs)
             {
-                // A pull in a race acknowledges as any other does (K-1), and a registration or a job in one is noted too. The two are taken in the order the race is written in, not the one they
-                // ran in, so the count may be wrong after a pull beside a registration (fuzzer.md, "What step 2 has to do", F4); nothing draws such a race.
-                await world.RegisteredAgain.After(first.Action, run.First);
-                await world.RegisteredAgain.After(second.Action, run.Second);
+                // A pull in a race acknowledges as any other does (K-1), and a registration or a job in one is noted too.
+                await world.RegisteredAgain.AfterRace((first.Action, run.First), (second.Action, run.Second));
             }
 
             var all = new RaceOutcome(new ValueList<RaceOutcomeRun>(runs));
@@ -1977,7 +2000,10 @@ public static partial class Oracle
             var report = await world.Sim.Race(spec);
             if (world.Ledger is { } ledger)
             {
-                await ledger.AfterRace();
+                foreach (var run in report.Runs)
+                {
+                    await ledger.AfterRace([(first, run.First), (second, run.Second)]);
+                }
             }
 
             return new RaceOutcome(new ValueList<RaceOutcomeRun>(report.Runs.Select(r => new RaceOutcomeRun(r.First, r.Second, r.Schedule))));
@@ -2333,6 +2359,7 @@ public static partial class Oracle
             // whose current incarnation is a stopped instance's, has no current instance at all; "the remedy is another restore"
             // (I-6). Restored again from the backup its newest instance was restored from, as RestoreAgainBesideGoneBack does,
             // rejoining, opening degraded where its peer is out of reach.
+            var repeated = new Dictionary<SiteRef, Hlc>();
             async Task<bool> RestoreAgainWithoutCurrent()
             {
                 var restored = false;
@@ -2381,6 +2408,15 @@ public static partial class Oracle
                         continue;
                     }
 
+                    // Seed 110,227 (I-5, I-6, K-4): a repeated restore whose loaded rows hold the peer deregistered, and which was retired in its turn by an
+                    // incarnation adopted later than its own, is not repeated once more. Such a restore asks the peer nothing and takes its adoption from
+                    // those rows and the site's clock, so it loses again while that clock is below the adoption the peer knows. The site is
+                    // seeded, and a seed merges what its exporter says of the site's incarnations before it adopts. (Restored isolated, the peer registered before
+                    // the enabling, the same backup would win too: decision 157.) Any other restore retired again is repeated as before.
+                    var retiredAgain = repeated.TryGetValue(world.Site(name)!, out var adopted)
+                        && states.Single(s => s.Site == world.Site(name)).State.Incarnations.FirstOrDefault(i => i.Site == own && i.IsCurrent)?.AdoptionHlc is { } known && adopted < known;
+                    restore = retiredAgain ? null : restore;
+
                     // Seed 104,295: a site that was only ever seeded has no backup to restore again, and is seeded again, from the
                     // instance of its peer that answers and is not fenced (SeedExporter), as a site gone back is.
                     if (restore is null)
@@ -2404,12 +2440,20 @@ public static partial class Oracle
 
                         await RegisterPeers(world, Do);
                         await Do(new Settle());
-                        world.SeededAgainWithoutCurrent++;
+                        world.SeededAgainWithoutCurrent += retiredAgain ? 0 : 1;
+                        world.SeededAfterARestoreRetiredAgain += retiredAgain ? 1 : 0;
                         restored = true;
                         continue;
                     }
 
                     await Do(restore with { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = false });
+                    var loaded = await world.Observe.Replication(world.Site(name)!);
+                    if (loaded.Peers.Count > 0 && loaded.Peers.All(p => p.Status == PeerStatus.Deregistered)
+                        && loaded.Incarnations.FirstOrDefault(i => i.Site == own && i.Incarnation == loaded.CurrentIncarnation)?.AdoptionHlc is { } adoption)
+                    {
+                        repeated[world.Site(name)!] = adoption;
+                    }
+
                     await RegisterPeers(world, Do);
                     world.RestoredAgainWithoutCurrent += besideGoneBack ? 0 : 1;
                     world.RestoredAgainBesideAnOlderGoneBack += besideGoneBack ? 1 : 0;
@@ -3993,7 +4037,7 @@ public static partial class Oracle
 
         // ---- Invariants ---------------------------------------------------------------------------
 
-        private async Task CheckInvariants(WorldRun world, Step step, StepResult result)
+        private async Task CheckInvariants(WorldRun world, Step step, StepResult result, Coverage coverage)
         {
             // Sequences without a gap: every stream an instance stores runs without a gap from its lowest
             // row to its highest (T-1, K-1: pruning takes a prefix).
@@ -4028,13 +4072,103 @@ public static partial class Oracle
                 var state = await world.Observe.Replication(site);
                 if ((state.Mode == SiteMode.GoneBack || state.RestoreStep == RestoreStep.GoneBack) && !world.PutBackInItsPast(site))
                 {
+                    if (await GoneBackByAnotherInstancesStream(world, site, state))
+                    {
+                        _falseStops.Add((world.Implementation, site)); // judged once per instance: it stands where it stopped
+                        coverage.Count(GoneBackByAnotherInstanceKey);
+                        continue;
+                    }
+
                     _falseStops.Add((world.Implementation, site));
                     Add(new Finding("invariant", $"{world.Implementation} I-10 an instance gone back with no put back in its past", step.Id,
                         $"{site} is {state.Mode} at {state.RestoreStep}, and neither it nor an instance its artefact came from was put back"));
                 }
             }
 
+            foreach (var site in world.Sim.Sites)
+            {
+                if ((await world.Observe.Replication(site)).ReadOnly is ReadOnlyReason.IncarnationRetired)
+                {
+                    _retiredAtTheLastStep.Add((world.Implementation, site));
+                }
+            }
         }
+
+        /// <summary>
+        /// Seed 110,343 (I-10): whether the instance has gone back by a stream that another instance of its own site writes under, one that
+        /// was put back. "It has gone back [...] where the instance holds another change at the sequence reported": an instance of the
+        /// peer's site and this one hold different changes at one sequence that both have received, each by its row or at its log start
+        /// (K-1). And "of a stream of its own site that the instance does not write under, only the peer's current incarnation shows it, as
+        /// this site knows that incarnation once the report is merged (I-5)": that instance of the peer writes under the incarnation this one
+        /// knows as the current one, or a later one that it did not know, and did not show itself retired before this step. No wider.
+        /// </summary>
+        private async Task<bool> GoneBackByAnotherInstancesStream(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            var log = (await world.Observe.Log(site)).Changes;
+            foreach (var other in world.PutBackInstances.Where(s => s.Name == site.Name && s != site))
+            {
+                var wrote = new OriginStream(state.Site, (await world.Observe.Replication(other)).CurrentIncarnation);
+                if (wrote.Incarnation == state.CurrentIncarnation)
+                {
+                    continue;
+                }
+
+                var here = HeldOf(wrote, state, log);
+                foreach (var peer in world.Sim.Sites.Where(s => s.Name != site.Name))
+                {
+                    var told = await world.Observe.Replication(peer);
+                    if (!IsCurrentOnceMerged(state, told) || _retiredAtTheLastStep.Contains((world.Implementation, peer)))
+                    {
+                        continue;
+                    }
+
+                    var there = HeldOf(wrote, told, (await world.Observe.Log(peer)).Changes);
+                    if (there.Any(h => here.TryGetValue(h.Key, out var held) && held != h.Value))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>I-10, K-1: the change an instance holds at each sequence of the stream that it has received: by its row, and at the stream's log start.</summary>
+        private static Dictionary<long, ChangeId> HeldOf(OriginStream stream, ReplicationState state, IEnumerable<StoredChange> log)
+        {
+            var received = state.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received.Value : 0;
+            var held = new Dictionary<long, ChangeId>();
+            if (state.LogStarts.TryGetValue(stream, out var start) && start.Change is { } last && start.Sequence.Value <= received)
+            {
+                held[start.Sequence.Value] = last;
+            }
+
+            foreach (var row in log.Where(r => r.Envelope.Coordinates.Stream == stream && r.Envelope.Coordinates.Sequence.Value <= received))
+            {
+                held[row.Envelope.Coordinates.Sequence.Value] = row.Envelope.Id;
+            }
+
+            return held;
+        }
+
+        /// <summary>
+        /// I-5, I-10: whether an instance that has stopped as gone back knows the incarnation the other writes under as its site's current one, once
+        /// what the other says of itself is merged. One that has gone back merges nothing more, so what it shows is what it knew then.
+        /// </summary>
+        private static bool IsCurrentOnceMerged(ReplicationState stopped, ReplicationState other)
+        {
+            var known = stopped.Incarnations.Where(i => i.Site == other.Site).ToList();
+            if (known.Any(i => i.Incarnation == other.CurrentIncarnation))
+            {
+                return known.Any(i => i.Incarnation == other.CurrentIncarnation && i.IsCurrent);
+            }
+
+            return known.FirstOrDefault(i => i.IsCurrent) is not { AdoptionHlc: { } last }
+                || (other.Incarnations.FirstOrDefault(i => i.Incarnation == other.CurrentIncarnation)?.AdoptionHlc is { } adopted && adopted > last);
+        }
+
+        /// <summary>The instances that showed their incarnation retired when the last step was over, of each side.</summary>
+        private readonly HashSet<(Implementation, SiteRef)> _retiredAtTheLastStep = [];
 
         private static bool IsForged(long sequence) => sequence > 1_000_000;
 
@@ -4489,7 +4623,7 @@ public static partial class Oracle
         /// change up to the mark it has not applied is so buffered or held applied; and no running instance of either site holds a
         /// change of any entity those buffered changes wait for, by kind and identifier (seed 102,143: a project's policy has the
         /// project's identifier), other than one itself waiting in that instance's buffer (a
-        /// dependency on a change that waits so is lost with it). Then nothing in reach can bring the mark: no wider.
+        /// dependency on a change that waits so is lost with it) or in the restore's own (seed 110,230). Then nothing in reach can bring the mark: no wider.
         /// </summary>
         private static async Task<bool> ReplayHeldForLostDependency(WorldRun world, SiteRef site, ReplicationState state)
         {
@@ -4535,6 +4669,14 @@ public static partial class Oracle
                 return false;
             }
 
+            // D-2, D-10: a change that waits here though everything it waits for is here is not held by lost history, whoever else holds
+            // it: no entry of the restore's own buffer is passed over below that could be so.
+            var registers = (await world.Observe.State(site)).Registers;
+            if (buffered.Values.Any(b => b.MissingDependencies.Count > 0 && b.MissingDependencies.All(e => Satisfied(registers, e))))
+            {
+                return false;
+            }
+
             // Seed 103,109 (the ruling on it; K-1): a holder counts only where the instances that still take part in exchanges
             // (neither stopped nor gone back) can between them serve the holder's row's stream without a gap from just above what
             // this restore has received of it: a site "serves a stream only from where it holds it without a gap".
@@ -4559,7 +4701,10 @@ public static partial class Oracle
             var pastAGap = false;
             foreach (var (held, heldLog) in holders)
             {
-                var waiting = held.Buffer.Select(b => b.Change.Id).ToHashSet();
+                // Seed 110,230: nor does a change that waits in this restore's own buffer for a missing dependency count where another instance
+                // holds it applied. The restore has received it, so nothing it is served can be that change: it is what waits, not what it
+                // waits for. One that waits here for skew or as unknown still counts.
+                var waiting = held.Buffer.Concat(buffered.Values).Select(b => b.Change.Id).ToHashSet();
                 foreach (var r in heldLog.Changes.Where(r => waitsFor.Contains(new EntityRef(r.Envelope.EntityType, r.Envelope.EntityId)) && !waiting.Contains(r.Envelope.Id)
                     && r.Disposition is not { Kind: DispositionKind.Rejected }))
                 {
@@ -4584,6 +4729,32 @@ public static partial class Oracle
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// D-2: whether what the registers hold satisfies a dependency on the entity: it "exists live, exists as a tombstone, or is in the
+        /// purge set". A kind that nothing depends on is held by none.
+        /// </summary>
+        private static bool Satisfied(RegisterState rows, EntityRef entity)
+        {
+            var (kind, id) = (entity.Kind, entity.Id);
+            return rows.PurgeSet.ContainsKey(id)
+                || (kind == EntityKind.Project && rows.Projects.ContainsKey(id))
+                || (kind == EntityKind.Page && rows.Pages.ContainsKey(id))
+                || (kind == EntityKind.Document && rows.Documents.ContainsKey(id))
+                || ((kind == EntityKind.PageRevision || kind == EntityKind.DocumentVersion) && rows.Revisions.ContainsKey(id))
+                || (kind == EntityKind.Attachment && rows.Attachments.ContainsKey(id))
+                || (kind == EntityKind.Label && rows.Labels.ContainsKey(id))
+                || (kind == EntityKind.Principal && rows.Principals.ContainsKey(id))
+                || (kind == EntityKind.LocalCredential && rows.Credentials.ContainsKey(id))
+                || (kind == EntityKind.ModelProfile && rows.ModelProfiles.ContainsKey(id))
+                || (kind == EntityKind.ProjectModelPolicy && rows.ProjectModelPolicies.ContainsKey(id))
+                || (kind == EntityKind.ModelProfileAccess && rows.ModelProfileAccess.ContainsKey(id))
+                || (kind == EntityKind.ChunkingConfiguration && rows.ChunkingConfigurations.ContainsKey(id))
+                || (kind == EntityKind.EmbeddingSpace && rows.EmbeddingSpaces.ContainsKey(id))
+                || (kind == EntityKind.DerivationGeneration && rows.Generations.ContainsKey(id))
+                || (kind == EntityKind.Conversation && rows.Conversations.ContainsKey(id))
+                || (kind == EntityKind.Message && rows.Messages.ContainsKey(id));
         }
 
         /// <summary>What an instance holds in its buffer at or below a mark; an embedding set waiting for its generation holds no watermark (D-5, I-7).</summary>
@@ -4829,7 +5000,32 @@ public static partial class Oracle
                 }
 
                 coverage.Count("Mode " + state.Mode);
+                if (state.Mode == SiteMode.GoneBack && _goneBack.Add(key) && await NamesAnotherAtALogStart(world, site, state))
+                {
+                    coverage.Count(GoneBackAtALogStartKey);
+                }
             }
+        }
+
+        /// <summary>The instances counted as gone back already, by world.</summary>
+        private readonly HashSet<(string, SiteRef)> _goneBack = [];
+
+        private static async Task<bool> NamesAnotherAtALogStart(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            foreach (var (stream, start) in state.LogStarts.Where(s => s.Key.Site == state.Site && s.Value.Change is not null))
+            {
+                foreach (var other in world.Sim.Sites.Where(s => s.Name != site.Name))
+                {
+                    var there = (await world.Observe.Log(other)).Changes.FirstOrDefault(c => c.Envelope.Coordinates.Stream == stream && c.Envelope.Coordinates.Sequence == start.Sequence)?.Envelope.Id
+                        ?? ((await world.Observe.Replication(other)).LogStarts.TryGetValue(stream, out var its) && its.Sequence == start.Sequence ? its.Change : null);
+                    if (there is { } held && held != start.Change)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
     }
 
