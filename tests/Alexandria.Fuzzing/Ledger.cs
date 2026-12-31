@@ -900,7 +900,7 @@ public sealed class Ledger
     /// <summary>
     /// Seeds 110,315 and 110,419 (I-10): whether the change was lost at a put back of its writer, the instance judged has received
     /// its stream past its sequence, so that nobody owes it, and an instance of the other site that received the change shows an
-    /// active alert of pruned history naming the writer's site, having received the stream to less than the instance judged has: "a
+    /// active alert of pruned history naming the writer's site, having received the stream to less than the instance judged has, below everything the writer's log still keeps: "a
     /// side that has received a stream only to below the other's log start lacks changes that were pruned, and the alert of pruned
     /// history shows that. It does not show whether the two histories had parted as well". Without that alert the change stays owed.
     /// </summary>
@@ -914,8 +914,17 @@ public sealed class Ledger
             && past >= at.Sequence.Value
             && _prunedNamedAt.Any(kv => kv.Key.Name != noted.Writer.Name && kv.Value.Contains(at.Origin)
                 && _instances[kv.Key].Has.Contains(noted.Envelope.Id)
-                && _seen.TryGetValue(kv.Key, out var told) && told.Replication.Cursors.TryGetValue(at.Stream, out var to) && to.Received.Value < past);
+                && _seen.TryGetValue(kv.Key, out var told) && told.Replication.Cursors.TryGetValue(at.Stream, out var to) && to.Received.Value < past
+                && BelowTheLogOf(noted.Writer, at.Stream, to.Received.Value));
     }
+
+    /// <summary>
+    /// Whether the instance keeps nothing to compare at the position: its lowest row of the stream lies more than one above it, since the log start just below that row names the change there (K-1).
+    /// Where it keeps a row, GoneBack is the notice, and the alert of pruned history is none (seed 100,403).
+    /// </summary>
+    private bool BelowTheLogOf(SiteRef site, OriginStream stream, long position) =>
+        _seen.TryGetValue(site, out var seen) && seen.Log is { } log
+        && log.Changes.Where(r => r.Envelope.Coordinates.Stream == stream).Select(r => r.Envelope.Coordinates.Sequence.Value).DefaultIfEmpty(long.MaxValue).Min() > position + 1;
 
     /// <summary>
     /// Seed 107,598 (I-7, D-10; the state recorded with seed 103,109): whether no instance of the other site is open and its newest is kept in
