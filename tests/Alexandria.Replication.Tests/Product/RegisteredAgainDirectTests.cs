@@ -92,7 +92,8 @@ public sealed class RegisteredAgainDirectTests
     // Row 122 (3): "The clearing depends on a deregistered row being there, since the same write serves a restore's first registration,
     // which must not discard the answer it has just heard." An enabling registers the peer that answered it, in the transaction that heard it.
     // The report is kept twice over: the write clears nothing where no deregistered row is there, and a restore writes the state it holds
-    // after it registers. So this catches only the loss of both.
+    // after it registers. So this catches only the loss of both; the write's own part is held by
+    // A_registration_by_hand_at_a_site_that_holds_no_row_of_the_peer_keeps_the_report_heard_at_the_load.
     [Fact]
     public async Task A_first_registration_keeps_the_report_of_the_answer_that_brought_it()
     {
@@ -122,6 +123,43 @@ public sealed class RegisteredAgainDirectTests
         Assert.Null(enabled.Refusal);
         AssertSetup(Assert.Single(await restored.Read(r => r.Peers(Cancel))).IsPeer, "the enabling to register B");
         Assert.Equal((await b.Read(r => r.Counter(Cancel)))!.Incarnation, (await restored.Read(r => r.State(Cancel)))!.PeerReportedBy);
+    }
+
+    // The same, by the write alone: the operator registers B by hand at the isolated restore, which heard B's report at its load.
+    // Catches: the report cleared at every registration, also where no deregistered row is there.
+    [Fact]
+    public async Task A_registration_by_hand_at_a_site_that_holds_no_row_of_the_peer_keeps_the_report_heard_at_the_load()
+    {
+        await using var a = await DirectSite.Create(DirectSite.SiteA, "A", 1);
+        await using var b = await DirectSite.Create(DirectSite.SiteB, "B", 2);
+        var adminOfA = (await a.Site.Initialise(Cancel)).Administrator;
+        var adminOfB = (await b.Site.Initialise(Cancel)).Administrator;
+        await using var restored = await a.Backup();
+        (await a.Site.RegisterPeer(adminOfA, DirectSite.SiteB, Cancel)).AssertCommitted();
+        (await b.Site.RegisterPeer(adminOfB, DirectSite.SiteA, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var siteB = (await a.Read(r => r.Sites(Cancel))).Single(s => s.Id == DirectSite.SiteB);
+        await restored.Store.Transactions.Run(
+            new Rewrite(writer =>
+            {
+                writer.Add(siteB);
+                return Task.CompletedTask;
+            }),
+            Cancel);
+        var loaded = await restored.Site.RestoreBackup(
+            new RestoreOptions(Rejoin: false, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteB },
+            new DirectLink(b.Site, DirectSite.SiteA),
+            Cancel);
+        AssertSetup(loaded.Mode == ServiceMode.OpenIsolated, $"the restore to open isolated ({loaded.Phase}, {loaded.Mode})");
+        AssertSetup((await restored.Read(r => r.Peers(Cancel))).Count == 0, "the restore to hold no row for B");
+        var heard = (await restored.Read(r => r.State(Cancel)))!;
+        AssertSetup(heard.PeerReportedBy == (await b.Read(r => r.Counter(Cancel)))!.Incarnation && heard.PeerReportedHeads.Count != 0, "the load to keep B's report");
+
+        (await restored.Site.RegisterPeer(adminOfA, DirectSite.SiteB, Cancel)).AssertCommitted();
+
+        AssertSetup(Assert.Single(await restored.Read(r => r.Peers(Cancel))).IsPeer, "B to be registered");
+        var state = (await restored.Read(r => r.State(Cancel)))!;
+        Assert.Equal((heard.PeerReportedBy, heard.PeerReportedHeads, heard.PeerReportedWaiting), (state.PeerReportedBy, state.PeerReportedHeads, state.PeerReportedWaiting));
     }
 
     private static async Task Settle(DirectSite a, DirectSite b)

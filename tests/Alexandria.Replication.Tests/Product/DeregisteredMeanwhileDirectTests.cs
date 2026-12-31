@@ -44,10 +44,11 @@ public sealed class DeregisteredMeanwhileDirectTests
 
     // "The refusal ... fences nothing and raises no alert. A pull so refused still answers with the refusal (I-9) and stores the counter."
     // Catches: the refusal recorded on the deregistered peer's row, where no alert shows it; or on the state; the counter not
-    // stored where nothing is recorded; the pull answered as out of reach.
+    // stored where nothing is recorded; the pull answered as out of reach; one kind of refusal alone kept off the row.
     [Theory]
     [InlineData(RefusalReason.Deregistered)]
     [InlineData(RefusalReason.NotRegistered)]
+    [InlineData(RefusalReason.RuleVersion)]
     public async Task A_pull_refused_after_the_site_deregistered_the_peer_records_nothing_and_stores_the_counter(RefusalReason refusal)
     {
         var (a, b, admin) = await DirectSite.CreatePair();
@@ -68,10 +69,18 @@ public sealed class DeregisteredMeanwhileDirectTests
 
         var pulled = await a.Site.Pull(DirectSite.SiteB, link, Cancel);
 
-        Assert.Equal((1, refusal == RefusalReason.Deregistered ? ExchangeOutcome.RefusedDeregistered : ExchangeOutcome.NotRegistered), (link.Met, pulled.Outcome));
+        var outcome = refusal switch
+        {
+            RefusalReason.Deregistered => ExchangeOutcome.RefusedDeregistered,
+            RefusalReason.NotRegistered => ExchangeOutcome.NotRegistered,
+            _ => ExchangeOutcome.RefusedRuleVersion,
+        };
+        Assert.Equal((1, outcome), (link.Met, pulled.Outcome));
         Assert.Equal((false, null, false), (row!.IsPeer, row.LastError, row.FencedAsDeregistered));
         Assert.Equal(row, await RowOfB(a));
         Assert.Equal(state, await a.Read(r => r.State(Cancel)));
+        Assert.DoesNotContain(
+            (await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind is SiteAlertKind.DeregisteredByPeer or SiteAlertKind.PeerNotRegistered or SiteAlertKind.PeerBelowMinimumRuleVersion);
         Assert.Equal(counter!.RunTime.Elapsed + AMinute, (await a.Read(r => r.Counter(Cancel)))!.RunTime.Elapsed);
         await AssertWritesAndRegistersAgain(a, admin);
     }
