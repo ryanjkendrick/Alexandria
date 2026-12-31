@@ -5418,6 +5418,36 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SettleStep(9, 20),
             new ConvergeStep(10),
         ])),
+        // Seed 110,230 (D-10, K-1, I-7): the shape of seed 103,109, with a change that waits for the creation of its own entity. A's project stands past the
+        // gap the pruning left, B renames it, and A's first instance holds both applied. B#3, restored, holds the rename waiting for
+        // the project, which nothing can serve: it is lost history. That A's first instance holds the rename applied is no holder of
+        // what the rename waits for; until this history the harness took it for one, and called the restore left replaying.
+        ("s110230-restore-held-the-waiting-change-applied-elsewhere", new History(8187UL, false,
+        [
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateEmbeddingSpaceStep(9, "A", "s9", ModelBackend.Builtin, "model-0", 8),
+            new SettleStep(23, 20),
+            new ClockChangeStep(24, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(28, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
+            new CreateProjectStep(62, "A", "p62", "new"),
+            new SettleStep(64, 20),
+            new UpdateProjectStep(68, "B", "p62", null, "renamed", null, null),
+            new RestoreBackupStep(83, "b4", true, false, false, true, null),
+            new TakeBackupStep(97, "B", "b97"),
+            new CreateLabelStep(98, "B", "l98", "after 98"),
+            new SettleStep(100, 20),
+            new PutBackStep(101, "b97"),
+            new SettleStep(102, 20),
+            new RestoreBackupStep(103, "b4", true, false, true, true, null),
+            new ExportSeedStep(104, "A", "e104"),
+            new SeedSiteStep(105, "e104", "B", false, null),
+            new TakeBackupStep(106, "B", "b106"),
+            new SettleStep(107, 20),
+            new RestoreBackupStep(108, "b106", true, true, true, false, null),
+            new ConvergeStep(180),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -7274,6 +7304,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(8, Fuzzing.Facts.Instances(), "A Open, B Stopped, B#2 Stopped, B#3 Open"),
                 (9, Fuzzing.Facts.Instances(), "A Open, B Stopped, B#2 Stopped, B#3 Open, read-only IncarnationRetired"),
                 (10, Fuzzing.Facts.Instances(), "A Open, B Stopped, B#2 Stopped, B#3 Stopped, B#4 Stopped, B#5 Open")],
+        },
+        ["s110230-restore-held-the-waiting-change-applied-elsewhere"] = new(23, 0)
+        {
+            Counters = [Oracle.ReplayHeldForLostDependencyKey, Oracle.DependencyHeldOnlyPastAGapKey],
+            Facts = [(180, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Buffer("B")), "mode Maintenance, restore Replaying, high-water mark of 4 streams; buffer Project.Update MissingDependencies")],
         },
     };
 
