@@ -358,11 +358,13 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    and asks to be seeded: what it holds of that stream is copied out by hand before that, since the
    seed overwrites it. Where the mark of a stream falls during the replay, since the peer no longer
    holds what it had reported (rule I-7), the tool's report names the stream and says from what to
-   what: those changes are lost with what the peer lost.
+   what: those changes are lost with what the peer lost, but for any that the alert above says it
+   holds.
 5. **Open.** Once the high-water mark is reached and the buffer holds nothing below it, the site
    opens for users and jobs resume; derived indexes rebuild in the background and the dashboard
-   shows the warming state. It opens only once the peer's current incarnation has told it what it
-   has received (rule I-10): an older instance of the peer, left running beside a newer one, is not
+   shows the warming state. A site left with no peer does not wait for all that the buffer holds
+   (rule K-4). Any other opens only once the peer's current incarnation has told it what it has
+   received (rule I-10): an older instance of the peer, left running beside a newer one, is not
    enough, gives no high-water mark once the site knows it for one (rule I-6), and is best stopped
    or cut off before the restore begins. Where the peer's current incarnation is lost for good, the
    restore is made again, with the older instance stopped or cut off, and with the acknowledgement

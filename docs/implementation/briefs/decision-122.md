@@ -203,7 +203,9 @@ brought up to row 148 (1), where it is not already; and the alert of row 154 (4)
   with no peer, the answer set aside whole, whoever gave it: no mark and no giver of one, no report, no
   incarnations, no check for pruned history. A site that holds no row for the peer is not meant: its enabling
   registers the peer at the answer, as it does today. Today an older instance's answer leaves the site
-  isolated, and the current one's puts it into maintenance for good.
+  isolated, and the current one's puts it into maintenance for good. A change that waits in
+  the buffer still keeps such an enabling closed after this step: K-4 already says that it does not, but that
+  is row 157, and part B's.
 - The comparison of I-10 asks that a row lie no higher than what the site has received of the stream: a row
   above that is no evidence. Only a forged delivery puts one there.
 
