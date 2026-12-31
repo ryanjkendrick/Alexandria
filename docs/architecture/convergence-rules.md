@@ -2200,9 +2200,11 @@ part in no exchange again, whoever registers it, so nothing could end the alert 
 the restore or seed that replaces it finds for itself whether its site is registered. An instance
 that learns that it is retired before it has registered its peer cannot register it any more, since
 a registration writes an audit event and a retired instance writes nothing (I-8). It goes on
-refusing that peer, so what it wrote reaches nobody from there. It is carried over by hand, unless
-the instance is itself to be restored again, which brings it (I-6). The alert of its retirement,
-which stands for good, is the notice, and the peer it refuses raises its own.
+refusing that peer, so what it wrote reaches nobody from there. A restore of a backup of that
+instance brings it (I-6), and retires the incarnation that retired this one. Where that incarnation
+is the one in use, as that of a seed that replaced the instance and works beside it, no such restore
+is made, and what the instance wrote is carried over by hand. The alert of its retirement, which
+stands for good, is the notice, and the peer it refuses raises its own.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
