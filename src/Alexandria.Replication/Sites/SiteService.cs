@@ -128,14 +128,16 @@ public sealed partial class SiteService
 
     /// <summary>Registers a site as a peer, with its audit event (K-4).</summary>
     public Task<LocalWriteOutcome<long>> RegisterPeer(EntityRef actor, SiteId peer, CancellationToken cancellationToken = default) =>
-        RegisterPeer(actor, peer, null, cancellationToken);
+        RegisterPeer(actor, peer, null, null, cancellationToken);
 
     /// <summary>
-    /// Registers a site as a peer, with its audit event, acknowledging the number of purges this site's
-    /// retention issued since it deregistered that peer, as a refusal gave it (K-4).
+    /// Registers a site as a peer, with its audit event, acknowledging what a refusal gave of a peer this
+    /// site deregistered (K-4): the number of purges its retention issued since, and the number of changes of
+    /// its own streams that it has pruned and that peer never acknowledged.
     /// </summary>
-    public Task<LocalWriteOutcome<long>> RegisterPeer(EntityRef actor, SiteId peer, long? acknowledgedPurges, CancellationToken cancellationToken = default) =>
-        _transactions.Run(new RegisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer, acknowledgedPurges), cancellationToken);
+    public Task<LocalWriteOutcome<long>> RegisterPeer(
+        EntityRef actor, SiteId peer, long? acknowledgedPurges, long? acknowledgedPrunedChanges, CancellationToken cancellationToken = default) =>
+        _transactions.Run(new RegisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer, acknowledgedPurges, acknowledgedPrunedChanges), cancellationToken);
 
     // ---- Running time (K-2) -----------------------------------------------------------------
 

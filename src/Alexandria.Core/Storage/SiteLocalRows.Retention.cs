@@ -52,7 +52,8 @@ public sealed record ReceiptRow
 /// <summary>
 /// <c>ChangeLogStart</c>: the last change below the rows this site's log holds of one stream, for each
 /// stream of which it does not hold the first change (K-1, I-10; decision 122), so that an instance
-/// compares there as at a row it holds. Nothing writes it yet.
+/// compares there as at a row it holds. Written with the rows that pruning removes and by the load of a
+/// seed, and by nothing else: it never falls, and no registration or deregistration touches it.
 /// </summary>
 public sealed record ChangeLogStartRow
 {
@@ -62,8 +63,10 @@ public sealed record ChangeLogStartRow
 
     public required Sequence Sequence { get; init; }
 
-    /// <summary>Null only where a seed named no change there.</summary>
+    /// <summary>Null only where a seed named no change there, which is no evidence of anything (I-10).</summary>
     public ChangeId? ChangeId { get; init; }
+
+    public OriginStream Stream => new(OriginSite, OriginIncarnation);
 }
 
 /// <summary>The keys of receipts, one text per record, never depending on the culture.</summary>

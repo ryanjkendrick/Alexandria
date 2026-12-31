@@ -82,6 +82,8 @@ public sealed partial class ProductSiteHost
                 new KnownIncarnation(i.Site, i.Incarnation, i.IsCurrent) { AdoptionHlc = i.AdoptionHlc, Fence = i.Fence })),
             Cursors = new ValueMap<OriginStream, StreamCursor>(seen.Cursors.Select(c =>
                 KeyValuePair.Create(c.Stream, new StreamCursor(c.ReceivedSequence, c.AppliedWatermark)))),
+            LogStarts = new ValueMap<OriginStream, LogStart>(seen.LogStarts.Select(s =>
+                KeyValuePair.Create(s.Stream, new LogStart(s.Sequence, s.ChangeId)))),
             Buffer = new ValueList<BufferEntry>(seen.Buffer.Select(b =>
                 new BufferEntry(new ChangeRef(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc), b.Type, b.Entry.Reason, b.Entry.ReceivedAt, b.Entry.BufferedRunTime)
                 {

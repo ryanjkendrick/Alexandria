@@ -101,7 +101,7 @@ public sealed partial class ProductSiteHost
                 await _site.PublishEmbeddings(actor, p.Source, p.Root, p.Generation.Id, p.Space.Id, p.EmbeddedOutputHash, chunk => VectorOf(p.VectorSeed, chunk)),
                 Nothing),
             ConfigurePeer { Action: PeerAction.Register } peer =>
-                Map(await _site.RegisterPeer(actor, Context.Directory.IdOf(peer.Peer), peer.AcknowledgedPurges), unreceived => new PeerResult(unreceived)),
+                Map(await _site.RegisterPeer(actor, Context.Directory.IdOf(peer.Peer), peer.AcknowledgedPurges, peer.AcknowledgedPrunedChanges), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Enable or PeerAction.Disable } peer =>
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Deregister } peer =>
@@ -232,6 +232,7 @@ public sealed partial class ProductSiteHost
         ReadOnlyReason = Map(refusal.ReadOnly),
         Entity = refusal.Entity,
         PurgedEntities = refusal.PurgedEntities,
+        PrunedChanges = refusal.PrunedChanges,
     };
 
     private static ReadOnlyReason? Map(ReadOnlyCause? cause) => cause switch

@@ -9,7 +9,9 @@ namespace Alexandria.Replication.Sites;
 /// site. Its peer has received more of the stream it writes under than it has written, which the
 /// sequence alone shows; or it holds another change at the sequence it is told of, which only two
 /// identifiers show: nothing is concluded of that where no identifier is given, nor where the
-/// instance holds no row at that sequence (decision 96). Of a stream of its own site that it does
+/// instance holds no change at that sequence (decision 96). It holds one where its log has the row, and
+/// at the stream's log start, whose identifier it keeps though the row was pruned (K-1, decision 122):
+/// every comparison of I-10 asks both (<see cref="HeldAt"/>). Of a stream of its own site that it does
 /// not write under, a load's included, only the peer's current incarnation is heard, as this site
 /// knows that incarnation once what the message says of incarnations is merged: an older instance
 /// of the peer may hold what a lost instance of this site wrote after it went back, and would
@@ -23,26 +25,15 @@ namespace Alexandria.Replication.Sites;
 internal static class GoneBackCheck
 {
     /// <summary>
-    /// Whether a report of how far the peer has received the streams of this site, sent by the
-    /// instance of <paramref name="peer"/> that writes under <paramref name="sender"/>, shows that this
-    /// instance has gone back. The report is the one the message gives of every incarnation it
-    /// knows, so it also says what the sender is.
-    /// </summary>
-    public static async Task<bool> Shown(
-        ISiteReader reader,
-        SiteCounter? counter,
-        SiteId self,
-        SiteId? peer,
-        IncarnationId? sender,
-        IReadOnlyList<ReportedIncarnation> reported,
-        CancellationToken cancellationToken) =>
-        (await Judge(reader, counter, self, peer, sender, reported, cancellationToken)).GoneBack;
-
-    /// <summary>
-    /// The comparison of <see cref="Shown"/>, with what else it finds of the sender (decision 98):
-    /// whether the sender is the peer's current incarnation as this site knows it once the report is
-    /// merged, or an instance it knows to be an older one; and, where it is an older one, the streams
-    /// of this site that instance holds other changes of, each at the sequence it told of.
+    /// Whether a report of how far the peer has received the streams of this site, sent by the instance
+    /// of <paramref name="peer"/> that writes under <paramref name="sender"/>, shows that this instance
+    /// has gone back; and what else it shows of the sender (decision 98): whether the sender is the
+    /// peer's current incarnation as this site knows it once the report is merged, or an instance it
+    /// knows to be an older one; and, where it is an older one, the streams of this site that instance
+    /// holds other changes of, each at the sequence it told of. Such an instance is heard so of a retired
+    /// stream whose incarnation it does not know too, which its report gives in <paramref name="unknown"/>
+    /// (I-5): of two changes at one sequence nothing waits for another report (I-10; C-164). Nothing else is
+    /// concluded here of what a report gives there.
     /// </summary>
     public static async Task<Verdict> Judge(
         ISiteReader reader,
@@ -51,9 +42,11 @@ internal static class GoneBackCheck
         SiteId? peer,
         IncarnationId? sender,
         IReadOnlyList<ReportedIncarnation> reported,
+        IReadOnlyList<ReceivedStream> unknown,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reported);
+        ArgumentNullException.ThrowIfNull(unknown);
         var fromCurrent = await FromPeersCurrent(reader, peer, sender, reported, cancellationToken);
         var fromOlder = !fromCurrent && await KnownAsOlder(reader, peer, sender, cancellationToken);
         var parted = new List<(OriginStream, Sequence)>();
@@ -75,6 +68,14 @@ internal static class GoneBackCheck
             }
         }
 
+        foreach (var told in unknown.Where(u => fromOlder && u.Stream.Site == self && u.Stream != counter?.Stream))
+        {
+            if (await Differs(reader, counter, told.Stream, told.Head, told.HeadChangeId, cancellationToken))
+            {
+                parted.Add((told.Stream, told.Head));
+            }
+        }
+
         return new Verdict(false, fromCurrent, fromOlder, parted);
     }
 
@@ -89,7 +90,9 @@ internal static class GoneBackCheck
     /// Whether the peer, telling of <paramref name="stream"/> at <paramref name="at"/>, and naming
     /// the change there as <paramref name="named"/> where it can, shows that this instance does not
     /// hold what it holds: beyond its head where the stream is the one it writes under, by the sequence
-    /// alone, or another change in its log at that sequence. Who says it is for the caller to judge.
+    /// alone, or another change held at that sequence. A row above what this instance has received of the
+    /// stream, as only a forged change stands, is none that it holds there. Who says it is for the caller to
+    /// judge.
     /// </summary>
     public static async Task<bool> Differs(
         ISiteReader reader, SiteCounter? counter, OriginStream stream, Sequence at, ChangeId? named, CancellationToken cancellationToken)
@@ -106,8 +109,26 @@ internal static class GoneBackCheck
         }
 
         return named is { } id
-            && await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
-            && held.Id != id;
+            && (counter?.Stream == stream || (await reader.Cursor(stream, cancellationToken))?.ReceivedSequence >= at)
+            && await HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
+            && held != id;
+    }
+
+    /// <summary>
+    /// The change this site holds at <paramref name="at"/>, as I-10 has it hold one: by its row, or at the
+    /// stream's log start, which keeps the identifier of the last change pruned, or of the one a seed's
+    /// starting cursor named (K-1). None anywhere else, nor where the seed named none: neither is evidence.
+    /// The admission of a received change does not ask this: it reads the rows alone (D-7).
+    /// </summary>
+    public static async Task<ChangeId?> HeldAt(ISiteReader reader, Coordinates at, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (await reader.ChangeAt(at, cancellationToken) is { } row)
+        {
+            return row.Id;
+        }
+
+        return await reader.LogStart(at.Stream, cancellationToken) is { } start && start.Sequence == at.Sequence ? start.ChangeId : null;
     }
 
     /// <summary>
@@ -365,7 +386,8 @@ internal static class GoneBackCheck
     /// ever. Not before the peer's current incarnation has reported since the load, since the fence
     /// may still rise with that report; a showing made before it is not kept. An older instance that
     /// knows the incarnation reports it among the incarnations it knows, retired with the fence it
-    /// raised to what it has received (I-3), which the merge takes, and is not read here.
+    /// raised to what it has received (I-3), which the merge takes, and is not read here. Another change
+    /// held at the sequence told waits for nothing: <see cref="Judge"/> finds it.
     /// </summary>
     public static async Task RecordAboveFence(
         ISiteWriter writer, SiteId self, SiteId peer, Verdict verdict, IReadOnlyList<ReceivedStream> unknown, CancellationToken cancellationToken)

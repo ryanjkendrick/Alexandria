@@ -115,6 +115,16 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         context.Set<ReplicationCursorRow>().AsNoTracking().SingleOrDefaultAsync(
             c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation, cancellationToken);
 
+    public async Task<IReadOnlyList<ChangeLogStartRow>> LogStarts(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<ChangeLogStartRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Stream)];
+    }
+
+    public Task<ChangeLogStartRow?> LogStart(OriginStream stream, CancellationToken cancellationToken) =>
+        context.Set<ChangeLogStartRow>().AsNoTracking().SingleOrDefaultAsync(
+            s => s.OriginSite == stream.Site && s.OriginIncarnation == stream.Incarnation, cancellationToken);
+
     public async Task<IReadOnlyList<SiteRow>> Sites(CancellationToken cancellationToken)
     {
         var rows = await context.Set<SiteRow>().AsNoTracking().ToListAsync(cancellationToken);
@@ -587,8 +597,23 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         await context.Set<ReceiptRow>().Where(r => r.Kind == kind && r.Key == key).ExecuteDeleteAsync(cancellationToken);
     }
 
-    public async Task PruneChanges(OriginStream stream, Sequence through, CancellationToken cancellationToken)
+    public async Task PruneChanges(OriginStream stream, Sequence through, ChangeLogStartRow? start, CancellationToken cancellationToken)
     {
+        // Saved with the transaction whose statements below remove the rows, so that neither is there
+        // without the other (K-1).
+        if (start is not null)
+        {
+            if (start.Stream != stream || start.Sequence > through)
+            {
+                throw new ArgumentException($"The log of stream {stream} pruned through {through} does not start at {start.Sequence} of {start.Stream}.", nameof(start));
+            }
+
+            if (await LogStart(stream, cancellationToken) is not { } held || held.Sequence <= start.Sequence)
+            {
+                await Put(start, cancellationToken);
+            }
+        }
+
         foreach (var entry in context.ChangeTracker.Entries<ChangeRow>()
             .Where(e => e.Entity.OriginSite == stream.Site && e.Entity.OriginIncarnation == stream.Incarnation && e.Entity.Sequence <= through)
             .ToList())
@@ -732,6 +757,9 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 
     public Task Put(ReplicationCursorRow cursor, CancellationToken cancellationToken) =>
         Upsert(cursor, c => c.OriginSite == cursor.OriginSite && c.OriginIncarnation == cursor.OriginIncarnation, cancellationToken);
+
+    public Task Put(ChangeLogStartRow start, CancellationToken cancellationToken) =>
+        Upsert(start, s => s.OriginSite == start.OriginSite && s.OriginIncarnation == start.OriginIncarnation, cancellationToken);
 
     public Task Put(SiteStateRow state, CancellationToken cancellationToken) =>
         Upsert(state, s => s.Site == state.Site, cancellationToken);

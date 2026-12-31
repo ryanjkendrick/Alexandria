@@ -43,24 +43,24 @@ public sealed partial class SiteService
                 var atHead = head > Sequence.Zero
                     ? await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken)
                     : null;
-                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = atHead?.Id } };
+                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = await ChangeAtCursor(own, head) } };
                 foreach (var cursor in (await reader.Cursors(cancellationToken)).Where(c => c.Stream != own))
                 {
-                    // I-10 (decision 96): each starting cursor names the change where it starts, where
-                    // this site holds that row or its own cursor names the change at that sequence.
                     var at = cursor.AppliedWatermark;
-                    var held = at > Sequence.Zero
-                        ? await reader.ChangeAt(new Coordinates(cursor.OriginSite, cursor.OriginIncarnation, at), cancellationToken)
-                        : null;
                     cursors.Add(new StartingCursor(cursor.Stream, at, cursor.AppliedCreatedAt)
                     {
-                        ChangeId = held?.Id ?? (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null),
+                        ChangeId = await ChangeAtCursor(cursor.Stream, at) ?? (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null),
                     });
                 }
 
                 var exportedAt = _environment.WallClock.GetUtcNow();
                 var rows = await reader.ReplicatedRows(cancellationToken);
                 return new SeedRead(own, exportedAt, counter.LastHlc, cursors, rows, await CarriedGenerations(reader, rows, cancellationToken));
+
+                // I-10 (decisions 96 and 122): each starting cursor names the change where it starts, where this
+                // site holds it: in its row, at the log start where that row was pruned, or with its own cursor.
+                async Task<ChangeId?> ChangeAtCursor(OriginStream stream, Sequence at) =>
+                    at > Sequence.Zero ? await GoneBackCheck.HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) : null;
             },
             cancellationToken);
         if (read is null)
@@ -240,6 +240,21 @@ public sealed partial class SiteService
                         AppliedCreatedAt = cursor.AppliedCreatedAt,
                     },
                     cancellationToken);
+
+                // K-1 (decision 122): a seed brings no log, so this site's log of the stream starts where
+                // the cursor does, above the change it names; one that starts at zero is held whole.
+                if (cursor.Sequence > Sequence.Zero)
+                {
+                    await writer.Put(
+                        new ChangeLogStartRow
+                        {
+                            OriginSite = cursor.Stream.Site,
+                            OriginIncarnation = cursor.Stream.Incarnation,
+                            Sequence = cursor.Sequence,
+                            ChangeId = cursor.ChangeId,
+                        },
+                        cancellationToken);
+                }
             }
 
             var self = site._environment.Site;
