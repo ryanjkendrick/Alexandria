@@ -110,6 +110,18 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// I-6, I-7: an isolated restore, once it has adopted, "asks no peer, captures no mark and completes as opened isolated" (decision 49): it lets go of the mark that its adoption took
+    /// from the answer to the call, and of who gave it. With no mark taken there is none that can be pending again once the site knows that instance for an older one (decision 146).
+    /// </summary>
+    private void RestoreIsolated()
+    {
+        Store.HighWaterMark.Clear();
+        Store.HwmUnknown = false;
+        Store.MarkGivenBy = null;
+        Store.IsolatedRestore = true;
+    }
+
+    /// <summary>
     /// I-1, I-5, I-6, I-9: adopts a new incarnation. The time is judged as after a reboot against the last HLC
     /// the loaded rows hold (T-5); the peer's HLCs are merged first; every other incarnation of this site is
     /// retired at the highest sequence known (the site's own, the peer's head, the peer's fence), its cursor
@@ -503,10 +515,7 @@ internal sealed partial class SiteLogic
 
         if (!restore.Rejoin)
         {
-            // I-6, I-7: an isolated restore asks its peer for no mark and captures none; it opens isolated, also when completed.
-            Store.HighWaterMark.Clear();
-            Store.HwmUnknown = false;
-            Store.IsolatedRestore = true;
+            RestoreIsolated(); // it opens isolated, also when completed.
         }
 
         if (restore.StopBeforeReplay)
@@ -660,10 +669,7 @@ internal sealed partial class SiteLogic
         Store.PendingAdoption = null;
         if (pending.Restore is { Rejoin: false })
         {
-            // I-6, I-7: an isolated restore asks its peer for no mark and captures none; its completion opens it isolated.
-            Store.HighWaterMark.Clear();
-            Store.HwmUnknown = false;
-            Store.IsolatedRestore = true;
+            RestoreIsolated(); // its completion opens it isolated.
         }
 
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
@@ -707,9 +713,8 @@ internal sealed partial class SiteLogic
             Store.EnableRefusedAsPruned = false;
             Store.Mode = SiteMode.Maintenance;
             Store.IsolatedRestore = false;
-            CaptureHighWaterMark([]);
-            AddLoadedMarks();
-            Store.HwmUnknown = false;
+            TakeMarkFrom(null); // what the loaded rows hold, given by nobody,
+            Store.HwmUnknown = false; // and nothing pending, as at the adoption of a restore left with no peer.
             Store.RestoreStep = RestoreStep.Adopted;
             return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
         }
@@ -882,9 +887,7 @@ internal sealed partial class SiteLogic
             {
                 // Decision 66 (round seventeen, M35): an adoption attempted again is the adoption it would have been. An isolated restore asks its peer for no mark and
                 // captures none (I-6, I-7), as at its first attempt.
-                Store.HighWaterMark.Clear();
-                Store.HwmUnknown = false;
-                Store.IsolatedRestore = true;
+                RestoreIsolated();
                 Store.Mode = SiteMode.OpenIsolated;
                 Store.RestoreStep = RestoreStep.OpenIsolated;
                 return Report(RestoreStep.OpenIsolated);
