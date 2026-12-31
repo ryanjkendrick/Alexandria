@@ -432,13 +432,24 @@ check of step 3, only a seed is left, and what the site wrote is copied out by h
 **Expect the peer to hold the site's changes back for a time** after any of these ways. The site has
 then adopted above the later adoption, so what it writes is stamped no earlier than that. Where that
 time is more than the skew bound ahead of the peer's clock, the peer defers the site's changes, and
-shows the alert of skew that names the site (rule T-4). The site writes and takes the peer's changes
-as usual, but nobody at the peer sees its new changes until the peer's time has come within the
-bound, when the next exchange applies them. Where that is soon, wait. Where it is not, first see
-that the site's clock is right, and then run `alexandria replication accept-skew --origin <site>` at
-the peer, once it has deferred something (rule T-6). That carries the peer's own stamps ahead as
-well, until the wall clock has passed them. A peer that has already accepted in this way what the
-site wrote under that later adoption defers nothing on this account.
+shows the alert of skew that names the site (rule T-4). Once it is open, the site writes and takes
+the peer's changes as usual, but nobody at the peer sees its new changes until the peer's time has
+come within the bound, when the next exchange applies them. Where that is soon, wait. Where it is
+not, first see that the site's clock is right, and then run `alexandria replication accept-skew
+--origin <site>` at the peer, once it has deferred something (rule T-6). That carries the peer's own
+stamps ahead as well, until the wall clock has passed them. A peer that has already accepted in this
+way what the site wrote under that later adoption defers nothing on this account.
+
+**The site itself may have to wait before it opens.** The peer tells it when that later adoption was
+made, and not how far the site's clock ran on after it. Where the site wrote under that adoption for
+longer than the skew bound, the restored site may defer those changes when it pulls them back, also
+where the peer has accepted them, and with them what the peer has written since it did. It then
+stays in its replay, closed to users, until its time has come within the bound of them (rules T-4
+and I-7). Where that is too long, run the same command at the site, with the site itself as the
+origin, which is allowed during the replay (rule T-6). It accepts one origin at a time: if the alert
+of skew names the peer after the next exchange, run it again with the peer as the origin. A seed
+waits so only where it was taken before the peer had accepted those changes: one taken afterwards
+carries a clock that is past them (rule T-5).
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of
