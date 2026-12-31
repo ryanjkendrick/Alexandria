@@ -336,19 +336,19 @@ the order it came, and merged in that order by whichever transaction applies the
 wait for another exchange, which may never come. That transaction merges it at its end, after every
 change it brings, so that a fence the merge sets (I-3) counts all of them and turns none of them
 away. Afterwards at most one candidate remains, and every other is in the retired map. When none
-remains, as when a request retires a site's incarnation before the site's new one is known, no
-incarnation of that site is current until an update brings one; the `Site` row goes on showing the
-incarnation it showed last, which the retired map holds. The answer to the read-only incarnation
-call is no exchange. What it says of the site's own incarnations is taken in only by an adoption
-made on it (I-6, I-7): a completion or an enabling that adopts nothing judges it as if it were
-merged, and learns it at its next exchange, if it has one. What it says of another site's
-incarnations is merged as from an exchange, or kept where the site holds no row of that site: by an
-adoption made on it, by a completion that it does not stop, though its fresh adoption be refused
-(I-6), and by an enabling that goes ahead, unless the site has deregistered the peer meanwhile
-(K-4). One that is refused, or that only an instance answers which the site knows to be an older one
-(I-6), takes in nothing. A load that adopts nothing stores none of either. What else is recorded of
-such an answer, the end of an alert and the registration (K-4), the mark (I-6) and the report
-(I-10), is recorded as those rules say.
+remains, as when what is told retires the incarnation held as current and names as current none, or
+one that is already retired here, no incarnation of that site is current until an update brings one;
+the `Site` row goes on showing the incarnation it showed last, which the retired map holds. The
+answer to the read-only incarnation call is no exchange. What it says of the site's own incarnations
+is taken in only by an adoption made on it (I-6, I-7): a completion or an enabling that adopts
+nothing judges it as if it were merged, and learns it at its next exchange, if it has one. What it
+says of another site's incarnations is merged as from an exchange, or kept where the site holds no
+row of that site: by an adoption made on it, by a completion that it does not stop, though its fresh
+adoption be refused (I-6), and by an enabling that goes ahead, unless the site has deregistered the
+peer meanwhile (K-4). One that is refused, or that only an instance answers which the site knows to
+be an older one (I-6), takes in nothing. A load that adopts nothing stores none of either. What else
+is recorded of such an answer, the end of an alert and the registration (K-4), the mark (I-6) and
+the report (I-10), is recorded as those rules say.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
