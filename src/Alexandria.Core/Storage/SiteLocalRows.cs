@@ -365,6 +365,8 @@ public sealed record SiteStateRow
     /// streams of this site was last heard since the load, from an instance this site knew, as it
     /// compared, as the peer's current incarnation; null until one is heard. The report counts only
     /// while that incarnation is still the peer's current one, so that a newer one reports for itself.
+    /// Registering again a peer this site deregistered clears it with what it gave, which the peer says
+    /// again at the next exchange (K-4, decision 122); a first registration leaves both.
     /// </summary>
     public IncarnationId? PeerReportedBy { get; init; }
 

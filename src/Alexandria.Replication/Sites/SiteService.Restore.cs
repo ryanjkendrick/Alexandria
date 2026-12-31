@@ -92,9 +92,10 @@ public sealed partial class SiteService
     /// refused at its fresh adoption records nothing, and neither does one whose peer has not registered the
     /// site, nor one that only an instance answers which the site knows to be an older one of its peer, unless
     /// that answer shows that the site has gone back; what is returned tells each from a peer out of reach (K-4,
-    /// K-2, I-6; decisions 142, 143 and 146). One whose call was refused, and which finds that the site has
-    /// deregistered the peer meanwhile, records nothing of the refusal and goes on as at a site with no peer
-    /// (K-4; decision 153).
+    /// K-2, I-6; decisions 142, 143 and 146). One that finds that the site has deregistered
+    /// the peer while its call was under way goes on as at a site with no peer, whatever became of the call,
+    /// and records and takes in nothing of it; only an answer that shows that the site has gone back stops it
+    /// all the same (K-4; decisions 153 and 155).
     /// </summary>
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
@@ -919,7 +920,8 @@ public sealed partial class SiteService
     /// <summary>
     /// <c>replication enable</c> under the exclusion: refused unless the site is opened isolated;
     /// left isolated when the peer could not be asked, or only an instance known to be an older one of it
-    /// answered, which has not shown that the site has gone back; otherwise a fresh adoption where the peer
+    /// answered, which has not shown that the site has gone back, but not where the site has deregistered the
+    /// peer by now, which it then enables without; otherwise a fresh adoption where the peer
     /// holds a higher incarnation of this site, and in either case the high-water mark captured and
     /// the site back in maintenance for its replay. An enable that adopts nothing afresh accepts a
     /// time that awaits corroboration on the peer's clock in the call's answer, as the fresh
@@ -949,8 +951,8 @@ public sealed partial class SiteService
             }
 
             var call = asked?.Answer;
-            var reported = call?.Incarnations ?? [];
-            if (call is null && !NoPeerLeft(await writer.Peers(cancellationToken)))
+            var noPeerLeft = NoPeerLeft(await writer.Peers(cancellationToken));
+            if (call is null && !noPeerLeft)
             {
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = asked?.Failure });
             }
@@ -962,7 +964,7 @@ public sealed partial class SiteService
             // (decision 97, finding 161). Its mode is left as it was: it serves readers as before.
             if (call is not null)
             {
-                var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, call.UnknownStreams, cancellationToken);
+                var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, call.Incarnations, call.UnknownStreams, cancellationToken);
                 if (verdict.GoneBack)
                 {
                     var stoppedGoneBack = await GoneBackCheck.Stopped(writer, state with { RestorePhase = RestorePhase.Replaying }, call.Responder, cancellationToken);
@@ -970,15 +972,24 @@ public sealed partial class SiteService
                     return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
                 }
 
-                // I-6 (decision 146): to an enabling, the answer of an instance known to be an older one of the
-                // peer is none. Nothing of it is recorded or taken in, and the site stays as it is.
-                if (verdict.FromOlder)
+                if (noPeerLeft)
                 {
+                    // K-4 (decision 155): the site has deregistered the peer while the call was under way. It
+                    // enables as a site with no peer, whatever became of the call, and takes nothing more of
+                    // the answer: no mark, which could never be reached, since it pulls nothing from that peer.
+                    call = null;
+                }
+                else if (verdict.FromOlder)
+                {
+                    // I-6 (decision 146): to an enabling, the answer of an instance known to be an older one of
+                    // the peer is none. Nothing of it is recorded or taken in, and the site stays as it is.
                     return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = PeerCallFailure.OlderInstanceAlone });
                 }
-
-                // Decision 98: the answer heard as at a restore's adoption.
-                state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, reported, call.UnknownStreams);
+                else
+                {
+                    // Decision 98: the answer heard as at a restore's adoption.
+                    state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, call.Incarnations, call.UnknownStreams);
+                }
             }
 
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
@@ -1016,7 +1027,7 @@ public sealed partial class SiteService
                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
             }
 
-            var mark = await CaptureMark(writer, reported, stream, cancellationToken);
+            var mark = await CaptureMark(writer, call?.Incarnations ?? [], stream, cancellationToken);
             var peerClockAgrees = call is not null
                 ? () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound)
                 : (Func<bool>?)null;

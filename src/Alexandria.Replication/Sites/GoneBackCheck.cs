@@ -30,9 +30,10 @@ internal static class GoneBackCheck
     /// has gone back; and what else it shows of the sender (decision 98): whether the sender is the
     /// peer's current incarnation as this site knows it once the report is merged, or an instance it
     /// knows to be an older one; and, where it is an older one, the streams of this site that instance
-    /// holds other changes of, each at the sequence it told of. A report gives every stream its side holds
-    /// changes of, those of an incarnation it does not know in <paramref name="unknown"/>, and all of them
-    /// are compared: of two changes at one sequence nothing waits for another report (I-10, I-5).
+    /// holds other changes of, each at the sequence it told of. Such an instance is heard so of a retired
+    /// stream whose incarnation it does not know too, which its report gives in <paramref name="unknown"/>
+    /// (I-5): of two changes at one sequence nothing waits for another report (I-10; C-164). Nothing else is
+    /// concluded here of what a report gives there.
     /// </summary>
     public static async Task<Verdict> Judge(
         ISiteReader reader,
@@ -49,22 +50,29 @@ internal static class GoneBackCheck
         var fromCurrent = await FromPeersCurrent(reader, peer, sender, reported, cancellationToken);
         var fromOlder = !fromCurrent && await KnownAsOlder(reader, peer, sender, cancellationToken);
         var parted = new List<(OriginStream, Sequence)>();
-        var told = reported.Select(r => (r.Stream, r.Head, r.HeadChangeId)).Concat(unknown.Select(u => (u.Stream, u.Head, u.HeadChangeId)));
-        foreach (var (stream, head, headChange) in told.Where(t => t.Stream.Site == self))
+        foreach (var report in reported.Where(r => r.Site == self))
         {
-            if (!await Differs(reader, counter, stream, head, headChange, cancellationToken))
+            if (!await Differs(reader, counter, report.Stream, report.Head, report.HeadChangeId, cancellationToken))
             {
                 continue;
             }
 
-            if (counter?.Stream == stream || fromCurrent)
+            if (counter?.Stream == report.Stream || fromCurrent)
             {
                 return new Verdict(true, fromCurrent, fromOlder, []);
             }
 
             if (fromOlder)
             {
-                parted.Add((stream, head));
+                parted.Add((report.Stream, report.Head));
+            }
+        }
+
+        foreach (var told in unknown.Where(u => fromOlder && u.Stream.Site == self && u.Stream != counter?.Stream))
+        {
+            if (await Differs(reader, counter, told.Stream, told.Head, told.HeadChangeId, cancellationToken))
+            {
+                parted.Add((told.Stream, told.Head));
             }
         }
 
@@ -82,7 +90,9 @@ internal static class GoneBackCheck
     /// Whether the peer, telling of <paramref name="stream"/> at <paramref name="at"/>, and naming
     /// the change there as <paramref name="named"/> where it can, shows that this instance does not
     /// hold what it holds: beyond its head where the stream is the one it writes under, by the sequence
-    /// alone, or another change held at that sequence. Who says it is for the caller to judge.
+    /// alone, or another change held at that sequence. A row above what this instance has received of the
+    /// stream, as only a forged change stands, is none that it holds there. Who says it is for the caller to
+    /// judge.
     /// </summary>
     public static async Task<bool> Differs(
         ISiteReader reader, SiteCounter? counter, OriginStream stream, Sequence at, ChangeId? named, CancellationToken cancellationToken)
@@ -99,6 +109,7 @@ internal static class GoneBackCheck
         }
 
         return named is { } id
+            && (counter?.Stream == stream || (await reader.Cursor(stream, cancellationToken))?.ReceivedSequence >= at)
             && await HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
             && held != id;
     }
