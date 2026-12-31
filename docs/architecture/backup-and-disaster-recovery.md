@@ -346,12 +346,17 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    the backup's log was pruned to exactly the sequence compared, with the identifier kept at the log
    start. A restore that finds another change there stops, and the remedy is a backup from before
    the site went back, or a seed.
-4. **Replay all required origin streams with dependency handling.** The peer holds this site's
-   own changes from retired incarnations up to their fences, as well as its own changes. All
-   streams are pulled from the snapshot's cursors with the normal protocol, including
-   received-cursor advancement past buffered changes. The drain target is a **high-water mark
-   captured at the start of this step** (the peer's current sequences and fences), not a moving
-   target. Changes with unmet dependencies are buffered as during ordinary replication.
+4. **Replay all required origin streams with dependency handling.** The peer holds this site's own
+   changes from retired incarnations up to their fences, as well as its own changes. All streams are
+   pulled from the snapshot's cursors with the normal protocol, including received-cursor
+   advancement past buffered changes. The drain target is a **high-water mark captured at the start
+   of this step** (the peer's current sequences and fences), not a moving target. Changes with unmet
+   dependencies are buffered as during ordinary replication. Where the peer never received the row
+   of this site, because the site had pruned the change that created it, the replay does not bring
+   back what this site wrote after the backup, though the peer may hold it (rule I-10). The site
+   opens and raises an alert that names the peer and the stream. The peer shows pruned history then,
+   and asks to be seeded: what it holds of that stream is copied out by hand before that, since the
+   seed overwrites it.
 5. **Open.** Once the high-water mark is reached and the buffer holds nothing below it, the site
    opens for users and jobs resume; derived indexes rebuild in the background and the dashboard
    shows the warming state. It opens only once the peer's current incarnation has told it what it
