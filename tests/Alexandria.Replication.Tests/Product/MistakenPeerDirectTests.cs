@@ -32,7 +32,7 @@ public sealed class MistakenPeerDirectTests
         await Settle(a, b);
         (await a.Site.RegisterPeer(admin, Mistaken, Cancel)).AssertCommitted();
         await using var restored = await a.Backup();
-        await Load(restored, rejoin: false, new DirectLink(b.Site, DirectSite.SiteA));
+        await Load(restored, rejoin: false, new OutOfReach());
         (await b.Site.CreateProject(admin, "more", "More", Cancel)).AssertCommitted();
         var link = new Meanwhile<IncarnationsRequest>(new DirectLink(b.Site, DirectSite.SiteA), async answer =>
         {
@@ -105,6 +105,31 @@ public sealed class MistakenPeerDirectTests
         }
 
         Assert.Equal(1, link.Met);
+        await AssertWaitsForThePeerAndOpens(restored, b, admin);
+    }
+
+    // The same where the adoption was refused at the load, for the clock (T-5), and is attempted again with no peer to ask: the load has
+    // recorded the peer it was pointed at, and that it is yet to be registered.
+    // Catches: an attempt that is given no peer judged by whatever rows there are, so that the restore opens as if it had no peer.
+    [Fact]
+    public async Task An_adoption_attempted_again_with_no_peer_to_ask_waits_for_the_one_the_load_was_pointed_at()
+    {
+        var (a, b, admin) = await Apart();
+        await using var siteA = a;
+        await using var siteB = b;
+        await using var restored = await a.Backup();
+        restored.Clock.Advance(TimeSpan.FromDays(1));
+        b.Clock.Advance(TimeSpan.FromDays(1));
+        restored.Clock.IsSynchronised = false;
+        var loaded = await restored.Site.RestoreBackup(
+            new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: false) { Peer = DirectSite.SiteB }, new OutOfReach(), Cancel);
+        AssertSetup(loaded.Phase == RestorePhase.Loaded && loaded.Refusal?.ReadOnly == ReadOnlyCause.ClockUncorroborated, "the adoption to be refused for the clock");
+        restored.Clock.IsSynchronised = true;
+
+        var without = await restored.Site.CompleteRestore(Cancel);
+
+        Assert.Equal((RestorePhase.Replaying, ServiceMode.Maintenance, true), (without.Phase, without.Mode, (await StateOf(restored)).MarkPending));
+        await restored.Site.CompleteRestore(Counting(b), Cancel);
         await AssertWaitsForThePeerAndOpens(restored, b, admin);
     }
 
