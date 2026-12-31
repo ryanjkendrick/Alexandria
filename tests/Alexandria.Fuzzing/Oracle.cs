@@ -2005,6 +2005,11 @@ public static partial class Oracle
                 Seed = seed,
             };
             var report = await world.Sim.Race(spec);
+            foreach (var export in report.Runs.SelectMany(run => new (SimulationAction Action, object? Result)[] { (first, run.First), (second, run.Second) }).Where(a => a.Action is ExportSeed))
+            {
+                world.NoteLineage(export.Action, export.Result);
+            }
+
             if (world.Ledger is { } ledger)
             {
                 foreach (var run in report.Runs)

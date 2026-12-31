@@ -5506,19 +5506,18 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(14, "A"),
             new ConvergeStep(15),
         ])),
-        // K-1: "The transaction that prunes writes it with the rows it removes, so that no state of the database has the one without the other". B holds A's 8th change, and A, put back to its 7th, gives
-        // the 8th to another one. B prunes its copy to exactly there while A asks: wherever the exchange falls beside the prune, B holds either the row or the log start, and A stops.
-        ("k1-a-prune-beside-the-exchange-that-needs-its-log-start", new History(12221UL, false,
+        // K-1: "the transaction that prunes writes it with the rows it removes, so that no state of the database has the one without the other". A exports a seed while it prunes its log to its head.
+        // Wherever the export falls beside the prune, A holds the row there or the log start, so the seed names the change its starting cursor stands at (C-158), and the seeded site's log start does.
+        ("k1-a-prune-beside-the-export-of-a-seed", new History(12221UL, true,
         [
             new SettleStep(1, 20),
-            new TakeBackupStep(2, "A", "b2"),
-            new CreateLabelStep(3, "A", "l3", "received by the peer"),
-            new SettleStep(4, 20),
-            new PutBackStep(5, "b2"),
-            new CreateLabelStep(6, "A", "l6", "another change there"),
-            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
-            new RaceStep(10, new RunJobStep(8, "B", SiteJob.ChangeLogPruning), Pull(9, "A", "B"), 1, 1L),
-            new ConvergeStep(11),
+            new CreateLabelStep(2, "A", "l2", "the head"),
+            new SettleStep(3, 20),
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(5, 20),
+            new RaceStep(8, new RunJobStep(6, "A", SiteJob.ChangeLogPruning), new ExportSeedStep(7, "A", "e7"), 1, 7L),
+            new SeedSiteStep(9, "e7", "B", false, null),
+            new ConvergeStep(10),
         ])),
         // K-4, K-1: an acknowledgement "counts for nothing where the instance that gave it is no longer the peer's current one as this site knows it". B#1 has acknowledged 7 of A's changes. B#2, restored
         // with A out of reach and opened degraded, has asked A for nothing yet, and A learns of it by its own pull (8). A then deregisters B and prunes: the number is 8, those and the deregistration, and
@@ -5627,6 +5626,51 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RegisterPeerStep(12, "A", "B", "None"),
             new SettleStep(13, 20),
             new ConvergeStep(14),
+        ])),
+        // C-164, its last sentence, of a stream whose incarnation the older instance does not know (I-5): A#1, put back to before it held the row of B's site, whose creation B has pruned since, can
+        // never learn of B#2's restore (its Site row's update waits for good). It alone has received B#2's label; B#2 is put back, gives the sequence to another label, and is backed up and restored
+        // as B#3, which deregisters A and registers it again. Asked by B#3, A#1 reports the stream as one it does not know: the alert is raised at once, with no report of A#2 since the registration.
+        ("c164-another-change-of-a-stream-the-older-instance-does-not-know", new History(12230UL, true,
+        [
+            new RegisterPeerStep(1, "A", "B", "None"),
+            new TakeBackupStep(2, "A", "a2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "a4"),
+            new RestoreBackupStep(5, "a4", true, false, false, false, null),
+            new SettleStep(6, 20),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(8, 20),
+            new RunJobStep(9, "B", SiteJob.ChangeLogPruning),
+            new PutBackStep(10, "a2"),
+            new TakeBackupStep(11, "B", "b11"),
+            new RestoreBackupStep(12, "b11", true, false, true, false, null),
+            Pull(13, "A", "B"),
+            Pull(14, "B", "A"),
+            new TakeBackupStep(15, "B", "b15"),
+            new CreateLabelStep(16, "B", "l16", "received by the older instance"),
+            Pull(17, "A#1", "B"),
+            new PutBackStep(18, "b15"),
+            new CreateLabelStep(19, "B", "l19", "another change there"),
+            new TakeBackupStep(20, "B", "b20"),
+            new RestoreBackupStep(21, "b20", true, false, true, false, null),
+            new ConfigurePeerStep(22, "B", "A", PeerAction.Deregister),
+            new RegisterPeerStep(23, "B", "A", "None"),
+            Pull(24, "B", "A#1"),
+            new ConvergeStep(25),
+        ]) { Unregistered = true }),
+        // K-1, D-7: "a row held beyond the stream's head, such as a forged change, is no part of the stream": A's project is forged to B a second time, at a place in A's stream that A never reaches.
+        // B prunes the forged change with the rest once it is old, and its log start of A's stream is the last change it received of it.
+        ("k1-a-forged-change-beyond-the-head-moves-no-log-start", new History(12231UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ForgeStep(3, "B", "c1.0", "Other"),
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(5, 20),
+            new RunJobStep(6, "B", SiteJob.ChangeLogPruning),
+            new CreateLabelStep(7, "A", "l7", "after the prune"),
+            new SettleStep(8, 20),
+            new ConvergeStep(9),
         ])),
     ];
 
@@ -7517,11 +7561,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")),
                     "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 0 streams; alerts GoneBack naming B")],
         },
-        ["k1-a-prune-beside-the-exchange-that-needs-its-log-start"] = new(9, 0)
+        ["k1-a-prune-beside-the-export-of-a-seed"] = new(8, 0)
         {
-            Counters = [Oracle.GoneBackReplacedKey],
-            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.LogStarts("B")),
-                    "RaceOutcome; A GoneBack, B Open; alerts GoneBack naming B; log start of A at 8 naming not that of A, of B at 3 naming that of A")],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.LogStarts("A")),
+                    "RaceOutcome; log start of A at 8 naming that of B, of B at 3 naming that of B"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.LogStarts("B")),
+                    "restore Open; log start of A at 8 naming a change no instance holds, of B at 3 naming a change no instance holds")],
         },
         ["c165-the-instance-that-acknowledged-is-no-longer-current"] = new(13, 0)
         {
@@ -7557,16 +7602,36 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (4, Fuzzing.Facts.Outcome("B"),
                     "committed: Label Create")],
         },
+        ["c164-another-change-of-a-stream-the-older-instance-does-not-know"] = new(25, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A#1"), Fuzzing.Facts.Instances()),
+                    "pull Completed: Site.Update buffered MissingDependencies, AuditEvent.Create Applied, Label.Create Applied; A Open, read-only IncarnationRetired, A#2 Open, B Stopped, B#2 Open"),
+                (21, Fuzzing.Facts.Outcome("B"),
+                    "restore Open"),
+                (23, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Parted("B")),
+                    "committed: PeerChanged; no stream parted"),
+                (24, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Parted("B")),
+                    "pull Completed: ; A Open, read-only IncarnationRetired, A#2 Open, B Stopped, B#2 Stopped, B#3 Open; parted stream of B fence+0 naming A")],
+        },
+        ["k1-a-forged-change-beyond-the-head-moves-no-log-start"] = new(9, 0)
+        {
+            Facts = [(3, Fuzzing.Facts.Outcome("B"),
+                    "pull Completed: Project.Create Rejected(Fault)"),
+                (6, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.LogStarts("B")),
+                    "job ChangeLogPruning: 0 purged, 5 pruned, 0 collected, 0 vectors removed, 0 queued; log start of A at 8 naming that of A, of B at 3 naming that of A"),
+                (8, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B")),
+                    "A Open, B Open; alerts ChangeRejected naming A")],
+        },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
         {
             Facts = [(1, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.AlertsNaming("B")),
-                    "pull NotRegistered: ; alerts PeerNotRegistered naming none"),
+                    "pull NotRegistered: ; alerts PeerNotRegistered naming A"),
                 (2, Fuzzing.Facts.AlertsNaming("B"),
                     "no alert"),
                 (3, Fuzzing.Facts.AlertsNaming("B"),
                     "no alert"),
                 (4, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.AlertsNaming("B")),
-                    "pull NotRegistered: ; alerts PeerNotRegistered naming none")],
+                    "pull NotRegistered: ; alerts PeerNotRegistered naming A")],
         },
         ["k4-an-enabling-answered-beside-the-deregistration"] = new(9, 0)
         {

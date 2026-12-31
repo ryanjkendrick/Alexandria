@@ -512,7 +512,7 @@ public sealed class WorldRun : IAsyncDisposable
     /// P1A-0 (I-10): where each instance came from. A put back marks its instance; a restored or seeded instance comes from the
     /// instance its backup or seed was taken of, whose put backs, earlier or later, are in its past too.
     /// </summary>
-    private void NoteLineage(SimulationAction action, object? result)
+    internal void NoteLineage(SimulationAction action, object? result)
     {
         switch (action)
         {
