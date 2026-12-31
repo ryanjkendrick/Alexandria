@@ -353,38 +353,37 @@ such an answer, the end of an alert and the registration (K-4), the mark (I-6) a
 HLC before adopting its new incarnation, and a seed does the same with its exporter. A load does the
 same with its own rows: the adoption HLC they give for an incarnation of the loading site is merged
 whether or not anyone answers, since the instance knows that incarnation as surely as if it had been
-reported. That is all the contest of I-5 needs: the new incarnation adopts above every other
-incarnation of its site that those rows or an answer name. One that neither names may have been
-adopted above it. A restore that asks its peer learns of such a one when the peer answers, as said
-below. One that is left with no peer (K-4) asks nobody and opens, and it is retired (I-8) when it
-meets a peer, registered again, that knows of such a one. The adoption HLCs of another site's
-incarnations are not merged: another site's clock reaches this one only through changes that pass
-the skew check (T-4), or the merge would be an override nobody ran. A restore whose mark was pending
-because its peer was out of reach makes the same check when the peer answers, and adopts afresh
-where the peer holds an incarnation of the site with a higher adoption HLC. Where that fresh
-adoption is refused, for the clock (T-5) as any write may be, the completion answers that the
-restore replays, with the refusal, and the mark stays pending. It does not open degraded, whatever
-the operator has acknowledged and whichever instance of the peer answered: once the refusal has
-ended, a completion adopts an incarnation that stands. The next completion asks again and is judged
-by its own call; the refusal is not remembered. Where that call reaches nobody, the restore opens
-degraded on the operator's acknowledgement as any does. It is then retired when it next meets its
-peer. The peer takes what it wrote when it pulls from it after that (I-8), and only then is the
-restore to be restored again, as said below. What it wrote is carried over by hand where it is lost
-or replaced before that pull, or where it had not registered that peer yet (K-4). The peer answers
-when an instance of it answers the call a completion makes, whether or not the restore holds a row
-for it (K-4), and the restore takes its mark from that answer and does not wait for a pull. An
-instance that the site knows to be an older one of its peer, judged as if what its answer says were
-merged (I-5), gives a restore no mark, neither at a completion nor in an adoption: the peer's
-current incarnation may hold what the older one never received. Its answer does all else that an
-answer does, a fresh adoption included, and the mark is pending after it. To an enabling after an
-isolated restore its answer is no answer: unless it shows that the site has gone back (I-10), the
-enabling records nothing and the site stays open isolated, as where its peer is out of reach (K-2).
-Where the site has deregistered the peer meanwhile, it goes on instead as at a site with no peer
-(K-4). At a restore that has not opened, a mark that an instance gave before the site knew it to be
-an older one is pending again from then on. Where the answer to a completion's call is what shows
-it, that answer gives the mark, unless its sender is such an instance too; otherwise the next
-completion asks. A completion that found a mark standing, and so asked nobody, does not open the
-restore degraded where that mark is pending by its end: it answers that the restore replays. A
+reported. So the new incarnation adopts above every other incarnation of its site that those rows or
+an answer name. One that neither names may have been adopted above it. A restore that asks its peer
+learns of such a one when the peer answers, as said below. One that is left with no peer (K-4) asks
+nobody and opens, and it is retired (I-8) when it meets a peer, registered again, that knows of such
+a one. The adoption HLCs of another site's incarnations are not merged: another site's clock reaches
+this one only through changes that pass the skew check (T-4), or the merge would be an override
+nobody ran. A restore whose mark was pending because its peer was out of reach makes the same check
+when the peer answers, and adopts afresh where the peer holds an incarnation of the site with a
+higher adoption HLC. Where that fresh adoption is refused, for the clock (T-5) as any write may be,
+the completion answers that the restore replays, with the refusal, and the mark stays pending. It
+does not open degraded, whatever the operator has acknowledged and whichever instance of the peer
+answered: once the refusal has ended, a completion adopts an incarnation that stands. The next
+completion asks again and is judged by its own call; the refusal is not remembered. Where that call
+reaches nobody, the restore opens degraded on the operator's acknowledgement as any does. It is then
+retired when it next meets its peer. The peer takes what it wrote when it pulls from it after that
+(I-8), and only then is the restore to be restored again, as said below. What it wrote is carried
+over by hand where it is lost or replaced before that pull, or where it had not registered that peer
+yet (K-4). The peer answers when an instance of it answers the call a completion makes, whether or
+not the restore holds a row for it (K-4), and the restore takes its mark from that answer and does
+not wait for a pull. An instance that the site knows to be an older one of its peer, judged as if
+what its answer says were merged (I-5), gives a restore no mark, neither at a completion nor in an
+adoption: the peer's current incarnation may hold what the older one never received. Its answer does
+all else that an answer does, a fresh adoption included, and the mark is pending after it. To an
+enabling after an isolated restore its answer is no answer: unless it shows that the site has gone
+back (I-10), the enabling records nothing and the site stays open isolated, as where its peer is out
+of reach (K-2). Where the site has deregistered the peer meanwhile, it goes on instead as at a site
+with no peer (K-4). At a restore that has not opened, a mark that an instance gave before the site
+knew it to be an older one is pending again from then on. Where the answer to a completion's call is
+what shows it, that answer gives the mark, unless its sender is such an instance too; otherwise the
+next completion asks. A completion that found a mark standing, and so asked nobody, does not open
+the restore degraded where that mark is pending by its end: it answers that the restore replays. A
 restore that has opened stays as it is. A seed takes its mark from the answer to its load's call,
 whichever instance gives it, and it is not pending again; it falls as I-7 says. A start of the
 service attempts an adoption as a completion does (T-5); where it finds the restore adopted
