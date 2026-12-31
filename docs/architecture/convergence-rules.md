@@ -523,15 +523,16 @@ for good. It still serves its streams up to its fence, and its peer still pulls 
 still pull, and applies what it pulls, which stamps nothing of its own. It learns in an exchange:
 every pull request carries the incarnations the puller knows, the retired ones with their fences
 (I-5), which the responder merges as it would any incarnation update, and a responder that finds its
-own current incarnation there fences itself before it answers. Fencing sets the fence to what the
-instance has written (I-3) and stops writing **under the same exclusion that allocates sequences**
-(T-1), so that no write of its own commits above the fence it reports. It reports that fence in the
-same answer, and the puller merges it before it admits the changes, so the peer takes everything the
-instance wrote, a purge included. The exchange in which an instance fences itself reports it, and
-later exchanges do not report it again; the alert says so meanwhile. A fenced instance lists its own
-incarnation as retired, with the raised fence. A restored or seeded instance that learns during its
-replay that its incarnation is retired does not open: it is fenced, and its restore stays at the
-replay, refused as read-only because its incarnation is retired, however often it is completed.
+own current incarnation retired there fences itself before it answers. Fencing sets the fence to
+what the instance has written (I-3) and stops writing **under the same exclusion that allocates
+sequences** (T-1), so that no write of its own commits above the fence it reports. It reports that
+fence in the same answer, and the puller merges it before it admits the changes, so the peer takes
+everything the instance wrote, a purge included. The exchange in which an instance fences itself
+reports it, and later exchanges do not report it again; the alert says so meanwhile. A fenced
+instance lists its own incarnation as retired, with the raised fence. A restored or seeded instance
+that learns during its replay that its incarnation is retired does not open: it is fenced, and its
+restore stays at the replay, refused as read-only because its incarnation is retired, however often
+it is completed.
 
 A restore therefore does not supersede an old instance that is still running: it merges with it,
 however late that instance's writes arrive, provided the instance reports them before it is lost.
