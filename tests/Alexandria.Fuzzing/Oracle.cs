@@ -1949,10 +1949,8 @@ public static partial class Oracle
 
             foreach (var run in runs)
             {
-                // A pull in a race acknowledges as any other does (K-1), and a registration or a job in one is noted too. The two are taken in the order the race is written in, not the one they
-                // ran in, so the count may be wrong after a pull beside a registration (fuzzer.md, "What step 2 has to do", F4); nothing draws such a race.
-                await world.RegisteredAgain.After(first.Action, run.First);
-                await world.RegisteredAgain.After(second.Action, run.Second);
+                // A pull in a race acknowledges as any other does (K-1), and a registration or a job in one is noted too.
+                await world.RegisteredAgain.AfterRace((first.Action, run.First), (second.Action, run.Second));
             }
 
             var all = new RaceOutcome(new ValueList<RaceOutcomeRun>(runs));

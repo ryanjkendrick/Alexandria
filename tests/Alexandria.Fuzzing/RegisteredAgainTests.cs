@@ -243,6 +243,129 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// A race runs in either order, whichever it is written in. B, whose pull runs beside its registration again at A, is refused or has acknowledged A's 7 changes of its start; so once A has
+    /// deregistered it once more and pruned all it wrote, the number is 10 (the 7, the two deregistrations and the registration between them) or 3.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_count_after_a_pull_beside_a_registration_is_that_of_the_order_they_ran_in(bool pullFirst)
+    {
+        var pull = Pull(3, "B", "A");
+        var register = new ConfigurePeerStep(4, "A", "B", PeerAction.Register);
+        var seen = new HashSet<long>();
+        for (var seed = 1; seed <= 8; seed++)
+        {
+            var run = await Oracle.Run(new History(10UL, true,
+            [
+                new SettleStep(1, 20),
+                new ConfigurePeerStep(2, "A", "B", PeerAction.Deregister),
+                new RaceStep(5, pullFirst ? pull : register, pullFirst ? register : pull, 1, seed),
+                new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister),
+                new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+                new RunJobStep(8, "A", SiteJob.ChangeLogPruning),
+                new ConfigurePeerStep(9, "A", "B", PeerAction.Register),
+            ]), new OracleOptions
+            {
+                MaxFindings = 50,
+                Watch = new Dictionary<int, Func<WorldRun, StepResult, Task<string>>>
+                {
+                    [5] = (_, result) => Task.FromResult(new[] { ((RaceOutcome)result.Outcome!).Runs[0].First, ((RaceOutcome)result.Outcome).Runs[0].Second }.OfType<DeliveryReport>().Single().Result.ToString()),
+                },
+            });
+            var answered = run.Facts[5][0] == "product: Completed";
+            output.WriteLine($"seed {seed}, {run.Facts[5][0]}, {string.Join(", ", run.RegisteredPastPruned)}");
+            Assert.False(run.Failed, run.Summary());
+            Assert.Null(run.CrossStopped);
+            Assert.Equal([answered ? 3L : 10L], run.RegisteredPastPruned.Select(r => r.Counted));
+            seen.Add(answered ? 3 : 10);
+        }
+
+        Assert.Equal(2, seen.Count);
+    }
+
+    /// <summary>
+    /// A pull beside the deregistration of its puller may be refused at a later request than its first, which reported (K-1). B#2, which A knows as B's current instance and has not heard from,
+    /// reports 8 of A's changes, one more than B#1 did; pruned are those, a label and the deregistration. The number is 2 where A has heard it, and 10 where not.
+    /// </summary>
+    [Fact]
+    public async Task A_pull_refused_after_its_first_request_has_reported()
+    {
+        var seen = new HashSet<(string, long)>();
+        for (var seed = 1; seed <= 12; seed++)
+        {
+            var run = await Oracle.Run(new History(12UL, true,
+            [
+                new SettleStep(1, 20),
+                new CreateLabelStep(2, "A", "l2", "reported by the restored instance"),
+                Pull(3, "B", "A"),
+                new TakeBackupStep(4, "B", "b4"),
+                new LinkStep(5, "A", "B", false),
+                new RestoreBackupStep(6, "b4", true, false, true, true, null),
+                new LinkStep(7, "A", "B#2", true),
+                Pull(8, "A", "B#2"),
+                new CreateLabelStep(15, "A", "l15", "for a request after the first"),
+                new RaceStep(11, Pull(9, "B#2", "A"), new ConfigurePeerStep(10, "A", "B", PeerAction.Deregister), 1, seed),
+                new ClockChangeStep(12, null, "Elapse", 7862400L, false, 0L),
+                new RunJobStep(13, "A", SiteJob.ChangeLogPruning),
+                new ConfigurePeerStep(14, "A", "B", PeerAction.Register),
+            ]), new OracleOptions
+            {
+                MaxFindings = 50,
+                Watch = new Dictionary<int, Func<WorldRun, StepResult, Task<string>>>
+                {
+                    [11] = (_, result) => Task.FromResult(((DeliveryReport)((RaceOutcome)result.Outcome!).Runs[0].First!).Result.ToString()),
+                },
+            });
+            output.WriteLine($"seed {seed}, {run.Facts[11][0]}, {string.Join(", ", run.RegisteredPastPruned)}");
+            Assert.False(run.Failed, run.Summary());
+            seen.Add((run.Facts[11][0], Assert.Single(run.RegisteredPastPruned).Counted));
+        }
+
+        Assert.Contains(("product: RefusedDeregistered", 2L), seen);
+        Assert.Contains(("product: RefusedDeregistered", 10L), seen);
+    }
+
+    /// <summary>The same of the purges: retention run beside the deregistration of the peer has issued its purge before it, where it is not asked about, or after, where it is (K-4, decision 91).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_purges_beside_a_deregistration_are_counted_from_it(bool retentionFirst)
+    {
+        var retention = new RunJobStep(8, "A", SiteJob.Retention);
+        var deregister = new ConfigurePeerStep(9, "A", "B", PeerAction.Deregister);
+        var seen = new HashSet<string>();
+        for (var seed = 1; seed <= 8; seed++)
+        {
+            var run = await Oracle.Run(new History(11UL, true,
+            [
+                new CreateProjectStep(1, "A", "p1", "ops"),
+                new CreatePageStep(2, "A", "g2", "r2", "p1", null, "purged by retention"),
+                new DeleteStep(3, "A", "g2"),
+                new SettleStep(4, 20),
+                new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+                new SettleStep(6, 20),
+                new RaceStep(10, retentionFirst ? retention : deregister, retentionFirst ? deregister : retention, 1, seed),
+                new RegisterPeerStep(11, "A", "B", "None"),
+            ]), new OracleOptions
+            {
+                MaxFindings = 50,
+                Watch = new Dictionary<int, Func<WorldRun, StepResult, Task<string>>>
+                {
+                    [10] = async (world, _) => (await world.RegisteredAgain.Purged(world.Site("A")!)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    [11] = Facts.Outcome("A"),
+                },
+            });
+            output.WriteLine($"seed {seed}: {run.Facts[10][0]}; {run.Facts[11][0]}");
+            Assert.False(run.Failed, run.Summary());
+            Assert.Equal(run.Facts[10][0] == "product: 1" ? "product: refused Unacknowledged (1 purged), nothing logged" : "product: committed: PeerChanged", run.Facts[11][0]);
+            seen.Add(run.Facts[10][0]);
+        }
+
+        Assert.Equal(["product: 0", "product: 1"], seen.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
     /// K-4: a side that asks for nothing, or gives another number, where changes were pruned that the peer may lack would take the right number all the same. It is found by the request made
     /// first without the number.
     /// </summary>
