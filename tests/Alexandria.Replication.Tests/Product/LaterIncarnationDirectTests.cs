@@ -316,6 +316,7 @@ public sealed class LaterIncarnationDirectTests
         if (way == "isolated")
         {
             await EnableAfterAnIsolatedRestore(later, restored);
+            Assert.True(await AdoptionOf(restored) > later.Adoption);
             return restored;
         }
 
@@ -324,6 +325,7 @@ public sealed class LaterIncarnationDirectTests
         await AssertRetired(restored, later.Administrator);
         var again = later.Owned(await restored.Backup());
         await Load(again, rejoin: true, Counting(later.B));
+        Assert.True(await AdoptionOf(again) > later.Adoption);
         return again;
     }
 
