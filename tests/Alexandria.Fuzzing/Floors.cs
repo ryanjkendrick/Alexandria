@@ -311,10 +311,12 @@ public static class Floors
         // exchange reaches; and two of s105038-the-newest-fenced-beside-a-restore-left-to-f8, in the same state; and the two that the
         // restore of s107497-an-isolated-restore-behind-a-retired-newest writes as it adopts, held only by it while it replays;
         // and the two that the restore of d143-a-completion-whose-fresh-adoption-is-refused wrote as it first adopted: the pull of the convergence
-        // point tells it that its incarnation is retired, so it adopts nothing afresh and stays replaying (I-8).
-        [Ledger.HeldWhereNothingAnswers] = 20,
-        // The fourth is A's restore in s107598-each-site-to-be-seeded-from-the-other, before D-10's remedy.
-        [Oracle.ReplayHeldForLostDependencyKey] = 4,
+        // point tells it that its incarnation is retired, so it adopts nothing afresh and stays replaying (I-8); and the two that the restore of
+        // s110230-restore-held-the-waiting-change-applied-elsewhere, of the shape of seed 103,109, writes as it adopts.
+        [Ledger.HeldWhereNothingAnswers] = 22,
+        // The fourth is A's restore in s107598-each-site-to-be-seeded-from-the-other, before D-10's remedy; the fifth is B's in
+        // s110230-restore-held-the-waiting-change-applied-elsewhere.
+        [Oracle.ReplayHeldForLostDependencyKey] = 5,
         ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
 
         // Seed 100,290: s100290-isolated-beside-an-older-peer-instance leaves B gone back beside A's isolated newest, which an older
