@@ -2555,16 +2555,16 @@ model's `PullEverything` answered "completed" whatever became of that request, a
 
 ## Seeds 110,001 to 110,600: fourteen with findings, traced
 
-The hosted survey found 586 clean. In seven seeds the sides differ: five are one fault of the product, one is another, and one is the model's. In the other seven both sides are alike and right, and the
+The hosted survey found 586 clean. In seven seeds the sides differ: five meet a rule that is ruled and not yet built, one is a fault of the product, and one is the model's. In the other seven both sides are alike and right, and the
 harness misjudged them in four ways. Those are corrected, each with a history in the fixed set that gave the finding on both sides before. Nothing is allowed for in the seven that differ: they show until the sides are mended.
 
 | Seed | Step | Group | Whose fault | The rule | What is to be done |
 |---|---|---|---|---|---|
-| 110,286 | 83 | A | the product's | K-4, I-7, D-10 (C-200, decision 157) | the product: open over what waits |
-| 110,320 | 59 | A | the product's | the same | the same |
-| 110,357 | 106 | A | the product's | the same | the same |
-| 110,376 | 162 | A | the product's | the same | the same |
-| 110,450 | 126 | A | the product's | the same | the same |
+| 110,286 | 83 | A | not yet built, part B (decision 157) | K-4, I-7, D-10 (C-200) | both sides: open over what waits |
+| 110,320 | 59 | A | the same | the same | the same |
+| 110,357 | 106 | A | the same | the same | the same |
+| 110,376 | 162 | A | the same | the same | the same |
+| 110,450 | 126 | A | the same | the same | the same |
 | 110,240 | 105 | B | the product's | G-7, decision 78 | the product: an entry leaves the queue for the vectors it asked for only |
 | 110,502 | 180 | C | the model's | I-6, decisions 49 and 146 | the model: an isolated restore keeps no giver of a mark |
 | 110,343 | 91 | D | the harness's, the invariant of I-10 | I-10 | corrected |
@@ -2572,33 +2572,40 @@ harness misjudged them in four ways. Those are corrected, each with a history in
 | 110,315 | 135 | F | the harness's, the ledger | I-10, K-1, K-4 | corrected |
 | 110,419 | 204 | F | the harness's, the ledger | the same | corrected |
 | 110,076 | 232 | F | the harness's, the ledger | the same | corrected |
-| 110,227 | 222 | G | the harness's, the convergence point | I-5, I-6, K-4 | corrected; a sentence of the rules is wanted |
+| 110,227 | 222 | G | the harness's, the convergence point | I-5, I-6, K-4 | corrected; a sentence of the rules is asked for |
 | 110,221 | 205 | G | the harness's, the convergence point | the same | the same |
 
-**A, a restore left with no peer over a buffer.** A backup's rows hold the peer deregistered and a change that waits. The restore asks nobody (K-4) and must open over it; the model opens, the product stays replaying. Smallest, 7 steps: settle;
+**A, a restore left with no peer over a buffer.** A backup's rows hold the peer deregistered and a change that waits. The restore asks nobody (K-4) and is to open over it. Decision 157 rules that for part B, on both sides; neither has it whole. Where the load runs through, the model opens and the product stays replaying, which is the difference. Smallest, 7 steps: settle;
 B's clock two hours ahead; B creates a label; A pulls, and holds it for skew; A deregisters B; a backup of A; a restore of it with rejoin. The same with a change that waits for a missing dependency (11 steps) and with one of an unknown
-operation (7 steps). The model has a part of the rule only, which no difference shows: where the backup is restored isolated and then enabled, both sides stay replaying, and C-200 wants both open; and at a load over a
-missing dependency the model does not report the lost history at once.
+operation (7 steps). The rest no difference shows. Where the backup is restored isolated and then enabled, both sides stay replaying, and C-200 wants both open. By reading only, the model stays replaying too after a rejoin stopped before its replay, and after one whose refused
+adoption is attempted again. At a load over a missing dependency the model does not report the lost history at once.
 
 **B, vectors of another generation.** G-7 takes an entry off the reconciler's queue at "the site's own publication of the vectors the entry asked for". The product takes it off for vectors of any generation of the source. Smallest, 13 steps: a page with two
-generations of its revision, the second lexically active; the reconciler runs and asks for the second; the site publishes vectors of the first. The model keeps the entry. With vectors of the second there is no difference. One order the sentence leaves open: the entry was made for the first
-generation, the second is published after, and the vectors that arrive are the first's.
+generations of its revision, the second lexically active; the reconciler runs and asks for the second; the site publishes vectors of the first. The model keeps the entry. With vectors of the second there is no difference. Two orders depart from the letter of the sentence, both with an entry made for the first
+generation and the second published after. The first's vectors arrive: the product takes the entry off, the model keeps it. The second's arrive: both sides take it off, though the entry did not ask for them. Both are the architect's to rule.
 
 **C, a mark on an isolated restore.** An isolated restore takes no mark (decision 49). The model clears the mark at such a load and keeps which instance of the peer gave it. Once that instance is known as an older one, the mark counts as pending, and the completion takes one. Smallest, 7 steps:
 settle; a backup of B; a seed exported by B; the backup restored isolated, stopped before its replay; A seeded; B pulls from A; B's completion.
 
-**D, the invariant** (`s110343-gone-back-by-another-instance-put-back`). An instance that goes back must have been put back, or be made from one that was: so the invariant said. I-10 has an instance compare "every stream of its own site", so it may go back by a stream another instance of its site writes, when that one
-was put back. Now left out, and counted, where another instance of its site was put back and this one has received something of the stream that one writes. What can be hidden: a false stop of such an instance, on both sides alike.
+**D, the invariant** (`s110343-gone-back-by-another-instance-put-back`). An instance that goes back must have been put back, or be made from one that was: so the invariant said. I-10 has an instance compare "every stream of its own site", so it may go back by a stream that another instance of its site writes, when that one
+was put back. The rule sets two conditions, and the harness asks both. It has gone back "where the instance holds another change at the sequence reported": an instance of the peer's site and this one must hold different changes at one sequence that both have received, by a row or at a log start. And "of a stream of its own site that the
+instance does not write under, only the peer's current incarnation shows it, as this site knows that incarnation once the report is merged (I-5)": that instance of the peer must write under the incarnation this one knows as current, or a later one it did not know, and must not have shown itself retired before the step. The harness sees the state after a step, not the
+exchange that stopped the instance. So what can be hidden, on both sides alike, is a false stop made by something else in the step where the peer's current instance shows a different change too, or one by an instance that learned in that same step that it was retired.
 
-**E, the excuse of a restore kept in replay by lost history** (`s110230-restore-held-the-waiting-change-applied-elsewhere`). A change that waits for the creation of its own entity is itself a change of that entity. Where an older instance held it applied, the harness took it for a holder of what was missing. A change in the restore's own buffer
-no longer counts as one. What can be hidden: nothing found, since a restore cannot be served what it already holds.
+**E, the excuse of a restore kept in replay by lost history** (`s110230-restore-held-the-waiting-change-applied-elsewhere`). A change that waits for the creation of its own entity is itself a change of that entity. Where an older instance held it applied, the harness took it for a holder of what was missing. A change that waits for a missing dependency in the restore's own buffer
+no longer counts as one; a change that waits there for skew, or as unknown, still does. And the restore is not excused at all where one of its changes waits though the restore itself has everything it waits for: the rows of it, live or as a tombstone, or its purge (D-2). A creation it has received and does not hold waiting was a holder before and still is. What can be hidden: a restore whose
+changes wait for something it neither holds nor was ever sent, where both sides name the wrong thing as missing.
 
 **F, the ledger** (`s110315-parted-below-the-log-start`). A site is put back, writes on, deregisters its peer, prunes past all of that, and registers the peer again. "Below the log start it is pruned history, which does not say that the site has gone back" (I-10). So no GoneBack is raised, and a change from before the
-put back that older instances alone hold is owed by nobody. It is left out where all of this holds: its writer lost it at a put back; the instance judged is past its sequence; its holder is neither the writer nor a newest instance; and an instance of the other site that received it raises PrunedHistory naming the
-writer's site, its position in the stream below everything the writer's log still keeps. (Without that last part the ledger also passed over the change of `s100403-written-before-going-back-and-two-after` with its GoneBack hidden, which `LedgerTests` showed.) What can be hidden: a loss of such a change for another reason while that alert stands.
+put back that older instances alone hold is owed by no exchange. It is not settled by that: the alert "does not show whether the two histories had parted as well", and "what it alone holds is looked for, and carried over by hand". The ledger leaves it out where all of this holds: its writer lost it at a put back; the instance judged is past its sequence; its holder is neither the writer nor a
+newest instance; an instance of the other site that received it raises PrunedHistory naming the writer's site, its position in the stream below everything the writer's log still keeps; the writer pruned past that position while it held its peer deregistered, by age alone (K-4), since with a registered peer it may prune only what was acknowledged (K-1); and the writer had no answered exchange with that
+instance while the two could still be compared, since that should have stopped it. (Without the condition on the position the ledger also passed over the change of `s100403-written-before-going-back-and-two-after` with its GoneBack hidden, which `LedgerTests` showed.) What can be hidden: a loss of such a change for another reason while that alert stands; a stop that both sides missed in a pull which a restore, a seed or an
+enabling made of its own, where the answer left the writer's record of its peer as it was, since no report names those pulls; and a prune past an acknowledgement anywhere else, which nothing here judges.
 
-**G, the convergence point** (`s110227-restored-below-what-the-peer-knows`). A restore whose rows hold the peer deregistered adopts above what those rows know. Where the peer knows a later adoption, it retires the new instance at the first exchange (I-5, I-8), and every restore of that backup after it. The convergence point repeated the same one up to four times. Where
-an instance it restored is retired in its turn, it now has the site seeded, which asks the exporter. I-6 says only that "the remedy is another restore"; that one of the same backup may never win is not said. A side that retires a repeated restore wrongly would now be hidden if both did it.
+**G, the convergence point** (`s110227-restored-below-what-the-peer-knows`). A restore whose rows hold the peer deregistered asks nothing, and takes its adoption from what those rows know and from the site's own clock. Where the peer knows a later adoption, it retires the new instance at the first exchange (I-5, I-8). Another restore of that backup loses in the same way while the site's clock is below that
+adoption: in the history B#2 adopts with its clock two hours ahead, and B#3 at the true time. The convergence point repeated the same restore up to four times. It now has the site seeded, which asks the exporter, where an instance it restored is retired in its turn, its loaded rows held the peer deregistered, and the incarnation that retired it was adopted later than its own. Any other is repeated as
+before. The same backup also wins once the clock has passed that adoption, or restored isolated with the peer registered before the enabling, which then asks the peer and adopts above (decision 157 names that way out). I-6 says that "the remedy is another restore"; it does not say that one of the same backup, made in the same way, loses while the site's clock is below that adoption.
+What can be hidden: an adoption that both sides stamped too low, or rows that both wrongly hold deregistered.
 
 **The histories against a wrong reading.** Each was run in a scratch copy with one wrong reading in the product and in the model alike.
 
@@ -2609,12 +2616,19 @@ an instance it restored is retired in its turn, it now has the site seeded, whic
 | `s110227-restored-below-what-the-peer-knows` | a load asks a peer its rows hold deregistered | 8: B#3 is in maintenance | the invariant finds it |
 | `s110230-restore-held-the-waiting-change-applied-elsewhere` | a restore opens over what its peer holds waiting too, as a seed does | 180: B is Open | finds nothing |
 
-Planted tests hold three of the corrections to their width: the invariant still finds an instance that shows nothing received of the other's stream, the ledger still finds the change where the alert is hidden or names another site, and a restore is still found where an instance in reach
-holds what is missing. That the judged instance must be past the change's sequence (F) has no test of its own.
+**Plants for the width.** Each was found again after the conditions were narrowed, and passed over before.
 
-*Runs, on SQLite.* The fourteen seeds with every comparison: the seven alike are clean and compared to the end, the other seven still differ at the steps above and show nothing else. Before that the whole fuzzing project: 810 of 811 passed in 20 minutes; the
-one that failed was the floors test, for two ceilings that the new history of seed 110,230 raises (its restore stays replaying by lost history, and alone holds the two changes it wrote as it adopted). It passed after they were raised, and the rest was not run again. The first 12 seeds of the known range 107,801: clean and compared to the end. The rest of both ranges and the
-seeded faults were not run again.
+| Correction | What is shown falsely | What is found |
+|---|---|---|
+| D | the instance received nothing of the other's stream, or only the adoption both histories share; it knows a later incarnation of the peer; the peer's instance was retired before | the invariant |
+| E | the restore holds the project its change waits for | a restore left replaying |
+| F | the alert hidden, or naming another site; the peer registered while the writer prunes; a pull before the prune answered | the change is owed |
+| G | the restored rows hold no peer deregistered; the adoption that retired it is earlier than its own | the sites differ at rest, as before |
+
+(D's first and F's first two were found before the narrowing too.) That the judged instance must be past the change's sequence (F) has no test of its own.
+
+*Runs, on SQLite.* With the narrowed conditions: the fourteen seeds with every comparison, of which the seven alike are clean and compared to the end, and the other seven still differ at the steps above and show nothing else; the first 12 seeds of the known range 107,801, clean and compared to the end; and the whole fuzzing project, which passes. The new history of seed 110,230 raised two
+ceilings: its restore stays replaying by lost history, and alone holds the two changes it wrote as it adopted. The rest of both ranges and the seeded faults were not run again.
 
 ## Decision 122, part A, step 2: both sides have it
 

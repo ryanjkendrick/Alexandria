@@ -655,6 +655,56 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The same, driven action by action (K-1, K-4, I-10). It is so named only where the writer pruned past the peer's position while it held the peer deregistered: with the
+    /// peer shown registered while it prunes, what it prunes would have to be acknowledged. And only where no answered exchange between the two went before
+    /// while they could still be compared: with a pull that found the peer out of reach shown as completed, the writer should have stopped there.
+    /// </summary>
+    [Theory]
+    [InlineData("nothing", false)]
+    [InlineData("the peer registered while the writer prunes", true)]
+    [InlineData("an answered exchange before the prune", true)]
+    public async Task A_change_lost_at_a_put_back_below_the_log_start_is_owed_after_a_prune_or_an_exchange_that_was_not_right(string plant, bool owed)
+    {
+        var pruning = false;
+        await using var world = await WorldRun.Create(Implementation.Model, new History(3UL, false, []), (_, inner) => new PlantedWorld(inner)
+        {
+            Replication = (site, state) => !pruning || site != A || plant != "the peer registered while the writer prunes" ? state
+                : state with { Peers = new ValueList<PeerView>(state.Peers.Select(p => p with { Status = PeerStatus.Enabled })) },
+            Outcome = (_, outcome) => plant == "an answered exchange before the prune" && outcome is DeliveryReport { Result: ExchangeResult.Unreachable } report
+                ? report with { Result = ExchangeResult.Completed } : outcome,
+        }, ledger: true);
+        await Settle(world);
+        var older = (BackupRef)(await world.Perform(new TakeBackup(B)))!;
+        var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+        await Write(world, new CreateLabel(A, world.Sim.Administrator, "first"));
+        await world.Perform(Pull.Everything(B, A));
+        await world.Perform(new PutBack(backup));
+        await Write(world, new CreateLabel(A, world.Sim.Administrator, "second"));
+        await world.Perform(new SetLink(A, B, false));
+        await world.Perform(Pull.Everything(B, A));
+        await world.Perform(new SetLink(A, B, true));
+        await Write(world, new ConfigurePeer(A, world.Sim.Administrator, B, PeerAction.Deregister));
+        await world.Perform(new ChangeClock(null, new ClockStep.Elapse(TimeSpan.FromDays(91))));
+        pruning = true;
+        await world.Perform(new RunJob(A, SiteJob.ChangeLogPruning));
+        pruning = false;
+        var register = new ConfigurePeer(A, world.Sim.Administrator, B, PeerAction.Register);
+        var refused = (WriteOutcome<PeerResult>)(await world.Perform(register))!;
+        await Write(world, register with { AcknowledgedPrunedChanges = refused.Refusal!.PrunedChanges });
+        await Settle(world);
+
+        // B is restored beside itself, and that instance, stopped at pruned history, is seeded from A: only the first instance of B still holds the label.
+        await world.Perform(new RestoreBackup(older) { Rejoin = true, ReplaceInstance = false });
+        await world.Perform(new SeedSite((SeedRef)(await world.Perform(new ExportSeed(A)))!, world.Site("B")!));
+        await world.Perform(Pull.Everything(world.Site("B")!, A));
+        await world.Perform(new CompleteRestore(world.Site("B")!));
+        await Settle(world);
+        var (findings, coverage) = await Judge(world);
+        Assert.Equal(owed, findings.Any(f => f.Signature.StartsWith("Model: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)));
+        Assert.Equal(!owed, coverage[Ledger.PartedBelowTheLogStartReported] > 0);
+    }
+
+    /// <summary>
     /// Seed 104,136 (the lead's ruling; decision 100 (3)): a change written before its writer went back, where only an older instance of
     /// the writer's own site still answers with it, is named reported by the writer's GoneBack. With that alert hidden it is owed, a finding; and so it is
     /// where the newest instances are shown to have received nothing of the writer's stream, so that they would still ask for it.
