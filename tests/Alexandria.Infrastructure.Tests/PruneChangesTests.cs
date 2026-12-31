@@ -62,6 +62,65 @@ public sealed class PruneChangesTests
         Assert.Equal([10_001L], left.Select(c => c.Sequence.Value));
     }
 
+    // K-1 (decision 122): "It is written in the transaction that prunes", so that neither the rows go without it nor it stands without
+    // the rows gone, whether the transaction says that nothing is to be kept or fails; "it never falls".
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_is_pruned_and_the_log_start_are_kept_together_or_not_at_all(bool fails)
+    {
+        await using var database = await Database.Open(SequenceMechanism.RowLock);
+        var store = database.Store;
+        var stream = new OriginStream(Site, Incarnation);
+        await store.Transactions.Run(new Fill(10), TestContext.Current.CancellationToken);
+
+        var undone = new Prune(stream, new Sequence(6)) { Undone = true, Fails = fails };
+        if (fails)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.Transactions.Run(undone, TestContext.Current.CancellationToken));
+        }
+        else
+        {
+            await store.Transactions.Run(undone, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(10, (await store.Read(r => r.Changes(default), TestContext.Current.CancellationToken)).Count);
+        Assert.Empty(await store.Read(r => r.LogStarts(default), TestContext.Current.CancellationToken));
+
+        await store.Transactions.Run(new Prune(stream, new Sequence(6)), TestContext.Current.CancellationToken);
+        Assert.Equal(4, (await store.Read(r => r.Changes(default), TestContext.Current.CancellationToken)).Count);
+        await AssertStartsAt(store, stream, 6);
+    }
+
+    [Fact]
+    public async Task A_log_start_never_falls_and_only_one_of_the_stream_and_of_what_is_pruned_is_taken()
+    {
+        await using var database = await Database.Open(SequenceMechanism.RowLock);
+        var store = database.Store;
+        var stream = new OriginStream(Site, Incarnation);
+        await store.Transactions.Run(new Fill(10), TestContext.Current.CancellationToken);
+        await store.Transactions.Run(new Prune(stream, new Sequence(6)), TestContext.Current.CancellationToken);
+
+        await store.Transactions.Run(new Prune(stream, new Sequence(5)), TestContext.Current.CancellationToken);
+        await AssertStartsAt(store, stream, 6);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => store.Transactions.Run(new Prune(stream, new Sequence(7)) { StartsAt = new Sequence(8) }, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => store.Transactions.Run(
+                new Prune(stream, new Sequence(7)) { StartOf = new OriginStream(Site, new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f0001"))) },
+                TestContext.Current.CancellationToken));
+        await AssertStartsAt(store, stream, 6);
+        Assert.Equal(4, (await store.Read(r => r.Changes(default), TestContext.Current.CancellationToken)).Count);
+    }
+
+    private static async Task AssertStartsAt(EfSiteStore store, OriginStream stream, long sequence)
+    {
+        var start = Assert.Single(await store.Read(r => r.LogStarts(default), TestContext.Current.CancellationToken));
+        Assert.Equal((stream, new Sequence(sequence), ChangeOf(sequence)), (start.Stream, start.Sequence, start.ChangeId));
+        Assert.Equal(start, await store.Read(r => r.LogStart(stream, default), TestContext.Current.CancellationToken));
+    }
+
     private static ChangeId ChangeOf(long n) => new(new Guid((int)n, 0, 0x7000, [0x80, 0, 0, 0, 0, 0, 0, 2]));
 
     private sealed class Fill(int rows) : ISiteTransaction<bool>
@@ -87,18 +146,37 @@ public sealed class PruneChangesTests
 
     private sealed class Prune(OriginStream stream, Sequence through) : ISiteTransaction<bool>
     {
+        /// <summary>The transaction keeps nothing of it.</summary>
+        public bool Undone { get; init; }
+
+        /// <summary>It keeps nothing because it fails, not because it says so.</summary>
+        public bool Fails { get; init; }
+
+        /// <summary>The stream of the log start given; the one pruned unless the test says another.</summary>
+        public OriginStream? StartOf { get; init; }
+
+        /// <summary>The sequence of the log start given; that of the last row pruned unless the test says another.</summary>
+        public Sequence? StartsAt { get; init; }
+
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
+            var of = StartOf ?? stream;
+            var at = StartsAt ?? through;
             await writer.PruneChanges(
                 stream,
                 through,
                 through > Sequence.Zero
-                    ? new ChangeLogStartRow { OriginSite = stream.Site, OriginIncarnation = stream.Incarnation, Sequence = through, ChangeId = ChangeOf(through.Value) }
+                    ? new ChangeLogStartRow { OriginSite = of.Site, OriginIncarnation = of.Incarnation, Sequence = at, ChangeId = ChangeOf(at.Value) }
                     : null,
                 cancellationToken);
-            return TransactionEnd<bool>.Committed(true, null);
+            if (Fails)
+            {
+                throw new InvalidOperationException("The transaction fails after it has pruned.");
+            }
+
+            return Undone ? TransactionEnd<bool>.RolledBack(false) : TransactionEnd<bool>.Committed(true, null);
         }
     }
 
