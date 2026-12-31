@@ -346,33 +346,42 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    the backup's log was pruned to exactly the sequence compared, with the identifier kept at the log
    start. A restore that finds another change there stops, and the remedy is a backup from before
    the site went back, or a seed.
-4. **Replay all required origin streams with dependency handling.** The peer holds this site's
-   own changes from retired incarnations up to their fences, as well as its own changes. All
-   streams are pulled from the snapshot's cursors with the normal protocol, including
-   received-cursor advancement past buffered changes. The drain target is a **high-water mark
-   captured at the start of this step** (the peer's current sequences and fences), not a moving
-   target. Changes with unmet dependencies are buffered as during ordinary replication.
+4. **Replay all required origin streams with dependency handling.** The peer holds this site's own
+   changes from retired incarnations up to their fences, as well as its own changes. All streams are
+   pulled from the snapshot's cursors with the normal protocol, including received-cursor
+   advancement past buffered changes. The drain target is a **high-water mark captured at the start
+   of this step** (the peer's current sequences and fences), not a moving target. Changes with unmet
+   dependencies are buffered as during ordinary replication. Where the peer never received the row
+   of this site, because the site had pruned the change that created it, the replay does not bring
+   back what this site wrote after the backup, though the peer may hold it (rule I-10). The site
+   opens and raises an alert that names the peer and the stream. The peer shows pruned history then,
+   and asks to be seeded: what it holds of that stream is copied out by hand before that, since the
+   seed overwrites it. Where the mark of a stream falls during the replay, since the peer no longer
+   holds what it had reported (rule I-7), the tool's report names the stream and says from what to
+   what: those changes are lost with what the peer lost, but for any that the alert above says it
+   holds.
 5. **Open.** Once the high-water mark is reached and the buffer holds nothing below it, the site
    opens for users and jobs resume; derived indexes rebuild in the background and the dashboard
-   shows the warming state. It opens only once the peer's current incarnation has told it what it
-   has received (rule I-10): an older instance of the peer, left running beside a newer one, is not
-   enough, gives no high-water mark once the site knows it for one (rule I-6), and is best stopped
-   or cut off before the restore begins. Where the peer's current incarnation is lost for good, the
-   restore is made again, with the older instance stopped or cut off, and with the acknowledgement
-   that the peer is out of reach, or the peer is restored and its new instance answers. This holds
-   also for a restore that was given the acknowledgement: once the peer's current incarnation has
-   reported to it, it waits for that one and does not open degraded, unless it holds no row of the
-   peer's site and an older instance is the last to answer. Where the restore is made again after it
-   has received changes from the instance that is lost, it is made from a backup of the site as it
-   stands, since no earlier backup holds them. If the peer is **unreachable**, or refuses the
-   restore as not registered (rule K-4), the operator may open the site in **degraded** mode with
-   replay pending: with a fresh incarnation and last-writer-wins this is equivalent to an ordinary
-   partition and converges when the link returns, with the retired incarnation's fence rising at
-   that point to cover what the peer had received; only the pruned-history check (step 3) must still
-   pass before replication resumes. A restore that learns during its replay that its new incarnation
-   is already retired, because a later restore of the same site superseded it, does not open: it is
-   fenced (rule I-8), stays at its replay step refused as read-only, and completing it again answers
-   the same.
+   shows the warming state. A site left with no peer opens over whatever the buffer holds, and shows
+   the alerts of it (rule K-4). Any other opens only once the peer's current incarnation has told it
+   what it has received (rule I-10): an older instance of the peer, left running beside a newer one,
+   is not enough, gives no high-water mark once the site knows it for one (rule I-6), and is best
+   stopped or cut off before the restore begins. Where the peer's current incarnation is lost for
+   good, the restore is made again, with the older instance stopped or cut off, and with the
+   acknowledgement that the peer is out of reach, or the peer is restored and its new instance
+   answers. This holds also for a restore that was given the acknowledgement: once the peer's
+   current incarnation has reported to it, it waits for that one and does not open degraded, unless
+   it holds no row of the peer's site and an older instance is the last to answer. Where the restore
+   is made again after it has received changes from the instance that is lost, it is made from a
+   backup of the site as it stands, since no earlier backup holds them. If the peer is
+   **unreachable**, or refuses the restore as not registered (rule K-4), the operator may open the
+   site in **degraded** mode with replay pending: with a fresh incarnation and last-writer-wins this
+   is equivalent to an ordinary partition and converges when the link returns, with the retired
+   incarnation's fence rising at that point to cover what the peer had received; only the
+   pruned-history check (step 3) must still pass before replication resumes. A restore that learns
+   during its replay that its new incarnation is already retired, because a later restore of the
+   same site superseded it, does not open: it is fenced (rule I-8), stays at its replay step refused
+   as read-only, and completing it again answers the same.
 
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
 through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
@@ -484,6 +493,10 @@ A virtual machine reverted or a database file copied back goes on under its old 
 next exchange with the peer shows it, and the site stops for good with an alert that names the peer
 (rule I-10). What it wrote since it was put back is copied out by hand, since the site can still be
 read, and then the site is seeded from the peer or restored from a backup from before it went back.
+Where the peer shows pruned history of this site as well, it never received what the site had
+pruned, and a seed from it would not bring that back. The site is then restored from such a backup,
+if there is one, what the peer alone holds is copied out by hand, and the peer is seeded from the
+site.
 
 While the site is stopped it cannot write. Nor can a peer that asked it while it had that peer
 deregistered: the peer is fenced by the refusal, and only a completed exchange lifts the fence (rule
