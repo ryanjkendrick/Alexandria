@@ -412,16 +412,16 @@ from a later backup.
 **Restore isolated a backup that holds the peer deregistered**, where the site is to work with that
 peer again. With `--rejoin` such a restore asks the peer nothing (rule K-4), and adopts above those
 incarnations of this site alone that its own rows name (rule I-6). The peer may know a later one,
-which a restore made since that backup adopted while the clock stood ahead. The site then opens, and
-is retired and becomes read-only for good once the peer is registered again and the two exchange
-(rule I-8). The same restore made again ends in the same way until the site's clock has passed that
-adoption. Restored without `--rejoin`, the site opens isolated; the peer is registered at the site,
-and the site at the peer, before `alexandria replication enable`, which then asks the peer and
-adopts above what it names. A site that has been retired so already has two more ways out: a backup
-of the site as it stands is restored with `--rejoin`, since its rows do not hold the peer
-deregistered, or the site is seeded. Whichever way such a site takes, the isolated restore included,
-the peer first pulls what the site wrote (rule I-6): a restore of an earlier backup, or a seed, does
-not bring back what the peer has not pulled.
+which a restore made since that backup adopted at a time that the site's clock has not reached yet.
+The site then opens, and is retired and becomes read-only for good once the peer is registered again
+and the two exchange (rule I-8). The same restore made again ends in the same way until the site's
+clock has passed that adoption. Restored without `--rejoin`, the site opens isolated; the peer is
+registered at the site, and the site at the peer, before `alexandria replication enable`, which then
+asks the peer and adopts above what it names. A site that has been retired so already has two more
+ways out: a backup of the site as it stands is restored with `--rejoin`, since its rows do not hold
+the peer deregistered, or the site is seeded. Whichever way such a site takes, the isolated restore
+included, the peer first pulls what the site wrote (rule I-6): a restore of an earlier backup, or a
+seed, does not bring back what the peer has not pulled.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of
