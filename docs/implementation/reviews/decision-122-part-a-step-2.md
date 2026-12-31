@@ -5,6 +5,10 @@
 > silent divergence of seeds 104,362 and 105,422 is closed in every place that was found to compare. Nothing of
 > decisions 154 and 157 is built ahead. Three things are to be mended or ruled (S1 to S3), and none of them opens the
 > divergence again. The rest is tests that are missing and words. Nothing is mended here.
+>
+> **Since then.** The product's engineer mended S1 and S2, wrote the tests that S4 and S5 name, and put the comment of
+> `ResponderGoneBack` right (S6). The modeller mended S3. A second reading, of `8e5d7cf..1bef825`, finds the mends right
+> and is at the end. It leaves S7 to S12, none of which need hold the merge. Of S6 the words of K-4 are open.
 
 Read against K-1, K-2, K-4, I-5, I-6, I-7 and I-10, cases C-152 to C-158, C-163 to C-165, C-195 and C-196, rows 48,
 122 and 152 to 157 of the ledger, and the brief. SQLite and the model only.
@@ -301,3 +305,162 @@ The changes and the reviewer's tests are taken out again.
 - The fuzzing project, which another engineer is changing for this step.
 - Part B, but to see that nothing of it is there.
 - The command line and the pages: what an operator is shown of the two numbers was read in the product's text alone.
+
+## Second reading
+
+Of `8e5d7cf..1bef825`: the product's mends of S1 and S2 and its tests for S4 and S5, and the model's mend of S3. Read as
+before, and run on SQLite and on the model at `1bef825`.
+
+**In short.** The three findings are mended as the rules have it, and the silent divergence stays closed. S2 and S3 are
+done. S1 is done wherever something names the peer. It leaves states in which nothing names it, or in which two things
+name it differently. In one of them a restore that opened before the mend no longer does (S7), and one is new (S9). Each
+needs two slips of an operator, or a link that nobody has built yet. Nothing here need hold the merge. S7 has a small
+mend that needs no stored field.
+
+| | Finding | Whose | When | How sure |
+| --- | --- | --- | --- | --- |
+| S7 | A completion that is given the link of a deregistered peer, and finds the mark pending, does nothing: the restore never opens | the product | before part B builds row 157, and now if it is cheap | certain, run, the remedy too |
+| S8 | The load takes a mark from an answer whose site is deregistered here, and so does the completion. The enabling does not | the product | with S7, a few lines | the load certain, run; the completion by reading |
+| S9 | A link that names no site, or another than the restore's peer, is passed over in silence | the product | when the first real link is built, at the latest | certain, run |
+| S10 | The model still asks all rows at once for a restore's mark and for its opening | the model | with row 157, in part B | by reading |
+| S11 | Words: I-10 and the contract speak of a restore alone | documents | their next change | certain |
+| S12 | Two parts of the mend of S1 are held by no test | tests | this step | certain, run |
+
+### S7. The gap that the engineer reports
+
+- **The state.** The loaded rows hold B deregistered and another site registered. The restore adopts while nothing names
+  its peer, so all rows are asked, one is registered, and the mark is pending. From then on a completion with B's link
+  finds B deregistered, asks nothing and writes nothing. The open check finds the mark pending and answers `Replaying`,
+  each time.
+- **There is more than one way in,** and it needs no refusal for the clock. Each of these was run:
+  - the adoption is refused, and tried again by a completion or a start with no link;
+  - the load is given neither a link nor a peer, and adopts at once;
+  - the load is pointed at the other site, which does not answer, and the completion is given B's link.
+- **Against `8e5d7cf`,** whose question is the one from before this step. There the completion asks B and takes its
+  mark.
+
+  | B | Before the mend | Now |
+  | --- | --- | --- |
+  | holds nothing that the restore lacks | opens | never opens |
+  | holds more | never opens | never opens |
+  | has deregistered this site too | never opens, and the other site's row carries the refusal | never opens, and no refusal is recorded |
+
+  So it is worse in the first case and no worse in the others. With the acknowledgement the restore opens degraded,
+  before the mend and now. The way out is to restore again, by reading.
+- **What the rules say.** K-4 answers it: a restore "asks nothing of a peer that its own loaded rows hold deregistered",
+  what its rows hold "is its mark still", and "a site so left with no peer restores as a site with no peer does". The
+  mend needs no ruling.
+- **A mend without a stored field.** Where the completion finds the mark pending and the site of its link deregistered
+  here, it writes what the adoption would have written: the mark from its own rows, not pending, with no giver. I put
+  that in, as one transaction that looks again under the exclusion and leaves alone a restore that has a peer yet to
+  register, some twenty lines. With it and the mend of S8 every history above opens at the first completion with B's
+  link, and the 55 tests that were run beside them pass.
+- **What the stored field would add.** A restore tried again with no link would know its peer without being told, and in
+  the third way in it could tell a restore that waits for the other site from one that is left with nobody: with the
+  small mend that one opens on the word of the completion's link. The model stores the site. The field can wait for the
+  next change of the schema. The dead end need not.
+
+### S8. The site that answers is looked at by the enabling alone
+
+- **Where:** `AdoptUnderExclusion` and `CaptureMarkTransaction`. The summary of `NoPeerLeft` has "the peer meant is the
+  one that answered, or the one ... pointed at". That is so in the enabling's transaction and in no other.
+- **What I ran:** B deregistered here, another site registered, and a load over a link that names no site, or a wrong
+  one. B answers and names itself, and the load takes its mark. Where B holds one change more the restore never opens,
+  as in S1. An enabling in the same state goes on without B, as it should.
+- **K-4:** a load "takes no mark from its answer".
+- **What to do:** after the comparison of I-10, ask for the row of `call.Responder`, and set the answer aside as the
+  enabling does. I ran that at the load.
+
+### S9. A link may say nothing, and it may contradict
+
+- **It says nothing.** `IPeerLink.Site` is null unless a link gives it. For such a link the old question over all rows
+  stands, and each harm of S1 with it. Run: with a mistaken row deregistered and none of B, the load asks nobody and
+  opens. Where B is deregistered while an enabling's call is under way, and the call is not answered, the site stays
+  isolated; where it is refused, the refusal goes to the other site's row and fences this one. No link in `src` exists
+  yet, so nothing says that the real one must give its site. **Do:** make the member required.
+- **It contradicts the peer that the restore was given. This is new.** The rows hold B registered and a mistaken site
+  deregistered. The restore is given the mistaken identifier as its peer, and B's link. The peer given wins: nobody is
+  asked, no mark is taken, and the restore opens, not degraded, before it has what B holds of the site's own writes.
+  Before the mend B was asked. By the letter of K-4 it is right, since the restore was pointed at a site that its rows
+  hold deregistered. **Do:** refuse a load whose peer and link name two sites.
+- **It names a wrong site, and the peer refuses.** The refusal is kept on the state, as where no row of the peer is
+  held, though B's row is there. No exchange with B lifts that fence: after three that completed, the site was still
+  read-only. Before the mend it was on B's row, and was lifted. **Do:** let the real link take the site from the peer's
+  certificate, and not from what an operator typed.
+
+### S10. The model's other places
+
+A correction to S1. "The model asks whether the site holds the row of the peer it called" is so of its calls and of its
+enabling. For the mark of a restore, for a time that is not corroborated, and at the open check it asks
+`LeftWithNoPeer`, which is over all rows. A world has two sites, so no test through the contract can show it. Part B
+builds row 157 on this question. It should then be asked of the site that the restore was pointed at, which the model
+holds.
+
+### S11. Words
+
+"A restore that finds so of its loaded rows" in I-10, and the same sentence in `Semantics.cs`, leave out the load of a
+seed, which both sides now stop (S3).
+
+### S12. What nothing catches now
+
+New, each put in by itself, on 29 classes, 418 tests, which all passed:
+
+- **A refusal of a load's call recorded on every registered row** (`refusedBy` without the asked peer). The enabling's
+  is held, the load's is not. What it costs, run: B and a mistaken site registered, and B refuses the load. B registers
+  the site again, the restore replays and opens, and is read-only for good. The mistaken row keeps its fence, no
+  exchange lifts it, and the fence refuses to deregister that site. One test, with the write at its end.
+- **The enabling asks by the link alone,** and not by the site that answers (`pointedAt` alone, without
+  `call?.Responder`). One test with a link that names nobody, at the enabling and, once S8 is mended, at the load and
+  the completion.
+
+Of the table in S5 these remain, all to be left as said there: the two clauses on the streams whose incarnation the peer
+does not know (part B); the retired map in the count; the second change pruned at one sequence. S3's history has no
+specification test. Each side holds it by a test of its own, and its steps need nothing outside the contract, so one
+test through the contract could take the place of both. The rest of the table is held now: each wrong reading was put in
+again, and each time a test failed. The two that were tests with half missing were read, and are whole.
+
+### The points asked
+
+- **(a)** S1, S2 and S3 are mended as the rules have it, but for S7 to S9. With the peer named, a site that holds none,
+  one or two rows does what K-4 says, and so does a restart between the load and the attempt that adopts, where that
+  attempt is given the link. Each place that asks S1's question was put back to the old one by itself, the load's two,
+  the enabling's two, the completion's and the open check's, and each time tests failed. **The open check** takes no
+  site for one left with no peer that is not: it would where an answer names no incarnation, but an instance that has
+  none is in maintenance and answers no one. It misses the state of S7, and no other that I found.
+- **S2** is right, and so is the fallback where the cursor stands there and names nothing: I-10 has the seed name the
+  change "where the exporter holds it". The existing test that needs it takes the cursors' names away by hand. By
+  reading, such a cursor comes only from a peer or a seed that gave no name, so it matters little that nothing on the
+  model's side holds it.
+- **(b)** S7. There is more than one way in. It is worse than before in one case of three. It should not hold the merge,
+  and it need not wait for the architect.
+- **(c)** Right by K-4: the fence belongs to "the peer that refuses it", and on another site's row nothing could lift it
+  (S12). Nothing relies on the old way. What it loses is in S9.
+- **(d)** No. The refusals with the peer's row alone, the link naming the peer or nobody, gave the same on `8e5d7cf` and
+  now, and the tests from before the mends pass. Where the one row held is another site's, the peer is now asked, which
+  is what S1 wanted.
+- **(e)** It stops nothing that the rules let through. Nine histories were run through the contract on both sides: A
+  holds another change where the seed names one, with and without a stop before the replay; the same change; less, with
+  and without the stop; another change with one more above it; A out of reach, with and without the stop; and the seed
+  of a world that has just begun. **The two sides gave the same in all nine:** step, refusal, incarnation, mode, alerts,
+  what A learns, and the exchanges after it. The first two stop before the adoption and A learns of nothing. The one
+  with a change above it adopts and stops in its replay, on both sides: the answer names only the highest change, of
+  which a seed holds nothing.
+- **(f)** S12.
+- **(g)** S9 and S12.
+
+### What was run
+
+Each under a hard time limit, on SQLite unless it says the model.
+
+- As committed: 29 classes that bear on the step and its mends, 418 tests; on the model the same with its own four, 487;
+  the tests of the prune's port, 8. All pass.
+- Twenty-three changes to the product, each by itself, on 17 of those classes, 266 tests, or on the port's 8. Caught,
+  sixteen. Not caught, seven: the two of S12, which were run on the 418 too; the four that are left of S5; and the open
+  check with its look at the rows left out, which is a safeguard for an answer that no build gives.
+- Three changes to the model, S3's comparison left out at the load, the start and the completion. All caught.
+- Histories of the reviewer's own on the product's sites, at `1bef825` and with the product's source of `8e5d7cf`: 14 of
+  the gap and of links that name nobody or a wrong site, 5 with the mistaken row alone, 10 enablings, 5 with a restart
+  or a contradiction, 6 refusals with one row. Two refusals with two rows, as committed and with the change of S12. The
+  remedies of S7 and S8, on the gap, the mistaken row alone and the refusals with one row.
+
+The changes and the reviewer's tests are taken out again. PostgreSQL and the fuzzing project were not run.
