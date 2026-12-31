@@ -325,8 +325,10 @@ map into the local one; (2) remove every key of the merged map from the candidat
 (3) the highest remaining candidate is current, and every other remaining candidate is retired with
 a fence equal to the evaluating site's received sequence for it. The candidates are the stored
 current incarnation and the incoming one, each with its adoption HLC (`CurrentIncarnationHlc`). The
-incoming one comes from an exchange: each side of an exchange tells the other its own current
-incarnation with its adoption HLC, and its retired map with the fences. A site merges what an
+incoming one comes from an exchange: each side of an exchange tells the other every incarnation it
+knows, of every site: the current one, where it knows one, with its adoption HLC, and the retired
+ones with their fences. An adoption HLC so told is kept beside its incarnation and moves no clock
+(T-3): only an adoption merges one, and only one of its own site (I-6). A site merges what an
 exchange says of a site's incarnations only into a `Site` row it holds, whichever side of the
 exchange it is on: until that row arrives, as its site's own first change (I-9), it knows no
 incarnation of that site (K-1). What exchanges say of that site meanwhile is kept, every report in
@@ -405,7 +407,7 @@ rows do not name that incarnation it is retired again, until the site's clock ha
 adoption. Such a backup is restored isolated, and the peer is registered before the enabling, whose
 call then asks it. Or a later backup is restored with rejoin, whose rows do not hold the peer
 deregistered. A backup of the retired instance itself is such a one, and its rows name the later
-incarnation too once the peer has answered a pull of it with that. A restore that rejoins does not
+incarnation too, since the exchange that retired it told it (I-5). A restore that rejoins does not
 open before the peer's current incarnation has reported to it as I-10 asks, whatever its mark says.
 While only an instance answers that the site knows to be an older one of its peer, the peer is out
 of reach, and the restore opens degraded or waits. Where the current one has reported as I-10 asks
@@ -519,18 +521,17 @@ It is not forwarding between three live sites, which is out of scope.
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
 for good. It still serves its streams up to its fence, and its peer still pulls from it. It may
 still pull, and applies what it pulls, which stamps nothing of its own. It learns in an exchange:
-every pull request carries the puller's current incarnation and its retired map with the fences
-(I-5), which the responder merges as it would any incarnation update, and a responder that finds
-its own current incarnation there fences itself before it answers. Fencing sets the fence to what
-the instance has written (I-3) and stops writing **under the same exclusion that allocates
-sequences** (T-1), so that no write of its own commits above the fence it reports. It reports that
-fence in the same answer, and the puller merges it before it admits the changes, so the peer takes
-everything the instance wrote, a purge included. The exchange in which an instance fences itself
-reports it, and later exchanges do not report it again; the alert says so meanwhile. A fenced
-instance lists its own incarnation as retired, with the raised fence. A restored or seeded
-instance that learns during its replay that its incarnation is retired does not open: it is
-fenced, and its restore stays at the replay, refused as read-only because its incarnation is
-retired, however often it is completed.
+every pull request carries the incarnations the puller knows, the retired ones with their fences
+(I-5), which the responder merges as it would any incarnation update, and a responder that finds its
+own current incarnation there fences itself before it answers. Fencing sets the fence to what the
+instance has written (I-3) and stops writing **under the same exclusion that allocates sequences**
+(T-1), so that no write of its own commits above the fence it reports. It reports that fence in the
+same answer, and the puller merges it before it admits the changes, so the peer takes everything the
+instance wrote, a purge included. The exchange in which an instance fences itself reports it, and
+later exchanges do not report it again; the alert says so meanwhile. A fenced instance lists its own
+incarnation as retired, with the raised fence. A restored or seeded instance that learns during its
+replay that its incarnation is retired does not open: it is fenced, and its restore stays at the
+replay, refused as read-only because its incarnation is retired, however often it is completed.
 
 A restore therefore does not supersede an old instance that is still running: it merges with it,
 however late that instance's writes arrive, provided the instance reports them before it is lost.
