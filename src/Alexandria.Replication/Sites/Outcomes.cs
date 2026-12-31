@@ -413,6 +413,9 @@ public sealed record ReplicationObservation(
 
     public IReadOnlyList<ReplicationCursorRow> Cursors { get; init; } = [];
 
+    /// <summary>Where this site's log of each stream starts (K-1): none for a stream it holds from its first change.</summary>
+    public IReadOnlyList<ChangeLogStartRow> LogStarts { get; init; } = [];
+
     public IReadOnlyList<ReplicationPeerRow> Peers { get; init; } = [];
 
     /// <summary>The registered peers that are current as X-3 says, as this site evaluates it now.</summary>

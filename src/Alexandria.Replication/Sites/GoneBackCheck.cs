@@ -9,7 +9,9 @@ namespace Alexandria.Replication.Sites;
 /// site. Its peer has received more of the stream it writes under than it has written, which the
 /// sequence alone shows; or it holds another change at the sequence it is told of, which only two
 /// identifiers show: nothing is concluded of that where no identifier is given, nor where the
-/// instance holds no row at that sequence (decision 96). Of a stream of its own site that it does
+/// instance holds no change at that sequence (decision 96). It holds one where its log has the row, and
+/// at the stream's log start, whose identifier it keeps though the row was pruned (K-1, decision 122):
+/// every comparison of I-10 asks both (<see cref="HeldAt"/>). Of a stream of its own site that it does
 /// not write under, a load's included, only the peer's current incarnation is heard, as this site
 /// knows that incarnation once what the message says of incarnations is merged: an older instance
 /// of the peer may hold what a lost instance of this site wrote after it went back, and would
@@ -89,7 +91,7 @@ internal static class GoneBackCheck
     /// Whether the peer, telling of <paramref name="stream"/> at <paramref name="at"/>, and naming
     /// the change there as <paramref name="named"/> where it can, shows that this instance does not
     /// hold what it holds: beyond its head where the stream is the one it writes under, by the sequence
-    /// alone, or another change in its log at that sequence. Who says it is for the caller to judge.
+    /// alone, or another change held at that sequence. Who says it is for the caller to judge.
     /// </summary>
     public static async Task<bool> Differs(
         ISiteReader reader, SiteCounter? counter, OriginStream stream, Sequence at, ChangeId? named, CancellationToken cancellationToken)
@@ -106,8 +108,25 @@ internal static class GoneBackCheck
         }
 
         return named is { } id
-            && await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
-            && held.Id != id;
+            && await HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
+            && held != id;
+    }
+
+    /// <summary>
+    /// The change this site holds at <paramref name="at"/>, as I-10 has it hold one: by its row, or at the
+    /// stream's log start, which keeps the identifier of the last change pruned, or of the one a seed's
+    /// starting cursor named (K-1). None anywhere else, nor where the seed named none: neither is evidence.
+    /// The admission of a received change does not ask this: it reads the rows alone (D-7).
+    /// </summary>
+    public static async Task<ChangeId?> HeldAt(ISiteReader reader, Coordinates at, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (await reader.ChangeAt(at, cancellationToken) is { } row)
+        {
+            return row.Id;
+        }
+
+        return await reader.LogStart(at.Stream, cancellationToken) is { } start && start.Sequence == at.Sequence ? start.ChangeId : null;
     }
 
     /// <summary>

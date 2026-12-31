@@ -555,7 +555,11 @@ public sealed partial class SiteService
                     OriginSite = self,
                     OriginIncarnation = incarnation,
                     ReceivedSequence = reached,
-                    ReceivedChangeId = atReached?.Id,
+
+                    // I-10: named from the log start where the isolated instance has pruned its row.
+                    ReceivedChangeId = reached > Sequence.Zero
+                        ? await GoneBackCheck.HeldAt(writer, new Coordinates(self, incarnation, reached), cancellationToken)
+                        : null,
                     AppliedWatermark = reached,
                     AppliedCreatedAt = atReached?.CreatedAt,
                 },
@@ -774,9 +778,12 @@ public sealed partial class SiteService
                         OriginIncarnation = stream.Incarnation,
                         ReceivedSequence = received,
 
-                        // I-10: the change the loaded rows hold at the head, which the replay names
-                        // where it asks its own stream from.
-                        ReceivedChangeId = received == head ? atHead?.Id : existing?.ReceivedChangeId,
+                        // I-10: the change the loaded rows hold at the head, in its row or at the log
+                        // start where that row was pruned, which the instance names where it asks its own
+                        // stream from (decision 122).
+                        ReceivedChangeId = received > head ? existing?.ReceivedChangeId
+                            : head > Sequence.Zero ? await GoneBackCheck.HeldAt(writer, new Coordinates(self, stream.Incarnation, head), cancellationToken)
+                            : null,
                         AppliedWatermark = Max(head, existing?.AppliedWatermark ?? Sequence.Zero),
                         AppliedCreatedAt = atHead?.CreatedAt ?? existing?.AppliedCreatedAt,
                     },

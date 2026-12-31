@@ -62,6 +62,8 @@ public sealed class PruneChangesTests
         Assert.Equal([10_001L], left.Select(c => c.Sequence.Value));
     }
 
+    private static ChangeId ChangeOf(long n) => new(new Guid((int)n, 0, 0x7000, [0x80, 0, 0, 0, 0, 0, 0, 2]));
+
     private sealed class Fill(int rows) : ISiteTransaction<bool>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -72,7 +74,7 @@ public sealed class PruneChangesTests
             {
                 var coordinates = new Coordinates(Site, Incarnation, new Sequence(n));
                 var change = new ChangeEnvelope(
-                    new ChangeId(new Guid(n, 0, 0x7000, [0x80, 0, 0, 0, 0, 0, 0, 2])), coordinates, new Hlc(1, (uint)n, Site, Incarnation), Start,
+                    ChangeOf(n), coordinates, new Hlc(1, (uint)n, Site, Incarnation), Start,
                     EntityKind.Project, Id(n), new PurgeScope([new EntityRef(EntityKind.Project, Id(n))]), OperationKind.Create, "{}",
                     ValueSet<EntityRef>.Empty, null, ValueSet<ContentHash>.Empty, isStub: false);
                 writer.AddChange(ChangeRow.From(change, Start, new RunningTime(TimeSpan.FromTicks(99))));
@@ -89,7 +91,13 @@ public sealed class PruneChangesTests
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            await writer.PruneChanges(stream, through, cancellationToken);
+            await writer.PruneChanges(
+                stream,
+                through,
+                through > Sequence.Zero
+                    ? new ChangeLogStartRow { OriginSite = stream.Site, OriginIncarnation = stream.Incarnation, Sequence = through, ChangeId = ChangeOf(through.Value) }
+                    : null,
+                cancellationToken);
             return TransactionEnd<bool>.Committed(true, null);
         }
     }
