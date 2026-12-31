@@ -424,7 +424,21 @@ asks the peer and adopts above what it names. A site that has been retired so al
 ways out: a backup of the site as it stands is restored with `--rejoin`, since its rows do not hold
 the peer deregistered, or the site is seeded. Whichever way such a site takes, the isolated restore
 included, the peer first pulls what the site wrote (rule I-6): a restore of an earlier backup, or a
-seed, does not bring back what the peer has not pulled.
+seed, does not bring back what the peer has not pulled. Where the peer cannot pull it, as where the
+site was retired before it had registered the peer, the backup of the site as it stands is the way
+to take: the restored site serves what was written there to the peer. If that restore stops at the
+check of step 3, only a seed is left, and what the site wrote is copied out by hand before it.
+
+**Expect the peer to hold the site's changes back for a time** after any of these ways. The site has
+then adopted above the later adoption, so what it writes is stamped no earlier than that. Where that
+time is more than the skew bound ahead of the peer's clock, the peer defers the site's changes, and
+shows the alert of skew that names the site (rule T-4). The site writes and takes the peer's changes
+as usual, but nobody at the peer sees its new changes until the peer's time has come within the
+bound, when the next exchange applies them. Where that is soon, wait. Where it is not, first see
+that the site's clock is right, and then run `alexandria replication accept-skew --origin <site>` at
+the peer, once it has deferred something (rule T-6). That carries the peer's own stamps ahead as
+well, until the wall clock has passed them. A peer that has accepted the changes of the earlier
+restore in this way defers nothing on this account.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of

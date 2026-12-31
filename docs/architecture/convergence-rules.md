@@ -368,53 +368,57 @@ answered: once the refusal has ended, a completion adopts an incarnation that st
 completion asks again and is judged by its own call; the refusal is not remembered. Where that call
 reaches nobody, the restore opens degraded on the operator's acknowledgement as any does. It is then
 retired when it next meets its peer. The peer takes what it wrote when it pulls from it after that
-(I-8), and only then is the restore to be restored again, as said below. What it wrote is carried
-over by hand where it is lost or replaced before that pull, or where it had not registered that peer
-yet (K-4). The peer answers when an instance of it answers the call a completion makes, whether or
-not the restore holds a row for it (K-4), and the restore takes its mark from that answer and does
-not wait for a pull. An instance that the site knows to be an older one of its peer, judged as if
-what its answer says were merged (I-5), gives a restore no mark, neither at a completion nor in an
-adoption: the peer's current incarnation may hold what the older one never received. Its answer does
-all else that an answer does, a fresh adoption included, and the mark is pending after it. To an
-enabling after an isolated restore its answer is no answer: unless it shows that the site has gone
-back (I-10), the enabling records nothing and the site stays open isolated, as where its peer is out
-of reach (K-2). Where the site has deregistered the peer meanwhile, it goes on instead as at a site
-with no peer (K-4). At a restore that has not opened, a mark that an instance gave before the site
-knew it to be an older one is pending again from then on. Where the answer to a completion's call is
-what shows it, that answer gives the mark, unless its sender is such an instance too; otherwise the
-next completion asks. A completion that found a mark standing, and so asked nobody, does not open
-the restore degraded where that mark is pending by its end: it answers that the restore replays. A
-restore that has opened stays as it is. A seed takes its mark from the answer to its load's call,
-whichever instance gives it, and it is not pending again; it falls as I-7 says. A start of the
-service attempts an adoption as a completion does (T-5); where it finds the restore adopted
-meanwhile, the answer to its call counts as that to a completion's, here as in I-5, I-7, I-10, K-2
-and K-4. An exchange gives no mark: what a pull brings while the mark is pending is applied, and the
-next completion still asks, unless that pull stopped the restore (I-7, I-10). A completion whose
-call is not answered leaves the mark pending, whatever an exchange has brought since. A restore that
-a pull has told that its incarnation is retired does not adopt afresh, though a completion was
-answered before and its fresh adoption refused, and whatever later incarnation of the site an answer
-names afterwards: it stays retired (I-8), and the remedy is another restore, or a seed. The other
-restore has to learn of the later incarnation before its first exchange, from an answer to its call
-or from its own rows, or it may be retired in the same way. A backup whose rows hold the peer
-deregistered, restored with rejoin, asks nobody (K-4), and where its rows do not name that
-incarnation it is retired again, until the site's clock has passed the later adoption. Such a backup
-is restored isolated, and the peer is registered before the enabling, whose call then asks it. Or a
-later backup is restored with rejoin, whose rows do not hold the peer deregistered. A backup of the
-retired instance itself is such a one, and its rows name the later incarnation too once the peer has
-answered a pull of it with that. A restore that rejoins does not open before the peer's current
-incarnation has reported to it as I-10 asks, whatever its mark says. While only an instance answers
-that the site knows to be an older one of its peer, the peer is out of reach, and the restore opens
-degraded or waits. Where the current one has reported as I-10 asks and the mark stands, the restore
-opens at its mark or waits for that one, also with the acknowledgement and whoever answers
-meanwhile. A restore that holds no row of the peer's site counts no such report: there the last
-answer decides, and the peer is out of reach where it came from an instance known so (I-7). A peer
-that refuses the request as not registered (K-4), or that a transport failure keeps out of reach, is
-one it cannot reach. A restore that cannot reach its peer opens degraded, and only on the operator's
-acknowledgement, because it may lack its own site's later writes, which the peer holds. The
-acknowledgement is given with a load that rejoins. Given with one that does not, it counts for
-nothing, also once replication is enabled there. A seed that cannot reach its exporter opens, and
-not degraded: it adopts a fresh incarnation from the exporter's own state and lacks only what
-replication brings.
+(I-8), and only then is the restore to be restored again, as said below. Where the peer cannot pull
+it, as where the restore had not registered that peer yet (K-4), a backup of the retired instance
+itself, restored with rejoin, is tried first: the new instance retires that incarnation at what it
+had written, and serves its stream to the peer as any retired one (I-7). What it wrote is carried
+over by hand where neither brings it: where the instance is lost, or replaced in another way, before
+the pull, or where the restore of its backup stops because the peer has pruned what it lacks (I-7),
+which leaves only a seed. The peer answers when an instance of it answers the call a completion
+makes, whether or not the restore holds a row for it (K-4), and the restore takes its mark from that
+answer and does not wait for a pull. An instance that the site knows to be an older one of its peer,
+judged as if what its answer says were merged (I-5), gives a restore no mark, neither at a
+completion nor in an adoption: the peer's current incarnation may hold what the older one never
+received. Its answer does all else that an answer does, a fresh adoption included, and the mark is
+pending after it. To an enabling after an isolated restore its answer is no answer: unless it shows
+that the site has gone back (I-10), the enabling records nothing and the site stays open isolated,
+as where its peer is out of reach (K-2). Where the site has deregistered the peer meanwhile, it goes
+on instead as at a site with no peer (K-4). At a restore that has not opened, a mark that an
+instance gave before the site knew it to be an older one is pending again from then on. Where the
+answer to a completion's call is what shows it, that answer gives the mark, unless its sender is
+such an instance too; otherwise the next completion asks. A completion that found a mark standing,
+and so asked nobody, does not open the restore degraded where that mark is pending by its end: it
+answers that the restore replays. A restore that has opened stays as it is. A seed takes its mark
+from the answer to its load's call, whichever instance gives it, and it is not pending again; it
+falls as I-7 says. A start of the service attempts an adoption as a completion does (T-5); where it
+finds the restore adopted meanwhile, the answer to its call counts as that to a completion's, here
+as in I-5, I-7, I-10, K-2 and K-4. An exchange gives no mark: what a pull brings while the mark is
+pending is applied, and the next completion still asks, unless that pull stopped the restore (I-7,
+I-10). A completion whose call is not answered leaves the mark pending, whatever an exchange has
+brought since. A restore that a pull has told that its incarnation is retired does not adopt afresh,
+though a completion was answered before and its fresh adoption refused, and whatever later
+incarnation of the site an answer names afterwards: it stays retired (I-8), and the remedy is
+another restore, or a seed. The other restore has to learn of the later incarnation before its first
+exchange, from an answer to its call or from its own rows, or it may be retired in the same way. A
+backup whose rows hold the peer deregistered, restored with rejoin, asks nobody (K-4), and where its
+rows do not name that incarnation it is retired again, until the site's clock has passed the later
+adoption. Such a backup is restored isolated, and the peer is registered before the enabling, whose
+call then asks it. Or a later backup is restored with rejoin, whose rows do not hold the peer
+deregistered. A backup of the retired instance itself is such a one, and its rows name the later
+incarnation too once the peer has answered a pull of it with that. A restore that rejoins does not
+open before the peer's current incarnation has reported to it as I-10 asks, whatever its mark says.
+While only an instance answers that the site knows to be an older one of its peer, the peer is out
+of reach, and the restore opens degraded or waits. Where the current one has reported as I-10 asks
+and the mark stands, the restore opens at its mark or waits for that one, also with the
+acknowledgement and whoever answers meanwhile. A restore that holds no row of the peer's site counts
+no such report: there the last answer decides, and the peer is out of reach where it came from an
+instance known so (I-7). A peer that refuses the request as not registered (K-4), or that a
+transport failure keeps out of reach, is one it cannot reach. A restore that cannot reach its peer
+opens degraded, and only on the operator's acknowledgement, because it may lack its own site's later
+writes, which the peer holds. The acknowledgement is given with a load that rejoins. Given with one
+that does not, it counts for nothing, also once replication is enabled there. A seed that cannot
+reach its exporter opens, and not degraded: it adopts a fresh incarnation from the exporter's own
+state and lacks only what replication brings.
 
 **I-7. Retired streams are ordinary streams.** Every cycle pulls every known incarnation of every
 site up to its fence, including the puller's own retired incarnations held by the peer. A cursor is
@@ -2194,8 +2198,9 @@ part in no exchange again, whoever registers it, so nothing could end the alert 
 the restore or seed that replaces it finds for itself whether its site is registered. An instance
 that learns that it is retired before it has registered its peer cannot register it any more, since
 a registration writes an audit event and a retired instance writes nothing (I-8). It goes on
-refusing that peer, so what it wrote reaches nobody and is carried over by hand; the alert of its
-retirement, which stands for good, is the notice, and the peer it refuses raises its own.
+refusing that peer, so what it wrote reaches nobody from there. It is carried over by hand, unless
+the instance is itself to be restored again, which brings it (I-6). The alert of its retirement,
+which stands for good, is the notice, and the peer it refuses raises its own.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
