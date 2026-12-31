@@ -110,6 +110,18 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// I-6, I-7: an isolated restore, once it has adopted, "asks no peer, captures no mark and completes as opened isolated" (decision 49): it lets go of the mark that its adoption took
+    /// from the answer to the call, and of who gave it. With no mark taken there is none that can be pending again once the site knows that instance for an older one (decision 146).
+    /// </summary>
+    private void RestoreIsolated()
+    {
+        Store.HighWaterMark.Clear();
+        Store.HwmUnknown = false;
+        Store.MarkGivenBy = null;
+        Store.IsolatedRestore = true;
+    }
+
+    /// <summary>
     /// I-1, I-5, I-6, I-9: adopts a new incarnation. The time is judged as after a reboot against the last HLC
     /// the loaded rows hold (T-5); the peer's HLCs are merged first; every other incarnation of this site is
     /// retired at the highest sequence known (the site's own, the peer's head, the peer's fence), its cursor
@@ -414,17 +426,30 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.SeededFrom = seed.Exporter; // I-7 (decision 106).
         Hear(peer, refusedAsDeregistered, seed.Exporter);
-        NoteReport(peer); // I-10 (decision 98).
-        var refused = Adopt(peer, NewestOf(seed), true, seed.Exporter);
-        if (refused is not null)
+        return AdoptSeeded(seed, peer) with
         {
-            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null);
+            ChunkSetsAtFault = new ValueSet<EntityRef>(atFault.Select(g => seed.Rows.Generations[g].Generation)), // G-8: the load names them, whatever becomes of its adoption.
+        };
+    }
+
+    /// <summary>The comparison of I-10 and the adoption (I-9), once the rows, the cursors and the log starts of a seed are loaded.</summary>
+    private RestoreReport AdoptSeeded(SeedPayload seed, PeerAnswer? peer)
+    {
+        // I-10: "An instance compares what it is told of every stream of its own site", the answer to the incarnation call too. A seed brings no log, but the log start of each starting cursor
+        // (K-1, decision 122) holds the change there. As at a restore: one that finds another there stops before its adoption, and the answer is merged by nothing before it.
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        {
+            return StopGoneBackBeforeAdoption(peer.Peer);
         }
 
-        return (refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation }) with
+        NoteReport(peer); // I-10 (decision 98).
+        if (Adopt(peer, NewestOf(seed), true, seed.Exporter) is { } refused)
         {
-            ChunkSetsAtFault = new ValueSet<EntityRef>(atFault.Select(g => seed.Rows.Generations[g].Generation)),
-        };
+            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null);
+            return refused;
+        }
+
+        return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
 
     /// <summary>
@@ -490,10 +515,7 @@ internal sealed partial class SiteLogic
 
         if (!restore.Rejoin)
         {
-            // I-6, I-7: an isolated restore asks its peer for no mark and captures none; it opens isolated, also when completed.
-            Store.HighWaterMark.Clear();
-            Store.HwmUnknown = false;
-            Store.IsolatedRestore = true;
+            RestoreIsolated(); // it opens isolated, also when completed.
         }
 
         if (restore.StopBeforeReplay)
@@ -623,9 +645,9 @@ internal sealed partial class SiteLogic
 
         Hear(peer, refusedAsDeregistered, Store.RestorePeer ?? pending.Exporter);
 
-        if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
         {
-            return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, on what the peer answers now, before the adoption.
+            return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, on what the peer answers now, before the adoption.
         }
 
         NoteReport(peer);
@@ -647,10 +669,7 @@ internal sealed partial class SiteLogic
         Store.PendingAdoption = null;
         if (pending.Restore is { Rejoin: false })
         {
-            // I-6, I-7: an isolated restore asks its peer for no mark and captures none; its completion opens it isolated.
-            Store.HighWaterMark.Clear();
-            Store.HwmUnknown = false;
-            Store.IsolatedRestore = true;
+            RestoreIsolated(); // its completion opens it isolated.
         }
 
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
@@ -678,16 +697,24 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
         }
 
-        if (peer is null && LeftWithNoPeer())
+        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
+        {
+            return StopGoneBackAfterAdoption(peer.Peer);
+        }
+
+        if (Store.RestorePeer is { } called && HasDeregistered(called))
         {
             // K-4, decision 48: the enabling asks nothing of a peer its loaded rows hold deregistered, and a site so left with no peer restores as a site with no peer does:
             // no mark is asked for or pending, what the loaded rows hold of each stream is its mark, reached at once, and the replay and the opening follow as at a restore.
+            // Decision 155: one that finds the peer deregistered only now "goes on as one that began after the deregistration, ... whatever became of its call: refused, not
+            // answered, or answered by any instance of the peer. It takes nothing from an answer, no mark and no word on incarnations": the answer is set aside whole, once the
+            // comparison above is made. A site that holds no row for the peer has deregistered nobody, and registers it at the answer below.
             Store.EnableRefusedAsPruned = false;
             Store.Mode = SiteMode.Maintenance;
             Store.IsolatedRestore = false;
-            CaptureHighWaterMark([]);
-            AddLoadedMarks();
-            Store.HwmUnknown = false;
+            TakeMarkFrom(null); // what the loaded rows hold, given by nobody,
+            Store.HwmUnknown = false; // and nothing pending, as at the adoption of a restore left with no peer.
             Store.RestoreStep = RestoreStep.Adopted;
             return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
         }
@@ -695,12 +722,6 @@ internal sealed partial class SiteLogic
         if (peer is null)
         {
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
-        }
-
-        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
-        if (ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
-        {
-            return StopGoneBackAfterAdoption(peer.Peer);
         }
 
         if (KnownAsOlder(peer.Peer, peer.By, peer.Entries))
@@ -839,9 +860,9 @@ internal sealed partial class SiteLogic
             }
 
             var peer = asked ? answer : pending.Peer;
-            if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+            if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
             {
-                return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, before the adoption attempted again.
+                return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, before the adoption attempted again.
             }
 
             NoteReport(answer);
@@ -866,9 +887,7 @@ internal sealed partial class SiteLogic
             {
                 // Decision 66 (round seventeen, M35): an adoption attempted again is the adoption it would have been. An isolated restore asks its peer for no mark and
                 // captures none (I-6, I-7), as at its first attempt.
-                Store.HighWaterMark.Clear();
-                Store.HwmUnknown = false;
-                Store.IsolatedRestore = true;
+                RestoreIsolated();
                 Store.Mode = SiteMode.OpenIsolated;
                 Store.RestoreStep = RestoreStep.OpenIsolated;
                 return Report(RestoreStep.OpenIsolated);

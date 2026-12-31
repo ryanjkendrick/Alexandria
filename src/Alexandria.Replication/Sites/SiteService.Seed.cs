@@ -43,24 +43,27 @@ public sealed partial class SiteService
                 var atHead = head > Sequence.Zero
                     ? await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken)
                     : null;
-                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = atHead?.Id } };
+                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = await HeldAt(own, head) } };
                 foreach (var cursor in (await reader.Cursors(cancellationToken)).Where(c => c.Stream != own))
                 {
-                    // I-10 (decision 96): each starting cursor names the change where it starts, where
-                    // this site holds that row or its own cursor names the change at that sequence.
                     var at = cursor.AppliedWatermark;
-                    var held = at > Sequence.Zero
-                        ? await reader.ChangeAt(new Coordinates(cursor.OriginSite, cursor.OriginIncarnation, at), cancellationToken)
-                        : null;
                     cursors.Add(new StartingCursor(cursor.Stream, at, cursor.AppliedCreatedAt)
                     {
-                        ChangeId = held?.Id ?? (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null),
+                        ChangeId = (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null) ?? await HeldAt(cursor.Stream, at),
                     });
                 }
 
                 var exportedAt = _environment.WallClock.GetUtcNow();
                 var rows = await reader.ReplicatedRows(cancellationToken);
                 return new SeedRead(own, exportedAt, counter.LastHlc, cursors, rows, await CarriedGenerations(reader, rows, cancellationToken));
+
+                // I-10 (decisions 96 and 122): each starting cursor names the change received where it starts, where
+                // this site holds it. Where the site's own cursor has received exactly that far, that cursor names it:
+                // the row at the sequence, and the log start that such a row left, may be another change, which a
+                // faulty peer brought first and for which the genuine one was turned away (D-5, D-7). Elsewhere, and
+                // where the cursor names none, the row names it, or the log start where that row was pruned.
+                async Task<ChangeId?> HeldAt(OriginStream stream, Sequence at) =>
+                    at > Sequence.Zero ? await GoneBackCheck.HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) : null;
             },
             cancellationToken);
         if (read is null)
@@ -157,7 +160,7 @@ public sealed partial class SiteService
             _environment.Log.Write(ReplicationEvents.SeedChunksAtFault, LogValue.Of(generation.Id));
         }
 
-        return await Adopt(peer, cancellationToken) with { ChunkSetsAtFault = atFault };
+        return await Adopt(peer, peer.Site, cancellationToken) with { ChunkSetsAtFault = atFault };
     }
 
     private sealed class LoadSeedTransaction(SiteService site, SeedDocument seed) : ISiteTransaction<ValueSet<EntityRef>>
@@ -240,6 +243,21 @@ public sealed partial class SiteService
                         AppliedCreatedAt = cursor.AppliedCreatedAt,
                     },
                     cancellationToken);
+
+                // K-1 (decision 122): a seed brings no log, so this site's log of the stream starts where
+                // the cursor does, above the change it names; one that starts at zero is held whole.
+                if (cursor.Sequence > Sequence.Zero)
+                {
+                    await writer.Put(
+                        new ChangeLogStartRow
+                        {
+                            OriginSite = cursor.Stream.Site,
+                            OriginIncarnation = cursor.Stream.Incarnation,
+                            Sequence = cursor.Sequence,
+                            ChangeId = cursor.ChangeId,
+                        },
+                        cancellationToken);
+                }
             }
 
             var self = site._environment.Site;

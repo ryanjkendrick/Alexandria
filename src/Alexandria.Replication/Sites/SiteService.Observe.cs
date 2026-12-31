@@ -43,6 +43,7 @@ public sealed partial class SiteService
                     LastHlc = counter?.LastHlc,
                     Incarnations = await KnownIncarnations(reader, cancellationToken),
                     Cursors = await reader.Cursors(cancellationToken),
+                    LogStarts = await reader.LogStarts(cancellationToken),
                     Peers = peers,
                     CurrentPeers = IsRunning
                         ? retention.Peers.Where(p => retention.IsCurrent(p, _environment.FreshnessWindow)).Select(p => p.Site).ToHashSet()

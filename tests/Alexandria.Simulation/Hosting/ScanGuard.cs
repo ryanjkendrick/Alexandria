@@ -37,6 +37,7 @@ public static partial class ScanGuard
         ["Site"] = "one row for each site of the topology",
         ["ReplicationPeer"] = "one row for each peer",
         ["ReplicationCursor"] = "one row for each stream: a site's incarnations",
+        ["ChangeLogStart"] = "at most one row for each stream: a site's incarnations",
         ["PendingIncarnations"] = "a few rows for each peer, while an incarnation is pending",
         ["SiteEmbeddingSpaceState"] = "one row for each embedding space",
         ["EmbeddingSpace"] = "one row for each embedding space",

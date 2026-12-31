@@ -12,6 +12,12 @@ namespace Alexandria.Replication.Protocol;
 /// </summary>
 public interface IPeerLink
 {
+    /// <summary>
+    /// The site the link leads to, as the transport knows it; null where it does not say. A restore or an enabling
+    /// asks by it whether this site has deregistered that peer, whatever other peers it holds (K-4).
+    /// </summary>
+    SiteId? Site => null;
+
     Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken);
 }
 
@@ -88,8 +94,8 @@ public sealed record IncarnationsAnswer(DateTimeOffset WallClock, IReadOnlyList<
 /// How far a side has received a stream whose incarnation it does not know, as a site that holds no
 /// row of the stream's site knows none of its incarnations (I-5): a report of how far a side has
 /// received gives every stream it holds changes of (I-10, decision 104). It is kept apart from the
-/// incarnations reported, so that nothing that reads those reads it: only the alert of a stream an
-/// older instance of the peer alone has received does.
+/// incarnations reported, so that nothing that reads those reads it: only the comparison of I-10 does, the
+/// alert of a stream an older instance of the peer alone has received, and what is kept of its buffer.
 /// </summary>
 public sealed record ReceivedStream(OriginStream Stream, Sequence Head)
 {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 
@@ -13,8 +14,10 @@ public enum WriteRefusalKind
     Invalid,
 
     /// <summary>
-    /// K-4: registering again a peer this site deregistered, while retention has purged since and the
-    /// request does not acknowledge that number (<see cref="WriteRefusal.PurgedEntities"/>).
+    /// K-4: registering again a peer this site deregistered, where the request does not acknowledge what
+    /// this site has done without it: how many entities its retention has purged since
+    /// (<see cref="WriteRefusal.PurgedEntities"/>), and how many changes of its own streams it has pruned
+    /// that the peer never acknowledged (<see cref="WriteRefusal.PrunedChanges"/>).
     /// </summary>
     Unacknowledged,
 }
@@ -56,8 +59,52 @@ public sealed record WriteRefusal(WriteRefusalKind Kind)
     /// <summary>For <see cref="WriteRefusalKind.Purged"/>: the purged entity of the write's scope or purge references (X-2).</summary>
     public EntityRef? Entity { get; init; }
 
-    /// <summary>For <see cref="WriteRefusalKind.Unacknowledged"/>: the purges to acknowledge, counted as the request was judged (K-4).</summary>
+    /// <summary>
+    /// For <see cref="WriteRefusalKind.Unacknowledged"/>: the purges to acknowledge, counted as the request
+    /// was judged (K-4). Null where there is none, which is not asked for; given wherever it is, also where
+    /// the request had it right and was refused for the other number.
+    /// </summary>
     public long? PurgedEntities { get; init; }
+
+    /// <summary>
+    /// For <see cref="WriteRefusalKind.Unacknowledged"/>: the changes of this site's own streams that it no
+    /// longer holds and the peer never acknowledged, to be acknowledged as <see cref="PurgedEntities"/> are
+    /// (K-4, decisions 122 and 152).
+    /// </summary>
+    public long? PrunedChanges { get; init; }
+
+    /// <summary>
+    /// For <see cref="WriteRefusalKind.Unacknowledged"/>: what the refusal tells the operator and asks (K-4),
+    /// for each number that is to be acknowledged; null for any other refusal.
+    /// </summary>
+    public string? ToAcknowledge
+    {
+        get
+        {
+            if (Kind != WriteRefusalKind.Unacknowledged)
+            {
+                return null;
+            }
+
+            var parts = new List<string>();
+            if (PurgedEntities is { } purged)
+            {
+                parts.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Entities that this site's retention has purged since it deregistered the peer: {purged}. What the peer has done with them meanwhile is lost."));
+            }
+
+            if (PrunedChanges is { } pruned)
+            {
+                parts.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Changes of this site that it no longer holds and that the peer has not acknowledged: {pruned}. The peer will have to be seeded, or this site seeded from it, unless the peer has received them all the same. Was this site put back to an earlier state since the two last exchanged? Then the peer may hold the only copy of what this site lost, and a peer that is seeded at once never shows it."));
+            }
+
+            parts.Add("The peer is registered once the request acknowledges each number given here.");
+            return string.Join(' ', parts);
+        }
+    }
 
     public static WriteRefusal ReadOnlyBecause(ReadOnlyCause cause) => new(WriteRefusalKind.ReadOnly) { ReadOnly = cause };
 
@@ -412,6 +459,9 @@ public sealed record ReplicationObservation(
     public IReadOnlyList<IncarnationReport> Incarnations { get; init; } = [];
 
     public IReadOnlyList<ReplicationCursorRow> Cursors { get; init; } = [];
+
+    /// <summary>Where this site's log of each stream starts (K-1): none for a stream it holds from its first change.</summary>
+    public IReadOnlyList<ChangeLogStartRow> LogStarts { get; init; } = [];
 
     public IReadOnlyList<ReplicationPeerRow> Peers { get; init; } = [];
 

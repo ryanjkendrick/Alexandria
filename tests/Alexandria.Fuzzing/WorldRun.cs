@@ -70,10 +70,17 @@ public sealed class WorldRun : IAsyncDisposable
         ? SiteBuild.Current
         : SiteBuild.Current with { RemovalVersions = new ValueMap<EntityKind, RemovalVersion>(HighestRemovalVersions) };
 
+    /// <summary>
+    /// How long one turn of a race may take before the engine fails the race as stalled. It decides only whether a race fails, never what happens in it. A turn takes some milliseconds, so the engine's 10 s
+    /// are enough for a turn that runs; they are not where the machine holds the whole process for longer, and the history then ends at the race with a finding about the machine. So it is the bound the
+    /// engine gives a race on two threads. A race that does stall, where an action waits for what the other holds, is still found, that much later.
+    /// </summary>
+    internal static readonly TimeSpan RaceTurnBound = SimulationEngine.DefaultThreadedRaceWatchdog;
+
     public static ISimulationFactory FactoryFor(Implementation implementation) => implementation switch
     {
-        Implementation.Product => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider()),
-        _ => new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()),
+        Implementation.Product => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider(), RaceTurnBound),
+        _ => new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider(), RaceTurnBound),
     };
 
     public static WorldSpec SpecFor(History history)
@@ -205,6 +212,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// counts and clears both after each convergence point.
     /// </summary>
     public int SeededAgainWithoutCurrent { get; set; }
+
+    /// <summary>Of those, the sites whose restore was repeated at this convergence point and retired in its turn (seed 110,227).</summary>
+    public int SeededAfterARestoreRetiredAgain { get; set; }
 
     public int GoneBackBehindARetiredReplaced { get; set; }
 
@@ -398,6 +408,7 @@ public sealed class WorldRun : IAsyncDisposable
     public async Task<object?> Perform(SimulationAction action)
     {
         await RegisteredAgain.Before(action);
+        var due = action is ConfigurePeer { Action: PeerAction.Register } asked ? await RegisteredAgain.Pruned(asked.Site) : 0;
         var resultType = ResultType(action.GetType());
         var method = typeof(WorldRun).GetMethod(nameof(Act), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .MakeGenericMethod(resultType);
@@ -445,11 +456,14 @@ public sealed class WorldRun : IAsyncDisposable
         await RegisteredAgain.After(action, result);
         await NoteAcknowledgementOfAnIsolatedLoad(action, result);
 
-        // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none. A refusal changes nothing, so the count is still that of the request. Held of the
-        // model alone, since the product gives none yet; from then on of both. Taken out by: decision 122, part A, step 2 (the condition on the model).
-        if (Implementation == Implementation.Model && action is ConfigurePeer { Action: PeerAction.Register } asked
-            && result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged } refused }
-            && await RegisteredAgain.Pruned(asked.Site) is var due && (refused.PrunedChanges ?? 0) != due)
+        // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none; and a request that gives another number registers nothing.
+        if (action is ConfigurePeer { Action: PeerAction.Register, AcknowledgedPrunedChanges: var given } && due > 0 && given != due && result is WriteOutcome<PeerResult> { Refusal: null })
+        {
+            WrongNumbers.Add(string.Create(CultureInfo.InvariantCulture, $"registered with {given?.ToString(CultureInfo.InvariantCulture) ?? "no number"}, where {due} are counted"));
+        }
+
+        if (action is ConfigurePeer { Action: PeerAction.Register }
+            && result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged } refused } && (refused.PrunedChanges ?? 0) != due)
         {
             WrongNumbers.Add(string.Create(CultureInfo.InvariantCulture, $"refused with {refused.PrunedChanges?.ToString(CultureInfo.InvariantCulture) ?? "no number"}, where {due} are counted"));
         }
@@ -546,6 +560,9 @@ public sealed class WorldRun : IAsyncDisposable
 
         return false;
     }
+
+    /// <summary>The instances that were ever put back in place.</summary>
+    public IReadOnlySet<SiteRef> PutBackInstances => _putBack;
 
     /// <summary>The number of purges the instance last gave in refusing to register the peer again (K-4), if it gave one.</summary>
     public long? PurgesShown(SiteRef site, string peer) => _purgesShown.TryGetValue((site, peer), out var n) ? n : null;
@@ -1017,7 +1034,7 @@ public sealed class WorldRun : IAsyncDisposable
         }
 
         return Built.Of(action is ConfigurePeer { Action: PeerAction.Register } register
-            ? await WithPrunedChanges(register, step.Id, (step as ConfigurePeerStep)?.PrunedChanges ?? (step as RegisterPeerStep)?.PrunedChanges) : action);
+            ? await WithPrunedChanges(register, step.Id, (step as ConfigurePeerStep)?.PrunedChanges ?? (step as RegisterPeerStep)?.PrunedChanges, (step as RegisterPeerStep)?.PrunedOff ?? 0) : action);
     }
 
     /// <summary>
@@ -1119,11 +1136,11 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>The registrations again of this world that had changes to acknowledge, in the order they were asked. The oracle reads and clears them after each step.</summary>
     public List<PastPruned> RegisteredPastPruned { get; } = [];
 
-    /// <summary>The refusals of a registration again whose number of pruned changes is not the harness's count. The oracle reads and clears them after each step.</summary>
+    /// <summary>The refusals of a registration again whose number of pruned changes is not the harness's count, and the registrations that took another. The oracle reads and clears them after each step.</summary>
     public List<string> WrongNumbers { get; } = [];
 
-    /// <summary>The registration with the number of changes pruned that the peer may lack: the one stated, or else the one counted (<see cref="RegisteredAgain"/>).</summary>
-    public async Task<ConfigurePeer> WithPrunedChanges(ConfigurePeer register, int step, long? stated)
+    /// <summary>The registration with the number of changes pruned that the peer may lack: the one stated, or else the one counted (<see cref="RegisteredAgain"/>), <paramref name="off"/> beside it.</summary>
+    public async Task<ConfigurePeer> WithPrunedChanges(ConfigurePeer register, int step, long? stated, long off = 0)
     {
         var counted = await RegisteredAgain.Pruned(register.Site);
         if (counted > 0 || stated is not null)
@@ -1131,22 +1148,17 @@ public sealed class WorldRun : IAsyncDisposable
             RegisteredPastPruned.Add(new PastPruned(step, counted, stated, counted > 0 ? await AskedForNothing(register, counted) : null));
         }
 
-        return register with { AcknowledgedPrunedChanges = stated ?? (counted > 0 ? counted : null) };
+        return register with { AcknowledgedPrunedChanges = (stated ?? (counted > 0 ? counted : null)) + off };
     }
 
     /// <summary>
     /// K-4: "It is refused until the operator acknowledges that number". A site that counted none would take any number, so a right one given at once would hide it: the same request is made first
     /// without the number, and its refusal has to give the harness's count. A refusal of another kind comes before this one, and says nothing of it. The refused request changes nothing, which the
-    /// comparison holds. It is not a step's: neither the ledger nor what the harness keeps of the world hears of it. Asked of the model alone, since the product has no such rule yet;
-    /// from then on of both. Taken out by: decision 122, part A, step 2 (the condition on the model).
+    /// comparison holds. It is not a step's: neither the ledger nor what the harness keeps of the world hears of it. It is asked of both sides, and is not
+    /// made idle by the comparison: a side without the rule, or both, would take the right number and register, and nothing else would differ.
     /// </summary>
     private async Task<string?> AskedForNothing(ConfigurePeer register, long counted)
     {
-        if (Implementation != Implementation.Model)
-        {
-            return null;
-        }
-
         var refusal = (await Sim.Act(register with { AcknowledgedPrunedChanges = null })).Refusal;
         return refusal is null ? string.Create(CultureInfo.InvariantCulture, $"registered, where {counted} are counted")
             : refusal.Kind == RefusalKind.Unacknowledged && refusal.PrunedChanges != counted

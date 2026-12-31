@@ -35,12 +35,13 @@ public sealed class RegisteredAgain(WorldRun world)
 
     /// <summary>
     /// Before an action, or the two of a race: what the instances show of their peer, where the action replays by pulls of its own (a restore, a seed, an enabling). Its report does not name
-    /// those pulls. A completion only calls, and what it leaves to replay is pulled by steps.
+    /// those pulls. A completion only calls, and what it leaves to replay is pulled by steps. So too before a race that deregisters the peer, of which a pull may have been answered once
+    /// before it is refused.
     /// </summary>
     public async Task Before(params SimulationAction[] actions)
     {
         _before.Clear();
-        if (actions.Any(a => a is RestoreBackup or SeedSite or EnableReplication))
+        if (actions.Any(a => a is RestoreBackup or SeedSite or EnableReplication) || (actions.Length > 1 && actions.Any(a => a is ConfigurePeer { Action: PeerAction.Deregister })))
         {
             foreach (var site in world.Sim.Sites)
             {
@@ -53,8 +54,25 @@ public sealed class RegisteredAgain(WorldRun world)
     /// <summary>The incarnation of the peer's site that is current as the site knows it; none where it holds no row of that site.</summary>
     private static IncarnationId? CurrentOther(ReplicationState state) => state.Incarnations.FirstOrDefault(i => i.Site != state.Site && i.IsCurrent)?.Incarnation;
 
-    /// <summary>After an action: what it changed of the above.</summary>
-    public async Task After(SimulationAction action, object? outcome)
+    /// <summary>
+    /// After a race: what its two actions changed of the above, whichever ran first, and not in the order the race is written in. A registration or a deregistration is taken before the other
+    /// action. A pull that was answered was not refused, so it came after the registration beside it; beside a deregistration it came before, and that takes no acknowledgement away. Which
+    /// purges retention issued after a deregistration, their sequences tell. Of two instances of the peer that report at once to a site without the row of their site nothing tells the last.
+    /// </summary>
+    public async Task AfterRace((SimulationAction Action, object? Outcome) first, (SimulationAction Action, object? Outcome) second)
+    {
+        if (second.Action is ConfigurePeer && first.Action is not ConfigurePeer)
+        {
+            (first, second) = (second, first);
+        }
+
+        await After(first.Action, first.Outcome);
+        await After(second.Action, second.Outcome, first.Outcome is WriteOutcome<PeerResult> { Refusal: null } configured && first.Action is ConfigurePeer { Action: PeerAction.Deregister }
+            ? configured.Changes.Max(c => c.Coordinates.Sequence.Value) : null);
+    }
+
+    /// <summary>After an action: what it changed of the above. In a race with a deregistration, <paramref name="deregisteredAt"/> is the sequence of that.</summary>
+    public async Task After(SimulationAction action, object? outcome, long? deregisteredAt = null)
     {
         switch (action)
         {
@@ -73,7 +91,17 @@ public sealed class RegisteredAgain(WorldRun world)
                 _instances[configure.Site] = configure.Action == PeerAction.Register ? was with { AcknowledgedBy = null, Purged = 0 } : was with { Purged = 0 };
                 break;
             case RunJob { Job: SiteJob.Retention } run when outcome is JobReport { PurgesIssued.Count: > 0 } job && await DeregisteredPeer(run.Site) is not null:
-                _instances[run.Site] = Of(run.Site) with { Purged = Of(run.Site).Purged + job.PurgesIssued.Count };
+                var issued = job.PurgesIssued.Count;
+                if (deregisteredAt is { } from)
+                {
+                    var writer = await world.Observe.Replication(run.Site);
+                    var stream = new OriginStream(writer.Site, writer.CurrentIncarnation);
+                    var after = (await world.Observe.Log(run.Site)).Changes.Select(c => c.Envelope)
+                        .Where(e => e.Operation == OperationKind.Purge && e.Coordinates.Stream == stream && e.Coordinates.Sequence.Value > from).Select(e => e.Entity).ToHashSet();
+                    issued = job.PurgesIssued.Count(after.Contains);
+                }
+
+                _instances[run.Site] = Of(run.Site) with { Purged = Of(run.Site).Purged + issued };
                 break;
             case RunJob { Job: SiteJob.ChangeLogPruning } run when outcome is JobReport { ChangesPruned.Count: > 0 } job:
                 var state = await world.Observe.Replication(run.Site);
@@ -98,20 +126,25 @@ public sealed class RegisteredAgain(WorldRun world)
         foreach (var exchange in outcome switch { DeliveryReport one => [one], ValueList<DeliveryReport> several => several, _ => (IEnumerable<DeliveryReport>)[] })
         {
             await Reported(exchange);
+            if (exchange.Result == ExchangeResult.RefusedDeregistered)
+            {
+                await ReportedUnseen(exchange.Puller);
+            }
         }
 
         if (action is RestoreBackup or SeedSite or EnableReplication && outcome is RestoreReport replay)
         {
-            await ReportedInAReplay(replay.Instance);
+            await ReportedUnseen(replay.Instance);
         }
     }
 
     /// <summary>
-    /// K-1, for the pulls a restore, a seed or an enabling made itself (seeds 107,949, 108,031, 108,109 and 108,226): the instance has reported to each instance of the peer that has learnt of
+    /// K-1, for the pulls a restore, a seed or an enabling made itself (seeds 107,949, 108,031, 108,109 and 108,226), and for a pull refused as deregistered in a race with the deregistration,
+    /// whose first request may have been answered before: the instance has reported to each instance of the peer that has learnt of
     /// its incarnation in the action, which only a request of its own tells it there, or whose row of the peer shows another acknowledgement than before. Where neither has changed, it has
     /// asked at most for the incarnations, and that call reports nothing.
     /// </summary>
-    private async Task ReportedInAReplay(SiteRef puller)
+    private async Task ReportedUnseen(SiteRef puller)
     {
         var by = (await world.Observe.Replication(puller)).CurrentIncarnation;
         foreach (var (site, before) in _before.Where(b => b.Key.Name != puller.Name))

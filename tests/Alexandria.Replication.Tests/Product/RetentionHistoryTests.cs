@@ -374,7 +374,8 @@ public sealed class RetentionHistoryTests
         /// <summary>
         /// A deregisters B and, later in the same step, registers it again (K-4): B's next pull is
         /// refused and fences it; once registered again its next completed exchange lifts the fence.
-        /// Meanwhile A may prune and purge with B's holds released.
+        /// Meanwhile A may prune and purge with B's holds released: the registration is then refused with
+        /// what that did, and acknowledges it (decisions 91 and 122).
         /// </summary>
         private async Task DeregisterAndRegisterAgain()
         {
@@ -391,7 +392,17 @@ public sealed class RetentionHistoryTests
                 await Prune(w.A);
             }
 
-            await w.Act(new ConfigurePeer(w.A, w.Admin, B, PeerAction.Register));
+            var again = await w.Act(new ConfigurePeer(w.A, w.Admin, B, PeerAction.Register));
+            Assert.True(again.Refusal is null or { Kind: RefusalKind.Unacknowledged }, $"The registration was refused as {again.Refusal}.");
+            if (again.Refusal is { } asked)
+            {
+                await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, B, PeerAction.Register)
+                {
+                    AcknowledgedPurges = asked.PurgedEntities,
+                    AcknowledgedPrunedChanges = asked.PrunedChanges,
+                });
+            }
+
             await w.Pull(B, w.A);
         }
 

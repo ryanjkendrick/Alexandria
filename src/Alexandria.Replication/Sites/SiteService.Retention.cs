@@ -33,7 +33,8 @@ public sealed partial class SiteService
     /// stream's prefix is pruned by transactions of at most
     /// <see cref="SiteEnvironment.PruneTransactionRows"/> rows each, one after another; each judges
     /// the stream from its first row, from the facts as they stand in it, so that a prefix removed
-    /// part way is still a prefix. A site in maintenance, or one that has adopted no incarnation,
+    /// part way is still a prefix, and each writes with the rows it removes where the stream's log starts
+    /// from then on (decision 122). A site in maintenance, or one that has adopted no incarnation,
     /// prunes nothing. Registers, sets and projections are rows, and pruning leaves them as they are.
     /// </summary>
     public async Task<PruningResult> PruneChangeLog(CancellationToken cancellationToken = default)
@@ -187,6 +188,13 @@ public sealed partial class SiteService
             var pruned = new List<ChangeKey>();
             var after = Sequence.Zero;
             var last = Sequence.Zero;
+
+            // K-1 (decision 122): the log starts above the last change of the stream that is removed. A
+            // row held beyond the stream's head, such as a forged change, is no part of the stream.
+            var head = stream == counter.Stream
+                ? counter.Head
+                : (await writer.Cursor(stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+            ChangeLogStartRow? start = null;
             var more = false;
             var batch = limit >= Batch ? Batch : limit + 1;
             while (true)
@@ -211,6 +219,10 @@ public sealed partial class SiteService
 
                     pruned.Add(new ChangeKey(row.Id, row.Coordinates, row.Hlc));
                     last = row.Sequence;
+                    if (row.Sequence <= head)
+                    {
+                        start = new ChangeLogStartRow { OriginSite = stream.Site, OriginIncarnation = stream.Incarnation, Sequence = row.Sequence, ChangeId = row.Id };
+                    }
                 }
 
                 if (stop || rows.Count < batch)
@@ -226,7 +238,7 @@ public sealed partial class SiteService
                 return TransactionEnd<PrunedPart>.Committed(PrunedPart.None, null);
             }
 
-            await writer.PruneChanges(stream, last, cancellationToken);
+            await writer.PruneChanges(stream, last, start, cancellationToken);
             return TransactionEnd<PrunedPart>.Committed(new PrunedPart(pruned, more), null);
         }
     }

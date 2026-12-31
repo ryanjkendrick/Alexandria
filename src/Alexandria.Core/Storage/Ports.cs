@@ -41,6 +41,12 @@ public interface ISiteReader
     /// <summary>The cursor of one stream, if this site keeps one.</summary>
     Task<ReplicationCursorRow?> Cursor(OriginStream stream, CancellationToken cancellationToken);
 
+    /// <summary>Where this site's log of each stream starts (K-1), by stream; a stream it holds from its first change has none.</summary>
+    Task<IReadOnlyList<ChangeLogStartRow>> LogStarts(CancellationToken cancellationToken);
+
+    /// <summary>Where this site's log of one stream starts, if it does not hold the stream from its first change (K-1).</summary>
+    Task<ChangeLogStartRow?> LogStart(OriginStream stream, CancellationToken cancellationToken);
+
     Task<IReadOnlyList<SiteRow>> Sites(CancellationToken cancellationToken);
 
     /// <summary>Every replicated row of every replicated table, each table in key order (a seed's content).</summary>
@@ -278,6 +284,12 @@ public interface ISiteWriter : ISiteReader
 
     Task Put(ReplicationCursorRow cursor, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Writes where the log of a stream starts, as the load of a seed does for each starting cursor above
+    /// zero (K-1). Pruning writes it with the rows it removes (<see cref="PruneChanges"/>).
+    /// </summary>
+    Task Put(ChangeLogStartRow start, CancellationToken cancellationToken);
+
     Task Put(SiteStateRow state, CancellationToken cancellationToken);
 
     /// <summary>Holds a change in the buffer, or replaces its entry, with the index of what it waits for.</summary>
@@ -372,11 +384,14 @@ public interface ISiteWriter : ISiteReader
     Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Prunes the change rows of one stream at or below <paramref name="through"/> (K-1). The log is
-    /// neither replicated nor a set of replicated rows, so this records no removal of a replicated
-    /// row (K-3); the caller has judged every row it removes.
+    /// Prunes the change rows of one stream at or below <paramref name="through"/> (K-1), and writes with
+    /// them where the stream's log starts from then on: <paramref name="start"/>, the last change of the
+    /// stream among them. A start above it that is held already stays, since a log start never falls. The
+    /// log is neither replicated nor a set of replicated rows, so this records no removal of a replicated
+    /// row (K-3); the caller has judged every row it removes, and gives no start only where none of them
+    /// is a change of the stream.
     /// </summary>
-    Task PruneChanges(OriginStream stream, Sequence through, CancellationToken cancellationToken);
+    Task PruneChanges(OriginStream stream, Sequence through, ChangeLogStartRow? start, CancellationToken cancellationToken);
 
     /// <summary>Writes what the transaction has written so far, inside it, so that later reads see it.</summary>
     Task Flush(CancellationToken cancellationToken);

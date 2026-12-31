@@ -2,6 +2,7 @@ using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Protocol;
+using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 
 namespace Alexandria.Replication.Tests.Product;
@@ -302,6 +303,47 @@ public sealed class GoneBackDirectTests
         Assert.Equal(ExchangeOutcome.GoneBack, (await putBack.PullFrom(seeded)).Outcome);
         Assert.True(await GoneBack(putBack));
         Assert.False(await GoneBack(seeded));
+    }
+
+    // I-10: the load of a seed compares what the exporter answers its call with "the change ... at the stream's log start", where the seed's
+    // cursor has its log start (K-1): "the restore stops before it adopts". The seed is of before both sites were put back, and names a
+    // change of B's in the place of which B has written, and A received, another since.
+    // Catches: a load that compares nothing where what is loaded is a seed, so that B adopts, tells A of it, and goes on beside a log of
+    // A's that has parted from its own.
+    [Fact]
+    public async Task A_seed_taken_before_both_sites_were_put_back_stops_at_its_load_before_it_adopts()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await using var aPutBack = await a.Backup();
+        await using var bPutBack = await b.Backup();
+        (await b.Site.CreateProject(admin, "x", "X", Cancel)).AssertCommitted();
+        var written = (await b.Read(r => r.Counter(default)))!;
+        var stream = written.Stream!.Value;
+        await a.PullFrom(b);
+        var seed = (await a.Site.ExportSeed(Cancel)).Seed!;
+        var x = Assert.Single(SeedDocument.FromBytes(seed).StartingCursors, c => c.Stream == stream);
+
+        await aPutBack.Site.Start(Cancel);
+        await bPutBack.Site.Start(Cancel);
+        (await bPutBack.Site.CreateProject(admin, "y", "Y", Cancel)).AssertCommitted();
+        await aPutBack.PullFrom(bPutBack);
+        var y = (await aPutBack.Read(r => r.Cursor(stream, default)))!;
+        AssertSetup(x.Sequence == written.Head && y.ReceivedSequence == x.Sequence, "both histories to end at one sequence");
+        AssertSetup(x.ChangeId is not null && y.ReceivedChangeId is not null && x.ChangeId != y.ReceivedChangeId, "the two to name different changes there");
+        var before = (await aPutBack.Read(r => r.Sites(default)), await aPutBack.Read(r => r.Peers(default)), await aPutBack.Read(r => r.State(default)));
+
+        await using var seeded = await bPutBack.NewInstance();
+        var loaded = await seeded.Site.LoadSeed(seed, new DirectLink(aPutBack.Site, DirectSite.SiteB), Cancel);
+
+        Assert.Equal((true, RestorePhase.Loaded, WriteRefusal.NotAdopted, null), (loaded.GoneBack, loaded.Phase, loaded.Refusal, loaded.Incarnation));
+        Assert.Null((await seeded.Read(r => r.Counter(default)))!.Incarnation);
+        Assert.True((await seeded.Site.CompleteRestore(new DirectLink(aPutBack.Site, DirectSite.SiteB), Cancel)).GoneBack);
+        Assert.Equal(before.Item1, await aPutBack.Read(r => r.Sites(default)));
+        Assert.Equal(before.Item2, await aPutBack.Read(r => r.Peers(default)));
+        Assert.Equal(before.Item3, await aPutBack.Read(r => r.State(default)));
+        Assert.False(await GoneBack(aPutBack));
     }
 
     // K-4 (decisions 95 and 96): A, backed up before it registered B, is restored rejoining with B out

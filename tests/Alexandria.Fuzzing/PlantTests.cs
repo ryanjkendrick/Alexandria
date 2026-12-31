@@ -2336,4 +2336,110 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(0, clean.ModelCoverage[Oracle.RetiredPeerHolderGoneKey]);
         Assert.True(planted.UncomparedModelCoverage[Oracle.RetiredPeerHolderGoneKey] > 0, "the ruling's excuse was not counted");
     }
+
+    /// <summary>
+    /// Seed 110,343, no wider (I-10): an instance gone back beside another of its site that was put back is still a finding where it shows nothing received of
+    /// the stream that one writes: then nothing it holds can be another change than the one the peer tells of.
+    /// </summary>
+    [Fact]
+    public Task An_instance_gone_back_that_holds_nothing_of_the_put_back_instances_stream_is_still_reported() =>
+        AssertReported(Fixed("s110343-gone-back-by-another-instance-put-back"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site != new SiteRef("B", 1) || state.Mode != SiteMode.GoneBack ? state : state with
+            {
+                Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.Where(c => c.Key.Site != state.Site || c.Key.Incarnation == state.CurrentIncarnation)),
+            },
+        },
+            "invariant", "Model I-10 an instance gone back with no put back in its past");
+
+    /// <summary>
+    /// Seed 110,343, no wider (I-10): the same where the instance shows received of that stream only the adoption, which both histories share, so that it
+    /// holds no other change at one sequence; and where it shows that it knows a later incarnation of the peer than the one that writes there now, or that
+    /// instance shows itself retired, so that an older one would have shown it: "of a stream of its own site that the instance does not write under,
+    /// only the peer's current incarnation shows it".
+    /// </summary>
+    [Theory]
+    [InlineData("only what the two histories share")]
+    [InlineData("a later incarnation of the peer known")]
+    [InlineData("the peer retired before")]
+    public Task An_instance_gone_back_without_what_I_10_asks_of_anothers_stream_is_still_reported(string plant) =>
+        AssertReported(Fixed("s110343-gone-back-by-another-instance-put-back"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => (plant, site) switch
+            {
+                ("only what the two histories share", { Name: "B", Instance: 1 }) when state.Mode == SiteMode.GoneBack => state with
+                {
+                    Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.Select(c => c.Key.Site != state.Site ? c
+                        : KeyValuePair.Create(c.Key, new StreamCursor(new Sequence(Math.Min(1, c.Value.Received.Value)), new Sequence(Math.Min(1, c.Value.Applied.Value)))))),
+                },
+                ("a later incarnation of the peer known", { Name: "B", Instance: 1 }) when state.Mode == SiteMode.GoneBack => state with
+                {
+                    Incarnations = new ValueList<KnownIncarnation>(state.Incarnations.Select(i => i.Site == state.Site || i.AdoptionHlc is not { } hlc ? i
+                        : i with { AdoptionHlc = new Hlc(hlc.PhysicalMilliseconds + 86_400_000, hlc.Logical, hlc.Site, hlc.Incarnation) })),
+                },
+                ("the peer retired before", { Name: "A", Instance: 2 }) => state with { ReadOnly = ReadOnlyReason.IncarnationRetired },
+                _ => state,
+            },
+        },
+            "invariant", "Model I-10 an instance gone back with no put back in its past");
+
+    /// <summary>
+    /// Seed 110,230, no wider (D-2, D-10): the restore's change waits for a project that its own rows are shown to hold, as after a creation received above the
+    /// mark. It is then kept waiting wrongly, whoever holds the change applied, and the restore left replaying is a finding.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_missing_dependency_it_holds_itself_is_still_reported()
+    {
+        EntityRef? missing = null;
+        ProjectView? project = null;
+        var converging = false;
+        return AssertReported(Fixed("s110230-restore-held-the-waiting-change-applied-elsewhere"), new Plant
+        {
+            Armed = true,
+            Outcome = (action, outcome) =>
+            {
+                converging |= action is CompleteRestore { Site: { Name: "B", Instance: 3 } };
+                return outcome;
+            },
+            Replication = (site, state) =>
+            {
+                missing ??= site == new SiteRef("B", 3) ? state.Buffer.SelectMany(b => b.MissingDependencies).Where(e => e.Kind == EntityKind.Project).Select(e => (EntityRef?)e).FirstOrDefault() : null;
+                return state;
+            },
+            State = (site, state) =>
+            {
+                project ??= site == new SiteRef("A", 1) ? state.Registers.Projects.Values.FirstOrDefault() : null;
+                return !converging || site != new SiteRef("B", 3) || missing is not { } held || project is null ? state : state with
+                {
+                    Registers = state.Registers with { Projects = new ValueMap<EntityId, ProjectView>(state.Registers.Projects.Append(KeyValuePair.Create(held.Id, project))) },
+                };
+            },
+        },
+            "invariant", "Model a restore left replaying");
+    }
+
+    /// <summary>
+    /// Seed 110,227, no wider (I-5, I-6, K-4): a repeated restore retired in its turn is followed by a seed only where its loaded rows hold the peer deregistered and
+    /// the incarnation that retired it was adopted later than its own. Otherwise it is repeated as before, and the site is found without a current instance.
+    /// </summary>
+    [Theory]
+    [InlineData("no peer deregistered")]
+    [InlineData("retired by an earlier adoption")]
+    public Task A_repeated_restore_retired_for_another_reason_is_not_replaced_by_a_seed(string plant) =>
+        AssertReported(Fixed("s110227-restored-below-what-the-peer-knows"), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => (plant, site) switch
+            {
+                ("no peer deregistered", { Name: "B", Instance: >= 4 }) when state.Peers.All(p => p.Status == PeerStatus.Deregistered) => state with { Peers = ValueList<PeerView>.Empty },
+                ("retired by an earlier adoption", { Name: "B", Instance: >= 4 }) when state.ReadOnly is ReadOnlyReason.IncarnationRetired => state with
+                {
+                    Incarnations = new ValueList<KnownIncarnation>(state.Incarnations.Select(i => i.Site == state.Site && i.IsCurrent ? i with { AdoptionHlc = default(Hlc) } : i)),
+                },
+                _ => state,
+            },
+        },
+            "site-site", "Model sites differ after settling");
 }

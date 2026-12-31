@@ -86,6 +86,15 @@ public sealed class Ledger
     public const string BeforeGoingBackAtTheWritersSiteReported = "Ledger written before going back, held by an older instance of the writer's own site, reported by GoneBack";
 
     /// <summary>
+    /// Seeds 110,315 and 110,419 (I-10, K-4): a change its writer committed before it was put back, above the state put back to,
+    /// held by an older instance, where the parting lies below the log start: the site put back pruned past everything it wrote
+    /// since with its peer deregistered, so nothing is left to compare and no GoneBack is raised. "Below the log start it is pruned
+    /// history, which does not say that the site has gone back": the alert of an instance of the peer that received the change is
+    /// the notice, and what it alone holds is carried over by hand.
+    /// </summary>
+    public const string PartedBelowTheLogStartReported = "Ledger written before going back, held by an older instance, the parting below the log start, reported by PrunedHistory";
+
+    /// <summary>
     /// I-10 (decision 98; seeds 100,382, 101,200 and 101,468): a change of a stream of its writer's site, held only by older instances
     /// of the other site, which serve it to nobody: the newest instance of their own site never exchanges with them, and the newest
     /// instance of the writer's site asks an older instance of its peer nothing of that stream while it has received as much of it as
@@ -152,6 +161,18 @@ public sealed class Ledger
     /// </summary>
     private readonly HashSet<SiteRef> _writersRetiredUnregistered = [];
 
+    /// <summary>The sites each instance names in an active alert of pruned history, as read at the last judgement, of the instances that hold a change lost at a put back.</summary>
+    private readonly Dictionary<SiteRef, HashSet<SiteId>> _prunedNamedAt = [];
+
+    /// <summary>How far an instance pruned each stream while it held its peer deregistered, by age alone (K-4), since it was last put back.</summary>
+    private readonly Dictionary<(SiteRef Site, OriginStream Stream), long> _prunedDeregistered = [];
+
+    /// <summary>
+    /// I-10: an instance put back, with an instance of the other site that holds what it lost there: the two had an exchange that was answered
+    /// while the one put back still held a change, or its head, to compare with what the other had received, and it did not stop.
+    /// </summary>
+    private readonly HashSet<(SiteRef PutBack, SiteRef Holder)> _stopMissed = [];
+
     internal Ledger(WorldRun world) => _world = world;
 
     /// <summary>One change as its instance committed it.</summary>
@@ -200,6 +221,13 @@ public sealed class Ledger
     /// <summary>After an action: notes what it committed and what it moved, from its outcome and what the instances now show.</summary>
     internal async Task After(SimulationAction action, object? outcome)
     {
+        var before = Before([(action, outcome)]);
+        await Follow(action, outcome);
+        NoteAfter(before, [(action, outcome)]);
+    }
+
+    private async Task Follow(SimulationAction action, object? outcome)
+    {
         switch (action)
         {
             case DeliverForged forged when outcome is DeliveryReport report:
@@ -239,6 +267,11 @@ public sealed class Ledger
                 return;
             case PutBack put when _backups.TryGetValue(put.Backup, out var from):
                 {
+                    foreach (var key in _prunedDeregistered.Keys.Where(k => k.Site == put.Backup.Site).ToList())
+                    {
+                        _prunedDeregistered.Remove(key);
+                    }
+
                     var holding = HoldingOf(put.Backup.Site);
                     if (from.Own is { } stream && Highest(holding.Has, stream) > Highest(from.Has, stream))
                     {
@@ -271,7 +304,77 @@ public sealed class Ledger
     }
 
     /// <summary>After a race: both actions may have written and moved changes anywhere.</summary>
-    internal Task AfterRace() => LookAll();
+    internal async Task AfterRace(IReadOnlyList<(SimulationAction Action, object? Outcome)> raced)
+    {
+        var before = Before(raced);
+        await LookAll();
+        NoteAfter(before, raced);
+    }
+
+    /// <summary>
+    /// What the instances showed before an action, or the two of a race, as the notes of F (seeds 110,076, 110,315 and 110,419) need it: which instances put back had an answered exchange with a
+    /// holder of what they lost there while there was something to compare; which held their peer deregistered; and what each put back had recorded of its peer.
+    /// </summary>
+    private (List<(SiteRef PutBack, SiteRef Holder)> Compared, HashSet<SiteRef> Deregistered, Dictionary<SiteRef, ReplicationState> PutBack) Before(
+        IReadOnlyList<(SimulationAction Action, object? Outcome)> actions)
+    {
+        var compared = new List<(SiteRef, SiteRef)>();
+        foreach (var exchange in actions.SelectMany(a => a.Outcome switch { DeliveryReport one => [one], ValueList<DeliveryReport> several => several, _ => (IEnumerable<DeliveryReport>)[] })
+            .Where(e => e.Result == ExchangeResult.Completed))
+        {
+            compared.AddRange(new[] { (exchange.Puller, exchange.Responder), (exchange.Responder, exchange.Puller) }
+                .Where(p => _seen.TryGetValue(p.Item1, out var putBack) && _seen.TryGetValue(p.Item2, out var holder) && MustStop(p.Item1, putBack, p.Item2, holder)));
+        }
+
+        return (compared, [.. _seen.Where(s => HoldsItsPeerDeregistered(s.Value.Replication)).Select(s => s.Key)],
+            _lostAtPutBack.Values.Distinct().Where(_seen.ContainsKey).ToDictionary(s => s, s => _seen[s].Replication));
+    }
+
+    private void NoteAfter((List<(SiteRef PutBack, SiteRef Holder)> Compared, HashSet<SiteRef> Deregistered, Dictionary<SiteRef, ReplicationState> PutBack) before,
+        IReadOnlyList<(SimulationAction Action, object? Outcome)> actions)
+    {
+        // K-4: "a site that was put back and has its peer deregistered prunes by age alone". What it pruned with its peer registered it may prune only once acknowledged (K-1).
+        foreach (var (action, outcome) in actions)
+        {
+            if (action is RunJob { Site: var site } && outcome is JobReport { ChangesPruned: var pruned } && before.Deregistered.Contains(site) && HoldsItsPeerDeregistered(_seen[site].Replication))
+            {
+                foreach (var change in pruned.Where(c => _noted.ContainsKey(c.Id)))
+                {
+                    var key = (site, change.Coordinates.Stream);
+                    _prunedDeregistered[key] = Math.Max(_prunedDeregistered.GetValueOrDefault(key), change.Coordinates.Sequence.Value);
+                }
+            }
+        }
+
+        // The pulls a restore, a seed or an enabling makes of its own are not reported: the one put back shows that it answered one by what it then has of its peer.
+        foreach (var made in actions.Select(a => a.Outcome).OfType<RestoreReport>().Select(r => r.Instance))
+        {
+            foreach (var (putBack, was) in before.PutBack)
+            {
+                if (_seen.TryGetValue(made, out var holder) && _seen.TryGetValue(putBack, out var now) && !now.Replication.Peers.Equals(was.Peers)
+                    && MustStop(putBack, new Seen(was, now.Log), made, holder))
+                {
+                    before.Compared.Add((putBack, made));
+                }
+            }
+        }
+
+        _stopMissed.UnionWith(before.Compared.Where(c => _seen[c.PutBack].Replication.Mode is not (SiteMode.GoneBack or SiteMode.Stopped)));
+    }
+
+    private static bool HoldsItsPeerDeregistered(ReplicationState state) => state.Peers.Count > 0 && state.Peers.All(p => p.Status == PeerStatus.Deregistered);
+
+    /// <summary>
+    /// I-10: whether an exchange of the two shows that the one put back has gone back: the other holds a change it lost there of the stream it still writes under, and has received that stream
+    /// to a sequence at or above the log start, where the one put back holds another change, or has written less.
+    /// </summary>
+    private bool MustStop(SiteRef putBack, Seen shown, SiteRef holder, Seen other)
+    {
+        var own = new OriginStream(shown.Replication.Site, shown.Replication.CurrentIncarnation);
+        return putBack.Name != holder.Name
+            && _lostAtPutBack.Any(l => l.Value == putBack && _noted.TryGetValue(l.Key, out var lost) && lost.Envelope.Coordinates.Stream == own && HoldingOf(holder).Has.Contains(l.Key))
+            && other.Replication.Cursors.TryGetValue(own, out var to) && !BelowTheLog(shown, own, to.Received.Value);
+    }
 
     private Task LookAll() => Look([.. _world.Sim.Sites]);
 
@@ -357,6 +460,16 @@ public sealed class Ledger
             if ((await _world.Observe.Report(writer)).Alerts.Any(a => a.Kind == AlertKind.GoneBack))
             {
                 _goneBackAlerted.Add(writer);
+            }
+        }
+
+        _prunedNamedAt.Clear();
+        foreach (var (instance, holding) in _instances)
+        {
+            if (_lostAtPutBack.Any(l => l.Value.Name != instance.Name && holding.Has.Contains(l.Key)))
+            {
+                _prunedNamedAt[instance] = [.. (await _world.Observe.Report(instance)).Alerts
+                    .Where(a => a.IsActive && a.Kind == AlertKind.PrunedHistory && a.Origin is not null).Select(a => a.Origin!.Value)];
             }
         }
 
@@ -587,6 +700,9 @@ public sealed class Ledger
                 case Gone.BeforeGoingBackAtTheWritersSite:
                     coverage.Count(BeforeGoingBackAtTheWritersSiteReported);
                     break;
+                case Gone.PartedBelowTheLogStart:
+                    coverage.Count(PartedBelowTheLogStartReported);
+                    break;
                 case Gone.NotAsked:
                     coverage.Count(NotAskedReportedByGoneBack);
                     break;
@@ -655,6 +771,9 @@ public sealed class Ledger
         /// <summary>The same, where only older instances of the writer's own site answer, the instance judged past its sequence (seed 104,136).</summary>
         BeforeGoingBackAtTheWritersSite,
 
+        /// <summary>Written before going back, held only by older instances, the parting below the log start, as PrunedHistory reports.</summary>
+        PartedBelowTheLogStart,
+
         /// <summary>Held only by its writer, retired before it registered its peer, as SelfFenced reports (decision 101).</summary>
         RetiredUnregistered,
 
@@ -709,6 +828,7 @@ public sealed class Ledger
         var aboveTheFence = new List<SiteRef>();
         var heldBeforeGoingBack = new List<SiteRef>();
         var heldAtTheWritersSite = new List<SiteRef>();
+        var partedBelow = new List<SiteRef>();
         var notAsked = new List<SiteRef>();
         var retiredUnregistered = new List<SiteRef>();
         foreach (var (other, held) in _instances)
@@ -750,6 +870,13 @@ public sealed class Ledger
                 && _lostAtPutBack.TryGetValue(c.Id, out var writer) && writer == noted.Writer && _goneBackAlerted.Contains(writer))
             {
                 heldBeforeGoingBack.Add(other);
+                continue;
+            }
+
+            // Seeds 110,315 and 110,419 (I-10): the same, where the comparison that would show the going back has no row left to make.
+            if (other != noted.Writer && !newest.Contains(other) && PartedBelowTheLogStart(noted, site, replication))
+            {
+                partedBelow.Add(other);
                 continue;
             }
 
@@ -833,6 +960,11 @@ public sealed class Ledger
             return new Missed(Gone.BeforeGoingBack, heldBeforeGoingBack);
         }
 
+        if (partedBelow.Count > 0)
+        {
+            return new Missed(Gone.PartedBelowTheLogStart, partedBelow);
+        }
+
         if (notAsked.Count > 0)
         {
             return new Missed(Gone.NotAsked, notAsked);
@@ -854,6 +986,43 @@ public sealed class Ledger
         }
 
         return new Missed(Gone.Lost, []);
+    }
+
+    /// <summary>
+    /// Seeds 110,315 and 110,419 (I-10): whether the change was lost at a put back of its writer, the instance judged has received
+    /// its stream past its sequence, and an instance of the other site that received the change shows an
+    /// active alert of pruned history naming the writer's site, having received the stream to less than the instance judged has, below everything the writer's log still keeps: "a
+    /// side that has received a stream only to below the other's log start lacks changes that were pruned, and the alert of pruned
+    /// history shows that. It does not show whether the two histories had parted as well". Then no exchange owes it: "what it alone holds is
+    /// looked for, and carried over by hand". Two more are asked: the writer pruned past that position while it held its peer deregistered, by
+    /// age alone (K-4), and not past what a registered peer had acknowledged (K-1); and it had no answered exchange with that instance before,
+    /// while the two could still be compared, which should have stopped it. Without all of it the change stays owed.
+    /// </summary>
+    private bool PartedBelowTheLogStart(Noted noted, SiteRef site, ReplicationState judged)
+    {
+        // Of the stream the instance judged writes under it keeps no cursor: what it has written there since stands for it.
+        var at = noted.Envelope.Coordinates;
+        var past = at.Stream == new OriginStream(judged.Site, judged.CurrentIncarnation) ? Highest(HoldingOf(site).Has, at.Stream)
+            : judged.Cursors.TryGetValue(at.Stream, out var cursor) ? cursor.Received.Value : 0;
+        return _lostAtPutBack.TryGetValue(noted.Envelope.Id, out var putBack) && putBack == noted.Writer
+            && past >= at.Sequence.Value
+            && _prunedNamedAt.Any(kv => kv.Key.Name != noted.Writer.Name && kv.Value.Contains(at.Origin)
+                && _instances[kv.Key].Has.Contains(noted.Envelope.Id)
+                && _seen.TryGetValue(kv.Key, out var told) && told.Replication.Cursors.TryGetValue(at.Stream, out var to) && to.Received.Value < past
+                && _seen.TryGetValue(noted.Writer, out var writer) && BelowTheLog(writer, at.Stream, to.Received.Value)
+                && _prunedDeregistered.GetValueOrDefault((noted.Writer, at.Stream)) > to.Received.Value
+                && !_stopMissed.Contains((noted.Writer, kv.Key)));
+    }
+
+    /// <summary>
+    /// Whether the instance keeps nothing to compare at the position: its lowest row of the stream lies more than one above it, since the log start just below that row names the change there (K-1).
+    /// Where it keeps a row, GoneBack is the notice, and the alert of pruned history is none (seed 100,403).
+    /// Where it holds no row of the stream, its log start says it.
+    /// </summary>
+    private static bool BelowTheLog(Seen seen, OriginStream stream, long position)
+    {
+        var start = seen.Replication.LogStarts.TryGetValue(stream, out var kept) ? kept.Sequence.Value : 0;
+        return (seen.Log?.Changes ?? ValueList<StoredChange>.Empty).Where(r => r.Envelope.Coordinates.Stream == stream).Select(r => r.Envelope.Coordinates.Sequence.Value).DefaultIfEmpty(start + 1).Min() > position + 1;
     }
 
     /// <summary>
