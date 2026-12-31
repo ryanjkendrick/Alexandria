@@ -90,7 +90,6 @@ public sealed class EntryPoints
                 Comparisons = comparisons,
                 StopAtFirst = mode == "fault",
                 Trace = Text("ALEXANDRIA_FUZZ_TRACE") == "1",
-                Excuses = FixedSeedRuns.ExcusesOf(name),
                 Watch = named is not null && name is not null ? FixedSeedRuns.WatchOf(name) : null,
             });
             foreach (var (step, facts) in report.Facts.OrderBy(f => f.Key))
@@ -177,9 +176,9 @@ public sealed class EntryPoints
                     // The reducer's budget, 20 minutes unless ALEXANDRIA_FUZZ_REDUCE_MINUTES says less or more: when it runs out
                     // the smallest history found so far is written.
                     var minutes = Number("ALEXANDRIA_FUZZ_REDUCE_MINUTES") ?? 20;
-                    var reduced = await Reducer.Reduce(failed, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = FixedSeedRuns.ExcusesOf(failedName) }, TimeSpan.FromMinutes(minutes));
+                    var reduced = await Reducer.Reduce(failed, new OracleOptions { Comparisons = comparisons, StopAtFirst = true }, TimeSpan.FromMinutes(minutes));
                     await File.WriteAllTextAsync(Path.Combine(output, "reduced-history.json"), reduced.History.ToJson(), TestContext.Current.CancellationToken);
-                    await File.WriteAllTextAsync(Path.Combine(output, "reduced-test.cs"), Reducer.AsTest(reduced, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = FixedSeedRuns.ExcusesOf(failedName) }), TestContext.Current.CancellationToken);
+                    await File.WriteAllTextAsync(Path.Combine(output, "reduced-test.cs"), Reducer.AsTest(reduced, new OracleOptions { Comparisons = comparisons, StopAtFirst = true }), TestContext.Current.CancellationToken);
                 }
             }
         }

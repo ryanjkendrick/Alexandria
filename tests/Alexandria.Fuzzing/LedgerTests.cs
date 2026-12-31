@@ -596,7 +596,7 @@ public sealed class LedgerTests(ITestOutputHelper output)
     [Fact]
     public async Task A_change_written_before_going_back_held_only_by_an_older_instance_is_named_so_only_where_GoneBack_reports_it()
     {
-        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s100403-written-before-going-back-seeded").History;
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "s100403-written-before-going-back-and-two-after").History;
         var plain = await Oracle.Run(history, new OracleOptions { Comparisons = Comparisons.Ledger });
         output.WriteLine(plain.Summary());
         Assert.False(plain.Failed, plain.Summary());
