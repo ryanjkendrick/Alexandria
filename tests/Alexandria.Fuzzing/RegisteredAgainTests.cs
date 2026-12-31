@@ -243,6 +243,16 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// What the product showed at a watched step. A step leaves nothing only where the history ended at it or before it: an action threw, a race stalled, or no schedule of the model gave the product's race.
+    /// Each of these is a finding, and the test then fails with what the run found.
+    /// </summary>
+    private static string ShownByTheProduct(RunReport run, int step, int seed)
+    {
+        Assert.True(run.Facts.TryGetValue(step, out var shown), $"seed {seed}: step {step} showed nothing, since the history ended before its facts are taken. {run.Summary()}");
+        return shown[0];
+    }
+
+    /// <summary>
     /// A race runs in either order, whichever it is written in. B, whose pull runs beside its registration again at A, is refused or has acknowledged A's 7 changes of its start; so once A has
     /// deregistered it once more and pruned all it wrote, the number is 10 (the 7, the two deregistrations and the registration between them) or 3.
     /// </summary>
@@ -273,8 +283,9 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
                     [5] = (_, result) => Task.FromResult(new[] { ((RaceOutcome)result.Outcome!).Runs[0].First, ((RaceOutcome)result.Outcome).Runs[0].Second }.OfType<DeliveryReport>().Single().Result.ToString()),
                 },
             });
-            var answered = run.Facts[5][0] == "product: Completed";
-            output.WriteLine($"seed {seed}, {run.Facts[5][0]}, {string.Join(", ", run.RegisteredPastPruned)}");
+            var fact = ShownByTheProduct(run, 5, seed);
+            var answered = fact == "product: Completed";
+            output.WriteLine($"seed {seed}, {fact}, {string.Join(", ", run.RegisteredPastPruned)}");
             Assert.False(run.Failed, run.Summary());
             Assert.Null(run.CrossStopped);
             Assert.Equal([answered ? 3L : 10L], run.RegisteredPastPruned.Select(r => r.Counted));
@@ -317,9 +328,10 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
                     [11] = (_, result) => Task.FromResult(((DeliveryReport)((RaceOutcome)result.Outcome!).Runs[0].First!).Result.ToString()),
                 },
             });
-            output.WriteLine($"seed {seed}, {run.Facts[11][0]}, {string.Join(", ", run.RegisteredPastPruned)}");
+            var fact = ShownByTheProduct(run, 11, seed);
+            output.WriteLine($"seed {seed}, {fact}, {string.Join(", ", run.RegisteredPastPruned)}");
             Assert.False(run.Failed, run.Summary());
-            seen.Add((run.Facts[11][0], Assert.Single(run.RegisteredPastPruned).Counted));
+            seen.Add((fact, Assert.Single(run.RegisteredPastPruned).Counted));
         }
 
         Assert.Contains(("product: RefusedDeregistered", 2L), seen);
@@ -356,10 +368,11 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
                     [11] = Facts.Outcome("A"),
                 },
             });
-            output.WriteLine($"seed {seed}: {run.Facts[10][0]}; {run.Facts[11][0]}");
+            var (counted, registered) = (ShownByTheProduct(run, 10, seed), ShownByTheProduct(run, 11, seed));
+            output.WriteLine($"seed {seed}: {counted}; {registered}");
             Assert.False(run.Failed, run.Summary());
-            Assert.Equal(run.Facts[10][0] == "product: 1" ? "product: refused Unacknowledged (1 purged), nothing logged" : "product: committed: PeerChanged", run.Facts[11][0]);
-            seen.Add(run.Facts[10][0]);
+            Assert.Equal(counted == "product: 1" ? "product: refused Unacknowledged (1 purged), nothing logged" : "product: committed: PeerChanged", registered);
+            seen.Add(counted);
         }
 
         Assert.Equal(["product: 0", "product: 1"], seen.Order(StringComparer.Ordinal));

@@ -70,10 +70,17 @@ public sealed class WorldRun : IAsyncDisposable
         ? SiteBuild.Current
         : SiteBuild.Current with { RemovalVersions = new ValueMap<EntityKind, RemovalVersion>(HighestRemovalVersions) };
 
+    /// <summary>
+    /// How long one turn of a race may take before the engine fails the race as stalled. It decides only whether a race fails, never what happens in it. A turn takes some milliseconds, so the engine's 10 s
+    /// are enough for a turn that runs; they are not where the machine holds the whole process for longer, and the history then ends at the race with a finding about the machine. So it is the bound the
+    /// engine gives a race on two threads. A race that does stall, where an action waits for what the other holds, is still found, that much later.
+    /// </summary>
+    internal static readonly TimeSpan RaceTurnBound = SimulationEngine.DefaultThreadedRaceWatchdog;
+
     public static ISimulationFactory FactoryFor(Implementation implementation) => implementation switch
     {
-        Implementation.Product => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider()),
-        _ => new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()),
+        Implementation.Product => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider(), RaceTurnBound),
+        _ => new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider(), RaceTurnBound),
     };
 
     public static WorldSpec SpecFor(History history)

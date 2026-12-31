@@ -2558,6 +2558,8 @@ model's `PullEverything` answered "completed" whatever became of that request, a
 The hosted survey found 586 clean. In seven seeds the sides differ: five meet a rule that is ruled and not yet built, one is a fault of the product, and one is the model's. In the other seven both sides are alike and right, and the
 harness misjudged them in four ways. Those are corrected, each with a history in the fixed set that gave the finding on both sides before. Nothing is allowed for in the seven that differ: they show until the sides are mended.
 
+*Since then* the model is mended for group C (seed 110,502). The hosted survey at the head that holds the mend shows six seeds: 594 are clean and compared to the end, and 110,240 and the five of group A differ at the steps below.
+
 | Seed | Step | Group | Whose fault | The rule | What is to be done |
 |---|---|---|---|---|---|
 | 110,286 | 83 | A | not yet built, part B (decision 157) | K-4, I-7, D-10 (C-200) | both sides: open over what waits |
@@ -2566,7 +2568,7 @@ harness misjudged them in four ways. Those are corrected, each with a history in
 | 110,376 | 162 | A | the same | the same | the same |
 | 110,450 | 126 | A | the same | the same | the same |
 | 110,240 | 105 | B | the product's | G-7, decision 78 | the product: an entry leaves the queue for the vectors it asked for only |
-| 110,502 | 180 | C | the model's | I-6, decisions 49 and 146 | the model: an isolated restore keeps no giver of a mark |
+| 110,502 | 180 | C | the model's | I-6, decisions 49 and 146 | mended since: an isolated restore keeps no giver of a mark |
 | 110,343 | 91 | D | the harness's, the invariant of I-10 | I-10 | corrected |
 | 110,230 | 251 | E | the harness's, an excuse | D-10, K-1, I-7 | corrected |
 | 110,315 | 135 | F | the harness's, the ledger | I-10, K-1, K-4 | corrected |
@@ -2629,6 +2631,11 @@ What can be hidden: an adoption that both sides stamped too low, or rows that bo
 
 *Runs, on SQLite.* With the narrowed conditions: the fourteen seeds with every comparison, of which the seven alike are clean and compared to the end, and the other seven still differ at the steps above and show nothing else; the first 12 seeds of the known range 107,801, clean and compared to the end; and the whole fuzzing project, which passes. The new history of seed 110,230 raised two
 ceilings: its restore stays replaying by lost history, and alone holds the two changes it wrote as it adopted. The rest of both ranges and the seeded faults were not run again.
+
+**A race's turn and the wall clock.** `The_purges_beside_a_deregistration_are_counted_from_it` failed once on a hosted Windows runner: at its eighth seed the race left no fact, and the test read one. A race leaves none only where the history ends at it with a finding: an action threw, a turn took longer than the engine's bound of 10 s, or no schedule of the
+model gave the product's race. The runner's finding was not printed, so which it was is inferred. The product's schedule and outcome at the eighth seed are those of the second, which had passed in the same process, and 208 runs of these histories held to one or two processors found nothing, their longest turn 0.2 s. That leaves something outside the history, and the bound is what reads the wall
+clock there. One turn held for 12 s in a scratch copy gave the runner's failure line by line. The bound is now the 60 s that the engine gives a race on two threads (`WorldRun.RaceTurnBound`): it decides only whether a race fails, never what happens in it, and a race that does stall is found that much later. With it the same hold passes. The three tests that read a race's facts now fail with what the run
+found where there are none, which a hold of 63 s showed.
 
 ## Decision 122, part A, step 2: both sides have it
 
