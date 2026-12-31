@@ -437,8 +437,8 @@ as usual, but nobody at the peer sees its new changes until the peer's time has 
 bound, when the next exchange applies them. Where that is soon, wait. Where it is not, first see
 that the site's clock is right, and then run `alexandria replication accept-skew --origin <site>` at
 the peer, once it has deferred something (rule T-6). That carries the peer's own stamps ahead as
-well, until the wall clock has passed them. A peer that has accepted the changes of the earlier
-restore in this way defers nothing on this account.
+well, until the wall clock has passed them. A peer that has already accepted in this way what the
+site wrote under that later adoption defers nothing on this account.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of
