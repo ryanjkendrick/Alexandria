@@ -268,8 +268,8 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// K-4: the number of pruned changes a registration again gives is the harness's own. Where a history states another, both the harness says so, for each side, and the side that
-    /// keeps the rule refuses it: a wrong count on either side is a difference in the same way.
+    /// K-4: the number of pruned changes a registration again gives is the harness's own. Where a history states another, the harness says so for each side, and both sides
+    /// refuse it.
     /// </summary>
     [Theory]
     [InlineData(4)]
@@ -284,7 +284,7 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
             Assert.Contains(run.Findings, f => f.Comparison == "invariant" && f.Signature.StartsWith(side + " a registration again states another number", StringComparison.Ordinal));
         }
 
-        // The product takes any number yet; from then on both sides refuse, and do not differ. Taken out by: decision 122, part A, step 2 (this assertion).
-        Assert.Contains(run.Findings, f => f.Comparison == "product-model" && f.Step == 15 && f.Signature.StartsWith("outcome differs at", StringComparison.Ordinal));
+        // Both sides refuse it, so they do not differ.
+        Assert.DoesNotContain(run.Findings, f => f.Comparison == "product-model");
     }
 }

@@ -2302,8 +2302,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ]) { Unregistered = true }),
         // I-10, K-1: A has pruned every row it held (A's 10 changes and B's 3) when it exports the seed B is built from; A is then put back to its state from just before that pruning and holds
         // the rows again. The changes are the same, so nothing is concluded and both pulls complete. The seed names the change at each starting cursor from A's log start (C-158, decision 122): B
-        // has them as its log starts, and they are those of A's rows. The product keeps no log start yet, so its seed names none, which is evidence of nothing: this is where seeded fault I19-I10 is found.
-        // Taken out by: decision 122, part A, step 2: one text for both sides then, and the fault is found here no longer.
+        // has them as its log starts, and they are those of A's rows.
         ("i10-no-identifier", new History(7010UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -2579,8 +2578,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // convergence point B#1 shows A that it has gone back and A is replaced by a seed from B#2, which gives the new A no row of the
         // lost stream. A's GoneBack is the notice that the audit event is held by B#1 alone: the ledger names it so. The seed's starting
         // cursor of that stream stands at the sequence B#1 holds the audit event at, and names B#2's change there, which is the new A's
-        // log start (K-1): B#1 shows it another, so the alert of a parted stream is raised (I-10, C-140). The product keeps no log
-        // start yet and raises none. Taken out by: decision 122, part A, step 2.
+        // log start (K-1): B#1 shows it another, so the alert of a parted stream is raised (I-10, C-140).
         ("s100403-written-before-going-back-seeded", new History(100403UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
@@ -4974,6 +4972,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(17, "b2", true, false, true, true, null),
             new ConvergeStep(18),
         ])),
+        // C-195 (I-10, K-1), seed 105,422 reduced: a site with no peer registered, put back, writes another change at the sequence its peer was seeded to, and prunes it before the first exchange. K-4
+        // asks nothing at a first registration, so the log start alone shows it: at the convergence point A finds another change there than B names, stops as gone back, and is replaced. Before
+        // decision 122 the two histories were joined in silence.
+        ("s105422-two-histories-joined-past-a-pruned-stream", new History(105422UL, true,
+        [
+            new TakeBackupStep(17, "A", "b17"),
+            new CreateLabelStep(18, "A", "l18", "after 18"),
+            new ExportSeedStep(19, "A", "e19"),
+            new SeedSiteStep(20, "e19", "B", false, null),
+            new PutBackStep(21, "b17"),
+            new CreatePrincipalStep(40, "A", "u40", "LocalGroup", "Sam", null),
+            new ClockChangeStep(51, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(59, "A", SiteJob.ChangeLogPruning),
+            new ConvergeStep(61),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -5260,29 +5273,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         public (int Step, Func<WorldRun, StepResult, Task<string>> Fact, string Wanted)[] Facts { get; init; } = [];
 
-        /// <summary>Where the model is ahead of the product in this history: the facts that are the model's own, and the difference it may show.</summary>
-        public ModelAhead? Ahead { get; init; }
-
         /// <summary>The registrations again past pruned changes the history makes (K-4, decisions 122 and 152): each step's, with the number to acknowledge, a convergence point's own among them.</summary>
         public (int Step, long Number)[] PastPruned { get; init; } = [];
-
-        /// <summary>What the model shows at the step: its own fact where it is ahead there, or else the one both show.</summary>
-        public string OfTheModel(int step, string wanted) => Ahead?.Facts.Where(f => f.Step == step).Select(f => f.Wanted).FirstOrDefault() ?? wanted;
     }
-
-    /// <summary>
-    /// A history in which the model already does what decision 122, part A, asks and the product does not yet: the case it waits for, the model's facts where they are not the
-    /// product's, and the one difference that is excused in this history and in no other, where it shows one. The record goes with its last use.
-    /// Taken out by: decision 122, part A, step 2.
-    /// </summary>
-    public sealed record ModelAhead(string Case, params (int Step, string Wanted)[] Facts)
-    {
-        public KnownDisagreement? Excuse { get; init; }
-    }
-
-    /// <summary>The excuses a run of the fixed history has: those that stand for every run, and its own where the model is ahead in it.</summary>
-    public static IReadOnlyList<KnownDisagreement> ExcusesOf(string? name) =>
-        name is not null && Expected.GetValueOrDefault(name)?.Ahead?.Excuse is { } own ? [.. KnownDisagreements.All, own] : KnownDisagreements.All;
 
     public static readonly Dictionary<string, Expectation> Expected = new(StringComparer.Ordinal)
     {
@@ -5656,12 +5649,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["i10-no-identifier"] = new(13, 0)
         {
-            // Taken out by: decision 122, part A, step 2.
-            Ahead = new("C-158: a seed of a pruned head names the change there, from the exporter's log start (I-10, K-1)",
-                (9, "restore Open; log start of A at 10 naming a change no instance holds, of B at 3 naming a change no instance holds"),
-                (11, "pull Completed: ; A Open, B Stopped, B#2 Open; log start of A at 10 naming that of A, of B at 3 naming that of A; no log start")),
-            Facts = [(7, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 13 pruned, 0 collected, 0 vectors removed, 0 queued"), (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.LogStarts("B")), "restore Open; no log start"),
-                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.LogStarts("B"), Fuzzing.Facts.LogStarts("A")), "pull Completed: ; A Open, B Stopped, B#2 Open; no log start; no log start"),
+            Facts = [(7, Fuzzing.Facts.Outcome("A"), "job ChangeLogPruning: 0 purged, 13 pruned, 0 collected, 0 vectors removed, 0 queued"), (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.LogStarts("B")), "restore Open; log start of A at 10 naming a change no instance holds, of B at 3 naming a change no instance holds"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.LogStarts("B"), Fuzzing.Facts.LogStarts("A")), "pull Completed: ; A Open, B Stopped, B#2 Open; log start of A at 10 naming that of A, of B at 3 naming that of A; no log start"),
                 (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; A Open, B Stopped, B#2 Open")],
         },
         ["c136-older-peer-instance"] = new(17, 0)
@@ -5715,18 +5704,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Ledger.BeforeGoingBackReported],
             Facts = [(117, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.AlertsNaming("B#1"), Fuzzing.Facts.LogStarts("A")),
-                "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert; no alert; alerts PrunedHistory naming A, SelfFenced naming none; no log start")],
-            // Taken out by: decision 122, part A, step 2.
-            Ahead = new("C-140 by the log start of the instance seeded in the lost one's place (I-10, K-1)",
-                (117, "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; alerts StreamParted naming B; no alert; alerts PrunedHistory naming A, SelfFenced naming none; log start of A at 9 naming not that of B and that of B#2, of B at 3 naming that of B and that of B#2, of B#2 at 2 naming that of B#2"))
-            {
-                Excuse = new("D122A-s100403-stream-parted-at-a-log-start", _ => null, _ => null)
-                {
-                    WhereProduct = lines => lines is ["Report.Alerts = []"],
-                    ProductAlone = line => line == "Report.Alerts = []",
-                    ModelAlone = line => line == "Report.Alerts[] = Alert{Changes=[], Figure=null, IsActive=true, Kind=StreamParted, Origin=siteB, Position=siteA/#1#9, Subjects=[]}",
-                },
-            },
+                "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; alerts StreamParted naming B; no alert; alerts PrunedHistory naming A, SelfFenced naming none; log start of A at 9 naming not that of B and that of B#2, of B at 3 naming that of B and that of B#2, of B#2 at 2 naming that of B#2")],
         },
         ["i7-older-instance-shows-the-peers-own-stream-pruned"] = new(14, 0)
         {
@@ -6611,6 +6589,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Counters = ["Exchange RefusedDeregistered", "Exchange Unreachable", "Mode OpenIsolated", "Refusal Purged", "Restore mode isolated, through, beside",
                 "X-2 local write refused as purged"],
         },
+        ["s105422-two-histories-joined-past-a-pruned-stream"] = new(9, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(61, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A#1")), "A Stopped, A#2 Open, B Stopped, B#2 Open; alerts GoneBack naming B")],
+        },
     };
 
     /// <summary>
@@ -6677,7 +6660,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     {
         var clock = Stopwatch.StartNew();
         var runs = Seeds.Select(seed => (Func<Task<RunReport>>)(() => Oracle.Run(Generator.Draw(seed, Weights))))
-            .Concat(Histories.Select(h => (Func<Task<RunReport>>)(() => Oracle.Run(h.History, new OracleOptions { Watch = WatchOf(h.Name), Excuses = ExcusesOf(h.Name) }))))
+            .Concat(Histories.Select(h => (Func<Task<RunReport>>)(() => Oracle.Run(h.History, new OracleOptions { Watch = WatchOf(h.Name) }))))
             .ToArray();
         var reports = new RunReport[runs.Length];
         var next = -1;
@@ -6772,13 +6755,6 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
             }
         }
 
-        if (expected.Ahead is { } ahead)
-        {
-            output.WriteLine("the model is ahead: " + ahead.Case);
-            Assert.All(ahead.Facts, f => Assert.Contains(expected.Facts, e => e.Step == f.Step && e.Wanted != f.Wanted));
-            Assert.True(ahead.Excuse is null || report.Excused.ContainsKey(ahead.Excuse.Name), $"{name} no longer shows the difference excused in it: take the excuse out");
-        }
-
         Assert.Equal((expected.Performed, expected.Skipped), (report.StepsPerformed, report.StepsSkipped));
         foreach (var counter in expected.Counters)
         {
@@ -6787,7 +6763,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
 
         foreach (var (step, wanted, got) in facts)
         {
-            Assert.Equal(["product: " + wanted, "model: " + expected.OfTheModel(step, wanted)], got);
+            Assert.Equal(["product: " + wanted, "model: " + wanted], got);
         }
 
         // K-4 (decisions 122 and 152): the numbers a registration again acknowledged. A step states its number itself, so that a wrong count of the harness is told from it.

@@ -445,9 +445,8 @@ public sealed class WorldRun : IAsyncDisposable
         await RegisteredAgain.After(action, result);
         await NoteAcknowledgementOfAnIsolatedLoad(action, result);
 
-        // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none. A refusal changes nothing, so the count is still that of the request. Held of the
-        // model alone, since the product gives none yet; from then on of both. Taken out by: decision 122, part A, step 2 (the condition on the model).
-        if (Implementation == Implementation.Model && action is ConfigurePeer { Action: PeerAction.Register } asked
+        // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none. A refusal changes nothing, so the count is still that of the request.
+        if (action is ConfigurePeer { Action: PeerAction.Register } asked
             && result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged } refused }
             && await RegisteredAgain.Pruned(asked.Site) is var due && (refused.PrunedChanges ?? 0) != due)
         {
@@ -1137,16 +1136,11 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>
     /// K-4: "It is refused until the operator acknowledges that number". A site that counted none would take any number, so a right one given at once would hide it: the same request is made first
     /// without the number, and its refusal has to give the harness's count. A refusal of another kind comes before this one, and says nothing of it. The refused request changes nothing, which the
-    /// comparison holds. It is not a step's: neither the ledger nor what the harness keeps of the world hears of it. Asked of the model alone, since the product has no such rule yet;
-    /// from then on of both. Taken out by: decision 122, part A, step 2 (the condition on the model).
+    /// comparison holds. It is not a step's: neither the ledger nor what the harness keeps of the world hears of it. It is asked of both sides, and is not
+    /// made idle by the comparison: a side without the rule, or both, would take the right number and register, and nothing else would differ.
     /// </summary>
     private async Task<string?> AskedForNothing(ConfigurePeer register, long counted)
     {
-        if (Implementation != Implementation.Model)
-        {
-            return null;
-        }
-
         var refusal = (await Sim.Act(register with { AcknowledgedPrunedChanges = null })).Refusal;
         return refusal is null ? string.Create(CultureInfo.InvariantCulture, $"registered, where {counted} are counted")
             : refusal.Kind == RefusalKind.Unacknowledged && refusal.PrunedChanges != counted
