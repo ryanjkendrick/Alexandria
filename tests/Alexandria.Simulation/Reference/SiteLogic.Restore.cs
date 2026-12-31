@@ -678,10 +678,19 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
         }
 
-        if (peer is null && LeftWithNoPeer())
+        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
+        {
+            return StopGoneBackAfterAdoption(peer.Peer);
+        }
+
+        if (Store.RestorePeer is { } called && HasDeregistered(called))
         {
             // K-4, decision 48: the enabling asks nothing of a peer its loaded rows hold deregistered, and a site so left with no peer restores as a site with no peer does:
             // no mark is asked for or pending, what the loaded rows hold of each stream is its mark, reached at once, and the replay and the opening follow as at a restore.
+            // Decision 155: one that finds the peer deregistered only now "goes on as one that began after the deregistration, ... whatever became of its call: refused, not
+            // answered, or answered by any instance of the peer. It takes nothing from an answer, no mark and no word on incarnations": the answer is set aside whole, once the
+            // comparison above is made. A site that holds no row for the peer has deregistered nobody, and registers it at the answer below.
             Store.EnableRefusedAsPruned = false;
             Store.Mode = SiteMode.Maintenance;
             Store.IsolatedRestore = false;
@@ -695,12 +704,6 @@ internal sealed partial class SiteLogic
         if (peer is null)
         {
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
-        }
-
-        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
-        if (ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
-        {
-            return StopGoneBackAfterAdoption(peer.Peer);
         }
 
         if (KnownAsOlder(peer.Peer, peer.By, peer.Entries))
