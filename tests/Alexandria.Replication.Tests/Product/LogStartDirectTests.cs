@@ -76,6 +76,38 @@ public sealed class LogStartDirectTests
         await AssertGoneBackBy(w.A, word);
     }
 
+    // I-10 (decision 104): asked for a stream of its own site that it does not write under, by an instance that is not the peer's current
+    // one as it knows it, the responder concludes nothing of itself; it "serves nothing of the stream and says that it holds another
+    // change there". One it knows to be an older instance has shown that the stream has parted, and the alert names it (decision 98).
+    // Catches: that second comparison made on the rows alone: the puller is answered with nothing and never told why.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_responder_says_that_it_holds_another_change_at_its_log_start_to_an_instance_that_is_not_the_peers_current_one(bool named)
+    {
+        await using var w = await World.Create(Word.TheOneAtTheLogStart);
+        await using var restored = await w.A.Backup();
+        await restored.Site.RestoreBackup(Options(rejoin: true), w.ToB, Cancel);
+        await restored.PullFrom(w.B);
+        AssertSetup((await restored.Site.CompleteRestore(w.ToB, Cancel)).Phase == RestorePhase.Open, "the restore to open");
+        var start = (await restored.Read(r => r.LogStart(w.Stream, Cancel)))!;
+        AssertSetup((await restored.Read(r => r.Cursor(w.Stream, Cancel)))!.ReceivedSequence == start.Sequence, "the retired stream to be pruned to its head");
+        var request = new ChangesRequest(w.B.Clock.GetUtcNow(), w.Stream, start.Sequence, new Sequence(long.MaxValue), 100)
+        {
+            AfterChangeId = AnotherChange,
+            Reporter = named ? new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f0002")) : null,
+        };
+
+        var answer = Assert.IsType<ChangesAnswer>(ReplicationMessage.FromBytes((await restored.Site.Respond(DirectSite.SiteB, request.ToBytes(), Cancel))!));
+
+        Assert.Equal((0, true, (await restored.Read(r => r.Counter(Cancel)))!.Incarnation), (answer.Changes.Count, answer.HoldsAnother, answer.Reporter));
+        Assert.False((await StateOf(restored)).GoneBack);
+        Assert.Equal(named, (await restored.Site.ObserveReport(Cancel)).Alerts.Any(x => x.Kind == SiteAlertKind.StreamParted));
+        var same = Assert.IsType<ChangesAnswer>(
+            ReplicationMessage.FromBytes((await restored.Site.Respond(DirectSite.SiteB, (request with { AfterChangeId = start.ChangeId }).ToBytes(), Cancel))!));
+        Assert.False(same.HoldsAnother);
+    }
+
     [Theory]
     [MemberData(nameof(Words))]
     public async Task A_load_compares_the_answer_to_its_call_with_its_log_start(Word word)
@@ -278,6 +310,56 @@ public sealed class LogStartDirectTests
         Assert.Equal(
             seed.StartingCursors.Where(c => c.Sequence > Sequence.Zero).Select(c => (c.Stream, c.Sequence, c.ChangeId)).OrderBy(c => c.Stream),
             (await seeded.Read(r => r.LogStarts(Cancel))).Select(s => (s.Stream, s.Sequence, s.ChangeId)));
+    }
+
+    // "The cursor names what was received there" (D-5): "a change rejected because its coordinates are held under another identifier is
+    // recorded as rejected, and the cursor may pass it". A faulty peer has brought A another change at B's next sequence, so that B's
+    // own is turned away, and A's row there, or its log start once that row is pruned, is not the change A has received of B.
+    // Catches: a seed that names the row or the log start at a cursor which names another change itself: B, which wrote that one, is told
+    // that its log has parted from A's, and no seed of A's ever opens.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_seed_names_the_change_its_exporter_received_where_a_forged_one_holds_the_row(bool pruned)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        (await b.Site.CreateProject(admin, "genuine", "Genuine", Cancel)).AssertCommitted();
+        var counter = (await b.Read(r => r.Counter(Cancel)))!;
+        var stream = counter.Stream!.Value;
+        var at = new Coordinates(stream.Site, stream.Incarnation, counter.Head);
+        var genuine = (await b.Read(r => r.ChangeAt(at, Cancel)))!;
+        var next = (await a.Read(r => r.Cursor(stream, Cancel)))!.ReceivedSequence.Value + 1;
+        AssertSetup(next == counter.Head.Value, "B to have written one change that A lacks");
+        await a.Store.Transactions.Run(
+            new Rewrite(writer =>
+            {
+                writer.AddChange(genuine with { Id = AnotherChange });
+                return Task.CompletedTask;
+            }),
+            Cancel);
+        await Settle(a, b);
+        AssertSetup((await a.Read(r => r.Rejection(genuine.Id, Cancel)))?.Reason == RejectionReason.CoordinatesReused, "A to turn B's own change away");
+        if (pruned)
+        {
+            Advance(PastTheAge, a, b);
+            await Settle(a, b);
+            await a.Site.PruneChangeLog(Cancel);
+            AssertSetup((await a.Read(r => r.LogStart(stream, Cancel))) is { } start && (start.Sequence, start.ChangeId) == (counter.Head, AnotherChange), "A's log to start at the forged change");
+        }
+
+        AssertSetup((await a.Read(r => r.ChangeAt(at, Cancel)))?.Id == (pruned ? null : AnotherChange), "the forged change to hold the row, or none once it is pruned");
+
+        var export = (await a.Site.ExportSeed(Cancel)).Seed!;
+
+        var cursor = Assert.Single(SeedDocument.FromBytes(export).StartingCursors, c => c.Stream == stream);
+        Assert.Equal((counter.Head, (ChangeId?)genuine.Id), (cursor.Sequence, cursor.ChangeId));
+        await using var seeded = await b.NewInstance();
+        var loaded = await seeded.Site.LoadSeed(export, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        Assert.Equal((false, null), (loaded.GoneBack, loaded.Refusal));
+        Assert.Equal(RestorePhase.Open, (await seeded.Site.CompleteRestore(Cancel)).Phase);
     }
 
     // The restore keeps a cursor for the stream it retires, which names the change to the peer where the restore asks for more of it.
