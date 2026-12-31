@@ -206,6 +206,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int SeededAgainWithoutCurrent { get; set; }
 
+    /// <summary>Of those, the sites whose restore was repeated at this convergence point and retired in its turn (seed 110,227).</summary>
+    public int SeededAfterARestoreRetiredAgain { get; set; }
+
     public int GoneBackBehindARetiredReplaced { get; set; }
 
     /// <summary>Seed 105,382: the same for an instance put back to before the site's current incarnation; counted and cleared alike.</summary>
@@ -550,6 +553,9 @@ public sealed class WorldRun : IAsyncDisposable
 
         return false;
     }
+
+    /// <summary>The instances that were ever put back in place.</summary>
+    public IReadOnlySet<SiteRef> PutBackInstances => _putBack;
 
     /// <summary>The number of purges the instance last gave in refusing to register the peer again (K-4), if it gave one.</summary>
     public long? PurgesShown(SiteRef site, string peer) => _purgesShown.TryGetValue((site, peer), out var n) ? n : null;

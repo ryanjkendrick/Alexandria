@@ -159,6 +159,12 @@ public static class Floors
         [Oracle.GoneBackBeforeTheCurrentReplacedKey] = 1,
         [Ledger.RetiredWhereNoPeerAnswers] = 1,
         [Oracle.RebootedAtTheTrueTimeKey] = 1,
+        // The survey of 110,001 to 110,600: seed 110,343 (I-10), an instance gone back by the stream of another one that was put back; seed 110,315, a
+        // parting below the log start, reported by PrunedHistory; seed 110,227 (I-6, K-4), a repeated restore retired in its turn and the
+        // site then seeded. Each held by the fixed history that carries its seed's number.
+        [Oracle.GoneBackByAnotherInstanceKey] = 1,
+        [Ledger.PartedBelowTheLogStartReported] = 1,
+        [Oracle.SeededAfterARestoreRetiredAgainKey] = 1,
         // Seed 106,817 (T-5): held by s106817-a-jumped-clock-behind-maintenance.
         [Oracle.RebootedOnceOpenKey] = 1,
         // Seed 107,463 (I-10): held by s107463-a-seed-beside-its-exporter-gone-back.

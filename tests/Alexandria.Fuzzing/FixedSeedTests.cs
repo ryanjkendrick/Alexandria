@@ -5360,6 +5360,64 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RaceStep(164, new PullStep(162, "A#2", "B", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(163, "A#2", ["p154"]), 2, 669L),
             new SettleStep(166, 20),
         ]) { Unregistered = true }),
+        // Seed 110,343 (I-10): "an instance compares what it is told of every stream of its own site with its own log", those it does not write under
+        // among them. B#1 runs on beside B#2, restored beside it, and has received B#2's label; B#2 is put back and gives the sequence to another
+        // label; A is seeded from it, and is the peer's current incarnation. It shows B#1 the other label: B#1 has gone back, though neither
+        // it nor its artefact was put back. Until this history the invariant asked for a put back in the instance's own past.
+        ("s110343-gone-back-by-another-instance-put-back", new History(8184UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new RestoreBackupStep(3, "b2", true, false, false, false, null),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "B", "b5"),
+            new CreateLabelStep(6, "B", "l6", "first"),
+            new SettleStep(7, 20),
+            new PutBackStep(8, "b5"),
+            new CreateLabelStep(9, "B", "l9", "second"),
+            new ExportSeedStep(10, "B", "e10"),
+            new SeedSiteStep(11, "e10", "A", false, null),
+            new SettleStep(12, 20),
+            new ConvergeStep(13),
+        ])),
+        // Seeds 110,076, 110,315 and 110,419 (I-10, K-1, K-4): "below the log start it is pruned history, which does not say that the site has gone back".
+        // B receives A's label; A is put back and gives the sequence to another; with B deregistered it prunes past everything it wrote since,
+        // and registers B again. B has received the stream only to below A's log start: it raises the alert of pruned history, and A no GoneBack.
+        // B is restored beside itself, so that at the convergence point only the older instance of B holds the first label, which nobody owes.
+        ("s110315-parted-below-the-log-start", new History(8185UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreateLabelStep(4, "A", "l4", "first"),
+            new PullStep(5, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(6, "b3"),
+            new CreateLabelStep(7, "A", "l7", "second"),
+            new ConfigurePeerStep(8, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(9, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(10, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(11, "A", "B", "None") { PrunedChanges = 2 },
+            new SettleStep(12, 20),
+            new RestoreBackupStep(13, "b2", true, false, false, false, null),
+            new ConvergeStep(14),
+        ])),
+        // Seeds 110,221 and 110,227 (I-5, I-6, K-4): a backup whose rows hold the peer deregistered. A restore of it asks the peer nothing and adopts above
+        // what those rows know. B#2 so adopts two hours ahead, registers A and is known there; B#3, restored from the same backup at the
+        // true time, adopts below it and is retired at its first exchange, as every restore of that backup would be. The convergence point
+        // restores it once more and then has the site seeded, which asks the exporter.
+        ("s110227-restored-below-what-the-peer-knows", new History(8186UL, false,
+        [
+            new SettleStep(1, 20),
+            new ConfigurePeerStep(2, "B", "A", PeerAction.Deregister),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, true, false, 7200),
+            new RegisterPeerStep(5, "B", "A", "None"),
+            new SettleStep(6, 20),
+            new RestoreBackupStep(7, "b3", true, false, true, false, 0),
+            new RegisterPeerStep(8, "B", "A", "None"),
+            new SettleStep(9, 20),
+            new ConvergeStep(10),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -7197,6 +7255,25 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                     "committed: PeerChanged"),
                 (166, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.InPurgeSet("A#1", "p154", "g155"), Fuzzing.Facts.InPurgeSet("A#2", "p154", "g155")),
                     "A Open, read-only IncarnationRetired, A#2 OpenDegraded, B Open, read-only IncarnationRetired, B#2 OpenDegraded; p154 not purged, g155 not purged; p154 purged, g155 purged")],
+        },
+        ["s110343-gone-back-by-another-instance-put-back"] = new(13, 0)
+        {
+            Counters = [Oracle.GoneBackByAnotherInstanceKey],
+            Facts = [(11, Fuzzing.Facts.Instances(), "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B#1")), "A Stopped, A#2 Open, B GoneBack, B#2 Open; alerts GoneBack naming A, SelfFenced naming none")],
+        },
+        ["s110315-parted-below-the-log-start"] = new(14, 0)
+        {
+            PastPruned = [(11, 2)],
+            Counters = [Ledger.PartedBelowTheLogStartReported],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")), "A Open, B Open; no alert; alerts PrunedHistory naming A")],
+        },
+        ["s110227-restored-below-what-the-peer-knows"] = new(10, 0)
+        {
+            Counters = [Oracle.RestoredAgainWithoutCurrentKey, Oracle.SeededAfterARestoreRetiredAgainKey],
+            Facts = [(8, Fuzzing.Facts.Instances(), "A Open, B Stopped, B#2 Stopped, B#3 Open"),
+                (9, Fuzzing.Facts.Instances(), "A Open, B Stopped, B#2 Stopped, B#3 Open, read-only IncarnationRetired"),
+                (10, Fuzzing.Facts.Instances(), "A Open, B Stopped, B#2 Stopped, B#3 Stopped, B#4 Stopped, B#5 Open")],
         },
     };
 
