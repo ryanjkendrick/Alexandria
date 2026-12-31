@@ -417,9 +417,11 @@ is retired and becomes read-only for good once the peer is registered again and 
 (rule I-8). The same restore made again ends in the same way until the site's clock has passed that
 adoption. Restored without `--rejoin`, the site opens isolated; the peer is registered at the site,
 and the site at the peer, before `alexandria replication enable`, which then asks the peer and
-adopts above what it names. A site that has been retired so already has two more ways out. Once the
-peer has pulled what the site wrote, a backup of the site as it stands is restored with `--rejoin`,
-since its rows do not hold the peer deregistered; or the site is seeded.
+adopts above what it names. A site that has been retired so already has two more ways out: a backup
+of the site as it stands is restored with `--rejoin`, since its rows do not hold the peer
+deregistered, or the site is seeded. Whichever way such a site takes, the isolated restore included,
+the peer first pulls what the site wrote (rule I-6): a restore of an earlier backup, or a seed, does
+not bring back what the peer has not pulled.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of
