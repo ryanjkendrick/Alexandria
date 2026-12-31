@@ -1777,26 +1777,30 @@ the origin's own row says it serves the space, the origin has been reached withi
 the grace period has not run: an origin that does not serve the space has no backlog to wait for,
 and the site embeds locally at once. An origin the site has deregistered, or has never reached, has
 not been reached within the timeout, however lately it answered before: no exchange is bringing its
-vectors, and the site embeds locally at once. In particular, an embeddable source that still has no vectors
-at a site once its origin's backlog has passed it is embedded locally after a grace period, so a set
-discarded under D-4 while its source was briefly not embeddable is always replaced. The grace
-period, and the time after which an origin that cannot be reached is no longer waited for, are
+vectors, and the site embeds locally at once. In particular, an embeddable source that still has no
+vectors at a site once its origin's backlog has passed it is embedded locally after a grace period,
+so a set discarded under D-4 while its source was briefly not embeddable is always replaced. The
+grace period, and the time after which an origin that cannot be reached is no longer waited for, are
 measured on the site's running-time counter (K-2), from when the site first held the source's
 lexically active generation and from when it last reached the origin: a wall clock that steps
 neither lengthens nor shortens the wait. The counter does not advance while a site is stopped, so
-after a stop a site waits up to one more such time before it treats its origin as out of reach.
-A site restored from a backup takes both measures from the backup, as it takes the counter (K-2):
-the restore neither starts either wait anew nor ends it.
-The grace period is counted once, from when the site first held that generation: a source that
-stops being current or embeddable and is so again later does not start it anew, and where it has
-run the site embeds locally at the reconciler's next pass. What the reconciler has queued for local
-embedding is what its last pass decided and stays so until the next, with two exceptions that take
-an entry off at once: the site's own publication of the vectors the entry asked for, which is the
-work done, and the purge of its source, after which there is nothing to embed. Vectors received
-from another site meanwhile leave the entry to the next pass, which finds them. The reconciler
-queues a source only where the site holds the chunks of its lexically active generation: without
-them there is nothing to embed, and a source that became current again after its chunks were
-collected gets them back first (G-8).
+after a stop a site waits up to one more such time before it treats its origin as out of reach. A
+site restored from a backup takes both measures from the backup, as it takes the counter (K-2): the
+restore neither starts either wait anew nor ends it. The grace period is counted once, from when the
+site first held that generation: a source that stops being current or embeddable and is so again
+later does not start it anew, and where it has run the site embeds locally at the reconciler's next
+pass. What the reconciler has queued for local embedding is what its last pass decided and stays so
+until the next, with two exceptions that take an entry off at once: the site's own publication of
+the vectors the entry asked for, which is the work done, and the purge of its source, after which
+there is nothing to embed. Vectors received from another site meanwhile leave the entry to the next
+pass, which finds them. An entry names a source and a space and no generation: it asks for the
+vectors, in that space, of the generation that is the source's lexically active one (P-8) when they
+are published. Where another generation becomes that between two passes the entry stays; the site's
+own vectors of the new one take it off, and those of the one before take nothing off. The next pass
+decides anew, for the generation that is lexically active by then. The reconciler queues a source
+only where the site holds the chunks of its lexically active generation: without them there is
+nothing to embed, and a source that became current again after its chunks were collected gets them
+back first (G-8).
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
