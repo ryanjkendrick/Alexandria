@@ -398,6 +398,7 @@ public sealed class WorldRun : IAsyncDisposable
     public async Task<object?> Perform(SimulationAction action)
     {
         await RegisteredAgain.Before(action);
+        var due = action is ConfigurePeer { Action: PeerAction.Register } asked ? await RegisteredAgain.Pruned(asked.Site) : 0;
         var resultType = ResultType(action.GetType());
         var method = typeof(WorldRun).GetMethod(nameof(Act), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .MakeGenericMethod(resultType);
@@ -445,10 +446,14 @@ public sealed class WorldRun : IAsyncDisposable
         await RegisteredAgain.After(action, result);
         await NoteAcknowledgementOfAnIsolatedLoad(action, result);
 
-        // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none. A refusal changes nothing, so the count is still that of the request.
-        if (action is ConfigurePeer { Action: PeerAction.Register } asked
-            && result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged } refused }
-            && await RegisteredAgain.Pruned(asked.Site) is var due && (refused.PrunedChanges ?? 0) != due)
+        // K-4 (decision 122): the number a refusal gives is the harness's count, or none where it counts none; and a request that gives another number registers nothing.
+        if (action is ConfigurePeer { Action: PeerAction.Register, AcknowledgedPrunedChanges: var given } && due > 0 && given != due && result is WriteOutcome<PeerResult> { Refusal: null })
+        {
+            WrongNumbers.Add(string.Create(CultureInfo.InvariantCulture, $"registered with {given?.ToString(CultureInfo.InvariantCulture) ?? "no number"}, where {due} are counted"));
+        }
+
+        if (action is ConfigurePeer { Action: PeerAction.Register }
+            && result is WriteOutcome<PeerResult> { Refusal: { Kind: RefusalKind.Unacknowledged } refused } && (refused.PrunedChanges ?? 0) != due)
         {
             WrongNumbers.Add(string.Create(CultureInfo.InvariantCulture, $"refused with {refused.PrunedChanges?.ToString(CultureInfo.InvariantCulture) ?? "no number"}, where {due} are counted"));
         }
@@ -1016,7 +1021,7 @@ public sealed class WorldRun : IAsyncDisposable
         }
 
         return Built.Of(action is ConfigurePeer { Action: PeerAction.Register } register
-            ? await WithPrunedChanges(register, step.Id, (step as ConfigurePeerStep)?.PrunedChanges ?? (step as RegisterPeerStep)?.PrunedChanges) : action);
+            ? await WithPrunedChanges(register, step.Id, (step as ConfigurePeerStep)?.PrunedChanges ?? (step as RegisterPeerStep)?.PrunedChanges, (step as RegisterPeerStep)?.PrunedOff ?? 0) : action);
     }
 
     /// <summary>
@@ -1118,11 +1123,11 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>The registrations again of this world that had changes to acknowledge, in the order they were asked. The oracle reads and clears them after each step.</summary>
     public List<PastPruned> RegisteredPastPruned { get; } = [];
 
-    /// <summary>The refusals of a registration again whose number of pruned changes is not the harness's count. The oracle reads and clears them after each step.</summary>
+    /// <summary>The refusals of a registration again whose number of pruned changes is not the harness's count, and the registrations that took another. The oracle reads and clears them after each step.</summary>
     public List<string> WrongNumbers { get; } = [];
 
-    /// <summary>The registration with the number of changes pruned that the peer may lack: the one stated, or else the one counted (<see cref="RegisteredAgain"/>).</summary>
-    public async Task<ConfigurePeer> WithPrunedChanges(ConfigurePeer register, int step, long? stated)
+    /// <summary>The registration with the number of changes pruned that the peer may lack: the one stated, or else the one counted (<see cref="RegisteredAgain"/>), <paramref name="off"/> beside it.</summary>
+    public async Task<ConfigurePeer> WithPrunedChanges(ConfigurePeer register, int step, long? stated, long off = 0)
     {
         var counted = await RegisteredAgain.Pruned(register.Site);
         if (counted > 0 || stated is not null)
@@ -1130,7 +1135,7 @@ public sealed class WorldRun : IAsyncDisposable
             RegisteredPastPruned.Add(new PastPruned(step, counted, stated, counted > 0 ? await AskedForNothing(register, counted) : null));
         }
 
-        return register with { AcknowledgedPrunedChanges = stated ?? (counted > 0 ? counted : null) };
+        return register with { AcknowledgedPrunedChanges = (stated ?? (counted > 0 ? counted : null)) + off };
     }
 
     /// <summary>

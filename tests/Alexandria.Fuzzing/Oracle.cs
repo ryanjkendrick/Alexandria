@@ -1092,7 +1092,7 @@ public static partial class Oracle
             world.RegisteredPastPruned.Clear();
             foreach (var wrong in world.WrongNumbers)
             {
-                Add(new Finding("invariant", $"{world.Implementation} a refusal of a registration again gives another number of pruned changes than the harness counts", step.Id, wrong));
+                Add(new Finding("invariant", $"{world.Implementation} a registration again is answered by another number of pruned changes than the harness counts", step.Id, wrong));
             }
 
             world.WrongNumbers.Clear();

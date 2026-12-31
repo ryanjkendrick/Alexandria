@@ -337,7 +337,7 @@ public sealed record ConfigurePeerStep(int Id, string Site, string Peer, PeerAct
 /// Registers a peer (K-4) with a number of purges acknowledged, worked out when the step runs from the last number this instance
 /// gave in refusing to register that peer: None acknowledges nothing; Exact gives that number; High and Low one above and one
 /// below it. Where no number was given, Exact, High and Low are skipped, the same in both worlds. The number of changes
-/// pruned that the peer may lack (decision 122) is given exactly with each of the four.
+/// pruned that the peer may lack (decision 122) is given exactly with each of the four, but for <see cref="PrunedOff"/>.
 /// </summary>
 public sealed record RegisterPeerStep(int Id, string Site, string Peer, string Acknowledge) : Step(Id)
 {
@@ -346,6 +346,12 @@ public sealed record RegisterPeerStep(int Id, string Site, string Peer, string A
     /// gives it; where it is not stated the step gives the harness's own count (<see cref="RegisteredAgain"/>), and where it is and the two differ, that is a finding.
     /// </summary>
     public long? PrunedChanges { get; init; }
+
+    /// <summary>
+    /// How far from that number the one the step gives lies, for a request that is to be refused (C-165: "until the request acknowledges that number and no other"). Where the harness counts none
+    /// it changes nothing.
+    /// </summary>
+    public long? PrunedOff { get; init; }
 
     public override Family Family => Family.GoneBack;
 }

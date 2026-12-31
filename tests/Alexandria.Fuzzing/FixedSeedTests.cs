@@ -2576,9 +2576,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // Decision 100 (seed 100,403 reduced): B restored beside its running instance (B#2 current, B#1 older); A writes an audit
         // event that only B#1 receives, is put back to a backup from before it and writes again at that sequence; at the
         // convergence point B#1 shows A that it has gone back and A is replaced by a seed from B#2, which gives the new A no row of the
-        // lost stream. A's GoneBack is the notice that the audit event is held by B#1 alone: the ledger names it so. The seed's starting
+        // lost stream. The seed's starting
         // cursor of that stream stands at the sequence B#1 holds the audit event at, and names B#2's change there, which is the new A's
-        // log start (K-1): B#1 shows it another, so the alert of a parted stream is raised (I-10, C-140).
+        // log start (K-1): B#1 shows it another, so the alert of a parted stream is raised (I-10, C-140), and the ledger names the
+        // audit event by it.
         ("s100403-written-before-going-back-seeded", new History(100403UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
@@ -4987,9 +4988,276 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RunJobStep(59, "A", SiteJob.ChangeLogPruning),
             new ConvergeStep(61),
         ]) { Unregistered = true }),
+        // C-152 (I-10, K-1, K-4), the shape of seed 104,362 built by hand: A writes a label that B receives (A's 8th change), is put back to before it, and deregisters B, which gives the 8th to
+        // another change. A prunes its log to exactly there and registers B again; the number is 1, the deregistration, since B acknowledged 7. A holds no row there, and its log start alone tells
+        // that B names another change: A stops at the exchange, whose answer says so.
+        ("c152-put-back-and-pruned-to-its-peers-position-the-site-asks", new History(12201UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            Pull(4, "B", "A"),
+            new PutBackStep(5, "b2"),
+            new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(8, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(9, "A", "B", "None") { PrunedChanges = 1 },
+            Pull(10, "A", "B"),
+            new ConvergeStep(11),
+        ])),
+        // C-152 (I-10, K-1, K-4), the shape of seed 104,362 built by hand: A writes a label that B receives (A's 8th change), is put back to before it, and deregisters B, which gives the 8th to
+        // another change. A prunes its log to exactly there and registers B again; the number is 1, the deregistration, since B acknowledged 7. A holds no row there, and its log start alone tells
+        // that B names another change: A stops at the exchange, at the request.
+        ("c152-put-back-and-pruned-to-its-peers-position-the-peer-asks", new History(12202UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            Pull(4, "B", "A"),
+            new PutBackStep(5, "b2"),
+            new ConfigurePeerStep(6, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(8, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(9, "A", "B", "None") { PrunedChanges = 1 },
+            Pull(10, "B", "A"),
+            new ConvergeStep(11),
+        ])),
+        // C-153: the same, but A writes a label before the deregistration and prunes past the 8th to its 9th. Nothing is compared below a log start, so A does not stop, whichever side asks; B,
+        // served nothing across the gap, raises pruned history, which stands until one is seeded from the other. The number is 2, the label and the deregistration.
+        ("c153-put-back-and-pruned-past-its-peers-position", new History(12203UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            Pull(4, "B", "A"),
+            new PutBackStep(5, "b2"),
+            new CreateLabelStep(6, "A", "l6", "another change there"),
+            new ConfigurePeerStep(7, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(9, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(10, "A", "B", "None") { PrunedChanges = 2 },
+            Pull(11, "A", "B"),
+            Pull(12, "B", "A"),
+            Pull(13, "A", "B"),
+            new ConvergeStep(14),
+        ])),
+        // C-154: both sites have pruned every row, so that each log start is its stream's head. Exchanges both ways conclude nothing and raise nothing, also after A has deregistered B and
+        // registered it again (nothing was pruned between, so nothing is asked), and a later change is taken. A log start that named another change than the one pruned would stop a healthy site
+        // here.
+        ("c154-both-sites-pruned-to-their-heads", new History(12204UL, false,
+        [
+            new SettleStep(1, 20),
+            new ClockChangeStep(2, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(3, 20),
+            new RunJobStep(4, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(5, "B", SiteJob.ChangeLogPruning),
+            Pull(6, "A", "B"),
+            Pull(7, "B", "A"),
+            new ConfigurePeerStep(8, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(9, "A", "B", "None"),
+            Pull(10, "A", "B"),
+            Pull(11, "B", "A"),
+            new CreateLabelStep(12, "A", "l12", "a later change"),
+            new SettleStep(13, 20),
+            new ConvergeStep(14),
+        ])),
+        // C-155: B receives A's 8th and 9th changes and, 91 days after the 8th, prunes its copy to exactly there. A is put back to its 7th, gives the 8th to another change and is backed up before
+        // any exchange. The restore asks for its old stream from the 8th on; B says from its log start of A's stream that it holds another change there, and the restore stops in its replay.
+        ("c155-a-restore-asks-a-peer-that-pruned-its-copy-to-there", new History(12205UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            new SettleStep(4, 20),
+            new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+            new CreateLabelStep(6, "A", "l6", "received by the peer too"),
+            new SettleStep(7, 20),
+            new RunJobStep(8, "B", SiteJob.ChangeLogPruning),
+            new PutBackStep(9, "b2"),
+            new CreateLabelStep(10, "A", "l10", "another change there"),
+            new TakeBackupStep(11, "A", "b11"),
+            new RestoreBackupStep(12, "b11", true, false, true, false, null),
+            new ConvergeStep(13),
+        ])),
+        // C-155, the other way to such a log start: B is seeded from A's export at its 8th change, which is B's log start of A's stream, and receives the 9th in its replay.
+        ("c155-a-restore-asks-a-peer-that-was-seeded-to-there", new History(12206UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "in the seed"),
+            new ExportSeedStep(4, "A", "e4"),
+            new CreateLabelStep(5, "A", "l5", "received by the peer"),
+            new SeedSiteStep(6, "e4", "B", false, null),
+            new PutBackStep(8, "b2"),
+            new CreateLabelStep(9, "A", "l9", "another change there"),
+            new TakeBackupStep(10, "A", "b10"),
+            new RestoreBackupStep(11, "b10", true, false, true, false, null),
+            new ConvergeStep(12),
+        ])),
+        // C-157, its sentence of decision 156: B has received A's 8th and 9th changes. A, put back to its 7th, gives the 8th to the deregistration, prunes to there, is backed up and restored; the
+        // restore asks nothing of a peer its rows hold deregistered, and opens (11). When B asks (13), it reports the stream above what A#2 holds of it, a stream A#2 does not write under, and
+        // nothing is concluded. When A#2 asks (14), its request names the change at its log start, B says that it holds another there, and A#2 stops. The number is 1, the deregistration.
+        ("c157-the-peer-has-received-one-change-more", new History(12207UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "received by the peer"),
+            new CreateLabelStep(4, "A", "l4", "received by the peer too"),
+            Pull(5, "B", "A"),
+            new PutBackStep(6, "b2"),
+            new ConfigurePeerStep(7, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(9, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(10, "A", "b10"),
+            new RestoreBackupStep(11, "b10", true, false, true, false, null),
+            new RegisterPeerStep(12, "A", "B", "None") { PrunedChanges = 1 },
+            Pull(13, "B", "A"),
+            Pull(14, "A", "B"),
+            new ConvergeStep(15),
+        ])),
+        // C-158: A has pruned its log to its head, its 8th change, when it exports the seed B is built from; the seed names the change there from A's log start, which is then B's. A is put back
+        // to its 7th and gives the 8th to another change: it stops at the next exchange, whose answer says so.
+        ("c158-a-seed-of-a-pruned-head-the-exporter-asks", new History(12208UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "pruned before the export"),
+            new SettleStep(4, 20),
+            new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(6, 20),
+            new RunJobStep(7, "A", SiteJob.ChangeLogPruning),
+            new ExportSeedStep(8, "A", "e8"),
+            new SeedSiteStep(9, "e8", "B", false, null),
+            new PutBackStep(10, "b2"),
+            new CreateLabelStep(11, "A", "l11", "another change there"),
+            Pull(12, "A", "B"),
+            new ConvergeStep(13),
+        ])),
+        // C-158: A has pruned its log to its head, its 8th change, when it exports the seed B is built from; the seed names the change there from A's log start, which is then B's. A is put back
+        // to its 7th and gives the 8th to another change: it stops at the next exchange, at the request.
+        ("c158-a-seed-of-a-pruned-head-the-seeded-site-asks", new History(12209UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new CreateLabelStep(3, "A", "l3", "pruned before the export"),
+            new SettleStep(4, 20),
+            new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(6, 20),
+            new RunJobStep(7, "A", SiteJob.ChangeLogPruning),
+            new ExportSeedStep(8, "A", "e8"),
+            new SeedSiteStep(9, "e8", "B", false, null),
+            new PutBackStep(10, "b2"),
+            new CreateLabelStep(11, "A", "l11", "another change there"),
+            Pull(12, "B", "A"),
+            new ConvergeStep(13),
+        ])),
+        // C-165, K-4: A deregisters B, writes a page and deletes it, which retention purges 91 days on, and prunes its log. The number of pruned changes is 4 (the deregistration, the page's two
+        // and its deletion; B has acknowledged the project before them), beside 1 purge. The request is refused with both numbers until it gives both, each exactly: neither one less nor one more
+        // of either.
+        ("c165-the-number-and-no-other", new History(12210UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Deregister),
+            new CreatePageStep(4, "A", "g4", "r4", "p1", null, "purged by retention"),
+            new DeleteStep(5, "A", "g4"),
+            new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(7, "A", SiteJob.Retention),
+            new RunJobStep(8, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(9, "A", "B", "None") { PrunedChanges = 4 },
+            new RegisterPeerStep(10, "A", "B", "Exact") { PrunedChanges = 4, PrunedOff = -1 },
+            new RegisterPeerStep(11, "A", "B", "Exact") { PrunedChanges = 4, PrunedOff = 1 },
+            new RegisterPeerStep(12, "A", "B", "High") { PrunedChanges = 4 },
+            new RegisterPeerStep(13, "A", "B", "Exact") { PrunedChanges = 4 },
+            new ConvergeStep(14),
+        ])),
+        // C-165, a restored site: B has acknowledged A#1's 7; A#1 deregisters it (the 8th), prunes all 8 and is backed up. A#2 prunes the 3 of its own stream (two of its adoption, a label). The
+        // number is 1 and 3: the acknowledgement counts though another incarnation of A recorded it, so 11, as K-1 would read it, is refused, and the retired stream counts too.
+        ("c165-a-restored-site-is-asked-above-the-acknowledgement", new History(12211UL, false,
+        [
+            new SettleStep(1, 20),
+            new ConfigurePeerStep(2, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(3, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(4, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(5, "A", "b5"),
+            new RestoreBackupStep(6, "b5", true, false, true, false, null),
+            new CreateLabelStep(7, "A", "l7", "of the new incarnation"),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(9, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(10, "A", "B", "None") { PrunedChanges = 4, PrunedOff = 7 },
+            new RegisterPeerStep(11, "A", "B", "None") { PrunedChanges = 4, PrunedOff = -1 },
+            new RegisterPeerStep(12, "A", "B", "None") { PrunedChanges = 4 },
+            new ConvergeStep(13),
+        ])),
+        // C-165, K-4, decision 152: B has acknowledged 7 of A's changes, but A has never pulled from B and holds no row of its site. No acknowledgement counts there: the number is 8, those and
+        // the deregistration, and not 1.
+        ("c165-without-the-row-of-the-peers-site", new History(12212UL, false,
+        [
+            new ConfigurePeerStep(1, "A", "B", PeerAction.Register),
+            Pull(2, "B", "A"),
+            Pull(3, "B", "A"),
+            new ConfigurePeerStep(4, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(6, "A", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(7, "A", "B", "None") { PrunedChanges = 8, PrunedOff = -7 },
+            new RegisterPeerStep(8, "A", "B", "None") { PrunedChanges = 8 },
+            new ConvergeStep(9),
+        ]) { Unregistered = true }),
+        // C-163, K-4: B deregisters A, writes a label, prunes both and registers A again; A's pull (7) shows it the gap, and A raises pruned history. A deregisters B, which ends the alert, and
+        // registers it again: it does not stand from then on (9), and returns with the next report of B's current incarnation (10).
+        ("c163-an-alert-of-pruned-history-ends-with-the-registration", new History(12213UL, false,
+        [
+            new SettleStep(1, 20),
+            new ConfigurePeerStep(2, "B", "A", PeerAction.Deregister),
+            new CreateLabelStep(3, "B", "l3", "pruned"),
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(5, "B", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(6, "B", "A", "None") { PrunedChanges = 2 },
+            Pull(7, "A", "B"),
+            new ConfigurePeerStep(8, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(9, "A", "B", "None"),
+            Pull(10, "A", "B"),
+            new ConvergeStep(11),
+        ])),
+        // C-163, the other clause: what A knows pruned is of the stream that an older instance of B writes under. B#2 is restored beside B#1, and A hears it; B#1 deregisters A, writes a label,
+        // prunes and registers A again, and A's pull from it shows the gap (10). A deregisters B and registers it again: the alert stands again at once (13).
+        ("c163-an-older-instances-word-stands-from-the-registration-on", new History(12214UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new RestoreBackupStep(3, "b2", true, false, false, false, null),
+            Pull(4, "A", "B#2"),
+            new ConfigurePeerStep(5, "B#1", "A", PeerAction.Deregister),
+            new CreateLabelStep(6, "B#1", "l6", "pruned"),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(8, "B#1", SiteJob.ChangeLogPruning),
+            new RegisterPeerStep(9, "B#1", "A", "None") { PrunedChanges = 2 },
+            Pull(10, "A", "B#1"),
+            Pull(11, "A", "B#2"),
+            new ConfigurePeerStep(12, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(13, "A", "B", "None"),
+            new ConvergeStep(14),
+        ])),
+        // Seed 100,403's reduction with a second write after the put back: the seed's starting cursor of the lost stream, A#2's log start, lies one above the sequence B#1 holds the audit event at, and
+        // nothing is compared below a log start (I-10). No stream is shown to have parted, and A's GoneBack alone is the notice of the audit event, as decision 100 has it.
+        ("s100403-written-before-going-back-and-two-after", new History(100403UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(57, "B", "b57"),
+            new RestoreBackupStep(59, "b57", false, true, false, true, null),
+            new TakeBackupStep(79, "A", "b79"),
+            new WriteAuditEventStep(81, "A", "a81", AuditClass.Administrative, "Viewed", null),
+            new SettleStep(114, 20),
+            new PutBackStep(115, "b79"),
+            new UpdateProjectStep(116, "A", "p2", "dev", null, null, true),
+            new CreateLabelStep(118, "A", "l118", "a second"),
+            new ConvergeStep(117),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
+    private static PullStep Pull(int id, string puller, string responder) => new(id, puller, responder, "Everything", [], 0, 0L, null, false, null);
+
     private static Step[] C138(bool degraded) =>
     [
         new CreateProjectStep(1, "A", "p1", "ops"),
@@ -5702,7 +5970,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["s100403-written-before-going-back-seeded"] = new(9, 0)
         {
-            Counters = [Ledger.BeforeGoingBackReported],
+            Counters = [Ledger.PartedAndReported],
             Facts = [(117, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B"), Fuzzing.Facts.AlertsNaming("B#1"), Fuzzing.Facts.LogStarts("A")),
                 "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; alerts StreamParted naming B; no alert; alerts PrunedHistory naming A, SelfFenced naming none; log start of A at 9 naming not that of B and that of B#2, of B at 3 naming that of B and that of B#2, of B#2 at 2 naming that of B#2")],
         },
@@ -6593,6 +6861,180 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.GoneBackReplacedKey],
             Facts = [(61, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A#1")), "A Stopped, A#2 Open, B Stopped, B#2 Open; alerts GoneBack naming B")],
+        },
+        ["c152-put-back-and-pruned-to-its-peers-position-the-site-asks"] = new(11, 0)
+        {
+            PastPruned = [(9, 1)],
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(8, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 8 naming not that of B, of B at 3 naming that of B"),
+                (9, Fuzzing.Facts.Outcome("A"),
+                    "committed: PeerChanged"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull GoneBack: ; A GoneBack, B Open; alerts GoneBack naming B")],
+        },
+        ["c152-put-back-and-pruned-to-its-peers-position-the-peer-asks"] = new(11, 0)
+        {
+            PastPruned = [(9, 1)],
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(8, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 8 naming not that of B, of B at 3 naming that of B"),
+                (9, Fuzzing.Facts.Outcome("A"),
+                    "committed: PeerChanged"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull Unreachable: ; A GoneBack, B Open; alerts GoneBack naming B")],
+        },
+        ["c153-put-back-and-pruned-past-its-peers-position"] = new(14, 0)
+        {
+            PastPruned = [(10, 2)],
+            Facts = [(9, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 9 naming a change no instance holds, of B at 3 naming that of B"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull Completed: ; A Open, B Open; no alert; alerts PrunedHistory naming A"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull Completed: ; A Open, B Open; no alert; alerts PrunedHistory naming A"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()),
+                    "pull Completed: ; A Open, B Open")],
+        },
+        ["c154-both-sites-pruned-to-their-heads"] = new(14, 0)
+        {
+            Facts = [(5, Fuzzing.Facts.All(Fuzzing.Facts.LogStarts("A"), Fuzzing.Facts.LogStarts("B")),
+                    "log start of A at 7 naming a change no instance holds, of B at 3 naming a change no instance holds; log start of A at 7 naming a change no instance holds, of B at 3 naming a change no instance holds"),
+                (6, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull Completed: ; A Open, B Open; no alert; no alert"),
+                (7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull Completed: ; A Open, B Open; no alert; no alert"),
+                (9, Fuzzing.Facts.Outcome("A"),
+                    "committed: PeerChanged"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull Completed: ; A Open, B Open; no alert; no alert"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull Completed: AuditEvent.Create Applied, AuditEvent.Create Applied; A Open, B Open; no alert; no alert"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "A Open, B Open; no alert; no alert")],
+        },
+        ["c155-a-restore-asks-a-peer-that-pruned-its-copy-to-there"] = new(13, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.LogStarts("B"), Fuzzing.Facts.Stored("B", "c6.0")),
+                    "log start of A at 8 naming that of A, of B at 3 naming that of A; c6.0 stored Whole"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 2 streams; alerts GoneBack naming B; no alert")],
+        },
+        ["c155-a-restore-asks-a-peer-that-was-seeded-to-there"] = new(11, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(6, Fuzzing.Facts.All(Fuzzing.Facts.LogStarts("B"), Fuzzing.Facts.Stored("B", "c5.0")),
+                    "log start of A at 8 naming that of A, of B at 3 naming that of A; c5.0 stored Whole"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "restore GoneBack, refused ReadOnly/GoneBack; mode GoneBack, restore GoneBack, high-water mark of 3 streams; alerts GoneBack naming B; no alert")],
+        },
+        ["c157-the-peer-has-received-one-change-more"] = new(15, 0)
+        {
+            PastPruned = [(12, 1)],
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(9, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 8 naming not that of B, of B at 3 naming that of B"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.LogStarts("A")),
+                    "restore Open; log start of A at 8 naming not that of B, of B at 3 naming that of B"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.AlertsNaming("B")),
+                    "pull Completed: Site.Update Applied, AuditEvent.Create Applied, AuditEvent.Create Applied; A Stopped, A#2 Open, B Open; no alert; no alert"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull GoneBack: ; A Stopped, A#2 GoneBack, B Open; alerts GoneBack naming B")],
+        },
+        ["c158-a-seed-of-a-pruned-head-the-exporter-asks"] = new(13, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(7, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 8 naming that of B, of B at 3 naming that of B"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.LogStarts("B")),
+                    "restore Open; log start of A at 8 naming a change no instance holds, of B at 3 naming a change no instance holds"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull GoneBack: ; A GoneBack, B Stopped, B#2 Open; alerts GoneBack naming B")],
+        },
+        ["c158-a-seed-of-a-pruned-head-the-seeded-site-asks"] = new(13, 0)
+        {
+            Counters = [Oracle.GoneBackReplacedKey],
+            Facts = [(7, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 8 naming that of B, of B at 3 naming that of B"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.LogStarts("B")),
+                    "restore Open; log start of A at 8 naming a change no instance holds, of B at 3 naming a change no instance holds"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull Unreachable: ; A GoneBack, B Stopped, B#2 Open; alerts GoneBack naming B")],
+        },
+        ["c165-the-number-and-no-other"] = new(14, 0)
+        {
+            PastPruned = [(9, 4), (10, 4), (11, 4), (12, 4), (13, 4)],
+            Facts = [(7, Fuzzing.Facts.Outcome("A"),
+                    "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (8, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 12 naming a change no instance holds, of B at 3 naming that of B"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")),
+                    "refused Unacknowledged (1 purged) (4 pruned), nothing logged; peers B Deregistered"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")),
+                    "refused Unacknowledged (1 purged) (4 pruned), nothing logged; peers B Deregistered"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")),
+                    "refused Unacknowledged (1 purged) (4 pruned), nothing logged; peers B Deregistered"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")),
+                    "refused Unacknowledged (1 purged) (4 pruned), nothing logged; peers B Deregistered"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A")),
+                    "committed: PeerChanged; peers B Enabled")],
+        },
+        ["c165-a-restored-site-is-asked-above-the-acknowledgement"] = new(13, 0)
+        {
+            PastPruned = [(10, 4), (11, 4), (12, 4)],
+            Facts = [(9, Fuzzing.Facts.LogStarts("A"),
+                    "log start of A at 8 naming a change no instance holds, of A#2 at 3 naming a change no instance holds, of B at 3 naming that of B"),
+                (10, Fuzzing.Facts.Outcome("A"),
+                    "refused Unacknowledged (4 pruned), nothing logged"),
+                (11, Fuzzing.Facts.Outcome("A"),
+                    "refused Unacknowledged (4 pruned), nothing logged"),
+                (12, Fuzzing.Facts.Outcome("A"),
+                    "committed: PeerChanged")],
+        },
+        ["c165-without-the-row-of-the-peers-site"] = new(9, 0)
+        {
+            PastPruned = [(7, 8), (8, 8)],
+            Facts = [(3, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.Peers("A")),
+                    "incarnations of B 0 current, 0 retired, the latest not current; peers B Enabled"),
+                (7, Fuzzing.Facts.Outcome("A"),
+                    "refused Unacknowledged (8 pruned), nothing logged"),
+                (8, Fuzzing.Facts.Outcome("A"),
+                    "committed: PeerChanged")],
+        },
+        ["c163-an-alert-of-pruned-history-ends-with-the-registration"] = new(11, 0)
+        {
+            PastPruned = [(6, 2)],
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull Completed: ; alerts PrunedHistory naming B"),
+                (8, Fuzzing.Facts.AlertsNaming("A"),
+                    "no alert"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "committed: PeerChanged; no alert"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull Completed: ; alerts PrunedHistory naming B")],
+        },
+        ["c163-an-older-instances-word-stands-from-the-registration-on"] = new(14, 0)
+        {
+            PastPruned = [(9, 2)],
+            Facts = [(8, Fuzzing.Facts.Outcome("B#1"),
+                    "job ChangeLogPruning: 0 purged, 5 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (9, Fuzzing.Facts.Outcome("B#1"),
+                    "committed: PeerChanged"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull Completed: ; alerts PrunedHistory naming B"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "pull Completed: ; alerts PrunedHistory naming B"),
+                (12, Fuzzing.Facts.AlertsNaming("A"),
+                    "no alert"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")),
+                    "committed: PeerChanged; alerts PrunedHistory naming B")],
+        },
+        ["s100403-written-before-going-back-and-two-after"] = new(10, 0)
+        {
+            Counters = [Ledger.BeforeGoingBackReported],
+            Facts = [(117, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.LogStarts("A")),
+                "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert; log start of A at 10 naming that of B#2, of B at 3 naming that of B and that of B#2, of B#2 at 2 naming that of B#2")],
         },
     };
 
