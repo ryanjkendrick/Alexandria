@@ -414,17 +414,30 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.SeededFrom = seed.Exporter; // I-7 (decision 106).
         Hear(peer, refusedAsDeregistered, seed.Exporter);
-        NoteReport(peer); // I-10 (decision 98).
-        var refused = Adopt(peer, NewestOf(seed), true, seed.Exporter);
-        if (refused is not null)
+        return AdoptSeeded(seed, peer) with
         {
-            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null);
+            ChunkSetsAtFault = new ValueSet<EntityRef>(atFault.Select(g => seed.Rows.Generations[g].Generation)), // G-8: the load names them, whatever becomes of its adoption.
+        };
+    }
+
+    /// <summary>The comparison of I-10 and the adoption (I-9), once the rows, the cursors and the log starts of a seed are loaded.</summary>
+    private RestoreReport AdoptSeeded(SeedPayload seed, PeerAnswer? peer)
+    {
+        // I-10: "An instance compares what it is told of every stream of its own site", the answer to the incarnation call too. A seed brings no log, but the log start of each starting cursor
+        // (K-1, decision 122) holds the change there. As at a restore: one that finds another there stops before its adoption, and the answer is merged by nothing before it.
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        {
+            return StopGoneBackBeforeAdoption(peer.Peer);
         }
 
-        return (refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation }) with
+        NoteReport(peer); // I-10 (decision 98).
+        if (Adopt(peer, NewestOf(seed), true, seed.Exporter) is { } refused)
         {
-            ChunkSetsAtFault = new ValueSet<EntityRef>(atFault.Select(g => seed.Rows.Generations[g].Generation)),
-        };
+            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null);
+            return refused;
+        }
+
+        return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
 
     /// <summary>
@@ -623,9 +636,9 @@ internal sealed partial class SiteLogic
 
         Hear(peer, refusedAsDeregistered, Store.RestorePeer ?? pending.Exporter);
 
-        if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
         {
-            return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, on what the peer answers now, before the adoption.
+            return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, on what the peer answers now, before the adoption.
         }
 
         NoteReport(peer);
@@ -842,9 +855,9 @@ internal sealed partial class SiteLogic
             }
 
             var peer = asked ? answer : pending.Peer;
-            if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+            if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
             {
-                return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, before the adoption attempted again.
+                return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, before the adoption attempted again.
             }
 
             NoteReport(answer);
