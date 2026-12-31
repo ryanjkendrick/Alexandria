@@ -112,6 +112,12 @@ public enum Family
     /// <see cref="Generator.FirstSeedThatNamesFields"/> up.
     /// </summary>
     SliceFields,
+
+    /// <summary>
+    /// Decision 122, part A: a peer deregistered and registered again past what this site has pruned meanwhile, put back before it now and then, so that its log start alone tells of the
+    /// two histories. Drawn only for seeds from <see cref="Generator.FirstSeedThatPrunesAndRegisters"/> up.
+    /// </summary>
+    PrunedPeers,
 }
 
 // ---- Content ------------------------------------------------------------------------------------

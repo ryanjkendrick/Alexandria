@@ -239,6 +239,10 @@ public static class Floors
         ["Step RegisterPeer"] = 4,
         [Oracle.GoneBackReplacedKey] = 5,
         [Oracle.GoneBackAtRestKey] = 1,
+        // Decision 122, part A: held by the histories named c152 to c165, and by seed 110,001's kind among the long seeds.
+        [Oracle.PastPrunedKey] = 1,
+        [Oracle.AnotherNumberRefusedKey] = 1,
+        [Oracle.GoneBackAtALogStartKey] = 1,
         ["Mode Maintenance"] = 196,
         ["Mode OpenDegraded"] = 14,
         ["Mode OpenIsolated"] = 54,

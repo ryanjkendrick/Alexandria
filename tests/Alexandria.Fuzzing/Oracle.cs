@@ -355,6 +355,15 @@ public static partial class Oracle
 
     public const string PastPrunedAtRestKey = "K-4 a peer registered again past pruned changes, at a convergence point";
 
+    /// <summary>K-4 (decision 122): a step's registration again that gives another number of pruned changes than is counted, and is refused.</summary>
+    public const string AnotherNumberRefusedKey = "K-4 a peer not registered again with another number of pruned changes";
+
+    /// <summary>
+    /// I-10, K-1 (decision 122): a site that stops as gone back where its log start of a stream of its own names another change than an instance of its peer holds there, in its row or at its
+    /// own log start: what no row of the site could show.
+    /// </summary>
+    public const string GoneBackAtALogStartKey = "I-10 a site gone back whose log start names another change than its peer holds there";
+
     public const string GoneBackLeftKey = "Excluded I-10: a site gone back with no instance of its peer to seed it from";
 
     /// <summary>What a site gone back was left beside, by the instance of the peer and its mode. Not an exclusion: GoneBackLeftKey counts it.</summary>
@@ -968,10 +977,10 @@ public static partial class Oracle
                 await CountBuffers(model, modelCoverage);
             }
 
-            NotePastPruned(step, product, coverage);
+            NotePastPruned(step, product, p.Outcome, coverage);
             if (model is not null)
             {
-                NotePastPruned(step, model, modelCoverage);
+                NotePastPruned(step, model, m!.Outcome, modelCoverage);
             }
 
             if (_cross && model is not null)
@@ -1063,13 +1072,17 @@ public static partial class Oracle
         /// K-4 (decisions 122 and 152): each registration again of the step past changes this site has pruned that its peer may lack. A number the history states that is not the
         /// harness's own count (<see cref="RegisteredAgain"/>) is a finding of the harness: one of the two is wrong, whatever either side takes.
         /// </summary>
-        private void NotePastPruned(Step step, WorldRun world, Coverage coverage)
+        private void NotePastPruned(Step step, WorldRun world, object? outcome, Coverage coverage)
         {
             foreach (var asked in world.RegisteredPastPruned)
             {
                 if (asked.Counted > 0)
                 {
                     coverage.Count(step is ConvergeStep ? PastPrunedAtRestKey : PastPrunedKey);
+                    if (step is RegisterPeerStep { PrunedOff: not (null or 0) } && outcome is WriteOutcome<PeerResult> { Refusal.PrunedChanges: > 0 })
+                    {
+                        coverage.Count(AnotherNumberRefusedKey);
+                    }
                 }
 
                 if (asked.Stated is { } stated && stated != asked.Counted)
@@ -4827,7 +4840,32 @@ public static partial class Oracle
                 }
 
                 coverage.Count("Mode " + state.Mode);
+                if (state.Mode == SiteMode.GoneBack && _goneBack.Add(key) && await NamesAnotherAtALogStart(world, site, state))
+                {
+                    coverage.Count(GoneBackAtALogStartKey);
+                }
             }
+        }
+
+        /// <summary>The instances counted as gone back already, by world.</summary>
+        private readonly HashSet<(string, SiteRef)> _goneBack = [];
+
+        private static async Task<bool> NamesAnotherAtALogStart(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            foreach (var (stream, start) in state.LogStarts.Where(s => s.Key.Site == state.Site && s.Value.Change is not null))
+            {
+                foreach (var other in world.Sim.Sites.Where(s => s.Name != site.Name))
+                {
+                    var there = (await world.Observe.Log(other)).Changes.FirstOrDefault(c => c.Envelope.Coordinates.Stream == stream && c.Envelope.Coordinates.Sequence == start.Sequence)?.Envelope.Id
+                        ?? ((await world.Observe.Replication(other)).LogStarts.TryGetValue(stream, out var its) && its.Sequence == start.Sequence ? its.Change : null);
+                    if (there is { } held && held != start.Change)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
     }
 
