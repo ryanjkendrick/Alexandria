@@ -138,7 +138,7 @@ list ignored, so the tests cannot merge before the model passes them.
 
 | Step | Pull request | Waits for | Pending |
 |---|---|---|---|
-| 0 | the rules. For part A, row 152 with this brief, and rows 153 and 155. For part B, rows 154 and 157, and the sentence of the data model on `OlderPeerAnswered`, which changes no field, just before step 2 | nothing | C-195 and C-196 get no line here: a line without a test fails the meta-test |
+| 0 | the rules. For part A, row 152 with this brief, and rows 153 and 155. For part B, rows 154 and 157; then, in a documents pull request just before step 2, the sentence of the data model on `OlderPeerAnswered`, which changes no field, and the field `SiteState.PeerReportedUnknown` of row 154 (4) | nothing | C-195 and C-196 get no line here: a line without a test fails the meta-test. The field's pull request brings a line for the data model's comparison, which fails on a field that is in the document and not in the product; step 2 takes it off |
 | 1 | the contract, the simulator, the specification tests and the model together, with what the fuzzer allows while the model is ahead. Nothing under `src` | 0 | a line for each case of which a test fails on the product, which the product takes off |
 | 2 | the product, its simulation host and its own tests; the fuzzer's allowances out, its new histories in | 1, the review, the from-clean run | every line of the part comes off |
 | 3 | the seeded faults | 2 | none |
