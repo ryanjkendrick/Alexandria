@@ -55,7 +55,7 @@ Later rows and reviews sent these to this package:
 | Review of 146 and 147, R3; row 148 (2) | without the row, an older instance lowers a mark that the current one gave, and the restore opens whole without what the current one wrote. Both sides do it today | B |
 | Row 148 (1) | a restore without the row knows an older instance, for the pruned-history check and for whether its peer is out of reach, by the kept reports and that instance's answer. The new clauses of C-161 | B |
 | Row 148 (1), the data model | `OlderPeerAnswered`: without the row, an answer that is not shown to be an older instance's clears it, so that the last answer counts | B |
-| Row 148 (1), the model | it keeps every report in its order, as I-5 says, and not the last word for each incarnation; the ruling holds also at a completion that asks nobody | B |
+| Row 148 (1), the model | it keeps every report in its order, as I-5 says, and not the last word for each incarnation; a completion that asks nobody checks nothing for pruned history, whatever the site keeps of an earlier report (I-7, row 168 (1)) | B |
 | Row 150 (2) | an older instance answers the second completion at a restore without the row, whose mark stands. Two rows on each side. Nothing fails today when the model's condition is taken out | B |
 | Row 152 | C-195, for seed 105,422; and the number at a site that holds no `Site` row of the peer, a clause of K-4 and of C-165 | A |
 | Row 153 | C-196: a refusal that comes back after the site has itself deregistered the peer records nothing. It replaces what row 122 (3) says of the row's own fence | A |
