@@ -184,7 +184,7 @@ public sealed class StoppedRestoreModelTests
         Assert.Equal(stored, (await w.Replication(copy.Instance)).Clocks.RunningTime.Elapsed);
     }
 
-    // The same where the peer has deregistered the site: the enabling is refused as invalid before anything of its call is recorded, so it fences nothing.
+    // The same where the peer has deregistered the site: the enabling makes no call, so that it meets no refusal and fences nothing.
     [RuleFact("K-2", "K-4")]
     public async Task K4_an_enabling_refused_as_invalid_records_no_refusal_as_deregistered()
     {
@@ -270,6 +270,63 @@ public sealed class StoppedRestoreModelTests
             var enabled = await w.Act(new EnableReplication(instance) { StopBeforeReplay = true });
             Assert.Equal((RestoreStep.Adopted, null), (enabled.Step, enabled.Refusal)); // one that begins now goes ahead.
         }
+    }
+
+    // "Only one that called from an instance open isolated can find, when the answer comes, that another enabling has taken it out of that: it is refused as invalid then, and records nothing": not the
+    // counter either, and nothing of an answer. But one that shows that the site has gone back stops it before that (I-10). B holds another change of A's stream than A#2 does; it is put back to before it
+    // received that while the answer is on its way, and answers the enabling beside.
+    [RuleTheory("K-2", "I-10")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task K2_the_second_of_two_enablings_is_refused_as_invalid_unless_its_answer_shows_that_the_site_has_gone_back(bool showsGoneBack, bool replays)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var ofB = await w.TakeBackup(w.B);
+        if (showsGoneBack)
+        {
+            await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "one", "One of A"));
+            (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+            await w.PutBack(backup);
+        }
+
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "two", "Another in its place"));
+        await w.Cut(w.A, w.B); // the load is not told.
+        var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = false })).Instance;
+        await w.Heal(a2, w.B);
+        var before = await w.Replication(a2);
+        AssertSetup(before.Mode == SiteMode.OpenIsolated, $"A#2 to be open isolated ({before.Mode})");
+        var (beside, stored) = (default(ReplicationState), TimeSpan.Zero);
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), before.Site, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                await w.PutBack(ofB);
+                var first = await w.Act(new EnableReplication(a2) { StopBeforeReplay = replays });
+                AssertSetup(first.Step == (replays ? RestoreStep.Adopted : RestoreStep.Open), $"the enabling beside to go ahead ({first.Step})");
+                stored = await Spec.P1A_1.StoppedRestoreTests.Stored(w, a2);
+                await w.Elapse(TimeSpan.FromMinutes(10));
+                beside = await w.Replication(a2);
+            },
+        };
+
+        var second = await hosts.HostOf(a2).EnableReplication(new EnableReplication(a2), link);
+
+        var after = await w.Replication(a2);
+        if (showsGoneBack)
+        {
+            Assert.Equal((RestoreStep.GoneBack, SiteMode.GoneBack), (second.Step, after.Mode));
+            (await w.Report(a2)).AssertAlertActive(AlertKind.GoneBack);
+            return;
+        }
+
+        Assert.Equal((replays ? RestoreStep.Adopted : RestoreStep.Open, RefusalKind.Invalid), (second.Step, second.Refusal?.Kind));
+        Assert.Equal(beside, after);
+        Assert.Equal(stored, await Spec.P1A_1.StoppedRestoreTests.Stored(w, a2));
     }
 
     // I-7: a restore that stopped at pruned history "does not replay for good"; what completes it later records nothing. Its peer is put back to before it pruned, and could serve

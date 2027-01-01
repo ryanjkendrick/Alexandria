@@ -697,18 +697,25 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };
         }
 
+        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back. Decision 164: also where
+        // another enabling has taken the site out of open isolated since the call: the answer "stops it before that, as it does any enabling"; one that has opened stops as any site does.
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report))
+        {
+            if (Store.Mode is SiteMode.OpenIsolated or SiteMode.Maintenance)
+            {
+                return StopGoneBackAfterAdoption(peer.Peer);
+            }
+
+            StopGoneBack(peer.Peer);
+            return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };
+        }
+
         if (Store.Mode != SiteMode.OpenIsolated)
         {
             // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid. The contract on RestoreReport.Incarnation
             // (round fifteen, M16): the report names the incarnation adopted, so an instance that has adopted none (its adoption refused, or its restore stopped at the
             // pruned-history check) names none: the incarnation it holds is its loaded rows', the old instance's.
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
-        }
-
-        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report))
-        {
-            return StopGoneBackAfterAdoption(peer.Peer);
         }
 
         if (LeftWithNoPeer())
