@@ -1255,6 +1255,56 @@ public static partial class Oracle
         }
 
 
+        // ---- The pulls of another rule version (X-3, decision 163). Taken out by: decision 122, part B, step 2. ----
+
+        /// <summary>The rule version each instance ran when it was last looked at.</summary>
+        private readonly Dictionary<SiteRef, RuleVersion> _ruleVersionSeen = [];
+
+        /// <summary>The instances started on another rule version, each with the peers that the model has not shown as current since.</summary>
+        private readonly Dictionary<SiteRef, HashSet<SiteId>> _sinceAnotherRuleVersion = [];
+
+        /// <summary>The two above as they were at each backup, for a state that is put back: "the two belong together".</summary>
+        private readonly Dictionary<string, (SiteRef Site, RuleVersion Under, HashSet<SiteId>? Since)> _ruleVersionOfBackup = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Follows, from the steps and from what the product says it runs, at which instances the last pull may have been answered under another rule version than the one they run. An entry ends
+        /// once the model shows the peer as current again: a pull that counts has completed.
+        /// </summary>
+        private void FollowRuleVersions(Step step, SiteRef site, ReplicationState ofTheProduct, ReplicationState ofTheModel)
+        {
+            var runs = ofTheProduct.Rules.Current;
+            var another = _ruleVersionSeen.TryGetValue(site, out var seen) && seen != runs;
+            if (step is PutBackStep put && _ruleVersionOfBackup.TryGetValue(put.Backup, out var backup) && backup.Site == site)
+            {
+                another = backup.Under != runs;
+                _sinceAnotherRuleVersion.Remove(site);
+                if (backup.Since is { } since)
+                {
+                    _sinceAnotherRuleVersion[site] = [.. since];
+                }
+            }
+
+            _ruleVersionSeen[site] = runs;
+            if (another)
+            {
+                _sinceAnotherRuleVersion[site] = [.. ofTheModel.Peers.Select(p => p.Peer)];
+            }
+
+            if (_sinceAnotherRuleVersion.TryGetValue(site, out var waiting))
+            {
+                waiting.ExceptWith(ofTheModel.Peers.Where(p => p.IsCurrent).Select(p => p.Peer));
+                if (waiting.Count == 0)
+                {
+                    _sinceAnotherRuleVersion.Remove(site);
+                }
+            }
+
+            if (step is TakeBackupStep take && product.Site(take.Site) == site)
+            {
+                _ruleVersionOfBackup[take.Sym] = (site, runs, _sinceAnotherRuleVersion.TryGetValue(site, out var held) ? [.. held] : null);
+            }
+        }
+
         /// <summary>Takes back what the step's comparison found from <paramref name="first"/> on where it is the parting and nothing else. The comparison stays stopped.</summary>
         private void ExcuseParting(Parting parting, int first)
         {
@@ -1271,14 +1321,15 @@ public static partial class Oracle
         }
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
-        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model, SiteRef? site = null)
         {
             if (product.Count == 0 && model.Count == 0)
             {
                 return (product, model);
             }
 
-            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
+            IReadOnlyList<KnownDisagreement> here = site is { } at && _sinceAnotherRuleVersion.ContainsKey(at) ? options.Excuses : [.. options.Excuses.Where(e => !e.OnlySinceAnotherRuleVersion)];
+            var (p, m, excused) = KnownDisagreement.Apply(here, product, model);
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
@@ -3371,6 +3422,7 @@ public static partial class Oracle
 
                 var productReplication = await product.Observe.Replication(site);
                 var modelReplication = await model.Observe.Replication(site);
+                FollowRuleVersions(step, site, productReplication, modelReplication);
                 if (NoIncarnation(product, site, productReplication) || NoIncarnation(model, site, modelReplication))
                 {
                     // Exclusion E11 (decision 51, finding 86): an instance refused by the pruned-history check, or
@@ -3894,7 +3946,7 @@ public static partial class Oracle
             var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
             var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
-            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight, site);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 // R8 of the review: the finding keeps every differing line, which the reducer matches; the text

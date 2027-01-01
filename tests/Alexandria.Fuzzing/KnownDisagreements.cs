@@ -26,6 +26,12 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
     /// <summary>A product line and a model line that are excused together, each as it stands: for a difference that one line alone does not show.</summary>
     public Func<string, string, bool>? Pair { get; init; }
 
+    /// <summary>
+    /// It excuses only at an instance that runs another rule version than the one it ran when it last completed a pull, as the harness follows it (<c>Oracle</c>, "the pulls of another rule version").
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public bool OnlySinceAnotherRuleVersion { get; init; }
+
     /// <summary>The differing lines left once every excuse has done what it covers, and how many each excused.</summary>
     public static (List<string> Product, List<string> Model, Dictionary<string, int> Excused) Apply(
         IReadOnlyList<KnownDisagreement> excuses, IReadOnlyList<string> product, IReadOnlyList<string> model)
@@ -287,11 +293,11 @@ public static partial class KnownDisagreements
         LoadedPeerView);
 
     /// <summary>
-    /// The excuses that stand: none, since the two of decision 122's part A came out with its step 2. Findings 104 (a publication of embeddings
+    /// The excuses that stand for every run: the one of decision 163, until the product follows (decision 122, part B, step 2). The two of part A came out with its step 2. Findings 104 (a publication of embeddings
     /// that writes no vector) and 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold
     /// afterwards, so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
-    public static IReadOnlyList<KnownDisagreement> All { get; } = [];
+    public static IReadOnlyList<KnownDisagreement> All => [PullUnderAnotherRuleVersionCounted];
 
     /// <summary>The known disagreements of these names (a reduced test names the excuses its reduction ran with, R8).</summary>
     public static IReadOnlyList<KnownDisagreement> Named(params string[] names)
@@ -302,9 +308,10 @@ public static partial class KnownDisagreements
     }
 
     /// <summary>
-    /// Decision 122, part B (K-1): "A report kept from an instance that the row shows to be an older one is dropped". The product keeps it until the row's transaction drops it there too. Covers one
-    /// view of a peer that differs only in the last success with its heads, at a peer current on neither side, the rule versions, the acknowledgement, or several of these, each of which the
-    /// product shows and the model shows as never given. Given to a history by its name.
+    /// Decision 122, part B (K-1, decision 162 (5)): "A report kept from an instance that the row shows to be an older one is dropped". The product keeps it until the row's transaction drops it there
+    /// too. Covers one view of a peer that differs only in the last success with its heads, at a peer current on neither side, in the acknowledgement, or in both, each of which the product shows and
+    /// the model shows as never given; and, where the acknowledgement goes, in that the peer is current in the product alone: "the last pull counts no more for X-3, whoever answered it". The rule
+    /// versions stay on both sides. Given to a history by its name.
     /// Taken out by: decision 122, part B, step 2.
     /// </summary>
     public static KnownDisagreement ReportOfAnOlderInstanceKept { get; } = new("D122B-report-of-an-older-instance-kept", _ => null, _ => null)
@@ -324,6 +331,22 @@ public static partial class KnownDisagreements
             && long.Parse(p.Groups["mark"].Value, CultureInfo.InvariantCulture) < long.Parse(m.Groups["mark"].Value, CultureInfo.InvariantCulture),
     };
 
+    /// <summary>
+    /// Decision 163 (X-3, P-9): "from a start on a build of another rule version than the site's stored projections were computed under, later or earlier, the last pull from each peer counts no more".
+    /// The product goes on counting it. Covers one view of a peer that the product shows as current and the model does not, every other member the same, at an instance that has run another rule version
+    /// since its last pull. It stands for every run, since any history that changes a site's rule version shows it. A purge that follows from it is another difference, and is found.
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public static KnownDisagreement PullUnderAnotherRuleVersionCounted { get; } = new("D122B-pull-under-another-rule-version-counted", _ => null, _ => null)
+    {
+        OnlySinceAnotherRuleVersion = true,
+        Pair = (product, model) => PeerViewParts().Match(product) is { Success: true } p && PeerViewParts().Match(model) is { Success: true } m
+            && OnlyCurrentInTheProduct(p, m)
+            && new[] { "acknowledged", "success", "peer", "heads", "rules", "status" }.All(part => p.Groups[part].Value == m.Groups[part].Value),
+    };
+
+    private static bool OnlyCurrentInTheProduct(Match product, Match model) => product.Groups["current"].Value == "true" && model.Groups["current"].Value == "false";
+
     private static bool OnlyAReportDropped(string product, string model)
     {
         var (p, m) = (PeerViewParts().Match(product), PeerViewParts().Match(model));
@@ -334,9 +357,9 @@ public static partial class KnownDisagreements
 
         bool Same(string part) => p.Groups[part].Value == m.Groups[part].Value;
         bool Dropped(string part, string never) => p.Groups[part].Value != never && m.Groups[part].Value == never;
-        return product != model && Same("current") && Same("peer") && Same("status")
+        return product != model && Same("peer") && Same("status") && Same("rules")
             && (Same("acknowledged") || Dropped("acknowledged", "{}"))
-            && (Same("rules") || Dropped("rules", "null"))
+            && (Same("current") || (Dropped("acknowledged", "{}") && OnlyCurrentInTheProduct(p, m)))
             && ((Same("success") && Same("heads")) || (m.Groups["current"].Value == "false" && Dropped("success", "null") && m.Groups["heads"].Value == "{}"));
     }
 
