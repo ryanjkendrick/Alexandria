@@ -169,7 +169,10 @@
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
 //   go in order of site name, then instance number, puller first. It stops after a round that
 //   brought no change, fence or incarnation, or after `MaxRounds`.
-// - **The buffer is judged again in every exchange**, one that is only a handshake included (T-4).
+// - **The buffer is judged again in every exchange in which the site pulls**, one that is only a
+//   handshake included (T-4, decision 164). A site that is asked judges nothing in its buffer, nor does
+//   one whose pull is refused, by the peer or by the site itself for the rule version (P-9): what waits
+//   there waits on, and its alerts stand, until the site's next answered pull.
 //   Within an exchange a change waiting for a dependency is judged again at the end of the
 //   transaction that brings what it waits for, not at the moment that arrives: after every change
 //   of the batch, or of the part of a batch that a purge bounds (X-4). A batch's own changes are
@@ -191,7 +194,7 @@
 //   D-4's case above aside, a write of the site's own judges nothing in the buffer (D-5, decision
 //   75): where the site
 //   itself creates the row a buffered change waits for, the change goes on waiting, and shows as it
-//   did, until the next exchange judges the buffer, or until something it waits for arrives.
+//   did, until the site's next pull judges the buffer, or until something it waits for arrives.
 // - **The turns and the parts of a judging** (D-5, X-4; decisions 138 to 142). Whenever a site judges
 //   its buffer again, it takes the buffered changes in the order a pull takes them: ascending site
 //   identifier, then incarnation identifier, then sequence, not in the order they arrived, and
@@ -206,7 +209,7 @@
 //     own case, above) after the last round of that transaction. Where a set is so applied, the others that
 //     wait for its source are judged again, in the same order, until none is applied (decision 142). A purge is
 //     never judged there: one that is released bounds the judging, as below, and one whose turn went by
-//     while it waited for a dependency, which no origin writes, is judged at its turn at the next exchange.
+//     while it waited for a dependency, which no origin writes, is judged at its turn when the buffer is next judged.
 //   - One that the skew check holds has had its turn. It stays held until the buffer is next judged for
 //     skew, though the clock has moved meanwhile, and so does every later change of its stream whose HLC
 //     is no lower, in the buffer or in the batch.

@@ -70,8 +70,8 @@ public sealed record PeerResult(long UnreceivedChanges);
 /// One transaction raises the site's HLC over every one of those changes and writes the audit event, stamped after
 /// them; the override is refused there or not at all. The changes are then judged, each purge among them in a
 /// transaction of its own (X-4). Where the store fails in a part of that judging the write is committed all the same, and
-/// <see cref="WriteOutcome{T}.StillDeferred"/> says how many are deferred still; the next exchange passes them, or the
-/// override run again. It is not a standing exemption for the origin: a later change
+/// <see cref="WriteOutcome{T}.StillDeferred"/> says how many are deferred still; the site's next pull passes them, or
+/// the override run again. It is not a standing exemption for the origin: a later change
 /// of that origin more than the bound past the site's reference time is deferred again (T-4, T-6).
 /// A restore or a seed load that has stopped at pruned history refuses it as read-only for maintenance: it is not
 /// replaying, and no exchange would come to judge what the override leaves (T-6, I-9, decision 146).
@@ -123,11 +123,12 @@ public enum SiteJob
 /// completed: the peer is not current (<see cref="PeerView.IsCurrent"/>), while when that pull was and what it reported
 /// stay (X-3, P-9, decision 163). A change of build that leaves that rule version as it is takes nothing back, carries no
 /// re-projection, commits nothing and stores nothing; it is not a stop of the service. The peer learns of it only at the next exchange (ruling N9),
-/// and the buffer is not re-judged now: buffered changes are judged again only within an exchange,
-/// or by <see cref="AcceptSkew"/>. A change of build judges nothing (D-9, decision 74): what a waiting
+/// and the buffer is not re-judged now: buffered changes are judged again only within an exchange
+/// in which the site pulls (T-4, decision 164), or by <see cref="AcceptSkew"/>.
+/// A change of build judges nothing (D-9, decision 74): what a waiting
 /// change is shown as waiting for, its missing dependencies, its alerts and what it does to the
 /// watermark stay as they were until it is next judged (at the arrival of what it waits for, at the
-/// start of an exchange, or by the override), under the build the site runs then. A purge acts on a
+/// start of a pull of the site's own, or by the override), under the build the site runs then. A purge acts on a
 /// waiting change in the purge's own transaction, under the build the site runs then: if that build
 /// reads the change, the change is given the form that purge gives; if not, the purge leaves it as it
 /// is, and is made up for neither by a change of build nor by a later purge of another entity, only
@@ -240,8 +241,10 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// and the heads of the streams), then
 /// the selected changes applied in batches, then the generation chunk sets the puller asks for
 /// under G-8. Each side sees the other's wall clock, so either side's time that awaits
-/// corroboration may be corroborated by the exchange (T-5). The buffer is judged again in every
-/// exchange (T-4). Changes of one origin incarnation are always applied in sequence order (T-1,
+/// corroboration may be corroborated by the exchange (T-5). The puller's buffer is judged again
+/// in every pull that is answered; the responder judges nothing in its own, and nor does a puller that is refused or
+/// that refuses the peer's rule version (T-4, decision 164).
+/// Changes of one origin incarnation are always applied in sequence order (T-1,
 /// D-7): naming a change delivers whatever of its stream precedes it first. The order across
 /// streams is the test's to choose. Each change is judged in the order of ruling N1.
 /// Whatever either side reports of how far it has received a stream gives the identifier of the
@@ -306,7 +309,7 @@ public abstract record PullSelection
 
     /// <summary>
     /// The handshake only: incarnations, fences, clocks, versions and acknowledgements, no changes.
-    /// It is an exchange all the same: the buffer is judged again (T-4), and either side's time may
+    /// It is an exchange all the same: the puller's buffer is judged again (T-4), and either side's time may
     /// be corroborated (T-5).
     /// </summary>
     public sealed record HandshakeOnly : PullSelection;
