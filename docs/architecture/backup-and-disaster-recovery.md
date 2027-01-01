@@ -521,8 +521,13 @@ wrote or received between the state it was put back to and the export may then b
 seed alone. A new seed does not hold it, loads cleanly, and no alert tells of the loss. So find out
 first whether the exporter was put back or replaced, and when. Where it may have been, keep the
 stopped export, with the blobs of it that have arrived, until what it alone holds has been carried
-over by hand. A seed that cannot reach its exporter opens (rule I-6), so the same export can be read
-on a scratch machine that reaches neither site.
+over by hand. A seed that cannot reach its exporter opens (rule I-6), at the operator's request
+where blobs of it are missing (`--open-before-blobs`), so the same export can be read on a scratch
+machine that reaches neither site. It opens there as one more instance of the seeded site, with an
+incarnation of its own and the exporter registered as its peer. If it ever reached the exporter, it
+could retire the instance that works (rule I-8), or stop the exporter as gone back (rule I-10). So
+nothing is written in it, and it is destroyed once it has been read, before that machine is
+connected to either site.
 
 ## Restore scenarios
 
