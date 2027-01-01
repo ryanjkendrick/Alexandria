@@ -67,8 +67,8 @@ public sealed class FuzzRoundFifteenModelTests
     // ---- M16, sh-enable-not-adopted: the contract on RestoreReport.Incarnation, I-9 ------------------------------------------------------
 
     // B is backed up and the backup is restored into an instance that adopts no incarnation: an isolated restore whose adoption is refused (the shape's was refused as the
-    // logical counter could not stamp; here as uncorroborated), or a restore refused by the pruned-history check. `replication enable` there is refused as invalid, and its
-    // report names no incarnation: the incarnation a report names is the one adopted, once adoption is done (the contract), and this instance adopted none. A completion
+    // logical counter could not stamp; here as uncorroborated), or a restore refused by the pruned-history check. `replication enable` there is refused as invalid, or reports
+    // the step of pruned history without a refusal (K-2, decision 165; StoppedRestoreModelTests asks for that), and its report names no incarnation: the incarnation a report names is the one adopted, once adoption is done (the contract), and this instance adopted none. A completion
     // reports none either. The model's refused enable named the incarnation of the old instance, which the backup's rows hold as the site's current one.
     [RuleTheory("I-9", "T-5", "I-7")]
     [InlineData("at its adoption")]
@@ -82,7 +82,9 @@ public sealed class FuzzRoundFifteenModelTests
 
         var enabled = await w.Act(new EnableReplication(instance));
 
-        AssertSetup(enabled.Refusal?.Kind == RefusalKind.Invalid, "the enable to be refused as invalid");
+        AssertSetup(
+            refused == "at its adoption" ? enabled.Refusal?.Kind == RefusalKind.Invalid : enabled.Step == RestoreStep.PrunedHistory,
+            $"the enable to be refused as invalid, or to answer that the restore has stopped ({enabled.Step})");
         Assert.Null(enabled.Incarnation);
         Assert.Null((await w.Act(new CompleteRestore(instance))).Incarnation);
     }

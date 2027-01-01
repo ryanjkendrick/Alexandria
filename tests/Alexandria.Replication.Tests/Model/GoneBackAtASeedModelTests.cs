@@ -43,6 +43,25 @@ public sealed class GoneBackAtASeedModelTests
         Assert.Equal(atA.Incarnations, (await w.Replication(w.A)).Incarnations);
     }
 
+    // "So the comparison is made by every attempt whose call is answered, whatever the clock" (decision 165): B's clock is an hour ahead at the load, its operating system does not vouch for it, and A's
+    // does not agree with it. Where nothing differs, that is what the adoption is refused for.
+    [RuleTheory("I-10", "T-5")]
+    [InlineData(AtA.Another)]
+    [InlineData(AtA.TheSame)]
+    public async Task I10_the_load_of_a_seed_asks_whether_it_has_gone_back_before_it_judges_the_clock(AtA held)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts, Attempt.Completion);
+        var seed = await SeedOfB(w, held);
+
+        var loaded = await w.Act(new SeedSite(seed, w.B) { StopBeforeReplay = true, WallClockOffset = TimeSpan.FromHours(1) });
+
+        Assert.Equal(
+            held == AtA.Another ? (RestoreStep.GoneBack, RefusalKind.NotAdopted, default(ReadOnlyReason?)) : (RestoreStep.Replaying, RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated),
+            (loaded.Step, loaded.Refusal!.Kind, loaded.Refusal.ReadOnlyReason));
+        Assert.Null(loaded.Incarnation);
+    }
+
     // The same load where nothing differs: A holds the change that the seed names, or, put back, has received less than the seed holds, which is no evidence. It adopts, and A learns the new
     // incarnation and retires the old one with the next exchange.
     [RuleTheory("I-10", "K-1", "I-9")]

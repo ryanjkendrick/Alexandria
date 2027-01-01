@@ -299,6 +299,13 @@ internal sealed partial class SiteLogic
             AddLoadedMarks();
             Store.HwmUnknown = false;
             Store.MarkGivenBy = null;
+            if (peer is not null && !IsCurrentOnceMerged(peer.Peer, peer.By, []))
+            {
+                // I-7: a seed opens short of a mark only over what the exporter's current incarnation named "in the report the marks were taken from or a later one". Where that incarnation answered an
+                // earlier attempt, refused since, and another instance gives the marks, what it named then came before them, and it names it again in its next report. What it then
+                // reported of this site's streams still counts: I-10 asks for a report since the load.
+                Store.CurrentPeerWaiting = [];
+            }
         }
         else if (!TakeMarkFrom(peer) && peer is null && LeftWithNoPeer())
         {
@@ -714,8 +721,13 @@ internal sealed partial class SiteLogic
         {
             // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid. The contract on RestoreReport.Incarnation
             // (round fifteen, M16): the report names the incarnation adopted, so an instance that has adopted none (its adoption refused, or its restore stopped at the
-            // pruned-history check) names none: the incarnation it holds is its loaded rows', the old instance's.
-            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
+            // pruned-history check) names none: the incarnation it holds is its loaded rows', the old instance's. K-2 (decision 165): where the restore or the seed's load has stopped at pruned
+            // history the enabling reports that step, as a completion there does, and no refusal.
+            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open)
+            {
+                Incarnation = AdoptedNone ? null : Store.Incarnation,
+                Refusal = StoppedAtPrunedHistory ? null : new Refusal(RefusalKind.Invalid),
+            };
         }
 
         if (LeftWithNoPeer())
@@ -968,16 +980,8 @@ internal sealed partial class SiteLogic
         var opensOver = new List<ChangeRecord>();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
-            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
-            // holds when it is asked", and it holds what waits in its buffer: what is asked here is what was received. Whether the mark is reached (D-5) is the question above.
-            if (Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value
-                && Store.Peers.Concat(Store.Unregistered).Any(p => PrunesForThis(p) && p.Value.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
-            {
-                Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= Store.Peers.Concat(Store.Unregistered).Where(p => PrunesForThis(p) && p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
-                return Report(RestoreStep.PrunedHistory);
-            }
-
+            // I-7: a peer that has pruned what the replay still needs stops the restore "at the handshake or the answer that shows it, not when it is next completed". What the loaded rows keep of an
+            // earlier report raises the alert and stops nothing: the peer may have been put back since, or the instance that gave it may be another than the one that answers now.
             if (WaitingAtTheExporterToo(buffered) is not { } waiting)
             {
                 Store.RestoreStep = RestoreStep.Replaying;
@@ -1022,12 +1026,6 @@ internal sealed partial class SiteLogic
         var buffered = Buffered();
         return [.. buffered.Where(r => WaitsForADependency(r) && !WaitsForAPurgedInTheBuffer(r, buffered))];
     }
-
-    /// <summary>
-    /// I-7 (decision 146): whether what a peer's kept report shows pruned can stop this load. At a restore not where the instance that gave the report is known by now to be an
-    /// older one of the peer, by what it has kept too (decision 148); the peer's current incarnation shows it itself.
-    /// </summary>
-    private bool PrunesForThis(KeyValuePair<SiteId, PeerRecord> peer) => Store.SeededFrom is not null || !IsOlderToARestore(peer.Key, peer.Value.PrunedBy, []);
 
     /// <summary>
     /// What the answer to the call of a completion does at a load that has adopted, or that has stopped, by the time it arrives; a start whose attempt at adoption finds the restore

@@ -697,12 +697,14 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         // K-2: an enabling refused at pruned history, or because the answer to its call shows that the instance has gone back, records that and stores the counter, each time it is
         // refused so. "An enabling that is refused for anything else, or that cannot reach its peer, records nothing and stores nothing; a refusal as deregistered is recorded as
         // K-4 says." I-10: one that finds the instance gone back by then, by another enabling beside it, records nothing of its answer, a refusal included.
+        // Decision 165: nor does one that finds that another enabling has taken the instance out of open isolated, whatever it reports: where the restore has stopped at pruned history meanwhile it
+        // reports that without a refusal, and that step alone does not tell it from an enabling which finds the pruned history itself.
         var recordsTheRefusal = false;
-        var stopped = false;
+        var (stopped, takenOut) = (false, false);
         var report = await Transact(
             l =>
             {
-                stopped = l.HasGoneBack;
+                (stopped, takenOut) = (l.HasGoneBack, l.Store.Mode != SiteMode.OpenIsolated);
 
                 // K-4 (decision 162): "recorded whichever instance of the peer gives it, at an enabling as at any other call or exchange, also where another enabling has taken the site out of
                 // open isolated since the call was made". The exceptions are those of every refusal: an instance that has gone back, and a peer that this site has deregistered by then.
@@ -714,7 +716,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
                 return l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer);
             },
-            rollsBackWhen: r => stopped || !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
+            rollsBackWhen: r => stopped || !(recordsTheRefusal || r.Step == RestoreStep.GoneBack || (!takenOut && r.Refusal is null && r.Step is RestoreStep.Adopted or RestoreStep.PrunedHistory)));
 
         // K-4 (decision 143): one whose peer is out of reach and one whose peer refuses it as not registered leave the instance alike, open isolated, and no alert tells them apart. Nor
         // does one from an enabling that only an older instance of the peer answered, which the report says itself (decision 146).
