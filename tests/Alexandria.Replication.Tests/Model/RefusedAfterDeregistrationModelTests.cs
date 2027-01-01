@@ -11,8 +11,8 @@ using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
 namespace Alexandria.Replication.Tests.Model;
 
 // K-4, K-2 (decision 153): a refusal that is recorded after the site has itself deregistered the peer, and not registered it again, records nothing. The answers are held back on the model's own
-// host. Here B is the site and A the peer: A refuses B as deregistered once it has deregistered it, and as not registered in the world in which the first site registers nobody. These tests run on the
-// model alone, whichever implementation the run selects.
+// host. Here B is the site and A the peer: A refuses B as deregistered once it has deregistered it, as not registered in the world in which the first site registers nobody, and for the rule version once
+// it runs a build whose minimum is above B's (decision 161). These tests run on the model alone, whichever implementation the run selects.
 public sealed class RefusedAfterDeregistrationModelTests
 {
     /// <summary>The request that A refuses.</summary>
@@ -28,6 +28,7 @@ public sealed class RefusedAfterDeregistrationModelTests
     [InlineData(ExchangeResult.RefusedDeregistered, Refused.Handshake)]
     [InlineData(ExchangeResult.RefusedDeregistered, Refused.RequestForChanges)]
     [InlineData(ExchangeResult.NotRegistered, Refused.Handshake)]
+    [InlineData(ExchangeResult.RefusedRuleVersion, Refused.Handshake)]
     public async Task K4_a_pull_refused_after_the_site_deregistered_the_peer_records_nothing_but_the_counter(ExchangeResult refusal, Refused request)
     {
         var (w, hosts) = await World(refusal);
@@ -147,6 +148,10 @@ public sealed class RefusedAfterDeregistrationModelTests
         {
             await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
         }
+        else if (refusal == ExchangeResult.RefusedRuleVersion)
+        {
+            await w.SetBuild(w.A, Builds.Rules(2, 2));
+        }
     }
 
     /// <summary>B restored while A is out of reach, and open isolated: its load has asked nobody, and A stays out of its reach but for the link of a test.</summary>
@@ -170,8 +175,8 @@ public sealed class RefusedAfterDeregistrationModelTests
     {
         var hosts = new JudgingInPartsModelTests.WatchedHosts();
         var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider()).CreateAsync(
-            WorldSpec.TwoSites with { RegisterPeers = refusal == ExchangeResult.RefusedDeregistered }, TestContext.Current.CancellationToken));
-        if (refusal == ExchangeResult.RefusedDeregistered)
+            WorldSpec.TwoSites with { RegisterPeers = refusal != ExchangeResult.NotRegistered }, TestContext.Current.CancellationToken));
+        if (refusal != ExchangeResult.NotRegistered)
         {
             await w.Settle();
         }

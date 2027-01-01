@@ -633,6 +633,12 @@ internal sealed partial class SiteLogic
                 return ExchangeResult.RefusedDeregistered;
 
             default:
+                // Decision 161: "a refusal that arrives after the site has deregistered the peer records nothing, whatever its kind"; it is the pull's answer all the same.
+                if (HasDeregistered(peerSite))
+                {
+                    return ExchangeResult.RefusedRuleVersion;
+                }
+
                 // P-9 (decision 137): "A refusal received from the peer names no sender, and the versions in it are not recorded; the peer's own request brings them."
                 Store.LastAnswerDeregistered = false; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
                 NoteRuleVersionRefused(peer, refusal);
