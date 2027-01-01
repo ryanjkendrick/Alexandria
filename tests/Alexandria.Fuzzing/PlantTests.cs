@@ -1374,6 +1374,21 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(0, planted.Coverage[Oracle.RestoredAgainIsolatedKey]);
     }
 
+    /// <summary>I-1: a world whose second site is initialised by itself has an administrator of each site, and a planted world names the same ones.</summary>
+    [Theory]
+    [InlineData(Implementation.Product)]
+    [InlineData(Implementation.Model)]
+    public async Task A_planted_world_names_the_administrator_of_each_site(Implementation implementation)
+    {
+        var spec = WorldRun.SpecFor(new History(1UL, false, [])) with { SecondSiteInitialised = true };
+        await using var world = await WorldRun.FactoryFor(implementation).CreateAsync(spec, TestContext.Current.CancellationToken);
+        ISimulation planted = new PlantedWorld(world);
+        var (first, second) = (new SiteRef("A", 1), new SiteRef("B", 1));
+        Assert.Equal(world.Administrator, planted.AdministratorOf(first));
+        Assert.Equal(world.AdministratorOf(second), planted.AdministratorOf(second));
+        Assert.NotEqual(planted.AdministratorOf(first), planted.AdministratorOf(second));
+    }
+
     /// <summary>Decisions 57 and 98: seed 100,091 reduced (the fixed history), two restores waiting on each other beside an older B#1.</summary>
     private static History TwoRestoresBesideAnOlderPeer() =>
         FixedSeedRuns.Histories.Single(h => h.Name == "s100091-two-restores-beside-an-older-peer-instance").History;
