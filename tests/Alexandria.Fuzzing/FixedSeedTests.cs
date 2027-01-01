@@ -1862,7 +1862,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         // M85 (seed 4546 reduced; decision 83): A's page reaches B and is forged there at the largest logical counter; B is
         // backed up and restored rejoining, beside, degraded, and B#2's adoption is refused for the exhausted counter. Two
-        // hours later B's service restarts: the start attempts the adoption again and adopts (T-5, decision 83).
+        // hours later B's service restarts: the start attempts the adoption again and adopts (T-5, decision 83). "A start of the service attempts an adoption as a completion does", so its call
+        // reaches A and B#2 takes its mark from the answer: A's stream and the one B#1 wrote, the two it keeps cursors for (I-6, I-7).
         ("m85", new History(4546UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
@@ -6298,7 +6299,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Counters = [Oracle.AdoptedAtAStartKey],
             Facts = [(96, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Incarnations("B")),
-                "mode Maintenance, restore Adopted, high-water mark of 0 streams; own incarnations 1 current, 1 retired, writes under the current one")],
+                "mode Maintenance, restore Adopted, high-water mark of 2 streams; own incarnations 1 current, 1 retired, writes under the current one")],
         },
         ["m86"] = new(6, 0) { Facts = [(167, Fuzzing.Facts.All(Fuzzing.Facts.AuditLogged("A", "ClockAcceptedWithoutPeer"), Fuzzing.Facts.Clock("A")), "ClockAcceptedWithoutPeer logged 0 times; corroborated 23:58:30, read-only no")] },
         ["m87"] = new(13, 0)
