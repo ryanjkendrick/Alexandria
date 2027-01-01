@@ -441,8 +441,9 @@ internal sealed class PeerRecord
 
     /// <summary>
     /// K-1 (decision 102): the one thing an older instance of the peer says that is kept beside the report of the peer's current incarnation, on either side of an
-    /// exchange: from where it serves the stream it writes under itself, where that is above what this site then needed of the stream. The current incarnation's
-    /// reports neither clear nor replace it. It raises the alert of pruned history while this site needs any of those changes (<see cref="PrunedStream.StillNeeded"/>),
+    /// exchange: from where it serves the stream it writes under itself, where this site has not received every change below that. The current incarnation's reports neither
+    /// clear nor replace it; what that instance says of the stream later does (decision 168). What it said there as the peer's current one goes here as its report is
+    /// replaced, or cleared by a registration again, once this site knows it as an older one. It raises the alert of pruned history while this site needs any of those changes (<see cref="PrunedStream.StillNeeded"/>),
     /// and does nothing else: it acknowledges nothing, holds no retention and stops nothing (I-7 reads <see cref="Pruned"/> alone). It is kept with the peer's row, so a
     /// backup holds it and a restore keeps it, and it stays when the peer is deregistered and registered again; a seed starts a new row, which holds none.
     /// </summary>

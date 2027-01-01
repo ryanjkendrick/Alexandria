@@ -600,33 +600,59 @@ internal sealed partial class SiteLogic
     /// I-7: what a credited report shows the peer serves only from above what this site holds, kept with the head it gave: whether this site needs it is judged when it is
     /// asked, against what it then holds and the fence it then knows (<see cref="PrunedStream.StillNeeded"/>).
     /// </summary>
-    private void NotePruned(PeerRecord peer, IncarnationId? by, IEnumerable<IncarnationEntry> entries)
+    private void NotePruned(PeerRecord peer, SiteId peerSite, IncarnationId? by, IEnumerable<IncarnationEntry> entries)
     {
+        KeepWhatItsOlderGiverSaidOfItsOwnStream(peer, peerSite); // K-1 (decision 168): before the report that replaces it, "asked once the new report or answer is merged".
+
         // K-1, I-7, X-3 (M73): this is the peer's own report, taken from its current incarnation, or from any where the site holds no row of the peer's site: an answer from any other instance
         // neither clears what the last such report noted nor notes anything itself.
         peer.Pruned.Clear();
         peer.PrunedBy = by;
-        foreach (var entry in entries.Where(e => e.Stream != CurrentStream && Received(e.Stream) < e.Head && Received(e.Stream).Value + 1 < e.Low.Value))
+        foreach (var entry in entries.Where(e => e.Stream != CurrentStream && Received(e.Stream) < e.Head && HasNotReceivedAllBelow(e.Stream, e.Low)))
         {
             peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
         }
     }
 
     /// <summary>
-    /// K-1 (decision 102): an older instance of the peer, <paramref name="by"/>, says from where it serves the stream it writes under itself. Where that is above what this
-    /// site then needs of the stream, it is kept beside the report of the peer's current incarnation; of every other stream it says nothing that is kept.
+    /// K-1 (decision 102): an older instance of the peer, <paramref name="by"/>, says from where it serves the stream it writes under itself. Where this site "has not received every change below
+    /// that", it is kept beside the report of the peer's current incarnation; of every other stream it says nothing that is kept. Decision 168: what the instance says later of that stream "takes the
+    /// place of what it said before, wherever that is kept: here, or in the last report or answer that the site still keeps of it from when it was the peer's current one", also where it lacks nothing
+    /// by now; "a message that does not say from where it serves that stream is no later word on it, and replaces none".
     /// </summary>
     private void NotePrunedByOlder(PeerRecord peer, SiteId peerSite, IncarnationId by, IEnumerable<IncarnationEntry> entries)
     {
         var own = new OriginStream(peerSite, by);
-        foreach (var entry in entries.Where(e => e.Stream == own))
+        if (entries.FirstOrDefault(e => e.Stream == own) is not { SaysFromWhere: true } said)
         {
-            if (Received(entry.Stream) < entry.Head && Received(entry.Stream).Value + 1 < entry.Low.Value)
+            return;
+        }
+
+        foreach (var kept in peer.PrunedBy == by ? new[] { peer.PrunedByOlder, peer.Pruned } : [peer.PrunedByOlder])
+        {
+            kept.Remove(own);
+            if (HasNotReceivedAllBelow(own, said.Low))
             {
-                peer.PrunedByOlder[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
+                kept[own] = new PrunedStream(said.Low, said.Head);
             }
         }
     }
+
+    /// <summary>
+    /// K-1, K-4 (decision 168): the report in <paramref name="record"/> is about to be replaced, dropped or cleared. Where its giver is known by now as an older instance of the peer, "what the older one
+    /// said there of the stream it writes under is kept beyond that as an older instance's", where this site has not received every change below it. "The newer one may never show it."
+    /// </summary>
+    private void KeepWhatItsOlderGiverSaidOfItsOwnStream(PeerRecord record, SiteId peer)
+    {
+        if (record.PrunedBy is { } giver && KnownAsOlder(peer, giver, []) && record.Pruned.TryGetValue(new OriginStream(peer, giver), out var said)
+            && HasNotReceivedAllBelow(new OriginStream(peer, giver), said.Low))
+        {
+            record.PrunedByOlder[new OriginStream(peer, giver)] = said;
+        }
+    }
+
+    /// <summary>K-1 (decision 168): what an older instance's word on its own stream is kept by: "what the site has received, and not what it needs then", since a fence may rise and the need with it.</summary>
+    private bool HasNotReceivedAllBelow(OriginStream stream, Sequence low) => Received(stream).Value + 1 < low.Value;
 
     private bool StillNeeded(OriginStream stream, PrunedStream pruned) =>
         pruned.StillNeeded(Received(stream), Store.Retired.TryGetValue(stream.Incarnation, out var retired) ? retired.Fence : null);

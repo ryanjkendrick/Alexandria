@@ -734,7 +734,7 @@ public sealed class ChunkFormModelTests
     }
 
     /// <summary>What is done to the answers of every site of a world, and how many answers it has altered.</summary>
-    private sealed class AlteredAnswers
+    internal sealed class AlteredAnswers
     {
         /// <summary>Alters an answer in place and says whether it did; null lets every answer through as it is.</summary>
         public Func<JsonObject, bool>? Alter { get; set; }
@@ -760,7 +760,7 @@ public sealed class ChunkFormModelTests
     }
 
     /// <summary>The model, with the answers of its sites altered on their way.</summary>
-    private sealed class AlteringProduct(AlteredAnswers answers) : ISiteProduct
+    internal sealed class AlteringProduct(AlteredAnswers answers) : ISiteProduct
     {
         private readonly ReferenceProduct _model = new();
 
