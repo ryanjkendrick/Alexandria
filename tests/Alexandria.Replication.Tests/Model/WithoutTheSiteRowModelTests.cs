@@ -260,12 +260,11 @@ public sealed class WithoutTheSiteRowModelTests
     public async Task K1_the_answer_that_brings_the_row_writes_nothing_of_its_own_where_another_exchange_was_answered_since(Since since)
     {
         var refusesIt = since == Since.AnAnswerThatThisSiteRefuses;
-        var asked = new Asked();
         var (w, hosts) = await World(spec => spec with
         {
             RegisterPeers = false,
             Sites = refusesIt ? new ValueList<SiteSpec>([spec.Sites[0] with { Build = Builds.Rules(2, 2) }, spec.Sites[1] with { Build = Builds.Rules(2, 1) }]) : spec.Sites,
-        }, asked.On);
+        });
         await using var _ = w;
         var (siteA, siteB) = ((await w.Replication(w.A)).Site, (await w.Replication(w.B)).Site);
         var backup = await w.TakeBackup(w.A);
@@ -280,9 +279,9 @@ public sealed class WithoutTheSiteRowModelTests
         {
             Since.AnAnswerToACall => async () =>
             {
-                var asks = asked.Asks;
-                var completed = await host.CompleteRestore();
-                AssertSetup(asked.Asks == asks + 1 && completed.PeerCall is null && (await w.Replication(a)).HighWaterMark.Count != 0, "B to answer the call, and to give the mark");
+                AssertSetup((await w.Replication(a)).HighWaterMark.Count == 0, "the mark to be pending");
+                await host.CompleteRestore();
+                AssertSetup((await w.Replication(a)).HighWaterMark.Count != 0, "B to answer the call, and to give the mark");
             },
             Since.AnotherAnswer => async () =>
             {
@@ -296,7 +295,17 @@ public sealed class WithoutTheSiteRowModelTests
             },
             _ => default(Func<Task>),
         };
-        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), siteA, w.B) { Meanwhile = () => opened ? beside?.Invoke() ?? Task.CompletedTask : Task.CompletedTask };
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), siteA, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                if (opened)
+                {
+                    opened = false; // a completion's call goes over this link as well: the site follows the instance that answered its handshake.
+                    await (beside?.Invoke() ?? Task.CompletedTask);
+                }
+            },
+        };
         Assert.Equal(ExchangeResult.Completed, (await host.OpenPull(link)).Result);
         opened = true;
 
