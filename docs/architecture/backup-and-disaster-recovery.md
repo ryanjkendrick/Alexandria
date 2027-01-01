@@ -487,8 +487,8 @@ own key ring and configuration (see the replication document). Its adoption is j
 guard as a restore's is, the exporter's clock in the incarnation answer being one corroborating
 source (rule T-5). The check of step 3 is not made at its adoption but at the handshakes of its
 replay (rule I-7). The check that comes before it, whether the peer holds other changes than the
-loaded rows do, is made at both (rule I-10), and a seed that it stops is replaced by one exported
-later. A rebuilt site's cursor for an incarnation of its own that it retires starts at what the seed
+loaded rows do, is made at both (rule I-10), and a seed it stops is replaced by one exported after
+that. A rebuilt site's cursor for an incarnation of its own that it retires starts at what the seed
 holds of that stream, and the fence and the high-water mark take the exporter's head where it is
 higher, so the replay pulls the gap before the site opens (rule I-7). If the exporter is out of
 reach, or refuses the incarnation call as not registered, the seed still opens, and not in degraded

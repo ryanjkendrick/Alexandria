@@ -688,9 +688,9 @@ a seed that finds so of its loaded rows, an enabling after an isolated restore i
 it stands and does not open: before its adoption where the answer to the incarnation call shows it,
 so that it adopts nothing and refuses writes as not adopted (I-9), and in its replay otherwise; the
 remedy is a backup from before the instance went back, or a seed, and for a seed so stopped one
-exported later. The comparison comes before the pruned-history check (I-7), which judges whether to
-go on from rows that this one may show are wrong. The read-only incarnation call tells the side that
-answers nothing of what the caller has received, and judges nothing there.
+exported after the stop. The comparison comes before the pruned-history check (I-7), which judges
+whether to go on from rows that this one may show are wrong. The read-only incarnation call tells
+the side that answers nothing of what the caller has received, and judges nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
