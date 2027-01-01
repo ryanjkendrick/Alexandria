@@ -342,6 +342,57 @@ public sealed class RegistrationAgainModelTests
         await AssertPrunedHistory(w, w.A, siteB, false);
     }
 
+    // And where B#1 wrote nothing between A's last pull and the backup that B#2 is restored from. What A has received of B#1's stream: all up to what the backup held, since its pull completed then; the
+    // rows that wait for skew count as received (D-5). What fence it knows once the row is there: B#2 said that B#1 is retired at what the backup held, kept until the row came and merged with it as the
+    // higher of that and what A has received (I-5, I-3), which are the same. What A needs: "of a retired incarnation's stream it needs nothing above the fence it knows when it is asked" (I-7), and
+    // below the fence it lacks nothing. The change that B#1 wrote alone lies above it. So the word is kept as an older instance's (K-4, K-1), and raises nothing "while the site still needs any of it"
+    // (C-163): neither as the row comes nor after B#2's next answer. "The need begins when that fence rises" (I-7): B#1 learns from A that it is retired, fences itself at the last that it wrote (I-8),
+    // and says so at the next exchange. From then on A lacks a change that nobody serves, and the alert stands, whatever B#2 answers.
+    [RuleFact("K-4", "K-1", "I-7", "T-6")]
+    public async Task K4_what_was_kept_without_the_row_raises_nothing_where_the_fence_that_comes_with_the_row_is_what_the_site_has_received()
+    {
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(
+            WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { WallClockOffset = TimeSpan.FromDays(300) }]) }, TestContext.Current.CancellationToken));
+        var siteB = (await w.Replication(w.B)).Site;
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Replication(w.A)).Incarnations.All(i => i.Site != siteB), "the row of B's site to wait at A for clock skew");
+        var older = await w.CurrentStream(w.B);
+        var b2 = await RestoredBeside(w);
+        await w.Cut(w.A, w.B);
+        await w.Heal(w.A, b2);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, b2);
+        await DeregisterAndPrune(w, w.B, w.A, 1);
+        await RegisterWithWhatItAsks(w, w.B, w.A);
+        await w.Heal(w.A, w.B);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+        await RegisterAgain(w, w.A, w.B);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+
+        await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
+
+        var state = await w.Replication(w.A);
+        var received = state.Cursors[older].Received;
+        Assert.Equal(new KnownIncarnation(siteB, older.Incarnation, false) { Fence = received }, state.IncarnationOf(older.Incarnation));
+        Assert.Equal((await w.CurrentStream(b2)).Incarnation, state.Incarnations.Single(i => i.Site == siteB && i.IsCurrent).Incarnation);
+        await AssertPrunedHistory(w, w.A, siteB, false);
+
+        await w.Heal(w.A, b2);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, false);
+
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        state = await w.Replication(w.A);
+        Assert.Equal(received, state.Cursors[older].Received);
+        Assert.True(state.IncarnationOf(older.Incarnation)!.Fence > received, "B#1's fence is above what A has received.");
+        await AssertPrunedHistory(w, w.A, siteB, true);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+    }
+
     // C-164: the site "admits nothing of it and raises no alert of a parted stream until the peer's current incarnation has reported again and the older one has shown the same once more".
     [RuleTheory("K-4", "I-10")]
     [InlineData(true)]

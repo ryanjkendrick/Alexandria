@@ -408,6 +408,64 @@ public sealed class StoppedRestoreModelTests
         Assert.Equal(stopped with { Clocks = after.Clocks }, after);
     }
 
+    /// <summary>What the backup that is loaded was taken of.</summary>
+    public enum StoppedAtPrunedHistory
+    {
+        BeforeItsAdoption,
+        AtACompletion,
+        AtAHandshake,
+        AtAnEnabling,
+    }
+
+    // I-7 (decision 168): "a load of a backup starts with neither" the stop at pruned history nor who showed it, "since the restore makes the check itself". The peer is out of reach at the load, so nothing
+    // shows a stop there, at a completion either; on the acknowledgement the restore opens degraded. What raises the alert is the peer's word in a report that the loaded rows hold, which a handshake left
+    // and the answer to a call does not (I-5).
+    [RuleTheory("I-7", "I-6")]
+    [InlineData(StoppedAtPrunedHistory.BeforeItsAdoption, false)]
+    [InlineData(StoppedAtPrunedHistory.BeforeItsAdoption, true)]
+    [InlineData(StoppedAtPrunedHistory.AtACompletion, false)]
+    [InlineData(StoppedAtPrunedHistory.AtACompletion, true)]
+    [InlineData(StoppedAtPrunedHistory.AtAHandshake, false)]
+    [InlineData(StoppedAtPrunedHistory.AtAHandshake, true)]
+    [InlineData(StoppedAtPrunedHistory.AtAnEnabling, false)]
+    [InlineData(StoppedAtPrunedHistory.AtAnEnabling, true)]
+    public async Task I7_the_backup_of_a_restore_that_stopped_at_pruned_history_has_not_stopped_when_it_is_loaded(StoppedAtPrunedHistory of, bool acknowledged)
+    {
+        await using var w = await ModelWorld();
+        SiteRef stopped;
+        switch (of)
+        {
+            case StoppedAtPrunedHistory.BeforeItsAdoption:
+                stopped = await StoppedAtItsLoad(w, RestoreStep.PrunedHistory);
+                break;
+            case StoppedAtPrunedHistory.AtAnEnabling:
+                stopped = await IsolatedBeforeWhatThePeerPruned(w);
+                AssertSetup((await w.Act(new EnableReplication(stopped))).Step == RestoreStep.PrunedHistory, "the enabling to be refused at pruned history");
+                break;
+            default:
+                stopped = (await PeerPrunedWhileTheMarkWasPending(w)).Restored;
+                if (of == StoppedAtPrunedHistory.AtAHandshake)
+                {
+                    await w.Handshake(stopped, w.B);
+                }
+
+                AssertSetup((await w.Act(new CompleteRestore(stopped))).Step == RestoreStep.PrunedHistory, "the restore to stop at pruned history");
+                break;
+        }
+
+        (await w.Report(stopped)).AssertAlertActive(AlertKind.PrunedHistory);
+        var backup = await w.TakeBackup(stopped);
+        await w.Cut(stopped, w.B);
+
+        var loaded = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = acknowledged });
+
+        var step = acknowledged ? RestoreStep.OpenDegraded : RestoreStep.Replaying;
+        Assert.Equal((step, null), (loaded.Step, loaded.Refusal));
+        Assert.NotNull(loaded.Incarnation);
+        Assert.Equal(step, (await w.Act(new CompleteRestore(loaded.Instance))).Step);
+        Assert.Equal(of == StoppedAtPrunedHistory.AtAHandshake, (await w.Report(loaded.Instance)).Alerts.Any(a => a.Kind == AlertKind.PrunedHistory && a.IsActive));
+    }
+
     /// <summary>B, seeded from A with an export from before a change that A has pruned since: a handshake has stopped it at pruned history.</summary>
     private static async Task<SiteRef> SeedOfWhatItsExporterHasPrunedSince(SpecWorld w)
     {

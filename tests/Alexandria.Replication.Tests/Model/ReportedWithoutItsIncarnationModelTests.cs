@@ -214,6 +214,39 @@ public sealed class ReportedWithoutItsIncarnationModelTests
 
     // ---- Helpers ---------------------------------------------------------------------------------------------------------------------------
 
+    // K-2, I-10 (decision 168): "An enabling at a site open isolated that the pruned-history check refuses on the answer to its call reports the step of pruned history, the incarnation that the site goes on
+    // writing under, and no refusal", and "a refused enabling keeps nothing of the report that the peer's answer brought". A holds x of B#2's stream, whose incarnation it does not know, and has pruned a
+    // project that B lacks. B#3, opened isolated from a backup from before x while A is out of reach, shows no alert for x until an enabling goes ahead, once A is put back to before it pruned.
+    [RuleFact("I-10", "K-2", "I-7")]
+    public async Task I10_an_enabling_that_the_pruned_history_check_refuses_reports_no_refusal_and_keeps_nothing_of_the_peers_report()
+    {
+        await using var w = await World();
+        var (b2, sound, x) = await PeerHoldsTheStreamAlone(w);
+        var beforePruning = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, b2, PeerAction.Deregister));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "lacked", "Lacked by B"));
+        await w.Elapse(TimeSpan.FromDays(91));
+        await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+        var asked = (await w.Act(new ConfigurePeer(w.A, w.Admin, b2, PeerAction.Register))).AssertRefused(RefusalKind.Unacknowledged).PrunedChanges;
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, b2, PeerAction.Register) { AcknowledgedPrunedChanges = asked });
+        await w.Cut(w.A, b2);
+        var isolated = await w.Restore(new RestoreBackup(sound)); // in reach of A its load would hear the same report, and keep it (I-10).
+        AssertSetup(isolated is { Step: RestoreStep.OpenIsolated, Incarnation: not null }, $"B#3 to open isolated ({isolated.Step})");
+        await w.Heal(isolated.Instance, w.A);
+
+        var refused = await w.Act(new EnableReplication(isolated.Instance));
+
+        Assert.Equal((RestoreStep.PrunedHistory, isolated.Incarnation, null), (refused.Step, refused.Incarnation, refused.Refusal));
+        Assert.Equal((SiteMode.OpenIsolated, isolated.Incarnation), ((await w.Replication(isolated.Instance)).Mode, (await w.CurrentStream(isolated.Instance)).Incarnation));
+        var report = await w.Report(isolated.Instance);
+        report.AssertAlertActive(AlertKind.PrunedHistory);
+        report.AssertNoActiveAlert(AlertKind.OwnChangesLacked);
+
+        await w.PutBack(beforePruning);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new EnableReplication(isolated.Instance))).Step);
+        Assert.Equal(x.Coordinates.Stream, Assert.Single(await Lacked(w, isolated.Instance)).Item2);
+    }
+
     private static async Task<SpecWorld> World() =>
         SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
 

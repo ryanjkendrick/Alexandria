@@ -13,6 +13,9 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
     /// <summary>I-7, K-1: where the reporting site serves the stream from: its lowest row, or the sequence after its head when it holds no row.</summary>
     public Sequence Low { get; init; } = new(1);
 
+    /// <summary>K-1 (decision 168): whether the message said from where its sender serves the stream. One from a build before that was reported does not, and is "no later word on it".</summary>
+    public bool SaysFromWhere { get; init; } = true;
+
     /// <summary>I-10: the identifier of the change the reporting site received at <see cref="Head"/>, kept with its cursor; null where it can give none.</summary>
     public ChangeId? Id { get; init; }
 
@@ -63,6 +66,7 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
         new Sequence((long)node["Head"]!))
     {
         Low = node["Low"] is { } low ? new Sequence((long)low) : new Sequence(1),
+        SaysFromWhere = node["Low"] is not null,
         Id = node["Id"] is { } id ? new ChangeId(Guid.Parse((string)id!)) : null,
         Waiting = node["Waits"] is JsonArray waits ? [.. waits.Select(w => (new Sequence((long)w!["Seq"]!), new ChangeId(Guid.Parse((string)w["Id"]!))))] : [],
     };
@@ -296,12 +300,7 @@ internal sealed partial class SiteLogic
         bool IsOlder(IncarnationId? by) => by is not null && !IsCurrentOnceMerged(peer, by, []);
         if (IsOlder(record.PrunedBy))
         {
-            var own = new OriginStream(peer, record.PrunedBy!.Value);
-            if (record.Pruned.TryGetValue(own, out var pruned))
-            {
-                record.PrunedByOlder[own] = pruned;
-            }
-
+            KeepWhatItsOlderGiverSaidOfItsOwnStream(record, peer);
             (record.Pruned, record.PrunedBy) = ([], null);
         }
 
@@ -372,7 +371,7 @@ internal sealed partial class SiteLogic
         peer.LastSuccessRun = exchange.Run;
         peer.LastSuccessUnder = Store.Incarnation;
         peer.LastSuccessBy = exchange.By;
-        NotePruned(peer, exchange.By, entries);
+        NotePruned(peer, exchange.Peer, exchange.By, entries);
     }
 
     /// <summary>
@@ -568,7 +567,7 @@ internal sealed partial class SiteLogic
                 // K-1, I-7, decision 51 (96), decision 56 (139): a report counts wherever it arrived. A request carries, as an answer does, where its sender serves each
                 // stream from: a responder learns from its puller's request that the puller serves a stream only from above this site's cursor, and the alert of pruned
                 // history stands from then; it need not wait until its own pull is answered.
-                NotePruned(peer, reporter, reported);
+                NotePruned(peer, caller, reporter, reported);
             }
             else if (fromOlder && by is { } olderInstance)
             {
@@ -888,7 +887,7 @@ internal sealed partial class SiteLogic
 
             if (kept)
             {
-                NotePruned(unregistered, answeredBy, entries);
+                NotePruned(unregistered, peerSite, answeredBy, entries);
             }
             else
             {
