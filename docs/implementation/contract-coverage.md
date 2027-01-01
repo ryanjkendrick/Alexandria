@@ -1774,8 +1774,9 @@ current w = TwoSites; settle; ConfigurePeer(B, A, Deregister); CreateProject(B);
 older   the history of C-142: the alert rests on the word of an older instance of B
         A deregisters B -> none; A registers B -> active at once; the row holds no report
 ```
-The last sentence of the case, on a site that holds no row of B's site, has the subject
-`P1A-1/registered-again-without-the-row` until both sides have it (decision 165 (2)), and is below with decision 165.
+What the case says of a site that holds no row of B's site has the subject `P1A-1/registered-again-without-the-row` until both
+sides have it (decision 165 (2)), and is below with decision 165. Its last four sentences have the subject
+`P1A-1/learned-later-to-be-older` (decision 168 (2)), below with decision 168.
 
 ### C-164 An older instance's word after a registration again (I-10, K-4)
 ```
@@ -2072,7 +2073,10 @@ stopped a restore at its load, a restore after it adopted, a seed load after it 
         EnableReplication == CompleteRestore == (PrunedHistory, the incarnation where adopted, no refusal), twice
 back    A has gone back, found by a load; by a completion; by an enabling; by an exchange of the open site. The
         report of that, and of each completion and enabling after it: (GoneBack, no incarnation, NotAdopted) where
-        the load found it, (GoneBack, the incarnation, ReadOnly GoneBack) otherwise, which is what a write meets
+        the load found it, (GoneBack, the incarnation it wrote under, ReadOnly GoneBack) otherwise, the open site that was
+        never restored too, which is what a write meets (decision 168 (4))
+retired A#1 has given the sequence of a change that B held to another; A#2 is current; B, put back to before that change, tells
+        A#1 that it is retired; B is put back to where it held it, hs A#1<-B: GoneBack. The reports name A#1's incarnation
 again   w = TwoSites; B deregisters A, which has received nothing and hears nothing of it; prune B; B registers A with
         the number; either asks (hs): PrunedHistory naming B, no row
         A deregisters B -> none; A registers B -> active at once, no report held; either asks x2: active
@@ -2088,12 +2092,46 @@ row     the skewed world of C-160: the row waits at A; B prunes what A lacks and
         row pass; A is then put back to where the row waits)
 order   A's clock is out. The call of a load; of a completion, or a start, after a load whose adoption the clock
         refused; of a completion, or an enabling {stop}, that has to adopt afresh, A#3 having adopted since
-        x neither: refused for the clock; gone back: GoneBack; B has pruned what A lacks: PrunedHistory; both:
+        x neither: refused for the clock; gone back: GoneBack; B has pruned what A lacks: PrunedHistory, no refusal; both:
         GoneBack, and no alert of pruned history
 counter A applies a copy of its own delete with MaximalCounter, and no time passes: the same four, at a load and at a
         completion after a load that the exhausted counter refused
 ```
 After the start, B is cut off and a completion reports where the start has left the instance: a start gives no report.
+
+### Decision 168, which has no case but the last four sentences of C-163
+The subjects `P1A-1/learned-later-to-be-older`, which is pending, and `P1A-1/learned-later-to-be-older-held`,
+`P1A-1/kept-word-stops-no-restore-held`, `P1A-1/enabling-refused-for-pruned-history-held` and
+`P1A-1/backup-of-a-stopped-restore-held`.
+```
+setup   settle; B deregisters A, writes, prune B, B registers A with the number; hs A<-B: PrunedHistory. bk = TakeBackup(A)
+        B#2 = Restore(a backup of before those writes) beside B. fence: hs A<-B#2; hs A<-B, which learns that it is retired and
+        tells its fence
+restore fence; hs B#2<-A; A#2 = Restore(bk){Rejoin, stop}: active; hs A#2<-B#2: active; CompleteRestore Open: active; A#2
+        deregisters B: none; registers B, hs A#2<-B#2: active
+rises   fence; A#2 = Restore(bk) beside A#1, answered by B#2, which does not know the fence: none; [A#2 registers B again:
+        none;] hs A#1<-B#2; either asks (A#2, B#2): active
+last    A#2 = Restore(bk){stop}, answered by B#2; B put back to before its pruning registers A; hs A#2<-B: none; hs A#2<-B#2:
+        none; registered again: none. A#2 lacks the changes throughout, and knows a fence above them
+again   fence; A#2 = Restore(bk){stop}, answered by B alone; nobody in reach: OpenDegraded, active; deregisters B: none;
+        registers B: active, no report held; hs A#2<-B#2: active
+never   fence; hs A<-B#2; A PutBack(bk): active; hs A<-B#2: active; registered (again, or for the first time): active
+held    fence: active; B put back to before its pruning registers A; either asks: none; hs A<-B#2: none
+        B has pruned a stream that it does not write under, and the rest as in again: active; registered again: none; hs
+        A#2<-B#2: none, registered again or not
+stops   B#2 is current and A knows it; B#2 prunes what A lacks; bk; Restore(bk){Rejoin} answered by nobody, or by B: Replaying, or
+        OpenDegraded where acknowledged, active; CompleteRestore x2 Replaying. hs A#2<-B#2: PrunedHistory, or OpenDegraded still
+        B has pruned; bk; B put back to before that answers Restore(bk){stop}: active; CompleteRestore x2 Replaying, the mark
+        above what A#2 has; hs: none; pull; CompleteRestore Open
+        A holds no row; B#2 has pruned it; B gives the mark of Restore(bk){stop}: CompleteRestore x2 Replaying, active;
+        hs A#2<-B#2: PrunedHistory
+enable  A#2 isolated, B has pruned what it lacks: EnableReplication x2 -> (PrunedHistory, A#2's incarnation, no refusal),
+        OpenIsolated, A#2 writes under the same incarnation
+        C-197's setup, B#3 = Restore(bk) isolated, A has pruned what B#3 lacks: EnableReplication(B#3) x2 -> PrunedHistory, no
+        OwnChangesLacked
+backup  a restore stopped at its load, or at an exchange; Restore(TakeBackup(it)), B out of reach: Replaying, OpenDegraded
+        where acknowledged, or OpenIsolated; PrunedHistory active only after the exchange, whose report is kept
+```
 
 ### Decision 166, which has no case and is no part of decision 122
 The subjects `P1A-1/forged-delete-records`, which is pending under a line of its own, and
@@ -2139,6 +2177,14 @@ act     CompleteRestore(B#2), answered by A#2: adopted, Replaying; pull B#2<-A#2
 - **Of decision 165 (3)**, that nothing is compared where nobody answers: what is shown is that the clock or the counter alone
   then decides. The counter is exhausted at a load and a completion only: the two that have to adopt afresh, and the start,
   have the clock out.
+- **Of decision 168 (2)**, a registration again while the older instance's report is still the kept one and the fence is low: the
+  site would have to learn of the newer instance from an answer to a call, have its peer out of reach, and have nobody tell it the
+  older one's fence. Only the newer one can tell it so, and after its answer the peer is in reach (I-6), so the site does not open
+  to register anybody. Shown instead: the registration again after the newer one's report, under a low fence. Nor does the contract
+  send a message that does not say from where a stream is served, or show where the word is kept.
+- **Of decision 168 (3)**, that nothing of the report is kept is seen only by the alert for what a site lacks of a retired stream of
+  its own. The test holds the product once it has that alert (decision 154 (4)).
+- **Of decision 168 (5)**, the two fields themselves: that they are empty is read from the step and the alert.
 - **Of decision 166**, two records of one HLC that differ in the heads, or the watermarks, that they claim to have seen: every
   forgery of a delete carries the original's. And a stream that grows to the coordinates of the copy, which the contract rules
   out and the decision leaves open.
