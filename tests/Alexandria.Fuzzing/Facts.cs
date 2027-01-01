@@ -573,6 +573,37 @@ public static class Facts
         return peers.Count == 0 ? "no peer" : "peers " + string.Join(", ", peers.Select(p => $"{names.GetValueOrDefault(p.Peer, "another")} {p.Status}").Order(StringComparer.Ordinal));
     };
 
+    /// <summary>The peers the site shows as current for retention (X-3), each named A or B. Decision 122, part B.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> PeersCurrent(string site) => async (world, _) =>
+    {
+        var names = await SiteNames(world);
+        var current = (await world.Observe.Replication(world.Site(site)!)).Peers.Where(p => p.IsCurrent).Select(p => names.GetValueOrDefault(p.Peer, "another")).Order(StringComparer.Ordinal).ToList();
+        return current.Count == 0 ? "no peer current" : "current " + string.Join(", ", current);
+    };
+
+    /// <summary>
+    /// What a load, a completion, an enabling or a start answers (K-2, I-10, decisions 165 and 168): the step, the instance that writes under the incarnation it names, if it names one, and the refusal.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Answer() => async (world, result) =>
+    {
+        if (result.Outcome is not RestoreReport report)
+        {
+            return result.Skipped is null ? "no report of a restore" : "skipped";
+        }
+
+        var named = "no incarnation";
+        if (report.Incarnation is { } incarnation)
+        {
+            named = "an incarnation no instance has";
+            foreach (var instance in world.Sim.Sites.Where(s => s.Name == report.Instance.Name))
+            {
+                named = (await world.Observe.Replication(instance)).CurrentIncarnation == incarnation ? $"incarnation of {instance}" : named;
+            }
+        }
+
+        return $"{report.Step}, {named}, {(report.Refusal is { } refusal ? "refused " + Text(refusal) : "no refusal")}";
+    };
+
     private static string Describe(ChangeEnvelope envelope)
     {
         // A purge's payload names its reason (an expunge's is "Expunge", as is the expunge's audit action), so a purge is
