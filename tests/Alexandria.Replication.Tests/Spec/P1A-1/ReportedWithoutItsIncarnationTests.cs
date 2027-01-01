@@ -112,6 +112,107 @@ public sealed class ReportedWithoutItsIncarnationTests
         await w.AssertFreshOk(seeded.Instance, b3);
     }
 
+    // ---- The alert where the instance stops (decision 162, point 3) ------------------------------------
+
+    // The restore is open and lacks x. It writes z, which A receives, is put back to before z, and gives z's sequence to another
+    // change or writes nothing. I-10: the alert of what it lacks "goes on standing where the instance had raised it: the peer still
+    // holds those changes, and the instance takes in no report that could end it".
+    // Catches: every alert that an exchange can end taken away at the stop, as the two of a refusal are (K-4).
+    [SubjectTheory(Subjects.LackedAtAStop, "I-10", "162")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task The_alert_of_what_a_site_lacks_stands_on_where_the_site_stops_as_gone_back(bool siteAsks, bool hasWritten)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (h, b3) = await OpenAndLacking(w);
+        var before = await w.TakeBackup(b3);
+        await w.ActAssertCommitted(new CreateProject(b3, w.Admin, "z", "Z"));
+        (await w.Pull(w.A, b3)).AssertExchange(ExchangeResult.Completed);
+        await w.PutBack(before);
+        if (hasWritten)
+        {
+            await w.ActAssertCommitted(new CreateProject(b3, w.Admin, "other", "Other"));
+        }
+
+        await AssertLacks(w, b3, h.SiteA, h.X.Coordinates);
+
+        (siteAsks ? await w.Pull(b3, w.A) : await w.Pull(w.A, b3)).AssertExchange(siteAsks ? ExchangeResult.GoneBack : ExchangeResult.Unreachable);
+
+        Assert.Equal(SiteMode.GoneBack, (await w.Replication(b3)).Mode);
+        (await w.Report(b3)).AssertAlertActive(AlertKind.GoneBack);
+        await AssertLacks(w, b3, h.SiteA, h.X.Coordinates);
+    }
+
+    /// <summary>Where an instance that has not opened stops as gone back.</summary>
+    public enum StoppedAt
+    {
+        TheCallOfALoad,
+        TheReplayOfARestore,
+        TheReplayOfAnEnabling,
+    }
+
+    // A backup of the open site that lacks x holds another change where A receives z. Its rows hold all that the alert rested on.
+    // I-10: an instance "that stops before it has opened, in the replay of an enabling included, shows none".
+    // Catches: the alert shown by what the rows hold, whether or not the instance has opened.
+    [SubjectTheory(Subjects.LackedAtAStop, "I-10", "162")]
+    [InlineData(StoppedAt.TheCallOfALoad)]
+    [InlineData(StoppedAt.TheReplayOfARestore)]
+    [InlineData(StoppedAt.TheReplayOfAnEnabling)]
+    public async Task An_instance_that_stops_as_gone_back_before_it_has_opened_shows_no_alert_of_what_it_lacks(StoppedAt at)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (h, b3) = await OpenAndLacking(w);
+        var before = await w.TakeBackup(b3);
+        var other = (await w.ActAssertCommitted(new CreateProject(b3, w.Admin, "other", "Other"))).Last();
+        var contradicted = await w.TakeBackup(b3);
+        await w.PutBack(before);
+        var z = (await w.ActAssertCommitted(new CreateProject(b3, w.Admin, "z", "Z"))).Last();
+        AssertSetup(z.Coordinates == other.Coordinates, "B#3 to give one sequence to two changes");
+        if (at == StoppedAt.TheCallOfALoad)
+        {
+            (await w.Pull(w.A, b3)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        var restored = await w.Restore(new RestoreBackup(contradicted)
+        {
+            Rejoin = at != StoppedAt.TheReplayOfAnEnabling,
+            StopBeforeReplay = at == StoppedAt.TheReplayOfARestore,
+            ReplaceInstance = false,
+        });
+        var b4 = restored.Instance;
+        if (at != StoppedAt.TheCallOfALoad)
+        {
+            if (at == StoppedAt.TheReplayOfAnEnabling)
+            {
+                AssertSetup(restored.Step == RestoreStep.OpenIsolated, $"B#4 to open isolated ({restored.Step})");
+                Assert.Null((await w.Act(new EnableReplication(b4) { StopBeforeReplay = true })).Refusal);
+            }
+
+            AssertSetup((await w.Replication(b4)).Mode == SiteMode.Maintenance, "B#4 to be in its replay");
+            (await w.Report(b4)).AssertNoActiveAlert(AlertKind.OwnChangesLacked);
+            (await w.Pull(w.A, b3)).AssertExchange(ExchangeResult.Completed);
+            (await w.Pull(b4, w.A)).AssertExchange(ExchangeResult.GoneBack);
+        }
+
+        var after = await w.Replication(b4);
+        Assert.Equal(SiteMode.GoneBack, after.Mode);
+        AssertSetup(after.CursorOf(h.X.Coordinates.Stream)?.Received < h.X.Coordinates.Sequence, "B#4 to lack x");
+        (await w.Report(b4)).AssertAlertActive(AlertKind.GoneBack);
+        (await w.Report(b4)).AssertNoActiveAlert(AlertKind.OwnChangesLacked);
+    }
+
+    /// <summary>B#3 is restored from the sound backup of B#2, is open, and lacks x, which A holds without the row of B's site.</summary>
+    private static async Task<(StreamWithoutRow History, SiteRef Site)> OpenAndLacking(SpecWorld w)
+    {
+        var h = await PeerHoldsTheStreamAndNoRow(w);
+        var restored = await w.Restore(new RestoreBackup(h.Sound) { Rejoin = true });
+        AssertSetup(restored.Step == RestoreStep.Open, $"B#3 to open ({restored.Step})");
+        await AssertLacks(w, restored.Instance, h.SiteA, h.X.Coordinates);
+        return (h, restored.Instance);
+    }
+
     private sealed record StreamWithoutRow(SiteRef Site, SiteId SiteA, BackupRef Sound, ChangeRef X);
 
     /// <summary>
