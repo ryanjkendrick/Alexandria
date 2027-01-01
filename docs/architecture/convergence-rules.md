@@ -1938,16 +1938,16 @@ incarnations and still writes under its own, so it acknowledges nothing for the 
 keeps for each peer the last report made by the incarnation it knows as that peer's current one,
 once it has merged what the request says of incarnations: a report from any other instance is not
 kept and replaces nothing, so an old instance that goes on pulling neither counts nor holds anything
-up. A site keeps in the same way the last answer of a peer that it has never registered, and judges
-the alert of pruned history from it as from a registered peer's report (I-7). One thing that an
-older instance of the peer says is kept beside that report, on either side of an exchange: from
-where it serves the stream it writes under itself, where that is above what this site then needs of
-the stream (I-7). Its writer has pruned those changes, and the report of the peer's current
-incarnation may never show it. The peer serves nothing of a stream across a gap, so what that
-instance wrote afterwards does not come either. The site raises the alert of pruned history, which
-names the peer and stands for as long as the site needs any of those changes: what that instance
-wrote from there on is carried over by hand. This acknowledges nothing, holds no retention, and
-stops nothing that I-7 does not stop. A site that holds no row yet for the peer's site knows no
+up. A site keeps in the same way the last answer in an exchange of a peer that it has never
+registered, and judges the alert of pruned history from it as from a registered peer's report (I-7).
+One thing that an older instance of the peer says is kept beside that report, on either side of an
+exchange: from where it serves the stream it writes under itself, where that is above what this site
+then needs of the stream (I-7). Its writer has pruned those changes, and the report of the peer's
+current incarnation may never show it. The peer serves nothing of a stream across a gap, so what
+that instance wrote afterwards does not come either. The site raises the alert of pruned history,
+which names the peer and stands for as long as the site needs any of those changes: what that
+instance wrote from there on is carried over by hand. This acknowledges nothing, holds no retention,
+and stops nothing that I-7 does not stop. A site that holds no row yet for the peer's site knows no
 incarnation of it to be retired, but for the pruned-history check of a restore and for whether its
 peer is out of reach (I-7): it keeps the report, and counts no acknowledgement from it until the row
 arrives. Nor does it take the answer for one of the peer's current incarnation: until it holds that
