@@ -218,8 +218,10 @@ brought up to row 148 (1), where it is not already; and the alert of row 154 (4)
 Part B:
 
 - No answer lifts, ends or lowers anything while the `Site` row is not held. The transaction that applies
-  the row, a batch or a release from the buffer in an exchange, merges what was kept, then judges the answer
-  of its own exchange, then lifts, registers and records, in that order.
+  the row, a batch or a release from the buffer in a pull of the site's own, merges what was kept, then judges
+  the answer of its own exchange, then lifts, registers and records, in that order.
+  A site that its peer pulls from judges nothing in its buffer (T-4, row 164 (1)), so a row that waits there
+  is not applied then.
   That answer counts as of its handshake (row 162 (2)). A refusal recorded since, by another exchange or call,
   stands, and under its fence the transaction does not register the peer. The same refusal met a second time is
   recorded since as well, though the state shows no difference, so comparing the fence before and after does not
@@ -251,8 +253,9 @@ Part B:
   sets `ProjectionRuleVersion` with it (P-9, row 163). Kept as the backup had it, that version is false until the
   next start. A start on a build of that same version, within the freshness window, then finds nothing to do,
   and retention can purge while the peer runs another.
-- A refusal as deregistered that an enabling's call meets is recorded also where another enabling has meanwhile
-  taken the site out of open isolated (K-4, row 162 (2)).
+- A refusal as deregistered that an enabling's call meets is recorded also where another enabling has
+  taken the site out of open isolated since the call (K-4, row 162 (2)). An enabling at a site that was not
+  open isolated before its call makes none, and records nothing (K-2, row 164 (2)).
 - The last answer of a peer that is not registered is kept in the field above, and the alert of pruned
   history is judged from it. Registering the peer moves it to the peer's row. The same field holds, beside that
   answer and by incarnation, from where each older instance serves the stream it writes under, which the next

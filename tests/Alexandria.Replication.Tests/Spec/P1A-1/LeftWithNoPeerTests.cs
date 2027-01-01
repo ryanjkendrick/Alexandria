@@ -111,6 +111,8 @@ public sealed class LeftWithNoPeerTests
         (await w.Replication(b2)).AssertBufferHolds(waiting, reason);
         await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Register));
         (await w.Replication(b2)).AssertBufferHolds(waiting, reason);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed); // T-4: a site that is asked judges nothing.
+        (await w.Replication(b2)).AssertBufferHolds(waiting, reason);
 
         var first = (await w.Handshake(b2, w.A)).AssertExchange(ExchangeResult.Completed);
 

@@ -294,8 +294,9 @@ public enum AlertKind
     /// until the peer is registered again (decision 153). A load, a restore and an enabling so refused
     /// neither raise it nor end it. At a site that holds no <c>Site</c> row of the peer no answer is credited to the peer's
     /// current incarnation, so the alert stands until the transaction that applies that row, which judges the answer of its own
-    /// exchange; only an answer that shows that the site has gone back, and one that the site refuses for the rule version,
-    /// end it there before that (K-1, decision 161). The site does
+    /// exchange; of the answers only one that shows that the site has gone back, and one that the site refuses for the rule
+    /// version, end it there before that (K-1, decision 161). A refusal by the peer of another kind, in an exchange or at a
+    /// call as said above, ends it there as anywhere, whichever instance refuses (decision 162). The site does
     /// not fence itself: the peer has not registered it yet, which is configuration, not a fault.
     /// </summary>
     PeerNotRegistered,
@@ -419,7 +420,10 @@ public enum AlertKind
     PeerBelowMinimumRuleVersion,
 
     /// <summary>
-    /// Restore step 3: the peer no longer holds history this site needs. At an open site it reads the peer's last report, made in
+    /// Restore step 3: the peer no longer holds history this site needs. At an open site it reads what an older instance of
+    /// the peer has said of from where it serves the stream it writes under itself, which no report of the current one
+    /// replaces once the site holds the peer's <c>Site</c> row, and which the arrival of that row leaves where it was the last
+    /// one kept (K-1, decisions 102 and 162), and the peer's last report, made in
     /// its pull request or its answer (K-1): a responder learns it from its puller's request as a puller does from an answer
     /// (decision 51, finding 96; decision 56, finding 139). <see cref="Alert.Origin"/> names the peer that answered, also at a site
     /// that has not registered it and at one that holds no <c>Site</c> row of it, as where the peer has pruned that row (K-1).
@@ -463,7 +467,8 @@ public enum AlertKind
     /// <see cref="Alert.Position"/> the stream and the first sequence that the instance lacks. An instance
     /// shows it once it is open, and only where it knows the one that
     /// reported as the peer's current incarnation, and so holds the <c>Site</c> row of the peer's site. It
-    /// is no one's to dismiss. It stands while that is the peer's last report and the instance has received
+    /// is no one's to dismiss. It goes on standing where the instance then stops because it has gone back; one that
+    /// stops so before it has opened, in the replay of an enabling too, shows none (decision 162). It stands while that is the peer's last report and the instance has received
     /// less, and so ends where the peer reports less of the stream, or reports it knowing the incarnation,
     /// or has been seeded from the site and has reported. Nothing is refused on it.
     /// </summary>

@@ -159,6 +159,36 @@ internal static class Subjects
     public const string EndedWithoutTheRowHeld = "P1A-1/ended-without-the-row-held";
 
     /// <summary>
+    /// The new moment of C-075 (decision 163): a start on a build of another rule version leaves no pull that counts for retention.
+    /// It is no test of the case until both sides have it, since a pending line for the case would skip what the case holds already.
+    /// </summary>
+    public const string PullUnderAnotherRuleVersion = "P1A-1/pull-under-another-rule-version";
+
+    /// <summary>As <see cref="PullUnderAnotherRuleVersion"/>, for what such a start leaves, and for a start on the same rule version, which takes nothing back.</summary>
+    public const string RuleVersionOfAPullHeld = "P1A-1/rule-version-of-a-pull-held";
+
+    /// <summary>As <see cref="PullUnderAnotherRuleVersion"/>, for a backup or a seed loaded onto a build of another rule version (P-9).</summary>
+    public const string LoadedUnderAnotherRuleVersion = "P1A-1/loaded-under-another-rule-version";
+
+    /// <summary>Of decision 162 (5), which has no case: what goes and what stays of a report kept from an instance that the row shows to be an older one.</summary>
+    public const string KeptOfAnOlderInstance = "P1A-1/kept-of-an-older-instance";
+
+    /// <summary>As <see cref="KeptOfAnOlderInstance"/>, for the pull and the rule versions that stay.</summary>
+    public const string KeptOfAnOlderInstanceHeld = "P1A-1/kept-of-an-older-instance-held";
+
+    /// <summary>Of decision 162 (3), which has no case: the alert for what an instance lacks of a retired stream, where the instance stops as gone back.</summary>
+    public const string LackedAtAStop = "P1A-1/lacked-at-a-stop";
+
+    /// <summary>
+    /// Of decision 164 (1), which has no case: a site judges its buffer when it pulls and is answered, and neither when it is asked
+    /// nor where its pull is refused (T-4).
+    /// </summary>
+    public const string JudgedAtTheSitesOwnPullHeld = "P1A-1/judged-at-the-sites-own-pull-held";
+
+    /// <summary>Of decision 164 (2), which has no case: an enabling at an instance that is not open isolated (K-2).</summary>
+    public const string EnablingElsewhereHeld = "P1A-1/enabling-elsewhere-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>

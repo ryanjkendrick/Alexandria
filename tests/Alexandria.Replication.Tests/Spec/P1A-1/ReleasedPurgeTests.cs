@@ -153,6 +153,8 @@ public sealed class ReleasedPurgeTests
             stopped.CursorOf(waiting.Purge.Coordinates.Stream)!.Applied < waiting.Purge.Coordinates.Sequence,
             "D-5: the applied watermark stands below a change that waits.");
         Assert.Empty((await w.RunJob(observer, SiteJob.Retention)).PurgesIssued);
+        (await w.Pull(w.A, observer)).AssertExchange(ExchangeResult.Completed); // T-4: a site that is asked judges nothing.
+        Assert.NotNull((await w.Replication(observer)).BufferEntryOf(waiting.Purge));
 
         var next = (await w.Handshake(observer, w.A)).AssertExchange(ExchangeResult.Completed);
 

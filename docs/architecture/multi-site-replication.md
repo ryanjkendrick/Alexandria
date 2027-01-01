@@ -418,7 +418,8 @@ only needs outbound access), resumable, and works across firewalls that allow on
    batch before it and starts another after it, and does the same where a judging of the buffer
    releases one (X-4). Application is idempotent (a change already seen by `Id`, and the creation of
    an immutable row a seed already delivered, are skipped; D-7), so a crash mid-batch is safe. The
-   buffer is judged again in every exchange, one that is only a handshake included (T-4).
+   buffer is judged again in every exchange in which the site pulls, one that is only a handshake
+   included; a site that answers a pull judges none (T-4).
 5. It records lag per origin for the dashboard: zero when the applied watermark has reached the
    head the peer reported, and otherwise its own wall clock less the `CreatedAt` of the change at
    the applied watermark, which the cursor keeps because the log is pruned and a seed carries

@@ -103,7 +103,7 @@
 //   deregistered was recorded first, the site is read-only and refuses the deregistration as any
 //   write. A rule version is below the other side's
 //   minimum (P-9, `RefusedRuleVersion`). Nothing else refuses an exchange.
-// - **A site without its peer's row** (K-1, decisions 122, 146, 148 and 161). Two rows are called the
+// - **A site without its peer's row** (K-1, decisions 122, 146, 148, 161 and 162). Two rows are called the
 //   peer's. The `Site` row is replicated, arrives with a pull and says which incarnation is current
 //   (`ReplicationState.Incarnations` names one of the peer's site only once it is held); the peer row
 //   is site-local and says whether the site has the peer registered (`ReplicationState.Peers`). While
@@ -111,11 +111,18 @@
 //   of the peer answers it, and credits no answer: none lifts the fence of a refusal as deregistered,
 //   none ends the alert of a refusal as not registered, and none lowers a mark. Two answers end that
 //   alert there all the same, since nobody is credited by either: one that shows that the site has
-//   gone back (I-10), and one that the site itself refuses for the rule version (P-9). The alert of a
+//   gone back (I-10), and one that the site itself refuses for the rule version (P-9). A refusal by
+//   the peer is no answer in this sense: one of another kind ends that alert there as at any site (K-4). The alert of a
 //   refusal as deregistered rests on no credit and ends at the next answer of any other kind. The
 //   transaction that applies the row, in a batch or as a release from the buffer, merges what the site
 //   has kept and then judges the answer of the exchange it belongs to as at a site that held the row:
-//   it may lift the fence, and then registers the peer where a restore waits to. A mark falls only
+//   it may lift the fence, and then registers the peer where a restore waits to. That answer counts as of
+//   its handshake: it lifts, ends and replaces nothing recorded since, neither a refusal nor the answer of
+//   another exchange. Of a report kept from an instance that the row shows to be an older one there go its
+//   acknowledgement, its heads, the pull it answered, and its word on from where it serves any stream but the
+//   one it writes under; that one word stays, where the site needs what lies below, and so do a refusal by the
+//   peer and the rule versions heard last. Where the acknowledgement kept was an older instance's, the last pull
+//   counts no more, whoever answered it (`PeerView.LastSuccessAt`). A mark falls only
 //   with the next report of the peer's current incarnation. A row that `AcceptSkew` applies belongs
 //   to no exchange, and the next exchange decides. Where the peer has pruned the row no exchange
 //   brings it: the fence and the alert stand until the site is seeded, beside `PrunedHistory`, which
@@ -162,7 +169,10 @@
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
 //   go in order of site name, then instance number, puller first. It stops after a round that
 //   brought no change, fence or incarnation, or after `MaxRounds`.
-// - **The buffer is judged again in every exchange**, one that is only a handshake included (T-4).
+// - **The buffer is judged again in every exchange in which the site pulls**, one that is only a
+//   handshake included (T-4, decision 164). A site that is asked judges nothing in its buffer, nor does
+//   one whose pull is refused, by the peer or by the site itself for the rule version (P-9): what waits
+//   there waits on, and its alerts stand, until the site's next answered pull.
 //   Within an exchange a change waiting for a dependency is judged again at the end of the
 //   transaction that brings what it waits for, not at the moment that arrives: after every change
 //   of the batch, or of the part of a batch that a purge bounds (X-4). A batch's own changes are
@@ -184,7 +194,7 @@
 //   D-4's case above aside, a write of the site's own judges nothing in the buffer (D-5, decision
 //   75): where the site
 //   itself creates the row a buffered change waits for, the change goes on waiting, and shows as it
-//   did, until the next exchange judges the buffer, or until something it waits for arrives.
+//   did, until the site's next pull judges the buffer, or until something it waits for arrives.
 // - **The turns and the parts of a judging** (D-5, X-4; decisions 138 to 142). Whenever a site judges
 //   its buffer again, it takes the buffered changes in the order a pull takes them: ascending site
 //   identifier, then incarnation identifier, then sequence, not in the order they arrived, and
@@ -199,7 +209,7 @@
 //     own case, above) after the last round of that transaction. Where a set is so applied, the others that
 //     wait for its source are judged again, in the same order, until none is applied (decision 142). A purge is
 //     never judged there: one that is released bounds the judging, as below, and one whose turn went by
-//     while it waited for a dependency, which no origin writes, is judged at its turn at the next exchange.
+//     while it waited for a dependency, which no origin writes, is judged at its turn when the buffer is next judged.
 //   - One that the skew check holds has had its turn. It stays held until the buffer is next judged for
 //     skew, though the clock has moved meanwhile, and so does every later change of its stream whose HLC
 //     is no lower, in the buffer or in the batch.
