@@ -689,6 +689,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return Observe(l => l.EnableReplication(null)); // I-10 (decision 97): answered for having gone back before any other reason; it asks the peer nothing and stores nothing.
         }
 
+        var wasIsolated = Observe(l => l.Store.Mode == SiteMode.OpenIsolated);
         var (answer, deregistered, unreached) = await CallIncarnations(peer);
         _pointedAt = peer;
 
@@ -704,7 +705,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
                 // K-4 (decision 162): "recorded whichever instance of the peer gives it, at an enabling as at any other call or exchange, also where another enabling has meanwhile taken the site
                 // out of open isolated". The exceptions are those of every refusal: an instance that has gone back, and a peer that this site has deregistered by then.
-                recordsTheRefusal = deregistered && !l.HasDeregistered(PeerSite(peer.Peer));
+                // One that began at a site that was not open isolated is refused as invalid, and records nothing (K-2).
+                recordsTheRefusal = deregistered && wasIsolated && !l.HasDeregistered(PeerSite(peer.Peer));
                 if (recordsTheRefusal)
                 {
                     l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));
