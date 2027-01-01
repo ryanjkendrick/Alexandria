@@ -318,7 +318,8 @@ tests of its own host hold what the contract cannot drive.
 - **Two rows are called the peer's.** The `Site` row is replicated and says which incarnation is current.
   The `ReplicationPeer` row is site-local and says that the peer is registered. Part B is about a site
   without the *first*. The three fields `...WithoutPeerRow` are about a site without the *second*. All four
-  combinations occur, and C-162 asks for a site that holds neither row. Name in each test which is missing.
+  combinations occur: C-162 asks for a site that holds neither row, and its clause of row 167 for one that
+  holds the first and not the second. Name in each test which is missing.
 - **What is kept, and where.** Every report on incarnations is kept in its order until the row arrives
   (`PendingIncarnations`). Where the peer serves its streams from, and what it acknowledged, is kept once,
   the last answer replacing the one before, an older instance's included. The judgement of row 148 (1)
