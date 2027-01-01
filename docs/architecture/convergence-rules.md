@@ -127,19 +127,22 @@ skew bound (default 60 seconds) ahead of the receiver's **reference time** is st
 with reason `ClockSkew` and not applied; one exactly the bound ahead is accepted. The applied
 watermark does not pass a deferred change. An alert names the origin; it stands while a change of
 that origin is deferred for skew, and clears when none is. The buffer is judged again in every
-exchange, one that is only a handshake included, so a deferred change is retried at each. The
-changes of a stream that are deferred for skew are also judged again, in sequence order, before each
-batch of that stream is judged: the reference time moves between the batches of one pull, and no
-later change of a stream passes the skew check while an earlier one is held by it (D-7). Within a
-stream HLCs rise with sequences (T-2), so whenever a later change would pass, the earlier one passes
-too. That is a consequence and not a second check: the skew check reads the change's own physical
-time and nothing of its stream, so a change that claims a later sequence and an earlier time than
-one held for skew, which no origin writes, passes it and goes on to the checks that follow. Where
-one judging or one batch falls into several transactions (X-4), the reference time can move between
-them, and D-5 says what then stays held. The reference time is the later of the receiver's wall
-clock and the physical component of the receiver's own last HLC: if the receiver's clock is already
-there, accepting the change costs nothing. The skew check comes after the purge check and before
-every other judgement (D-7), so a recorded no-op of X-2 and a stub are never buffered for skew.
+exchange in which the site pulls, one that is only a handshake included, so a deferred change is
+retried at each. A site that is asked judges nothing in its buffer: it receives no change in that
+exchange, and no answer. Nor does one whose pull is refused, by the peer or by the site itself for
+the rule version (P-9). The changes of a stream that are deferred for skew are also judged again, in
+sequence order, before each batch of that stream is judged: the reference time moves between the
+batches of one pull, and no later change of a stream passes the skew check while an earlier one is
+held by it (D-7). Within a stream HLCs rise with sequences (T-2), so whenever a later change would
+pass, the earlier one passes too. That is a consequence and not a second check: the skew check reads
+the change's own physical time and nothing of its stream, so a change that claims a later sequence
+and an earlier time than one held for skew, which no origin writes, passes it and goes on to the
+checks that follow. Where one judging or one batch falls into several transactions (X-4), the
+reference time can move between them, and D-5 says what then stays held. The reference time is the
+later of the receiver's wall clock and the physical component of the receiver's own last HLC: if the
+receiver's clock is already there, accepting the change costs nothing. The skew check comes after
+the purge check and before every other judgement (D-7), so a recorded no-op of X-2 and a stub are
+never buffered for skew.
 
 **T-5. An origin does not stamp a write from a jumped clock.** A site refuses a write, and raises an
 alert that stands while it refuses, when its wall clock is more than the skew bound ahead of its
@@ -245,16 +248,16 @@ site's HLC over every change of the named origin that is deferred for skew and w
 event, stamped after them, in one transaction; it is refused there or not at all. Those changes are
 then judged, each purge among them in a transaction of its own (X-4), and they pass the skew check
 because the reference time has reached them (T-4). If the site stops in between, the rest stays
-deferred until the next exchange, or the override run again, judges it. A failure of the store after
-that first transaction is no refusal: the answer is that the changes were accepted, and how many are
-still deferred. A failure that is not of the store is a fault of the build and is not turned into
-that answer, and a cancellation or a stop is let out as it is; what is committed stands in each
-case. The alert that the override was run names the origin and stands until the site's wall clock
-has passed the HLC of that audit event, since until then the site's clock runs ahead because of it;
-it is worked out from the audit event, which is kept, and not from the change log, which is pruned.
-The site's own next stamps then follow from that HLC, and the guard of T-5 measures from them, as it
-does after any applied change: the site never stamps further ahead than the HLC it already held plus
-the bound.
+deferred until the site's next pull, or the override run again, judges it (T-4). A failure of the
+store after that first transaction is no refusal: the answer is that the changes were accepted, and
+how many are still deferred. A failure that is not of the store is a fault of the build and is not
+turned into that answer, and a cancellation or a stop is let out as it is; what is committed stands
+in each case. The alert that the override was run names the origin and stands until the site's wall
+clock has passed the HLC of that audit event, since until then the site's clock runs ahead because
+of it; it is worked out from the audit event, which is kept, and not from the change log, which is
+pruned. The site's own next stamps then follow from that HLC, and the guard of T-5 measures from
+them, as it does after any applied change: the site never stamps further ahead than the HLC it
+already held plus the bound.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
 Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
@@ -1068,11 +1071,11 @@ generation makes the site derive them or fetch them (G-8), and every set buffere
 judged again whenever a generation of that source is published, embedded or collected at the site,
 or the site comes to hold chunks of one that it did not hold, fetched from the peer or derived by
 the site (G-8). Besides that it is judged at its turn whenever the site judges its whole buffer
-again, which every exchange does (T-4, D-5), and at no other moment: that its space was retired,
-that the build was upgraded, that a later revision of its source arrived or that the site derived
-once more a generation whose chunks it holds judges it only when its turn comes. A set for a
-generation that a tool-chain upgrade, a seed or the remedy of G-8 has left behind therefore ends at
-step 5 or step 8.
+again, which every exchange does in which the site pulls (T-4, D-5), and at no other moment: that
+its space was retired, that the build was upgraded, that a later revision of its source arrived or
+that the site derived once more a generation whose chunks it holds judges it only when its turn
+comes. A set for a generation that a tool-chain upgrade, a seed or the remedy of G-8 has left behind
+therefore ends at step 5 or step 8.
 
 A set buffered under step 9 does not hold the applied watermark (D-5), however long it waits. What
 it waits for is derived data, which converges by selection (G-6) and not by history. The set stays
@@ -1132,13 +1135,13 @@ names happens to a generation of its own source, after the last round there too.
 embeds a generation, so the others that wait for its source are judged again, in the same order,
 until none is applied. A purge is never judged there, since it has a transaction of its own (X-4):
 it is judged at its turn, and one whose turn went by while it waited for a dependency, which no
-origin writes, at its turn at the next exchange. A change that the skew check holds at its turn has
-had its turn: it is held until the buffer is judged for skew again (T-4), though the clock has moved
-meanwhile, and so is every later change of its stream whose HLC is no lower, whether that one waits
-for skew as well, or arrives in the batch before which the first was held or in the one that brought
-it. Where only the changes deferred for skew are taken, those of a stream before a batch of it (T-4)
-or those of the origin it names by the override (T-6), the turns are theirs alone, and what else
-waits for one of them is judged at the end.
+origin writes, at its turn when the buffer is next judged (T-4). A change that the skew check holds
+at its turn has had its turn: it is held until the buffer is judged for skew again (T-4), though the
+clock has moved meanwhile, and so is every later change of its stream whose HLC is no lower, whether
+that one waits for skew as well, or arrives in the batch before which the first was held or in the
+one that brought it. Where only the changes deferred for skew are taken, those of a stream before a
+batch of it (T-4) or those of the origin it names by the override (T-6), the turns are theirs alone,
+and what else waits for one of them is judged at the end.
 
 A write of the site's own judges nothing in the buffer, D-4's own case apart: where the write, a job
 or a fetch of the site publishes, embeds or collects a generation, or comes to hold the chunks of
@@ -2036,17 +2039,22 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   retired (I-8). So does an enabling that is refused for either, also where one was refused at
   pruned history before, since the peer is asked and the refusal recorded again. An enabling that is
   refused for anything else, or that cannot reach its peer and leaves its site open isolated for
-  that, records nothing and stores nothing; a refusal as deregistered is recorded as K-4 says. An
-  instance that has adopted no incarnation runs no job and makes no transaction at the interval, so
-  neither stores anything there. What it does commit stores the counter as any transaction does: the
-  load, an attempt at adoption that records why it was refused, an event of the index feed; and so
-  does its service when it stops. A responder that refuses a request as deregistered or as not
-  registered records nothing and stores nothing, wherever in its handling the refusal is found; the
-  puller that is refused records the refusal and stores the counter, unless it has gone back
-  meanwhile (I-10); where it has deregistered the peer meanwhile, it stores the counter and nothing
-  of the refusal (K-4). A refusal by rule version stores it, and records the caller's rule versions
-  (P-9) unless this site knows the caller to be an old instance of the peer: a request from one says
-  nothing of what the peer now runs (K-1), and the versions recorded stay as they were.
+  that, records nothing and stores nothing; a refusal as deregistered is recorded as K-4 says.
+  Whether the instance is open isolated is asked before the call: an enabling at one that is not is
+  refused there, as invalid or for where its restore has stopped: it asks the peer nothing, so that
+  it meets no refusal, and records and stores nothing. Only one that called from an instance open
+  isolated can find, when the answer comes, that another enabling has taken it out of that: it is
+  refused as invalid then, and records nothing but a refusal as deregistered (K-4). An instance that
+  has adopted no incarnation runs no job and makes no transaction at the interval, so neither stores
+  anything there. What it does commit stores the counter as any transaction does: the load, an
+  attempt at adoption that records why it was refused, an event of the index feed; and so does its
+  service when it stops. A responder that refuses a request as deregistered or as not registered
+  records nothing and stores nothing, wherever in its handling the refusal is found; the puller that
+  is refused records the refusal and stores the counter, unless it has gone back meanwhile (I-10);
+  where it has deregistered the peer meanwhile, it stores the counter and nothing of the refusal
+  (K-4). A refusal by rule version stores it, and records the caller's rule versions (P-9) unless
+  this site knows the caller to be an old instance of the peer: a request from one says nothing of
+  what the peer now runs (K-1), and the versions recorded stay as they were.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
@@ -2161,35 +2169,36 @@ themselves hold of a stream is its mark still (I-7), and is reached at once. A c
 the buffer does not keep it closed, whatever it waits for: no exchange comes that would judge it
 again (T-4), and a closed site could not register the peer again. The site opens over it, not
 degraded (I-7). What waits for a missing dependency it reports at once, as lost history (D-10); what
-waits for clock skew or as unknown keeps the alert of that. The first exchange after the peer is
-registered again judges them all. For the load that site is not a peer, since the loaded site will
-pull nothing from it and a mark taken from its answer could never be reached. A site so left with no
-peer restores as a site with no peer does. A site that holds no peer row at all is not so left: it
-asks the peer its restore was pointed at, and while that peer is out of reach its mark is pending
-(I-6). When that peer answers the call of a completion, the restore takes its mark from the answer,
-as I-6 says, and goes on as any restore does. Registering a peer makes it enabled. While a site is
-deregistered nothing it reported is read, and no alert of pruned history rests on it. Where a peer
-refuses a call or a request, whatever the kind of the refusal (as deregistered, as not registered,
-or for the rule version, P-9), and this site has deregistered that peer by the time it records the
-refusal, and not registered it again, it records nothing of the refusal: it is not fenced by it and
-raises no alert. It works without that peer by its own choice, and under a fence it could not
-register the peer again. Once it has done so, the next exchange tells it whether the peer still
-refuses it. An enabling that finds, when it comes to its transaction, that the site has deregistered
-the peer meanwhile goes on as one that began after the deregistration, at a site with no peer,
-whatever became of its call: refused, not answered, or answered by any instance of the peer. It
-takes nothing from an answer, no mark and no word on incarnations, but one that shows that the site
-has gone back stops it first (I-10). Where the refusal as deregistered is recorded first, the site
-is read-only, and the deregistration is refused as any write is. Registering a peer again starts it
-with no report. What its current incarnation reported last is gone: the acknowledgement, the heads,
-the versions, from where it serves each stream, the pull it answered last, its last refusal, and
-what it had received of this site's streams (I-10). The fence of a refusal as deregistered is not a
-report, and no registration lifts it. A first registration may be made under one, by a restore; a
-registration again finds none, as said above. Whatever reads that report waits for the first
-exchange, whichever side asks, in which that incarnation says it again; an alert of pruned history
-that rested on it returns there, if the site still needs the changes. What an older instance of the
-peer said of the stream it writes under (K-1) stays with the peer's row, and its alert stands from
-the registration on, because that instance may never report again. A site with no peer has no
-acknowledgement to wait for, and only the age conditions apply.
+waits for clock skew or as unknown keeps the alert of that. The first exchange in which the site
+pulls from the peer, once that is registered again, judges them all (T-4). For the load that site is
+not a peer, since the loaded site will pull nothing from it and a mark taken from its answer could
+never be reached. A site so left with no peer restores as a site with no peer does. A site that
+holds no peer row at all is not so left: it asks the peer its restore was pointed at, and while that
+peer is out of reach its mark is pending (I-6). When that peer answers the call of a completion, the
+restore takes its mark from the answer, as I-6 says, and goes on as any restore does. Registering a
+peer makes it enabled. While a site is deregistered nothing it reported is read, and no alert of
+pruned history rests on it. Where a peer refuses a call or a request, whatever the kind of the
+refusal (as deregistered, as not registered, or for the rule version, P-9), and this site has
+deregistered that peer by the time it records the refusal, and not registered it again, it records
+nothing of the refusal: it is not fenced by it and raises no alert. It works without that peer by
+its own choice, and under a fence it could not register the peer again. Once it has done so, the
+next exchange tells it whether the peer still refuses it. An enabling that finds, when it comes to
+its transaction, that the site has deregistered the peer meanwhile goes on as one that began after
+the deregistration, at a site with no peer, whatever became of its call: refused, not answered, or
+answered by any instance of the peer. It takes nothing from an answer, no mark and no word on
+incarnations, but one that shows that the site has gone back stops it first (I-10). Where the
+refusal as deregistered is recorded first, the site is read-only, and the deregistration is refused
+as any write is. Registering a peer again starts it with no report. What its current incarnation
+reported last is gone: the acknowledgement, the heads, the versions, from where it serves each
+stream, the pull it answered last, its last refusal, and what it had received of this site's streams
+(I-10). The fence of a refusal as deregistered is not a report, and no registration lifts it. A
+first registration may be made under one, by a restore; a registration again finds none, as said
+above. Whatever reads that report waits for the first exchange, whichever side asks, in which that
+incarnation says it again; an alert of pruned history that rested on it returns there, if the site
+still needs the changes. What an older instance of the peer said of the stream it writes under (K-1)
+stays with the peer's row, and its alert stands from the registration on, because that instance may
+never report again. A site with no peer has no acknowledgement to wait for, and only the age
+conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
@@ -2228,9 +2237,10 @@ earlier refusal as deregistered stand. Nor is the answer of an instance that the
 older one of its peer an answer to an enabling, unless it shows that the site has gone back (I-6,
 I-10): it ends no alert and registers nothing. A refusal as deregistered is not such an answer: it
 names no sender (P-9), and is recorded whichever instance of the peer gives it, at an enabling as at
-any other call or exchange, also where another enabling has meanwhile taken the site out of open
-isolated. What an operator has to do is the same for both refusals: have the peer register the site.
-A running site that receives it does the same for that exchange and raises an alert, and does not
+any other call or exchange, also where another enabling has taken the site out of open isolated
+since the call was made. An enabling at a site that was not open isolated before its call makes none
+(K-2). What an operator has to do is the same for both refusals: have the peer register the site. A
+running site that receives it does the same for that exchange and raises an alert, and does not
 fence itself: the other site has not registered it yet, which is a state of configuration and not a
 fault. The alert ends at an answer credited to the peer's current incarnation (K-1), the answer to a
 read-only incarnation call included; at an exchange refused in another way, as deregistered or for a
