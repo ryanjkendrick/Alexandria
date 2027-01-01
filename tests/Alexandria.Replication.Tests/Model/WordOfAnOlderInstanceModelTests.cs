@@ -21,8 +21,8 @@ public sealed class WordOfAnOlderInstanceModelTests
     private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
 
     // C-163: the alert "stands, while the site still needs what was pruned, until the peer's current incarnation next reports. What the older one has pruned of the stream it writes under raises it after
-    // that report too, and from a registration again on, while the site still needs any of it." B#1 has pruned two projects that only it held. Its fence covers them, which B#2 and A#2 have both learned
-    // by way of A#1. B#2's own report shows no gap: it has received nothing of them.
+    // that report too, and from a registration again on, while the site still needs any of it." B#1 has pruned a project that only it held. Its fence covers that, which B#2 and A#2 have both learned
+    // by way of A#1. B#2's own report shows no gap: it has received nothing of it.
     [RuleTheory("K-1", "K-4", "I-7")]
     [InlineData(true)]
     [InlineData(false)]
@@ -340,7 +340,7 @@ public sealed class WordOfAnOlderInstanceModelTests
 
     // I-7 (decision 168): "What the site keeps of an earlier report, from before its backup or since its load, stops no restore: it raises the alert alone, in maintenance too". The backup holds the word of
     // B#1, B's current instance, and the row by which A knows B#0 as an older one. B#0 alone answers the load, or nobody: the restore replays, and opens degraded on the acknowledgement. B#1 then shows the
-    // gap itself: "the check is made at every handshake", and stops a restore that still replays; one that has opened "keeps its alert and goes on".
+    // gap itself: at that handshake a restore that still replays stops, and one that has opened degraded keeps its alert and goes on.
     [RuleTheory("I-7", "K-1", "I-6")]
     [InlineData(true, true)]
     [InlineData(true, false)]

@@ -436,7 +436,10 @@ internal sealed class PeerRecord
     /// </summary>
     public Dictionary<OriginStream, PrunedStream> Pruned { get; set; } = [];
 
-    /// <summary>K-1: the instance of the peer that gave <see cref="Pruned"/>, which counts as no older one until the peer's <c>Site</c> row shows it (I-7 for what a restore makes of it).</summary>
+    /// <summary>
+    /// K-1: the instance of the peer that gave <see cref="Pruned"/>, which counts as no older one until the peer's <c>Site</c> row shows it. Decision 168: shown so later, at a site that holds the row, its
+    /// report raises the alert whole until the next one that is kept. It stops no restore (I-7).
+    /// </summary>
     public IncarnationId? PrunedBy { get; set; }
 
     /// <summary>
