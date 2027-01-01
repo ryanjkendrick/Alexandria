@@ -350,9 +350,9 @@ adoption be refused (I-6), and by an enabling that goes ahead, unless the site h
 peer meanwhile (K-4). One that is refused, or that only an instance answers which the site knows to
 be an older one (I-6), takes in nothing. A load that adopts nothing stores none of either. What else
 is recorded of such an answer, the end of an alert and the registration (K-4), the mark (I-6) and
-the report (I-10), is recorded as those rules say. From where the peer serves its streams is judged
-at such an answer alone (I-7) and kept at no site, whether or not the peer is registered there: the
-word on pruning that K-1 keeps is an exchange's.
+the report (I-10), is recorded as those rules say. What such an answer says of from where the peer
+serves its streams is judged as it comes (I-7) and kept at no site, whether or not the peer is
+registered there: the word on pruning that K-1 keeps is an exchange's.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
