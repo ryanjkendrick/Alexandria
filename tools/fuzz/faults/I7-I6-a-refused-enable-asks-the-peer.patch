@@ -1,27 +1,26 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 56443e0..917e398 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -92,11 +92,6 @@ public sealed partial class SiteService
+@@ -107,11 +107,6 @@
      public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
      {
          ArgumentNullException.ThrowIfNull(peer);
 -        if (!await _store.Read(async reader => OpenedIsolated(await reader.State(cancellationToken), await reader.Counter(cancellationToken)), cancellationToken))
 -        {
--            return await _transactions.Run(new EnableTransaction(this, null), cancellationToken);
+-            return await _transactions.Run(new EnableTransaction(this, null, null), cancellationToken);
 -        }
 -
-         var asked = await LeftWithNoPeer(cancellationToken) ? PeerCall.NotMade : await AskIncarnations(peer, cancellationToken);
+         var asked = await NoPeerLeft(peer.Site, cancellationToken) ? PeerCall.NotMade : await AskIncarnations(peer, cancellationToken);
          if (asked.Deregistered)
          {
-@@ -189,10 +184,6 @@ public sealed partial class SiteService
- 
-     private static bool NoPeerLeft(IReadOnlyList<ReplicationPeerRow> peers) => peers.Count != 0 && peers.All(p => !p.IsPeer);
- 
+@@ -301,10 +296,6 @@
+     /// </summary>
+     private static async Task<bool> WasLeftWithNoPeer(ISiteReader reader, SiteStateRow state, CancellationToken cancellationToken) =>
+         state is { MarkPending: false, MarkGivenBy: null } && (await reader.Peers(cancellationToken)).Any(p => !p.IsPeer);
+-
 -    /// <summary>Whether <c>replication enable</c> applies: the site is opened isolated and writes under an incarnation.</summary>
 -    private static bool OpenedIsolated(SiteStateRow? state, SiteCounter? counter) =>
 -        state is { Mode: ServiceMode.OpenIsolated, GoneBack: false } && counter?.Stream is not null;
--
+ 
      /// <summary>
      /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
-     /// or the link or the answer fails, which is a transport's failure and so a peer out of reach

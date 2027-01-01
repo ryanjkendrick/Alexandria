@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Seed.cs b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+@@ -49,7 +49,7 @@
+                     var at = cursor.AppliedWatermark;
+                     cursors.Add(new StartingCursor(cursor.Stream, at, cursor.AppliedCreatedAt)
+                     {
+-                        ChangeId = (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null) ?? await HeldAt(cursor.Stream, at),
++                        ChangeId = await HeldAt(cursor.Stream, at) ?? (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null),
+                     });
+                 }
+ 

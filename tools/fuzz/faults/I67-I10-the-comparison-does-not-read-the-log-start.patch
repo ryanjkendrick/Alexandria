@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -128,7 +128,7 @@
+             return row.Id;
+         }
+ 
+-        return await reader.LogStart(at.Stream, cancellationToken) is { } start && start.Sequence == at.Sequence ? start.ChangeId : null;
++        return null;
+     }
+ 
+     /// <summary>

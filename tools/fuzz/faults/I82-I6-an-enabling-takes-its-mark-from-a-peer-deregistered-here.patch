@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1061,7 +1061,7 @@
+                     return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
+                 }
+ 
+-                if (noPeerLeft)
++                if (noPeerLeft && verdict.FromOlder)
+                 {
+                     // K-4 (decision 155): the site has deregistered the peer while the call was under way. It
+                     // enables as a site with no peer, whatever became of the call, and takes nothing more of

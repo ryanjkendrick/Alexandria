@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -432,7 +432,8 @@
+         var existing = (await reader.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
+         if (existing is not { } deregistered)
+         {
+-            return null;
++            var never = await PrunedAndNotAcknowledged(reader, Environment.Site, new ReplicationPeerRow { Site = peer, IsEnabled = true, RegisteredAt = default }, cancellationToken);
++            return never == 0 || acknowledgedPrunedChanges == never ? null : new WriteRefusal(WriteRefusalKind.Unacknowledged) { PrunedChanges = never };
+         }
+ 
+         if (deregistered.IsPeer)

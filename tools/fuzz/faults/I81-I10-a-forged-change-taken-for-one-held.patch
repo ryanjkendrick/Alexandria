@@ -1,0 +1,11 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -109,7 +109,6 @@
+         }
+ 
+         return named is { } id
+-            && (counter?.Stream == stream || (await reader.Cursor(stream, cancellationToken))?.ReceivedSequence >= at)
+             && await HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) is { } held
+             && held != id;
+     }
