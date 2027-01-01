@@ -624,8 +624,42 @@ public sealed class WithoutTheSiteRowModelTests
         Assert.Equal(siteB, Assert.Single((await w.Report(w.A)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
     }
 
+    // "The restore stops at the handshake or the answer that shows it, not when it is next completed" (I-7). The backup holds B's word that it had pruned its stream, kept as the last report or, after a
+    // registration again, as what K-4 keeps of it, which "is no report for anything else". B is put back to before it pruned and answers the load: it serves all of its stream, and stops nothing.
+    [RuleTheory("I-7", "K-4")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task I7_what_the_loaded_rows_keep_of_an_earlier_report_stops_no_restore_at_its_completion(bool registeredAgain)
+    {
+        var (w, _) = await World();
+        await using var _w = w;
+        var siteB = (await w.Replication(w.B)).Site;
+        var beforePruning = await w.TakeBackup(w.B);
+        await PrunesAllOfItsStream(w, w.B);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.PrunedHistory);
+        if (registeredAgain)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        }
+
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.PrunedHistory);
+        var backup = await w.TakeBackup(w.A);
+        await w.PutBack(beforePruning);
+        var a2 = await Adopted(w, backup, acknowledged: false);
+        AssertSetup((await w.Replication(a2)).HighWaterMark.Count != 0 && !await HoldsTheRow(w, a2, siteB), "B to give the mark, and A#2 to hold no row of B's site");
+
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(a2))).Step);
+
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+    }
+
     // Decision 148 (1), at a completion that asks nobody: A had heard from B#2, and then from B#1, that B#1 has pruned its stream. The backup holds both. B#2 answers the load, which takes its mark
-    // from it; the completion finds the mark standing and reads what was noted. "They show its incarnation retired or another that wins over it": it is B#1's word, and stops nothing.
+    // from it; the completion finds the mark standing. "They show its incarnation retired or another that wins over it": it is B#1's word, and stops nothing.
     [RuleFact("I-7", "I-5")]
     public async Task I7_without_the_row_what_an_older_instance_had_said_it_pruned_stops_no_restore_at_a_completion_that_asks_nobody()
     {
