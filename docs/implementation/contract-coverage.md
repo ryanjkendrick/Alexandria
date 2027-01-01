@@ -31,8 +31,8 @@ PublishGeneration(A, r, v1, v2, cfg, chunks)   new PublishGeneration(A, admin, r
                             v2, cfg, chunks): the root is the source's page or document (N-H1)
 PublishEmbeddings(A, g, s) new PublishEmbeddings(A, admin, source of g, its root, g, s)
 pull B<-A [sel]           Pull(B, A, sel); sel is Everything unless given
-hs B<-A                   Pull(B, A, HandshakeOnly): still an exchange, so it judges the buffer
-                            again (T-4) and may corroborate either side's time (T-5)
+hs B<-A                   Pull(B, A, HandshakeOnly): still an exchange in which B pulls, so B's
+                            buffer is judged again, and not A's (T-4, decision 164); it may corroborate either side's time (T-5)
 settle; cut A|B; heal A|B Settle; SetLink.Partition; SetLink.Heal
 clock A <step>            ChangeClock(A, step); "clock *" moves every instance
 skew A +d                 clock A Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true)
@@ -2009,8 +2009,29 @@ other   B#3, restored from that seed, has pruned the start of the seed's stream;
 ```
 A refusal by the peer stays when the row arrives: C-159 and C-160, older, hold that.
 
+### Decision 164, which has no case
+The subjects `P1A-1/judged-at-the-sites-own-pull-held` and `P1A-1/enabling-elsewhere-held`.
+```
+waits   B's label waits at A: an hour ahead, and then clock * Elapse(1 h); or Unknown(Label Create) at A, and then
+        SetBuild(A, current)
+asked   hs B<-A; pull B<-A: the same entry in A's buffer, its alert and A's cursor stand; hs A<-B: Applied
+refused hs, and pull, A<-B refused: A deregistered at B; A not registered by B#2, restored from before B registered
+        it; B at Rules(2, 2); A at Rules(2, 2): the same entry, alert and cursor; A is registered again, the builds
+        are current: still the same; hs A<-B: Applied
+cases   C-177, C-179, C-184, C-200: "the next exchange", and the first after the registration, are the site's own
+        pull. In one test of each the peer pulls before it, and what waits waits on
+enable  A is open, open degraded, replaying, or stopped at pruned history at its load or after it adopted; B
+        deregisters A; clock * Elapse(1 h); EnableReplication(A) -> Invalid, or PrunedHistory where it has stopped;
+        no PeerCall, no fence, no alert, nothing changed, the stored counter an hour behind
+        A, open, has gone back and nobody has told it: EnableReplication(A) -> Invalid; A goes on writing; hs: GoneBack
+```
+
 ### What of part B the contract does not show
 
+- **Of decision 164 (2)**, that an enabling at a site that is not open isolated asks its peer nothing. The peer
+  records nothing of an incarnation call, and `PeerCall` is null where the host does not say, so a call whose
+  answer is dropped looks like no call. Shown instead: nothing is recorded or stored of an answer that an enabling
+  would act on. The model counts the calls on its own host.
 - **Decision 162 (2)**, a refusal recorded, or another exchange answered, between the handshake of a pull and
   the batch that brings the row, and **(4)**, an older instance's answer to a completion's call that finds a mark
   standing where another instance has answered meanwhile. Each needs two calls under way in a given order. A
@@ -2023,7 +2044,7 @@ A refusal by the peer stays when the row arrives: C-159 and C-160, older, hold t
   makes the pull the responder's own. The row held for skew does not serve: what the current instance writes is
   stamped after the row that its backup held, so a delete of its own stream that has been applied for 90 days
   lets the row pass at the next exchange, and the last pull is such an exchange. The row held as unknown would serve only if the
-  site judged its buffer when it is asked, of which T-4 does not speak plainly. Shown instead: the peer is not
+  site judged its buffer when it is asked, and it does not (T-4, decision 164). Shown instead: the peer is not
   current once the row has arrived, which is the condition that retention reads.
 - **Of decision 162 (5)**, who gave the acknowledgement and who recorded it, the incarnations beside the last
   pull and its reading of the running time, the word on incarnations once merged, and where the entry for a stream is stored: no view
