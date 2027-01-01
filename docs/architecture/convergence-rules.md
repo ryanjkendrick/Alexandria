@@ -350,7 +350,9 @@ adoption be refused (I-6), and by an enabling that goes ahead, unless the site h
 peer meanwhile (K-4). One that is refused, or that only an instance answers which the site knows to
 be an older one (I-6), takes in nothing. A load that adopts nothing stores none of either. What else
 is recorded of such an answer, the end of an alert and the registration (K-4), the mark (I-6) and
-the report (I-10), is recorded as those rules say.
+the report (I-10), is recorded as those rules say. What such an answer says of from where the peer
+serves its streams is judged as it comes (I-7) and kept at no site, whether or not the peer is
+registered there: the word on pruning that K-1 keeps is an exchange's.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
@@ -416,13 +418,16 @@ of reach, and the restore opens degraded or waits. Where the current one has rep
 and the mark stands, the restore opens at its mark or waits for that one, also with the
 acknowledgement and whoever answers meanwhile. A restore that holds no row of the peer's site counts
 no such report: there the last answer decides, and the peer is out of reach where it came from an
-instance known so (I-7). A peer that refuses the request as not registered (K-4), or that a
-transport failure keeps out of reach, is one it cannot reach. A restore that cannot reach its peer
-opens degraded, and only on the operator's acknowledgement, because it may lack its own site's later
-writes, which the peer holds. The acknowledgement is given with a load that rejoins. Given with one
-that does not, it counts for nothing, also once replication is enabled there. A seed that cannot
-reach its exporter opens, and not degraded: it adopts a fresh incarnation from the exporter's own
-state and lacks only what replication brings.
+instance known so (I-7). An answer to a completion's call that finds a mark standing (I-10) never
+puts a restore's peer out of reach, whoever gave it: it may be older than the one that came with the
+mark. At a restore without that row, such an answer from an instance not known so is the last answer
+as any other is, and the peer is in reach. A peer that refuses the request as not registered (K-4),
+or that a transport failure keeps out of reach, is one it cannot reach. A restore that cannot reach
+its peer opens degraded, and only on the operator's acknowledgement, because it may lack its own
+site's later writes, which the peer holds. The acknowledgement is given with a load that rejoins.
+Given with one that does not, it counts for nothing, also once replication is enabled there. A seed
+that cannot reach its exporter opens, and not degraded: it adopts a fresh incarnation from the
+exporter's own state and lacks only what replication brings.
 
 **I-7. Retired streams are ordinary streams.** Every cycle pulls every known incarnation of every
 site up to its fence, including the puller's own retired incarnations held by the peer. A cursor is
@@ -678,7 +683,10 @@ takes part in no exchange, so that whatever calls it finds it out of reach, trea
 current (X-3), applies and records nothing of one that was under way when it stopped, a refusal
 included (what the pull then answers, I-9), gives no seed, purges, prunes and removes nothing by
 retention, ends its alert of a refusal as not registered or as deregistered (K-4), and raises an
-alert that stands and names the peer. It goes on serving readers. It tells the peer nothing, and its
+alert that stands and names the peer. The alert of what it lacks of a retired stream, said above,
+goes on standing where the instance had raised it: the peer still holds those changes, and the
+instance takes in no report that could end it. One that stops before it has opened, in the replay of
+an enabling included, shows none. It goes on serving readers. It tells the peer nothing, and its
 incarnation is not retired by this: the restore or seed that replaces it does that. What it wrote
 since it went back may exist nowhere else, and is carried over by hand. So is what it wrote before,
 where an older instance of the peer that still runs alone received it: the alert that stands is the
@@ -925,30 +933,35 @@ complete one.
 lowest rule version a release can safely replicate with (its *minimum compatible* version), are
 carried in every exchange, one that is only a handshake included. A release that raises the rule
 version carries a **re-projection step** that recomputes every projection from registers, sets and
-graphs under the new rules, which P-1 makes possible. While two sites run different rule versions:
-registers, sets and graphs still replicate; the claim that projections are equal is suspended, and
-both dashboards say so; and **retention issues no purge** (X-3) at either site, because a purge is
-final and its conditions are projections the two sites may compute differently. An expunge names its
-entities and reads no projection, and stays available. A release whose rule change would be unsafe
-even so (anything access decisions read: project liveness, keys, tree placement across projects)
-sets its minimum compatible version above the old one, and a site refuses to replicate with a peer
-below its minimum, as for a protocol mismatch. Each site judges the other by its own minimum alone.
-A site that finds its own version below the minimum that a request gives answers it as any other
-request, and records what it reports; the site that asked refuses the answer. Where the versions do
-not fit, exactly one of the two sites refuses, whichever asks, since no build's minimum is above its
-own version. The check is made in the handshake, not left to release notes. The alert that a peer is
-below the minimum stands whenever the peer's last report is below the minimum the site now runs, so
-it appears as soon as the site is upgraded and not only at the next exchange. A request or an answer
-refused for the rule version records the peer's rule versions, so that this alert can stand, and
-nothing else of what it reports. Two other things in such a message are read: what it reports of
-this site's own streams, which I-10 compares before this refusal is judged, and the incarnation it
-names as its sender's, which tells whose versions they are. Neither is merged into anything. A
-refusal received from the peer names no sender, and the versions in it are not recorded; the peer's
-own request brings them. A message from an instance that this site knows to be an old one of the
-peer is refused the same and records none (K-2). From any other the versions are recorded, also
-where this site has not heard of its incarnation, since a refused message tells it of none. Where
-two instances of the peer run, each such message replaces the versions the one before it left, until
-an exchange that is not refused tells this site that one of them is old (I-5).
+graphs under the new rules, which P-1 makes possible. An instance exchanges nothing, and opens to
+nobody, on projections computed under another version than its build's: a start runs the step where
+the two differ, and the load of a backup or a seed does no later than its adoption. Wherever that
+step runs, at a start on an earlier version and on a state that was put back as well, the last pull
+from each peer counts no more for retention from then on (X-3). While two sites run different rule
+versions: registers, sets and graphs still replicate; the claim that projections are equal is
+suspended, and both dashboards say so; and **retention issues no purge** (X-3) at either site,
+because a purge is final and its conditions are projections the two sites may compute differently.
+An expunge names its entities and reads no projection, and stays available. A release whose rule
+change would be unsafe even so (anything access decisions read: project liveness, keys, tree
+placement across projects) sets its minimum compatible version above the old one, and a site refuses
+to replicate with a peer below its minimum, as for a protocol mismatch. Each site judges the other
+by its own minimum alone. A site that finds its own version below the minimum that a request gives
+answers it as any other request, and records what it reports; the site that asked refuses the
+answer. Where the versions do not fit, exactly one of the two sites refuses, whichever asks, since
+no build's minimum is above its own version. The check is made in the handshake, not left to release
+notes. The alert that a peer is below the minimum stands whenever the peer's last report is below
+the minimum the site now runs, so it appears as soon as the site is upgraded and not only at the
+next exchange. A request or an answer refused for the rule version records the peer's rule versions,
+so that this alert can stand, and nothing else of what it reports. Two other things in such a
+message are read: what it reports of this site's own streams, which I-10 compares before this
+refusal is judged, and the incarnation it names as its sender's, which tells whose versions they
+are. Neither is merged into anything. A refusal received from the peer names no sender, and the
+versions in it are not recorded; the peer's own request brings them. A message from an instance that
+this site knows to be an old one of the peer is refused the same and records none (K-2). From any
+other the versions are recorded, also where this site has not heard of its incarnation, since a
+refused message tells it of none. Where two instances of the peer run, each such message replaces
+the versions the one before it left, until an exchange that is not refused tells this site that one
+of them is old (I-5).
 
 **P-10. Sign-in name.** Inputs: the `SignInName` registers of every local credential, enabled or
 not. A name is made of 1 to 64 ASCII letters, digits, dots, hyphens and underscores, and does not
@@ -1435,18 +1448,25 @@ incarnation answered it, as this site knows once it has merged the answer: an an
 instance of the peer, one that was not replaced at a restore or one that has fenced itself, still
 delivers its changes and records nothing of the peer, neither a completed pull nor heads nor a rule
 version, and the same holds for the rule version in a pull request that is not refused (K-1); what a
-refused one records P-9 says. And a completed pull counts only while the incarnation of the peer
-that answered it is the peer's current one as this site knows it: once this site learns that
-incarnation is retired, the peer is not current until its current incarnation has answered a pull. A
-site opened isolated or in maintenance takes part in no exchange and treats no peer as current, nor
-does one that has gone back (I-10). The rule version is the peer's latest report: the one in the
-pull this site last completed from it, or the one in the peer's own pull request if that came later.
-While a site has one peer, everything in its buffer came through that peer, and any buffered change
-but the set named above stops the purge. Each retention purge is written with an administrative
-audit event that names the entity purged, in the purge's transaction. A run of the retention job
-issues its purges in a fixed order: deleted pages, then deleted documents, then deleted projects,
-each kind in ascending order of identifier, and a project as X-4 says, its pages and documents
-before itself. The job looks again after each purge, so the order is over what is due then.
+refused one records P-9 says. That is so at a site that holds the row of the peer's site. What a
+site without it has kept is settled when the row comes (K-1): the rule versions stand, and where the
+acknowledgement kept is an older instance's, the last pull counts no more, whoever answered it. A
+pull counts, too, only if it was answered under the rule version that the site runs now: from a
+start on a build of another one than its stored projections were computed under, later or earlier,
+the last pull counts no more. In both cases when it was and what it reported stay, since T-7, K-4
+and G-7 read them, but for a pull that the row shows an older instance to have answered, which goes
+whole (K-1). And a completed pull counts only while the incarnation of the peer that answered it is
+the peer's current one as this site knows it: once this site learns that incarnation is retired, the
+peer is not current until its current incarnation has answered a pull. A site opened isolated or in
+maintenance takes part in no exchange and treats no peer as current, nor does one that has gone back
+(I-10). The rule version is the peer's latest report: the one in the pull this site last completed
+from it, or the one in the peer's own pull request if that came later. While a site has one peer,
+everything in its buffer came through that peer, and any buffered change but the set named above
+stops the purge. Each retention purge is written with an administrative audit event that names the
+entity purged, in the purge's transaction. A run of the retention job issues its purges in a fixed
+order: deleted pages, then deleted documents, then deleted projects, each kind in ascending order of
+identifier, and a project as X-4 says, its pages and documents before itself. The job looks again
+after each purge, so the order is over what is due then.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one purge
 per page and document it holds, then the project, each applied in its own transaction. Pages are
@@ -1903,9 +1923,19 @@ whether its peer is out of reach (I-7): it keeps the report, and counts no ackno
 until the row arrives. Nor does it take the answer for one of the peer's current incarnation: until
 it holds that row, no answer lifts the fence of a refusal as deregistered; none ends the alert of a
 refusal as not registered, but for one that shows that the site has gone back and one that the site
-refuses for a rule version (K-4); and none lowers a mark (I-7). The transaction that applies the row
-merges what was kept (I-5). From then on the answer of the exchange it belongs to is judged as K-4
-judges one at a site that held the row when the exchange began. A mark falls with the next report of
+refuses for a rule version (K-4); and none lowers a mark (I-7). A refusal by the peer is no answer
+in this sense, since it credits nobody: one that takes the place of a refusal as not registered ends
+that alert here as at any site (K-4). The transaction that applies the row merges what was kept
+(I-5). From then on the answer of the exchange it belongs to is judged as K-4 judges one at a site
+that held the row when the exchange began. It counts as of its handshake: it lifts, ends and
+replaces nothing that the site has recorded since. A refusal that another exchange or call has met
+meanwhile stands, as it would at that site, until a later answer ends it, and while its fence stands
+the transaction registers no peer. Where another exchange has been answered since, whoever answered
+it, the transaction writes nothing of its own answer: not its pull, its heads or its rule versions.
+Where it registers the peer it then moves the answer that was kept, and the peer is not current
+until the next exchange (X-3). An answer that this site itself refuses for its rule version (P-9) is
+an exchange's and counts here as one. The answer to a call is none: it leaves no word on pruning
+(I-5), and holds back nothing of the transaction's own answer. A mark falls with the next report of
 the peer's current incarnation, which a restore waits for in any case (I-10). If the instance that
 answered is an older one, its answer has done nothing that has to be undone, but for a mark that it
 gave a restore, which is pending from then on (I-6). Where the row is applied in no exchange, by the
@@ -1913,16 +1943,28 @@ override of T-6, nothing is judged on an earlier answer, and the next exchange d
 peer has pruned the row, no pull can bring it: the fence and the alert stand until the site is
 seeded, which the alert of pruned history asks for; that alert names the peer that answered, also at
 a site that has not registered it. A report kept from an instance that the row shows to be an older
-one is dropped, but for what is kept of an older instance above. A site that holds the row judges an
-answer once what it says of incarnations is merged. What the site does on that judgement stands: a
-newer incarnation that it learns of later changes what it reads from then on, and undoes nothing but
-a mark that the older one gave (I-6). A request that names no reporting incarnation, as an older
-build's does, is credited to none. A peer on such a build acknowledges nothing and is never current
-(X-3): pruning and retention wait for its upgrade. Until this site learns of the restore it reads
-the old report: what it prunes then is met by the pruned-history check, and what it purges then is
-the restore inside the freshness window that X-3 accepts. A backup older than the minimum age may
-therefore need history its peer has pruned; it is then refused by the pruned-history check and the
-site is seeded.
+one is dropped, but for what is kept of an older instance above. What goes is what it acknowledged,
+the heads it reported, the pull it answered (X-3), and what it said of incarnations, which is merged
+by then (I-5), and of from where it serves any stream but the one it writes under. A refusal by the
+peer is no report and stays. So do the rule versions last heard, whoever gave them, until a message
+that records others. But where the acknowledgement kept is an older instance's, the last pull counts
+no more for X-3, whoever answered it: the versions may have come with that acknowledgement, and X-3
+would read them beside a pull of the current one. Without a pull that counts they permit nothing,
+and the next one brings its own. When a pull of the current one was, and the heads it reported,
+stay. Where no acknowledgement is kept, such a pull goes on counting. Until the row arrives the site
+keeps the word on pruning of the last report alone. An older instance whose word another report has
+replaced says it again if it still runs; if it is lost, the site is not told of what it had pruned.
+A site that holds the row judges an answer once what it says of incarnations is merged. What the
+site does on that judgement stands: a newer incarnation that it learns of later changes what it
+reads from then on, and undoes nothing but a mark that the older one gave (I-6). A request that
+names no reporting incarnation, as an older build's does, is credited to none and leaves no report:
+its rule versions are not kept either, unless it is refused for them (P-9). What it says of
+incarnations is merged as what any other says (I-5). A peer on such a build acknowledges nothing and
+is never current (X-3): pruning and retention wait for its upgrade. Until this site learns of the
+restore it reads the old report: what it prunes then is met by the pruned-history check, and what it
+purges then is the restore inside the freshness window that X-3 accepts. A backup older than the
+minimum age may therefore need history its peer has pruned; it is then refused by the pruned-history
+check and the site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is the creation
@@ -2158,23 +2200,23 @@ request to register a peer that is registered already is refused as invalid.
 A restore that rejoins registers the peer it was pointed at in the same way, where its loaded rows
 hold no row for it: in its adoption where the peer answers the incarnation call, and otherwise at
 the peer's first answer at which the site may write, the row and its audit event in one transaction;
-what that answer reports is then recorded as a registered peer's. An answer here is that of an
-exchange or of a completion's call, from any instance of the peer; a refusal is none. An answer that
-stops the restore at pruned history (I-7), at a completion or in an exchange, is one too: the peer
-is registered before the restore stops. So is one that lifts the fence of a refusal as deregistered:
-the transaction that lifts it registers the peer once it has done so, where nothing else refuses the
-site's writes, and what the answer reports is recorded after that. An adoption whose call is
-answered is judged by the clock and the counter alone, and registers the peer under that fence too.
-An answer that names an incarnation of the site adopted above the restore's own registers the peer
-only in the fresh adoption made on it (I-6). Enabling replication after an isolated restore is such
-a restore, and registers the peer at the answer to the enable's call, where it adopts afresh or the
-site may write; pointed at a peer its loaded rows hold no row for, it waits as below from its load
-on, while it is open isolated too. An enabling that is refused registers nothing, and the site waits
-on. A row that says the peer is deregistered is a row, and is left as it is. Until the peer is
-registered, the site is not a site with no peer, for its clock (T-5) as for its retention: it
-purges, prunes and removes nothing by retention. A peer that never answers is registered by an
-operator, which ends the wait, and who may then deregister it. A restore pointed at no peer waits
-for none.
+what that answer reports is then recorded as a registered peer's, a call's as far as I-5 has it
+kept. An answer here is that of an exchange or of a completion's call, from any instance of the
+peer; a refusal is none. An answer that stops the restore at pruned history (I-7), at a completion
+or in an exchange, is one too: the peer is registered before the restore stops. So is one that lifts
+the fence of a refusal as deregistered: the transaction that lifts it registers the peer once it has
+done so, where nothing else refuses the site's writes, and what the answer reports is recorded after
+that, unless another exchange has been answered since (K-1). An adoption whose call is answered is
+judged by the clock and the counter alone, and registers the peer under that fence too. An answer
+that names an incarnation of the site adopted above the restore's own registers the peer only in the
+fresh adoption made on it (I-6). Enabling replication after an isolated restore is such a restore,
+and registers the peer at the answer to the enable's call, where it adopts afresh or the site may
+write; pointed at a peer its loaded rows hold no row for, it waits as below from its load on, while
+it is open isolated too. An enabling that is refused registers nothing, and the site waits on. A row
+that says the peer is deregistered is a row, and is left as it is. Until the peer is registered, the
+site is not a site with no peer, for its clock (T-5) as for its retention: it purges, prunes and
+removes nothing by retention. A peer that never answers is registered by an operator, which ends the
+wait, and who may then deregister it. A restore pointed at no peer waits for none.
 
 Every replication request from a site that was never registered is refused as not registered, the
 read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
@@ -2186,29 +2228,30 @@ earlier refusal as deregistered stand. Nor is the answer of an instance that the
 older one of its peer an answer to an enabling, unless it shows that the site has gone back (I-6,
 I-10): it ends no alert and registers nothing. A refusal as deregistered is not such an answer: it
 names no sender (P-9), and is recorded whichever instance of the peer gives it, at an enabling as at
-any other call or exchange. What an operator has to do is the same for both refusals: have the peer
-register the site. A running site that receives it does the same for that exchange and raises an
-alert, and does not fence itself: the other site has not registered it yet, which is a state of
-configuration and not a fault. The alert ends at an answer credited to the peer's current
-incarnation (K-1), the answer to a read-only incarnation call included; at an exchange refused in
-another way, as deregistered or for a rule version; and at such a call refused as deregistered,
-whichever instance of the peer refuses: that refusal takes its place, since the site has then been
-told something else of where it stands. It ends as well when the site deregisters the peer. A
-completed exchange answered by an old instance of the peer does not end it: it says nothing of
-whether the current one has registered this site. An instance that stops because it has gone back
-(I-10) ends the alert of either refusal, as not registered or as deregistered, as it stops,
-whichever instance of the peer showed it, in an answer to a call or in an exchange, whichever side
-asked. The fence of a refusal as deregistered stands. No answer is credited there, since nothing of
-what shows it is merged: the alert ends because what it asks for no longer helps. The instance takes
-part in no exchange again, whoever registers it, so nothing could end the alert later either, and
-the restore or seed that replaces it finds for itself whether its site is registered. An instance
-that learns that it is retired before it has registered its peer cannot register it any more, since
-a registration writes an audit event and a retired instance writes nothing (I-8). It goes on
-refusing that peer, so what it wrote reaches nobody from there. A restore of a backup of that
-instance brings it (I-6), and retires the incarnation that retired this one. Where that incarnation
-is the one in use, as that of a seed that replaced the instance and works beside it, no such restore
-is made, and what the instance wrote is carried over by hand. The alert of its retirement, which
-stands for good, is the notice, and the peer it refuses raises its own.
+any other call or exchange, also where another enabling has meanwhile taken the site out of open
+isolated. What an operator has to do is the same for both refusals: have the peer register the site.
+A running site that receives it does the same for that exchange and raises an alert, and does not
+fence itself: the other site has not registered it yet, which is a state of configuration and not a
+fault. The alert ends at an answer credited to the peer's current incarnation (K-1), the answer to a
+read-only incarnation call included; at an exchange refused in another way, as deregistered or for a
+rule version; and at such a call refused as deregistered, whichever instance of the peer refuses:
+that refusal takes its place, since the site has then been told something else of where it stands.
+It ends as well when the site deregisters the peer. A completed exchange answered by an old instance
+of the peer does not end it: it says nothing of whether the current one has registered this site. An
+instance that stops because it has gone back (I-10) ends the alert of either refusal, as not
+registered or as deregistered, as it stops, whichever instance of the peer showed it, in an answer
+to a call or in an exchange, whichever side asked. The fence of a refusal as deregistered stands. No
+answer is credited there, since nothing of what shows it is merged: the alert ends because what it
+asks for no longer helps. The instance takes part in no exchange again, whoever registers it, so
+nothing could end the alert later either, and the restore or seed that replaces it finds for itself
+whether its site is registered. An instance that learns that it is retired before it has registered
+its peer cannot register it any more, since a registration writes an audit event and a retired
+instance writes nothing (I-8). It goes on refusing that peer, so what it wrote reaches nobody from
+there. A restore of a backup of that instance brings it (I-6), and retires the incarnation that
+retired this one. Where that incarnation is the one in use, as that of a seed that replaced the
+instance and works beside it, no such restore is made, and what the instance wrote is carried over
+by hand. The alert of its retirement, which stands for good, is the notice, and the peer it refuses
+raises its own.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
@@ -2246,9 +2289,9 @@ named after the rules it exercises.
   listing that phase has no passing test. A rule is held to the earliest gate at which one of
   its cases is due.
 - **No second rule version is invented for the tests.** None exists yet, so in phase 0 the
-  cases C-051 and C-075 show the machinery only: the exchange of versions, retention suspended
-  while they differ, the refusal of a peer below the minimum, and a re-projection that equals a
-  recomputation.
+  cases C-051 and C-075 show the machinery only: the exchange of versions, retention suspended while
+  they differ and from a change of version to the next pull, the refusal of a peer below the
+  minimum, and a re-projection that equals a recomputation.
 - **Some cases are honest only with real concurrency.** For six of them the phase 0
   demonstration is the PostgreSQL run of package P0-19 of the
   [implementation plan](../implementation-plan.md), and on SQLite they exercise orderings at
@@ -2339,7 +2382,7 @@ named after the rules it exercises.
 | C-072 | A superseded generation collected at both sites, its revision made current again by an expunge, and a site whose re-derivation gives another hash; it stores nothing and obtains the recorded chunks from its peer | G-8, G-3 | 0, 3 |
 | C-073 | A source deleted and restored within a minute at one site while its origin's embedding set is in flight; the set is discarded and the reconciler replaces it | D-4, G-7 | 0, 2 |
 | C-074 | A tool-chain upgrade; the older generation keeps answering vector queries until the newer one is embedded | G-6, P-8 | 0, 2 |
-| C-075 | Two sites on different rule versions and an entity one computes as deleted and the other as delete-conflicted; retention purges nothing, and a peer below the minimum compatible version is refused | P-9, X-3 | 0, 3 |
+| C-075 | Two sites on different rule versions and an entity one computes as deleted and the other as delete-conflicted; retention purges nothing, and a peer below the minimum compatible version is refused. A site that is then started on a build of another rule version, its peer's own as last reported included, purges nothing by retention before its next pull has completed, whatever it pulled before | P-9, X-3 | 0, 3 |
 | C-076 | An embedding set that arrives before its embedding space row, and one for a space this site does not serve | D-4 | 0 |
 | C-077 | A deregistered peer that keeps running; it is refused, fences itself and alerts | K-4, I-8 | 0, 3 |
 | C-078 | A conversation deleted at one site while a message is sent in it at the other, in both delivery orders; it is gone at both, and the late message's change is stored without its payload | X-8, X-2 | 0 |
