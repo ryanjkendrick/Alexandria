@@ -1925,18 +1925,21 @@ row, no pull can bring it: the fence and the alert stand until the site is seede
 of pruned history asks for; that alert names the peer that answered, also at a site that has not
 registered it. A report kept from an instance that the row shows to be an older one is dropped, but
 for what is kept of an older instance above. What goes is what it acknowledged, the heads it
-reported, the pull it answered (X-3), its rule versions, and what it said of incarnations, which is
-merged by then (I-5), and of from where it serves any stream but the one it writes under. What is no
-report stays: a refusal by the peer, and the rule versions of a message that was refused for them
-(P-9). A site that holds the row judges an answer once what it says of incarnations is merged. What
-the site does on that judgement stands: a newer incarnation that it learns of later changes what it
-reads from then on, and undoes nothing but a mark that the older one gave (I-6). A request that
-names no reporting incarnation, as an older build's does, is credited to none. A peer on such a
-build acknowledges nothing and is never current (X-3): pruning and retention wait for its upgrade.
-Until this site learns of the restore it reads the old report: what it prunes then is met by the
-pruned-history check, and what it purges then is the restore inside the freshness window that X-3
-accepts. A backup older than the minimum age may therefore need history its peer has pruned; it is
-then refused by the pruned-history check and the site is seeded.
+reported, the pull it answered (X-3), and what it said of incarnations, which is merged by then
+(I-5), and of from where it serves any stream but the one it writes under. A refusal by the peer is
+no report and stays. So do the rule versions last heard, whoever gave them, until a message that
+records others: they permit nothing without a completed pull that counts (X-3). Until the row
+arrives the site keeps the word on pruning of the last report alone. An older instance whose word
+another report has replaced says it again if it still runs; if it is lost, the site is not told of
+what it had pruned. A site that holds the row judges an answer once what it says of incarnations is
+merged. What the site does on that judgement stands: a newer incarnation that it learns of later
+changes what it reads from then on, and undoes nothing but a mark that the older one gave (I-6). A
+request that names no reporting incarnation, as an older build's does, is credited to none. A peer
+on such a build acknowledges nothing and is never current (X-3): pruning and retention wait for its
+upgrade. Until this site learns of the restore it reads the old report: what it prunes then is met
+by the pruned-history check, and what it purges then is the restore inside the freshness window that
+X-3 accepts. A backup older than the minimum age may therefore need history its peer has pruned; it
+is then refused by the pruned-history check and the site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is the creation
