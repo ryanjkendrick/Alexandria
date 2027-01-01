@@ -283,10 +283,11 @@ Part B:
   what an older instance reported, when the row comes, needs it as well (row 162 (5)).
 - At a site that holds the `Site` row, the report of another instance replaces the kept one but for one entry:
   from where the old giver serves the stream it writes under, which goes to `OlderInstancesServeFrom`. It goes
-  there only where the site has not received every change below it, asked once the new report is merged, and
-  where that instance has not said it again since as an older one: its later word stands. Received is what
-  counts, and not the fence, which may rise later: the need is judged when the alert is read, as it is for
-  what an older instance says as one (K-1). A registration again there keeps
+  there only where the site has not received every change below it, asked once the new report is merged.
+  Received is what counts, and not the fence, which may rise later: the need is judged when the alert is
+  read, as it is for what an older instance says as one (K-1). While the old report is kept, what its giver
+  says later of that stream, as an older instance, is written into it, also where nothing of it is then
+  kept beside the report: so its last word is the one that moves. A registration again there keeps
   the same entry where the giver is known as an older instance by then. Until the next report the kept one
   raises the alert whole. At a peer never registered the entry stays in the field of `SiteState` (row 168 (2)).
 - An enabling that the pruned-history check refuses reports that step, the incarnation that the site goes on

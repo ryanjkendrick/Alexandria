@@ -1950,66 +1950,68 @@ registered, and judges the alert of pruned history from it as from a registered 
 One thing that an older instance of the peer says is kept beside that report or answer, on either
 side of an exchange: from where it serves the stream it writes under itself, where this site has not
 received every change below that. Whether the site needs any of them is asked when the alert is
-judged, and not when the word is kept: the need may begin later, as a fence rises (I-7). Its writer
-has pruned those changes, and the report of the peer's current incarnation may never show it. The
-peer serves nothing of a stream across a gap, so what that instance wrote afterwards does not come
-either. The site raises the alert of pruned history, which names the peer and stands for as long as
-the site needs any of those changes: what that instance wrote from there on is carried over by hand.
-This acknowledges nothing, holds no retention, and stops nothing that I-7 does not stop. A site that
-holds no row yet for the peer's site knows no incarnation of it to be retired, but for the
-pruned-history check of a restore and for whether its peer is out of reach (I-7): it keeps the
-report, and counts no acknowledgement from it until the row arrives. Nor does it take the answer for
-one of the peer's current incarnation: until it holds that row, no answer lifts the fence of a
-refusal as deregistered; none ends the alert of a refusal as not registered, but for one that shows
-that the site has gone back and one that the site refuses for a rule version (K-4); and none lowers
-a mark (I-7). A refusal by the peer is no answer in this sense, since it credits nobody: one that
-takes the place of a refusal as not registered ends that alert here as at any site (K-4). The
-transaction that applies the row merges what was kept (I-5). From then on the answer of the exchange
-it belongs to is judged as K-4 judges one at a site that held the row when the exchange began. It
-counts as of its handshake: it lifts, ends and replaces nothing that the site has recorded since. A
-refusal that another exchange or call has met meanwhile stands, as it would at that site, until a
-later answer ends it, and while its fence stands the transaction registers no peer. Where another
-exchange has been answered since, whoever answered it, the transaction writes nothing of its own
-answer: not its pull, its heads or its rule versions. Where it registers the peer it then moves the
-answer that was kept, and the peer is not current until the next exchange (X-3). An answer that this
-site itself refuses for its rule version (P-9) is an exchange's and counts here as one. The answer
-to a call is none: it leaves no word on pruning (I-5), and holds back nothing of the transaction's
-own answer. A mark falls with the next report of the peer's current incarnation, which a restore
-waits for in any case (I-10). If the instance that answered is an older one, its answer has done
-nothing that has to be undone, but for a mark that it gave a restore, which is pending from then on
-(I-6). Where the row is applied in no exchange, by the override of T-6, nothing is judged on an
-earlier answer, and the next exchange decides. Where the peer has pruned the row, no pull can bring
-it: the fence and the alert stand until the site is seeded, which the alert of pruned history asks
-for; that alert names the peer that answered, also at a site that has not registered it. A report
-kept from an instance that the row, as it arrives, shows to be an older one is dropped, but for what
-is kept of an older instance above. What goes is what it acknowledged, the heads it reported, the
-pull it answered (X-3), and what it said of incarnations, which is merged by then (I-5), and of from
-where it serves any stream but the one it writes under. A refusal by the peer is no report and
-stays. So do the rule versions last heard, whoever gave them, until a message that records others.
-But where the acknowledgement kept is an older instance's, the last pull counts no more for X-3,
-whoever answered it: the versions may have come with that acknowledgement, and X-3 would read them
-beside a pull of the current one. Without a pull that counts they permit nothing, and the next one
-brings its own. When a pull of the current one was, and the heads it reported, stay. Where no
-acknowledgement is kept, such a pull goes on counting. Until the row arrives the site keeps the word
-on pruning of the last report alone, and after a registration again a part of it (K-4). An older
-instance whose word another report has replaced says it again if it still runs; if it is lost, the
-site is not told of what it had pruned. A site that holds the row judges an answer once what it says
-of incarnations is merged. What the site does on that judgement stands: a newer incarnation that it
-learns of later changes what it reads from then on, and undoes nothing but a mark that the older one
-gave (I-6). So the older one's word on pruning in the report that the site keeps, or in the last
-answer of a peer that it has never registered, goes on raising the alert as it stands, while the
-site needs those changes (I-7), until the next report or answer that is kept replaces it: the newer
-instance then shows itself what it cannot serve. What the older one said there of the stream it
-writes under is kept beyond that as an older instance's, as said above and on the same condition,
-asked once the new report or answer is merged: the newer one may never show it. A request that names
-no reporting incarnation, as an older build's does, is credited to none and leaves no report: its
-rule versions are not kept either, unless it is refused for them (P-9). What it says of incarnations
-is merged as what any other says (I-5). A peer on such a build acknowledges nothing and is never
-current (X-3): pruning and retention wait for its upgrade. Until this site learns of the restore it
-reads the old report: what it prunes then is met by the pruned-history check, and what it purges
-then is the restore inside the freshness window that X-3 accepts. A backup older than the minimum
-age may therefore need history its peer has pruned; it is then refused by the pruned-history check
-and the site is seeded.
+judged, and not when the word is kept: the need may begin later, as a fence rises (I-7). What the
+instance says later of that stream takes the place of what it said before, wherever that is kept:
+here, or in the last report or answer that the site still keeps of it from when it was the peer's
+current one. Its writer has pruned those changes, and the report of the peer's current incarnation
+may never show it. The peer serves nothing of a stream across a gap, so what that instance wrote
+afterwards does not come either. The site raises the alert of pruned history, which names the peer
+and stands for as long as the site needs any of those changes: what that instance wrote from there
+on is carried over by hand. This acknowledges nothing, holds no retention, and stops nothing that
+I-7 does not stop. A site that holds no row yet for the peer's site knows no incarnation of it to be
+retired, but for the pruned-history check of a restore and for whether its peer is out of reach
+(I-7): it keeps the report, and counts no acknowledgement from it until the row arrives. Nor does it
+take the answer for one of the peer's current incarnation: until it holds that row, no answer lifts
+the fence of a refusal as deregistered; none ends the alert of a refusal as not registered, but for
+one that shows that the site has gone back and one that the site refuses for a rule version (K-4);
+and none lowers a mark (I-7). A refusal by the peer is no answer in this sense, since it credits
+nobody: one that takes the place of a refusal as not registered ends that alert here as at any site
+(K-4). The transaction that applies the row merges what was kept (I-5). From then on the answer of
+the exchange it belongs to is judged as K-4 judges one at a site that held the row when the exchange
+began. It counts as of its handshake: it lifts, ends and replaces nothing that the site has recorded
+since. A refusal that another exchange or call has met meanwhile stands, as it would at that site,
+until a later answer ends it, and while its fence stands the transaction registers no peer. Where
+another exchange has been answered since, whoever answered it, the transaction writes nothing of its
+own answer: not its pull, its heads or its rule versions. Where it registers the peer it then moves
+the answer that was kept, and the peer is not current until the next exchange (X-3). An answer that
+this site itself refuses for its rule version (P-9) is an exchange's and counts here as one. The
+answer to a call is none: it leaves no word on pruning (I-5), and holds back nothing of the
+transaction's own answer. A mark falls with the next report of the peer's current incarnation, which
+a restore waits for in any case (I-10). If the instance that answered is an older one, its answer
+has done nothing that has to be undone, but for a mark that it gave a restore, which is pending from
+then on (I-6). Where the row is applied in no exchange, by the override of T-6, nothing is judged on
+an earlier answer, and the next exchange decides. Where the peer has pruned the row, no pull can
+bring it: the fence and the alert stand until the site is seeded, which the alert of pruned history
+asks for; that alert names the peer that answered, also at a site that has not registered it. A
+report kept from an instance that the row, as it arrives, shows to be an older one is dropped, but
+for what is kept of an older instance above. What goes is what it acknowledged, the heads it
+reported, the pull it answered (X-3), and what it said of incarnations, which is merged by then
+(I-5), and of from where it serves any stream but the one it writes under. A refusal by the peer is
+no report and stays. So do the rule versions last heard, whoever gave them, until a message that
+records others. But where the acknowledgement kept is an older instance's, the last pull counts no
+more for X-3, whoever answered it: the versions may have come with that acknowledgement, and X-3
+would read them beside a pull of the current one. Without a pull that counts they permit nothing,
+and the next one brings its own. When a pull of the current one was, and the heads it reported,
+stay. Where no acknowledgement is kept, such a pull goes on counting. Until the row arrives the site
+keeps the word on pruning of the last report alone, and after a registration again a part of it
+(K-4). An older instance whose word another report has replaced says it again if it still runs; if
+it is lost, the site is not told of what it had pruned. A site that holds the row judges an answer
+once what it says of incarnations is merged. What the site does on that judgement stands: a newer
+incarnation that it learns of later changes what it reads from then on, and undoes nothing but a
+mark that the older one gave (I-6). So the older one's word on pruning in the report that the site
+keeps, or in the last answer of a peer that it has never registered, goes on raising the alert as it
+stands, while the site needs those changes (I-7), until the next report or answer that is kept
+replaces it: the newer instance then shows itself what it cannot serve. What the older one said
+there of the stream it writes under is kept beyond that as an older instance's, as said above and on
+the same condition, asked once the new report or answer is merged: the newer one may never show it.
+A request that names no reporting incarnation, as an older build's does, is credited to none and
+leaves no report: its rule versions are not kept either, unless it is refused for them (P-9). What
+it says of incarnations is merged as what any other says (I-5). A peer on such a build acknowledges
+nothing and is never current (X-3): pruning and retention wait for its upgrade. Until this site
+learns of the restore it reads the old report: what it prunes then is met by the pruned-history
+check, and what it purges then is the restore inside the freshness window that X-3 accepts. A backup
+older than the minimum age may therefore need history its peer has pruned; it is then refused by the
+pruned-history check and the site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is the creation
@@ -2539,7 +2541,7 @@ named after the rules it exercises.
 | C-160 | A site that holds no row of its peer's site is refused as not registered by the peer's current incarnation, whose report it has kept. An older instance of the peer, which has it registered, answers the next pull and brings the row: the alert stands. Where the peer's current incarnation answers the pull that brings the row, the alert ends as it does at a site that held the row. Where the row waited in the buffer for clock skew and the override of T-6 applies it, the alert stands until the next exchange, which decides | K-1, K-4, I-5, T-6 | 1A |
 | C-161 | A restore with rejoin whose loaded rows hold no row of the peer's site, but a report the site kept of the peer's current incarnation. That incarnation answers the call of the restore, which takes its mark. An older instance of the peer, which has received less of the restored site's streams, answers the next pull and brings the row: the mark does not fall, before the row is applied or after. Where the peer's current incarnation then answers and reports less than the mark asks for, it falls. Where the older instance has also pruned a change of its own stream that the mark asks for and that the current one still serves, its answer does not stop the restore at pruned history, whether or not that pull brings the row; while only the older one answers from then on, a completion answers that the restore replays, or opens it degraded on the operator's acknowledgement | I-7, K-1, I-5, I-10 | 1A |
 | C-162 | Two sites initialised apart. One registers the other, pulls, and is refused as not registered. The other, which has no peer, prunes by age the first change of its stream, which created its `Site` row, and registers the first only then. The next pull is answered and can bring no change: the alert of pruned history is raised, and the alert of the refusal stands beside it until the first site is seeded from the other. The same where the other had registered and deregistered the first before the first had received anything, and registers it again after that pruning, acknowledging what that asks (C-165): its fence stands until it is seeded, and the alert of pruned history is raised, also where it has not registered the other. That alert does not rest on the lack of the row: where the first has never registered the other and holds its row from an earlier pull, and the other deregisters it, prunes changes that it lacks and registers it again, acknowledging what that asks (C-165), all before the first pulls again, its next pull is answered and raises the alert, and it is under no fence, since no pull of it was refused | K-1, K-4, I-7 | 1A |
-| C-163 | A site that shows the alert of pruned history deregisters the peer it names, which ends the alert, and registers it again. Where the alert rested on the report of the peer's current incarnation, it returns at the next exchange, whichever side asks, and not before; where it rested on what an older instance of the peer has pruned of the stream it writes under, it stands again from the registration on. That is so at a site that holds the row of the peer's site. At one that holds none it stands again from the registration on, until another report replaces that one, where it rested on what the instance that reported last, whichever that is, has pruned of the stream it writes under; where it rested on what that one has pruned of another stream, it returns at the next exchange that shows it. At one that holds the row, the alert may rest on the report of an instance that was the peer's current one when it reported, and that the site has learned since to be an older one. It then stands, while the site still needs what was pruned, until the peer's current incarnation next reports. What the older one has pruned of the stream it writes under raises it after that report too, and from a registration again on, while the site still needs any of it | K-4, K-1, I-7 | 1A |
+| C-163 | A site that shows the alert of pruned history deregisters the peer it names, which ends the alert, and registers it again. Where the alert rested on the report of the peer's current incarnation, it returns at the next exchange, whichever side asks, and not before; where it rested on what an older instance of the peer has pruned of the stream it writes under, it stands again from the registration on. That is so at a site that holds the row of the peer's site. At one that holds none it stands again from the registration on, until another report replaces that one, where it rested on what the instance that reported last, whichever that is, has pruned of the stream it writes under; where it rested on what that one has pruned of another stream, it returns at the next exchange that shows it. At one that holds the row, the alert may rest on the report of an instance that was the peer's current one when it reported, and that the site has learned since to be an older one. It then stands, while the site still needs what was pruned, until the peer's current incarnation next reports. What the older one has pruned of the stream it writes under raises it after that report too, and from a registration again on, while the site still needs any of it. What the older one says later of that stream takes the place of what it said of it before | K-4, K-1, I-7 | 1A |
 | C-164 | A restored site has heard a report of its peer's current incarnation, deregisters the peer and registers it again. An older instance of the peer asks first, and has received more than the fence of a retired stream of the site whose incarnation it does not know. The site admits nothing of it and raises no alert of a parted stream until the peer's current incarnation has reported again and the older one has shown the same once more. Where the older instance shows another change at one sequence, the alert is raised at once | I-10, K-4 | 1A |
 | C-165 | A site deregisters its peer, writes, and prunes its own stream by age past what the peer last acknowledged. Registering the peer again is refused with the number of changes of its own streams that it no longer holds above that acknowledgement, until the request acknowledges that number and no other, as it stands then. It is refused so whether or not the site was put back meanwhile. Where retention has purged as well, the refusal gives both numbers and the request acknowledges both. A refused registration changes nothing, the peer's row included. The same at a site that holds the row of the peer's site and was restored after that peer acknowledged 900 changes of its stream and after that stream was pruned to 1000: the stream is retired and its log start is 1000, the peer's row still gives 900, and the number is 100, not 1000. At a site that holds no row of the peer's site, though the peer has acknowledged some of what was pruned, the number counts every change of its own streams up to their log starts. It is not refused for this where nothing was pruned above what the peer acknowledged, nor at a first registration | K-4, K-1 | 1A |
 | C-166 | A title, a page's text, a comment, a setting and the reason of an expunge, each with U+0000 and each with half a surrogate pair, are refused as invalid, and nothing is written, at a site on either database; so is a publication that holds one in a chunk's text or heading. A received change whose payload holds one is applied with the character replaced by U+FFFD and reported, the same on both databases: a new title of a page both sites hold, and the creation of a document, whose first version then applies too. The applied watermark passes them, and nothing waits. A title written again at its origin with a good text is the same at both sites. A received purge whose reason holds one removes its entity and is reported. A received publication that holds one is rejected and reported, and the changes after it arrive and apply. A seed with such a title loads with the character replaced, and the load names the row | R-9, D-7, D-5, D-1, G-3, X-1 | 1A |
