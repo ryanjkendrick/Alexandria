@@ -1940,7 +1940,13 @@ apart   w = TwoSites { SecondSiteInitialised }; A registers B; pull A<-B -> NotR
 seeded  w = TwoSites, or { RegisterPeers = false }; B deregisters A; pull A<-B -> RefusedDeregistered
         prune B; B registers A with the number; pull A<-B x2: PrunedHistory naming B, fenced
 both    seed A from B: no alert, A writes
+row     w = TwoSites { RegisterPeers = false }; pull A<-B: A holds the row, and has registered nobody. B deregisters A;
+        CreateProject(B); prune B; B registers A with the number; only then pull A<-B x2, which bring nothing:
+        PrunedHistory naming B, no fence, Open, A writes, the cursor as it was
+        A registers B: PrunedHistory still; pull A<-B: the same; seed A from B: no alert (decision 167)
 ```
+The history beside the last one, in which A asks while it is deregistered and holds the row, is not asserted: whether that
+fence lifts is open since decision 106.
 
 ### C-197 A site put back whose peer does not know its incarnation (I-10, I-7)
 ```

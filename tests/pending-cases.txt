@@ -128,7 +128,8 @@ P1A-1/loaded-under-another-rule-version 1A
 P1A-1/kept-of-an-older-instance 1A
 P1A-1/lacked-at-a-stop 1A
 #
-# Decision 165 (Spec/P1A-1: EnablingElsewhereTests and RegisteredAgainWithoutTheRowTests). The first subject waits for the refusal beside the step of pruned history to go, the
+# Decisions 165 and 167 (Spec/P1A-1: EnablingElsewhereTests, RegisteredAgainWithoutTheRowTests, and WithoutThePeersRowTests, whose
+# test of decision 167 is under C-162, above). The first subject waits for the refusal beside the step of pruned history to go, the
 # second, which is the last sentence of C-163, for what a registration again keeps without the row. C-163 is not listed, since a line
 # for it would skip what it holds. The product's step of part B takes both out. The subjects P1A-1/refusal-of-one-gone-back-held,
 # P1A-1/registered-again-without-the-row-held and P1A-1/order-of-an-adoption-held pass, and are not listed.
