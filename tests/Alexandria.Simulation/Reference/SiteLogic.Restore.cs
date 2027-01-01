@@ -538,10 +538,7 @@ internal sealed partial class SiteLogic
 
         if (peer is null && LeftWithNoPeer())
         {
-            WriteOwnRowIfStale();
-            Store.Mode = SiteMode.Open;
-            Store.RestoreStep = RestoreStep.Open;
-            return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = incarnation };
+            return OpenOver(WaitingWithNobodyToAsk());
         }
 
         if (peer is null)
@@ -714,7 +711,7 @@ internal sealed partial class SiteLogic
             return StopGoneBackAfterAdoption(peer.Peer);
         }
 
-        if (Store.RestorePeer is { } called && HasDeregistered(called))
+        if (LeftWithNoPeer())
         {
             // K-4, decision 48: the enabling asks nothing of a peer its loaded rows hold deregistered, and a site so left with no peer restores as a site with no peer does:
             // no mark is asked for or pending, what the loaded rows hold of each stream is its mark, reached at once, and the replay and the opening follow as at a restore.
@@ -955,7 +952,13 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.OpenDegraded);
         }
 
+        if (LeftWithNoPeer())
+        {
+            return OpenOver(WaitingWithNobodyToAsk()); // K-4, I-7 (decision 157): it has nobody to ask, and nothing in its buffer is judged before it has registered the peer again.
+        }
+
         var buffered = Buffered();
+        var opensOver = new List<ChangeRecord>();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
             // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
@@ -968,17 +971,13 @@ internal sealed partial class SiteLogic
                 return Report(RestoreStep.PrunedHistory);
             }
 
-            if (WaitingAtTheExporterToo(buffered) is not { } opensOver)
+            if (WaitingAtTheExporterToo(buffered) is not { } waiting)
             {
                 Store.RestoreStep = RestoreStep.Replaying;
                 return Report(RestoreStep.Replaying);
             }
 
-            // I-7, D-10 (decision 106): the seed opens at once, not degraded: its marks and watermarks stay, the changes stay in the buffer, and it reports them from now.
-            foreach (var record in opensOver)
-            {
-                record.ReportedAtOpening = true;
-            }
+            opensOver = waiting;
         }
 
         if (AwaitsThePeersCurrentIncarnation)
@@ -987,10 +986,34 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
+        return OpenOver(opensOver);
+    }
+
+    /// <summary>
+    /// I-7, D-10 (decisions 106 and 157): opens the site, not degraded, over changes that keep it short of a mark: its marks and watermarks stay, the changes stay in the buffer, and it reports
+    /// <paramref name="lost"/> as lost history from now.
+    /// </summary>
+    private RestoreReport OpenOver(List<ChangeRecord> lost)
+    {
+        foreach (var record in lost)
+        {
+            record.ReportedAtOpening = true;
+        }
+
         WriteOwnRowIfStale();
         Store.Mode = SiteMode.Open;
         Store.RestoreStep = RestoreStep.Open;
-        return Report(RestoreStep.Open);
+        return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = Store.Incarnation };
+    }
+
+    /// <summary>
+    /// K-4, D-10 (decision 157): what a restore left with no peer, which opens over whatever waits, reports at its opening: the changes that wait for a missing dependency, but for those that
+    /// are reported with a purge.
+    /// </summary>
+    private List<ChangeRecord> WaitingWithNobodyToAsk()
+    {
+        var buffered = Buffered();
+        return [.. buffered.Where(r => WaitsForADependency(r) && !WaitsForAPurgedInTheBuffer(r, buffered))];
     }
 
     /// <summary>
@@ -1136,9 +1159,15 @@ internal sealed partial class SiteLogic
             : null;
     }
 
-    /// <summary>D-10: a change that waits for an entity named by a purge that itself waits in the buffer: the purge settles it once it applies (D-2).</summary>
+    /// <summary>D-10: a change that waits for an entity named by a purge that itself waits in the buffer, as unknown or for clock skew: the purge settles it once it applies (D-2).</summary>
     private bool WaitsForAPurgedInTheBuffer(ChangeRecord record, List<ChangeRecord> buffered) =>
-        WaitsFor(record).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m));
+        WaitsFor(record).Any(m => buffered.Any(p => AccountsForWhatWaits(p) && p.Envelope.Entity == m));
+
+    /// <summary>
+    /// D-10 (decision 157): a purge in the buffer accounts for what waits for its entity while it waits as unknown or for clock skew. One that waits for a missing dependency "is one that no
+    /// origin writes (D-5). It accounts for nothing, and is itself reported as lost history, and so is what waits for its entity".
+    /// </summary>
+    private bool AccountsForWhatWaits(ChangeRecord buffered) => buffered.Envelope.Operation == OperationKind.Purge && !WaitsForADependency(buffered);
 
     /// <summary>
     /// I-6, I-10 (decision 98): a restore that rejoins, or an enabling, opens only after the peer's current incarnation has reported to it since its load, unless it

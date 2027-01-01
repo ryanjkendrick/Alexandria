@@ -182,7 +182,7 @@ internal sealed partial class SiteLogic
     {
         ChangeRef Ref(ChangeRecord r) => new(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc);
         var purged = PurgedNow();
-        var waiting = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
+        var waiting = buffered.Where(AccountsForWhatWaits).ToList(); // as unknown or for skew, and no other (D-10, decision 157).
         var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub }).ToList();
         var accounted = stubs.Where(s => s.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToHashSet();
         // D-10 (decision 73): a change waiting for an entity named by a purge buffered as unknown is reported in a report of its own, beside that purge; one waiting for an
