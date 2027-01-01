@@ -179,6 +179,15 @@ internal static class Subjects
     /// <summary>Of decision 162 (3), which has no case: the alert for what an instance lacks of a retired stream, where the instance stops as gone back.</summary>
     public const string LackedAtAStop = "P1A-1/lacked-at-a-stop";
 
+    /// <summary>Of decision 154 (2), which no case says of a seed: a stream reported without its incarnation gives no mark (I-10, I-7).</summary>
+    public const string ReportedWithoutItsIncarnationHeld = "P1A-1/reported-without-its-incarnation-held";
+
+    /// <summary>
+    /// Of decision 157, where C-200 does not say it: a purge that waits for a missing dependency accounts for nothing, at a site that
+    /// runs on and at a seed's opening (D-10, I-7).
+    /// </summary>
+    public const string WaitingPurgeHeld = "P1A-1/waiting-purge-held";
+
     /// <summary>
     /// Of decision 164 (1), which has no case: a site judges its buffer when it pulls and is answered, and neither when it is asked
     /// nor where its pull is refused (T-4).

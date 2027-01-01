@@ -112,6 +112,171 @@ public sealed class ReportedWithoutItsIncarnationTests
         await w.AssertFreshOk(seeded.Instance, b3);
     }
 
+    /// <summary>Which call, after one of the load that reached nobody, A answers.</summary>
+    public enum Call
+    {
+        OfACompletion,
+        OfAnEnabling,
+
+        /// <summary>The adoption was refused at the load, for the clock, and a start of the service attempts it again (T-5).</summary>
+        OfAStart,
+    }
+
+    // Decision 154 (1): the comparison "holds for every report: either side of an exchange, and the answer to the incarnation call at a
+    // load, a completion, an enabling and a start". B#2 was put back and has given the sequence of x to y.
+    // Catches: the answer compared for the incarnations alone that the peer knows at any of the three, so that the instance replays,
+    // or opens, over a history that its peer has contradicted.
+    [CaseTheory("C-197", "I-10", Phase = "1A")]
+    [InlineData(Call.OfACompletion)]
+    [InlineData(Call.OfAnEnabling)]
+    [InlineData(Call.OfAStart)]
+    public async Task C197_a_backup_of_the_site_put_back_stops_at_the_first_call_that_the_peer_answers(Call call)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with
+        {
+            Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "B" ? s with { OperatingSystemSynchronised = call != Call.OfAStart } : s)),
+        });
+        var h = await PeerHoldsTheStreamAndNoRow(w);
+        var y = await PutBackAndWritten(w, h);
+        AssertSetup(y.Coordinates == h.X.Coordinates, "B#2 to give the sequence of x to y");
+        var backup = await w.TakeBackup(h.Site);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, h.Site);
+        var restored = await w.Restore(new RestoreBackup(backup)
+        {
+            Rejoin = call != Call.OfAnEnabling,
+            StopBeforeReplay = call == Call.OfACompletion,
+            WallClockOffset = call == Call.OfAStart ? TimeSpan.FromMinutes(5) : null,
+        });
+        var b3 = restored.Instance;
+        AssertSetup(
+            (restored.Step, restored.Incarnation is null) == call switch
+            {
+                Call.OfACompletion => (RestoreStep.Adopted, false),
+                Call.OfAnEnabling => (RestoreStep.OpenIsolated, false),
+                _ => (RestoreStep.Replaying, true),
+            },
+            $"the load to reach nobody and stand where it was asked to ({restored.Step}, {restored.Refusal})");
+        await w.Heal(b3, w.A);
+
+        if (call == Call.OfAStart)
+        {
+            await w.StopInstance(b3);
+            await w.StartInstance(b3);
+            (await w.Act(new CreateProject(b3, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.NotAdopted); // I-9: it stopped before it adopted.
+        }
+        else
+        {
+            Assert.Equal(RestoreStep.GoneBack, (call == Call.OfACompletion ? await w.Act(new CompleteRestore(b3)) : await w.Act(new EnableReplication(b3))).Step);
+        }
+
+        Assert.Equal(SiteMode.GoneBack, (await w.Replication(b3)).Mode);
+        Assert.Equal(h.SiteA, Assert.Single((await w.Report(b3)).AssertAlertActive(AlertKind.GoneBack)).Origin);
+    }
+
+    // B#3, which lacks x of B#2's stream, writes z, and B#4 is restored from before that: A holds a change that it lacks of each of two
+    // streams of its site, and knows the incarnation of neither. I-10: the alert "names the peer, the stream and the first sequence it
+    // lacks, and stands for as long as that is the peer's last report". K-4: "While a site is deregistered nothing it reported is read",
+    // and "registering a peer again starts it with no report ... Whatever reads that report waits for the first exchange, whichever side asks".
+    // Catches: one alert for the peer, which names the one stream and hides the other; an alert that rests on the word of a peer that
+    // the site has given up; one that returns with the registration, on a report from before it.
+    [CaseTheory("C-197", "I-10", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C197_an_open_site_shows_one_alert_for_each_stream_that_it_lacks_changes_of_and_none_without_a_report_of_a_registered_peer(bool siteAsks)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (h, b3) = await OpenAndLacking(w);
+        var before = await w.TakeBackup(b3);
+        var z = (await w.ActAssertCommitted(new CreateProject(b3, w.Admin, "z", "Z"))).Last();
+        (await w.Pull(w.A, b3)).AssertExchange(ExchangeResult.Completed);
+        var restored = await w.Restore(new RestoreBackup(before) { Rejoin = true });
+        AssertSetup(restored.Step == RestoreStep.Open, $"B#4 to open ({restored.Step})");
+        var b4 = restored.Instance;
+        await AssertLacksOfBoth();
+
+        await w.ActAssertCommitted(new ConfigurePeer(b4, w.Admin, w.A, PeerAction.Deregister));
+        (await w.Report(b4)).AssertNoActiveAlert(AlertKind.OwnChangesLacked);
+        await RegistersAgain(w, b4);
+        (await w.Report(b4)).AssertNoActiveAlert(AlertKind.OwnChangesLacked);
+
+        (siteAsks ? await w.Handshake(b4, w.A) : await w.Handshake(w.A, b4)).AssertExchange(ExchangeResult.Completed);
+
+        await AssertLacksOfBoth();
+
+        async Task AssertLacksOfBoth()
+        {
+            var alerts = (await w.Report(b4)).AssertAlertActive(AlertKind.OwnChangesLacked).ToList();
+            Assert.All(alerts, a => Assert.Equal(h.SiteA, a.Origin));
+            Assert.Equal(2, alerts.Count);
+            Assert.Equal(new HashSet<Coordinates?> { h.X.Coordinates, z.Coordinates }, alerts.Select(a => a.Position).ToHashSet());
+        }
+    }
+
+    // ---- A seed ----------------------------------------------------------------------------------------
+
+    // I-10: "Of a stream of the instance's own site whose incarnation the reporter does not know, neither a restore nor a seed takes a
+    // mark from such a report". A has received x and x2 of B#2's stream. Its first change updates the row, which A lacks, so it waits there
+    // and the seed's cursor of the stream is below it, though the seed holds the project of x.
+    // Catches: a mark at x2, for which the seed does not ask A, so that it replays for good.
+    [SubjectFact(Subjects.ReportedWithoutItsIncarnationHeld, "I-10", "I-7", "154")]
+    public async Task A_seed_takes_no_mark_from_a_stream_of_its_site_whose_incarnation_its_exporter_does_not_know()
+    {
+        await using var w = await SpecWorld.TwoSites();
+
+        await SeededOverAStreamWithoutItsIncarnation(w);
+    }
+
+    // I-10: "Where the peer's current incarnation so shows that it has received more of a retired stream than the instance has ... Once
+    // it is open it raises an alert".
+    // Catches: the alert kept for restores.
+    [CaseFact("C-197", "I-10", Phase = "1A")]
+    public async Task C197_a_seed_that_lacks_what_its_exporter_has_received_since_says_so_as_a_restore_does()
+    {
+        await using var w = await SpecWorld.TwoSites();
+
+        var (b3, firstLacked) = await SeededOverAStreamWithoutItsIncarnation(w);
+
+        await AssertLacks(w, b3, (await w.Replication(w.A)).Site, firstLacked);
+    }
+
+    /// <summary>B#3, seeded from A, has opened. Gives it and the first change that it lacks of B#2's stream.</summary>
+    private static async Task<(SiteRef Seeded, Coordinates FirstLacked)> SeededOverAStreamWithoutItsIncarnation(SpecWorld w)
+    {
+        var ofB = (await w.Replication(w.B)).Site;
+        var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true });
+        AssertSetup(restored.Step == RestoreStep.Open, $"B#2 to open ({restored.Step})");
+        var b2 = restored.Instance;
+        var x = await ReceivedByAWithoutTheRow("x");
+        var seed = await w.ExportSeed(w.A);
+        var x2 = await ReceivedByAWithoutTheRow("x2");
+
+        var seeded = await w.SeedFrom(seed, b2, stop: true);
+
+        Assert.Equal((RestoreStep.Adopted, null), (seeded.Step, seeded.Refusal));
+        var b3 = seeded.Instance;
+        var stream = x.Coordinates.Stream;
+        var adopted = await w.Replication(b3);
+        var held = adopted.CursorOf(stream)!.Received;
+        AssertSetup(held < x2.Coordinates.Sequence && (await w.Registers(b3)).Projects.Count != 0, "the seed to hold the project of x and less of B#2's stream than A");
+        Assert.Equal(held, adopted.HighWaterMark[stream]);
+        (await w.Pull(b3, w.A)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal((RestoreStep.Open, null), await Completed(w, b3));
+        Assert.Equal(held, (await w.Replication(b3)).CursorOf(stream)?.Received);
+        return (b3, x.Coordinates with { Sequence = new Sequence(held.Value + 1) });
+
+        // B#2's stream alone is pulled: the row is of the one before.
+        async Task<ChangeRef> ReceivedByAWithoutTheRow(string key)
+        {
+            var project = (await w.ActAssertCommitted(new CreateProject(b2, w.Admin, key, key))).Last();
+            (await w.PullThrough(w.A, b2, project)).AssertExchange(ExchangeResult.Completed);
+            AssertSetup(
+                !await HoldsTheRow(w, w.A, ofB) && (await w.Replication(w.A)).CursorOf(project.Coordinates.Stream)?.Received == project.Coordinates.Sequence,
+                "A to hold the stream and no row");
+            return project;
+        }
+    }
+
     // ---- The alert where the instance stops (decision 162, point 3) ------------------------------------
 
     // The restore is open and lacks x. It writes z, which A receives, is put back to before z, and gives z's sequence to another
