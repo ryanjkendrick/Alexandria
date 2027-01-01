@@ -2286,9 +2286,9 @@ named after the rules it exercises.
   listing that phase has no passing test. A rule is held to the earliest gate at which one of
   its cases is due.
 - **No second rule version is invented for the tests.** None exists yet, so in phase 0 the
-  cases C-051 and C-075 show the machinery only: the exchange of versions, retention suspended
-  while they differ, the refusal of a peer below the minimum, and a re-projection that equals a
-  recomputation.
+  cases C-051 and C-075 show the machinery only: the exchange of versions, retention suspended while
+  they differ and from a change of version to the next pull, the refusal of a peer below the
+  minimum, and a re-projection that equals a recomputation.
 - **Some cases are honest only with real concurrency.** For six of them the phase 0
   demonstration is the PostgreSQL run of package P0-19 of the
   [implementation plan](../implementation-plan.md), and on SQLite they exercise orderings at
