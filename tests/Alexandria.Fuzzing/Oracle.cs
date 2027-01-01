@@ -3393,6 +3393,14 @@ public static partial class Oracle
                     var modelLog = await model.Observe.Log(site);
                     CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                 }
+                else if (step is PublishEmbeddingsStep set && product.Site(set.Site) == site)
+                {
+                    // G-7 (decision 158): what a site's own publication does to its queue for local embedding is gone by the end where a later publication or pass puts it right, so the queue is
+                    // compared at the publication.
+                    CompareLines(step.Id, site, "Derived.DueForLocalEmbedding",
+                        WithoutTies(await product.Observe.Derived(site), productState, productTies, site, Implementation.Product).DueForLocalEmbedding,
+                        WithoutTies(await model.Observe.Derived(site), modelState, modelTies, site, Implementation.Model).DueForLocalEmbedding);
+                }
             }
         }
 
