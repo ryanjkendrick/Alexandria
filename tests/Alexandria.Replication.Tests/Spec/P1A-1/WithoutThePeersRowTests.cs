@@ -389,11 +389,18 @@ public sealed class WithoutThePeersRowTests
 
         /// <summary>B refuses A's request for A's rule version.</summary>
         IsRefusedForItsVersion,
+
+        /// <summary>B refuses A's pull as deregistered.</summary>
+        IsRefusedAsDeregistered,
+
+        /// <summary>B refuses so the call of an enabling, at A restored isolated.</summary>
+        IsRefusedAsDeregisteredAtACall,
     }
 
     // K-1: until the row is held no answer ends this alert, "but for one that shows that the site has gone back and one that the
-    // site refuses for a rule version". A refusal by the peer is no answer, and K-4 has the alert end at "an exchange refused in
-    // another way", whichever instance refuses.
+    // site refuses for a rule version". A refusal by the peer "is no answer in this sense, since it credits nobody: one that takes the
+    // place of a refusal as not registered ends that alert here as at any site" (decision 162, point 1): for a rule version, or as
+    // deregistered, in an exchange or at a call.
     // Catches: K-1's rule for a site without the row read as one without exceptions, which leaves a stopped instance with an alert
     // that nothing ends.
     [SubjectTheory(Subjects.EndedWithoutTheRowHeld, "K-1", "K-4", "161")]
@@ -401,6 +408,8 @@ public sealed class WithoutThePeersRowTests
     [InlineData(Met.GoneBackByThePeersPull)]
     [InlineData(Met.RefusesTheVersion)]
     [InlineData(Met.IsRefusedForItsVersion)]
+    [InlineData(Met.IsRefusedAsDeregistered)]
+    [InlineData(Met.IsRefusedAsDeregisteredAtACall)]
     public async Task The_alert_of_a_refusal_as_not_registered_ends_without_the_row_where_nobody_is_credited(Met met)
     {
         await using var w = await SpecWorld.TwoSitesApart();
@@ -416,7 +425,22 @@ public sealed class WithoutThePeersRowTests
             await w.PutBack(refused);
         }
 
-        (await w.Report(w.A)).AssertAlertActive(AlertKind.PeerNotRegistered);
+        var a = w.A;
+        if (met is Met.IsRefusedAsDeregistered or Met.IsRefusedAsDeregisteredAtACall)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.B, w.AdminOf(w.B), w.A, PeerAction.Deregister));
+        }
+
+        if (met == Met.IsRefusedAsDeregisteredAtACall)
+        {
+            await w.Cut(w.A, w.B); // A load that does not rejoin asks the peer too, where it is in reach.
+            var isolated = await w.Restore(new RestoreBackup(refused) { Rejoin = false });
+            AssertSetup(isolated.Step == RestoreStep.OpenIsolated, $"A to open isolated ({isolated.Step})");
+            a = isolated.Instance;
+            await w.Heal(a, w.B);
+        }
+
+        (await w.Report(a)).AssertAlertActive(AlertKind.PeerNotRegistered);
 
         switch (met)
         {
@@ -430,6 +454,12 @@ public sealed class WithoutThePeersRowTests
                 await w.SetBuild(w.A, Builds.Rules(2, 2));
                 (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
                 break;
+            case Met.IsRefusedAsDeregistered:
+                (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedDeregistered);
+                break;
+            case Met.IsRefusedAsDeregisteredAtACall:
+                await w.Act(new EnableReplication(a));
+                break;
             default:
                 await w.SetBuild(w.B, Builds.Rules(2, 2));
                 (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
@@ -437,9 +467,14 @@ public sealed class WithoutThePeersRowTests
         }
 
         var goneBack = met is Met.GoneBackByItsPull or Met.GoneBackByThePeersPull;
-        Assert.Equal(goneBack ? SiteMode.GoneBack : SiteMode.Open, (await w.Replication(w.A)).Mode);
-        Assert.False(await HoldsTheRow(w, w.A, ofB));
-        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+        Assert.Equal(goneBack ? SiteMode.GoneBack : met == Met.IsRefusedAsDeregisteredAtACall ? SiteMode.OpenIsolated : SiteMode.Open, (await w.Replication(a)).Mode);
+        Assert.False(await HoldsTheRow(w, a, ofB));
+        (await w.Report(a)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+        if (met is Met.IsRefusedAsDeregistered or Met.IsRefusedAsDeregisteredAtACall)
+        {
+            (await w.Report(a)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+            await AssertFenced(w, a);
+        }
     }
 
     // ---- The setup -------------------------------------------------------------------------------------
