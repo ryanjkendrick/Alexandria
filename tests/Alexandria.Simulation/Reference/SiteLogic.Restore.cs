@@ -299,6 +299,13 @@ internal sealed partial class SiteLogic
             AddLoadedMarks();
             Store.HwmUnknown = false;
             Store.MarkGivenBy = null;
+            if (peer is not null && !IsCurrentOnceMerged(peer.Peer, peer.By, []))
+            {
+                // I-7: a seed opens short of a mark only over what the exporter's current incarnation named "in the report the marks were taken from or a later one". Where that incarnation answered an
+                // earlier attempt, refused since, and another instance gives the marks, what it named then came before them, and it names it again in its next report. What it then
+                // reported of this site's streams still counts: I-10 asks for a report since the load.
+                Store.CurrentPeerWaiting = [];
+            }
         }
         else if (!TakeMarkFrom(peer) && peer is null && LeftWithNoPeer())
         {
