@@ -1065,6 +1065,12 @@ internal sealed partial class SiteLogic
         {
             NoteReport(answer);
         }
+        else if (Store.Mode == SiteMode.Maintenance && !KnowsIncarnationsOf(answer.Peer) && !IsOlderToARestore(answer.Peer, answer.By, answer.Entries))
+        {
+            // I-6 (decision 162): such an answer "never puts a restore's peer out of reach, whoever gave it". At a restore without the row of the peer's site, one "from an instance not known so
+            // is the last answer as any other is, and the peer is in reach".
+            Store.LastReportByOlder = false;
+        }
 
         // K-4 (decision 145): an answer that "names an incarnation of the site adopted above the restore's own registers the peer only in the fresh adoption made on it". A restore
         // opened isolated waits for its enabling.
