@@ -246,6 +246,12 @@ internal static class Subjects
     /// <summary>Of decision 168 (1), which has no case: what a site keeps of an earlier report stops no restore (I-7).</summary>
     public const string KeptWordStopsNoRestoreHeld = "P1A-1/kept-word-stops-no-restore-held";
 
+    /// <summary>Of decision 168 (3), which has no case: an enabling that the pruned-history check refuses (K-2, I-10).</summary>
+    public const string EnablingRefusedForPrunedHistoryHeld = "P1A-1/enabling-refused-for-pruned-history-held";
+
+    /// <summary>Of decision 168 (5), which has no case: the backup of a restore that has stopped at pruned history (I-7).</summary>
+    public const string BackupOfAStoppedRestoreHeld = "P1A-1/backup-of-a-stopped-restore-held";
+
     /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.

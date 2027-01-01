@@ -596,7 +596,9 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
 /// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
 /// enable changes nothing but for the record of a stop: refused for pruned history, the instance stays opened
-/// isolated and the alert says why (dispute 3; ruling of P0-17, finding 69), and refused because it has gone
+/// isolated and the alert says why (dispute 3; ruling of P0-17, finding 69), its report gives
+/// <see cref="RestoreStep.PrunedHistory"/> with the incarnation that the site goes on writing under and no refusal, and nothing of what
+/// the peer reported in that answer is kept (K-2, I-10, decision 168); and refused because it has gone
 /// back, it stops, as below. That record stores the running-time counter, each time an enabling is refused so;
 /// one refused for anything else, or that cannot reach its peer, records and stores nothing (T-5, K-2, decision
 /// 140), but for a refusal as deregistered: that fences the instance at once, open as it is, with the alert, and stores

@@ -380,14 +380,14 @@ public sealed class ReportedWithoutItsIncarnationTests
         return (h, restored.Instance);
     }
 
-    private sealed record StreamWithoutRow(SiteRef Site, SiteId SiteA, BackupRef Sound, ChangeRef X);
+    internal sealed record StreamWithoutRow(SiteRef Site, SiteId SiteA, BackupRef Sound, ChangeRef X);
 
     /// <summary>
     /// B deregisters A before A has received anything, prunes its stream by age, the creation of its row with it, is restored, and
     /// registers A again. A pulls the new stream from B#2, which holds nothing that would give A the row, and shows the alert of pruned
     /// history. B#2 is backed up, writes x, and A receives x.
     /// </summary>
-    private static async Task<StreamWithoutRow> PeerHoldsTheStreamAndNoRow(SpecWorld w)
+    internal static async Task<StreamWithoutRow> PeerHoldsTheStreamAndNoRow(SpecWorld w)
     {
         var (ofA, ofB) = ((await w.Replication(w.A)).Site, (await w.Replication(w.B)).Site);
         var first = await w.CurrentStream(w.B);

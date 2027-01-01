@@ -107,11 +107,7 @@ public sealed class OrderOfAnAdoptionTests
                 break;
             case Finding.PrunedHistory:
                 Assert.Equal((RestoreStep.PrunedHistory, adopted), (step, incarnation));
-                if (attempt != Attempt.AfreshByAnEnabling) // No rule says whether the report of an enabling that leaves its site open isolated carries a refusal.
-                {
-                    Assert.Null(refusal);
-                }
-
+                Assert.Null(refusal); // K-2, also of the enabling, which leaves its site open isolated (decision 168, point 3).
                 Assert.Equal(siteB, Assert.Single((await w.Report(instance)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
                 (await w.Report(instance)).AssertNoActiveAlert(AlertKind.GoneBack);
                 break;
