@@ -137,7 +137,8 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
                     var current = row.CurrentIncarnation;
                     var hlc = row.CurrentIncarnationHlc;
-                    if (retired.ContainsKey(current) && Store.CurrentIncarnations.TryGetValue(entry.Key, out var live) && !retired.ContainsKey(live.Incarnation))
+                    if (retired.ContainsKey(current)
+                        && (Store.CurrentIncarnations.TryGetValue(entry.Key, out var live) ? !retired.ContainsKey(live.Incarnation) : Store.LastCurrent.TryGetValue(entry.Key, out live)))
                     {
                         (current, hlc) = live;
                     }
