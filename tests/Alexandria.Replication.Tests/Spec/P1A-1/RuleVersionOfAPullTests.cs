@@ -10,7 +10,7 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 // step runs, at a start on an earlier version and on a state that was put back as well, the last pull from each peer counts no
 // more for retention from then on" (decision 163). It is the last sentence of C-075, which the two subjects below stand for.
 //
-// In every test A holds a page whose delete B has acknowledged and which is past the minimum age, and has just pulled from B, so
+// In every test but one A holds a page whose delete B has acknowledged and which is past the minimum age, and has just pulled from B, so
 // that nothing but the rule versions stands between it and its purge. No time passes after that pull.
 public sealed class RuleVersionOfAPullTests
 {
@@ -48,6 +48,36 @@ public sealed class RuleVersionOfAPullTests
         Assert.True((await w.Replication(w.A)).PeerOf(siteB)!.IsCurrent);
         Assert.Equal([page], (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
         await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // Decision 163: "This holds at every site, with the row of its peer's site and without." The row waits at A for clock skew when A
+    // is started on the other version, and nothing that waits lets a peer be current (X-3). So what the start took back shows once the
+    // operator's acceptance has applied the row, in no exchange: without the start the pull then counts, as KeptOfAnOlderInstanceTests has it.
+    // Catches: the last pull taken back at the sites alone that hold the row, so that it counts once the row is there.
+    [SubjectTheory(Subjects.PullUnderAnotherRuleVersion, "X-3", "P-9", "163")]
+    [InlineData(1, 2)]
+    [InlineData(2, 1)]
+    public async Task A_site_without_the_peers_row_that_is_started_on_another_rule_version_has_no_pull_that_counts_either(int from, int to)
+    {
+        await using var w = await KeptOfAnOlderInstanceTests.RowWaitsForSkew();
+        var siteB = (await w.Replication(w.B)).Site;
+        await w.SetBuild(w.A, Builds.Rules(from, 1));
+        await w.SetBuild(w.B, Builds.Rules(to, 1));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup(!await WithoutThePeersRowTests.HoldsTheRow(w, w.A, siteB), "the row of B's site to wait for clock skew");
+        var before = (await w.Replication(w.A)).PeerOf(siteB)!;
+
+        await w.SetBuild(w.A, Builds.Rules(to, 1));
+
+        await AssertCountsNoMore(w, w.A, before);
+        await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
+        AssertSetup(await WithoutThePeersRowTests.HoldsTheRow(w, w.A, siteB), "the override to apply the row");
+        (await w.Replication(w.A)).AssertBufferEmpty();
+        await AssertCountsNoMore(w, w.A, before);
+
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.True((await w.Replication(w.A)).PeerOf(siteB)!.IsCurrent);
     }
 
     // The rule's own history: A runs version 2 and accepts nothing below it. It hears B's current instance, which runs version 2. An

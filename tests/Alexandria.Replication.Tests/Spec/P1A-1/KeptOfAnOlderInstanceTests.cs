@@ -265,7 +265,7 @@ public sealed class KeptOfAnOlderInstanceTests
     /// Two sites initialised apart, B with its clock five minutes ahead, so that what it writes waits at A for clock skew. Each registers
     /// the other, and neither has heard the other.
     /// </summary>
-    private static async Task<SpecWorld> RowWaitsForSkew()
+    internal static async Task<SpecWorld> RowWaitsForSkew()
     {
         var w = await SpecWorld.TwoSitesApart(spec => spec with
         {
