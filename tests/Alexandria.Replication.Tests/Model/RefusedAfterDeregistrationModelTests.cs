@@ -140,6 +140,7 @@ public sealed class RefusedAfterDeregistrationModelTests
         var b2 = await Isolated(w);
         await Refuse(w, ExchangeResult.RefusedDeregistered);
         await w.Heal(b2, w.A);
+        var stored = TimeSpan.Zero;
         var link = Link(w, hosts, await SiteOfB(w), async () =>
         {
             await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
@@ -149,6 +150,9 @@ public sealed class RefusedAfterDeregistrationModelTests
             {
                 await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
             }
+
+            stored = await StoppedRestoreTests.Stored(w, b2);
+            await w.Elapse(TimeSpan.FromMinutes(10));
         });
 
         var refused = await hosts.HostOf(b2).EnableReplication(new EnableReplication(b2), link);
@@ -156,6 +160,7 @@ public sealed class RefusedAfterDeregistrationModelTests
         Assert.Equal(RefusalKind.Invalid, refused.Refusal?.Kind);
         Assert.Equal(beside == Beside.Replays ? SiteMode.Maintenance : SiteMode.Open, (await w.Replication(b2)).Mode);
         Assert.Equal((isRecorded, isRecorded), await HeldOfTheLastAnswer(w, b2, w.A));
+        Assert.Equal(isRecorded ? TimeSpan.FromMinutes(10) : TimeSpan.Zero, await StoppedRestoreTests.Stored(w, b2) - stored); // K-2: the counter is stored with what is recorded, and only then.
     }
 
     // "An alert of a refusal as not registered that stands when the site deregisters the peer ends with it", and is not there again when it registers it.

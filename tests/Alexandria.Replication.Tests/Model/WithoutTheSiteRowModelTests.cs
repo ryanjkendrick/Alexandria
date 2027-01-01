@@ -260,24 +260,30 @@ public sealed class WithoutTheSiteRowModelTests
     public async Task K1_the_answer_that_brings_the_row_writes_nothing_of_its_own_where_another_exchange_was_answered_since(Since since)
     {
         var refusesIt = since == Since.AnAnswerThatThisSiteRefuses;
+        var asked = new Asked();
         var (w, hosts) = await World(spec => spec with
         {
             RegisterPeers = false,
             Sites = refusesIt ? new ValueList<SiteSpec>([spec.Sites[0] with { Build = Builds.Rules(2, 2) }, spec.Sites[1] with { Build = Builds.Rules(2, 1) }]) : spec.Sites,
-        });
+        }, asked.On);
         await using var _ = w;
         var (siteA, siteB) = ((await w.Replication(w.A)).Site, (await w.Replication(w.B)).Site);
         var backup = await w.TakeBackup(w.A);
         await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
-        var a = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true })).Instance;
+        var a = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = since == Since.AnAnswerToACall, OpenDegradedIfUnreachable = true })).Instance;
         await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
-        AssertSetup((await w.Replication(a)).ReadOnly == ReadOnlyReason.DeregisteredByPeer && (await w.Replication(a)).PeerOf(siteB) is null, "A to be fenced and to have registered nobody");
+        AssertSetup(await HeldOfTheLastAnswer(w, a, w.B) == (true, true) && (await w.Replication(a)).PeerOf(siteB) is null, "A to be fenced and to have registered nobody");
         var row = await CreationOfTheRow(w, w.B, siteB);
         var host = hosts.HostOf(a);
         var opened = false;
         var beside = since switch
         {
-            Since.AnAnswerToACall => async () => { AssertSetup((await host.CompleteRestore()).PeerCall is null, "B to answer the call"); },
+            Since.AnAnswerToACall => async () =>
+            {
+                var asks = asked.Asks;
+                var completed = await host.CompleteRestore();
+                AssertSetup(asked.Asks == asks + 1 && completed.PeerCall is null && (await w.Replication(a)).HighWaterMark.Count != 0, "B to answer the call, and to give the mark");
+            },
             Since.AnotherAnswer => async () =>
             {
                 await PrunesAllOfItsStream(w, w.B);
