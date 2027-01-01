@@ -293,6 +293,7 @@ Part B:
   into a new field, `SiteState.PeerReportedUnknown`, written and cleared with the heads, also at the answer to
   a call. The peer's last report of incarnations is not written there and does not serve.
   The stop as gone back does not end that alert, and an instance that never opened shows none (row 162 (3)).
+  Nor does it stand while the peer is deregistered here, since nothing the peer reported is read then (K-4).
 - A mark falls for this site's own retired streams as for the peer's; a stream reported without its
   incarnation, or not at all, leaves the mark at what the site has received (C-199).
 - The open check of a restore, or an enabling, that is left with no peer passes over everything that waits in
