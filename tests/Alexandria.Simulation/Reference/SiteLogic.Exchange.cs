@@ -949,8 +949,8 @@ internal sealed partial class SiteLogic
         // nothing", whatever still waits in the buffer or for the parts of the judging that follow this one.
         // Decision 80 (M81): no rule asks for a peer row before a restore stops (I-6 takes the mark "whether or not the restore holds a row for it").
         // Decision 146: nor does what an older instance has pruned stop a restore, whatever the stream: "the peer's current incarnation may serve it, and shows it itself where it
-        // cannot". A seed takes its exporter as it is.
-        if (!(fromOlder && Store.SeededFrom is null) && shownPruned.Any(s => MarkPending || (Store.HighWaterMark.TryGetValue(s, out var needed) && Received(s) < needed))
+        // cannot". A seed takes its exporter as it is. Decision 148: a restore without the row of the peer's site knows such an instance by what it has kept, this answer included.
+        if (!(Store.SeededFrom is null && IsOlderToARestore(peerSite, answeredBy, entries)) && shownPruned.Any(s => MarkPending || (Store.HighWaterMark.TryGetValue(s, out var needed) && Received(s) < needed))
             && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;

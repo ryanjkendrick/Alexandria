@@ -567,9 +567,10 @@ internal sealed partial class SiteLogic
     {
         // I-7 (decision 146): what an older instance of the peer has pruned stops no restore, whatever the stream: the peer's current one may serve it, and shows it itself where it
         // cannot. Only restores ask here: a seed holds its exporter's own state.
-        return !KnownAsOlder(peer.Peer, peer.By, peer.Entries)
-            && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
+        return !IsOlderToARestore(peer.Peer, peer.By, peer.Entries) && ServesFromAbove(peer);
     }
+
+    private bool ServesFromAbove(PeerAnswer peer) => peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
 
     /// <summary>
     /// I-7 (decision 149): whether the answer to a completion's call that finds a mark standing stops the restore, as a handshake would: the peer no longer serves "a stream of which it has
@@ -581,7 +582,7 @@ internal sealed partial class SiteLogic
     private bool PrunedBelowTheStandingMark(PeerAnswer peer) =>
         Store.Mode == SiteMode.Maintenance
         && Store.SeededFrom is null
-        && !KnownAsOlder(peer.Peer, peer.By, peer.Entries)
+        && !IsOlderToARestore(peer.Peer, peer.By, peer.Entries)
         && peer.Entries.Any(e => Store.HighWaterMark.TryGetValue(e.Stream, out var mark) && Received(e.Stream) < mark
             && e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
 
@@ -738,8 +739,9 @@ internal sealed partial class SiteLogic
 
         Hear(peer, false, null); // K-4: also where the enabling then finds pruned history. An instance that has gone back ends its alerts as it stops.
 
-        // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
-        if (PrunedBeyond(peer))
+        // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated. Decision 148: where the site holds no row of the peer's site, "an
+        // enabling knows none so"; an instance that a site with the row knows to be an older one was answered above.
+        if (ServesFromAbove(peer))
         {
             Store.EnableRefusedAsPruned = true;
             Store.PrunedFrom = peer.Peer;
@@ -953,10 +955,10 @@ internal sealed partial class SiteLogic
             // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
             // holds when it is asked", and it holds what waits in its buffer: what is asked here is what was received. Whether the mark is reached (D-5) is the question above.
             if (Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value
-                && Store.Peers.Any(p => PrunesForThis(p) && p.Value.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
+                && Store.Peers.Concat(Store.Unregistered).Any(p => PrunesForThis(p) && p.Value.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= Store.Peers.Where(p => PrunesForThis(p) && p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
+                Store.PrunedFrom ??= Store.Peers.Concat(Store.Unregistered).Where(p => PrunesForThis(p) && p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
                 return Report(RestoreStep.PrunedHistory);
             }
 
@@ -987,9 +989,9 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// I-7 (decision 146): whether what a peer's kept report shows pruned can stop this load. At a restore not where the instance that gave the report is known by now to be an
-    /// older one of the peer; the peer's current incarnation shows it itself.
+    /// older one of the peer, by what it has kept too (decision 148); the peer's current incarnation shows it itself.
     /// </summary>
-    private bool PrunesForThis(KeyValuePair<SiteId, PeerRecord> peer) => Store.SeededFrom is not null || !KnownAsOlder(peer.Key, peer.Value.LastSuccessBy, []);
+    private bool PrunesForThis(KeyValuePair<SiteId, PeerRecord> peer) => Store.SeededFrom is not null || !IsOlderToARestore(peer.Key, peer.Value.PrunedBy, []);
 
     /// <summary>
     /// What the answer to the call of a completion does at a load that has adopted, or that has stopped, by the time it arrives; a start whose attempt at adoption finds the restore
