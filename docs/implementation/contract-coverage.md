@@ -5,8 +5,10 @@ Every case of the [case table](../architecture/convergence-rules.md#cases) whose
 how it is set up, the action, and the observations that assert what its rules require. Where a
 case also lists a later phase, the last line says what is left to it. The semantics the calls rely
 on (instances, links, delivery, admission and judgement, clocks, refusals, restore steps) are in
-`tests/Alexandria.Simulation/Semantics.cs`. After them come the twelve phase 1A cases of decision
-122, part A, for which the contract gained two additions; no other case of a later phase is here.
+`tests/Alexandria.Simulation/Semantics.cs`. After them come the phase 1A cases of decision 122: the
+twelve of part A, for which the contract gained two additions, and the eight of part B, for which it
+gained a world whose second site is initialised by itself and one kind of alert. No other case of a
+later phase is here.
 
 This file follows the rules as amended after the three reviews of this package (the rulings of
 [the review record](reviews/P0-4.md), D1 to D7 and the third pass among them), and after the first
@@ -1842,6 +1844,134 @@ had a first start, so each has its own. What follows for a test:
   One that is seeded from the other site has what the other held, and its own former administrator
   only if the other had received it.
 - `RunJob` names no actor, so nothing is said of one: each site's job acts as its own principal.
+
+In the entries "the row" is the replicated `Site` row of the peer's site, and "registered" is said of the
+site's own row of its peer: two rows, and a case may lack either. `B#2 beside` is Restore(TakeBackup(B))
+{Rejoin, ReplaceInstance = false} with pull B#2<-A, so that B#2 is B's current instance, B runs on as the
+older one, and A has kept B#2's report and holds no row. `prune B` is `clock * Elapse(91 d); job B
+ChangeLogPruning`, and leaves the head of the stream alone. The names of what a pull may bring are those
+of the notation.
+
+### C-159 A fence at a site without the row (K-1, K-4, I-5)
+```
+setup   w = TwoSites; B#2 beside; ConfigurePeer(B#2, A, Deregister); pull A<-B#2 -> RefusedDeregistered
+older   [hs A<-B;] pull A<-B brings the row; pull A<-B: fenced throughout, DeregisteredByPeer ended by
+        the first answer
+current B#2 registers A; [hs A<-B#2: fenced;] pull A<-B#2 brings the row: A writes again
+then    older brings the row; B#2 registers A; hs A<-B#2: A writes again
+none    w = TwoSites { RegisterPeers = false }; bk = TakeBackup(A); B deregisters A; A#2 = Restore(bk)
+        {Rejoin, OpenDegradedIfUnreachable}: fenced; B registers A; hs A#2<-B: fenced, nobody registered
+        pull A#2<-B brings the row: A#2 writes, has B registered with an event, LastSuccessAt not null
+```
+
+### C-160 A refusal as not registered at a site without the row (K-1, K-4, I-5, T-6)
+```
+setup   w = TwoSites { SecondSiteInitialised }; A registers B; bk = TakeBackup(B); B registers A
+        cut A|B; B#2 = Restore(bk){Rejoin, ReplaceInstance = false, OpenDegradedIfUnreachable}
+        clock B#2 JumpWallClock(1 h) -> R(B#2).ReadOnly ClockJumped; heal; pull B#2<-A registers nobody
+        pull A<-B#2 -> NotRegistered, Rep(A) PeerNotRegistered
+older   [hs A<-B;] pull A<-B brings the row; pull A<-B: active throughout
+current clock B#2 JumpWallClock(-1 h); B#2 registers A; [hs A<-B#2: active;] pull A<-B#2: ended
+skew    the world has B's clock 5 min ahead: the row waits at A; AcceptSkew(A, B) applies it: active
+        hs A<-B -> active; or hs A<-B#2, which has registered A -> ended
+```
+The two exceptions of K-1 at a site without the row, an answer that shows that the site has gone back and
+one that the site refuses for the rule version (decision 161, 5), both want a test through the contract and
+have one, with a refusal by the peer for the rule version, which K-4 names. It is a subject and no case,
+`P1A-1/ended-without-the-row-held`: it passes today, and a pending line for C-160 would keep it from running.
+
+### C-161 A restore without the row that has kept a report (I-7, K-1, I-5, I-10)
+```
+setup   w = TwoSites; B#2 beside; bk = TakeBackup(A); x = CreateProject(A); pull B#2<-A
+        A#2 = Restore(bk){Rejoin, stop}, answered by B#2: HighWaterMark of A's stream == x
+older   [hs A#2<-B;] pull A#2<-B brings the row; pull A#2<-B: the mark the same; CompleteRestore Replaying
+        pull A#2<-B#2; CompleteRestore Open, x held
+less    B#2 put back to before x; the row brought by B, by B#2, or by B#2 after a handshake: the mark the
+        same; pull A#2<-B#2: the mark is what A#2 holds; CompleteRestore Open, no GoneBack
+pruned  B deregisters A; prune B; B registers A with the number. B#2 serves the stream still
+        B answers the load, a completion or a pull, which does not bring the row: not PrunedHistory
+        CompleteRestore Replaying; with OpenDegradedIfUnreachable OpenDegraded
+last    as pruned, with the acknowledgement: hs A#2<-B#2; CompleteRestore Replaying; hs A#2<-B;
+        CompleteRestore OpenDegraded
+brings  the older instance is a seed of B, B#2, which received the stream with the row three months after
+        its adoption: prune takes its own first changes and leaves the row's. B#3 beside is the current
+        one. pull A#2<-B#2 brings the row: not PrunedHistory, the mark the same; completions as in pruned
+```
+The clauses of decision 148 (1) are therefore driven whole, also where the pull brings the row.
+
+### C-162 A peer that has pruned the creation of its own row (K-1, K-4, I-7)
+```
+apart   w = TwoSites { SecondSiteInitialised }; A registers B; pull A<-B -> NotRegistered
+        prune B; B registers A; pull A<-B x2 brings nothing: PrunedHistory naming B, PeerNotRegistered
+seeded  w = TwoSites, or { RegisterPeers = false }; B deregisters A; pull A<-B -> RefusedDeregistered
+        prune B; B registers A with the number; pull A<-B x2: PrunedHistory naming B, fenced
+both    seed A from B: no alert, A writes
+```
+
+### C-197 A site put back whose peer does not know its incarnation (I-10, I-7)
+```
+setup   w = TwoSites; B deregisters A; prune B; B#2 = Restore(TakeBackup(B)){Rejoin}; B#2 registers A with
+        the number; pull A<-B#2: A holds B#2's stream and no row, PrunedHistory
+        bk = TakeBackup(B#2); x = CreateProject(B#2); pull A<-B#2
+back    PutBack(bk); y = CreateProject(B#2), or nothing; either asks: B#2 stops, GoneBack naming A
+restore PutBack(bk); y; Restore(TakeBackup(B#2)){Rejoin} -> GoneBack, no incarnation
+lacks   the same where A received x2 after x; or Restore(bk) with nothing put back -> Open; then and after
+        either asks: OwnChangesLacked (A, the stream, x2 or x), nothing held there
+        seed A from B#3; settle: no alert; fresh-ok
+```
+
+### C-198 An older instance that holds what the current one contradicts (I-10, I-7)
+```
+setup   w = TwoSites; bkA = TakeBackup(A); pull A<-B x2; pull B<-A; prune B, which takes the whole stream
+        B#2 = Restore(TakeBackup(B)){Rejoin}; cut A|B#2
+        A#2 = Restore(bkA){Rejoin, ReplaceInstance = false, OpenDegradedIfUnreachable} -> OpenDegraded
+        bk = TakeBackup(B#2), before A#2 has reported to B#2 or after; x = CreateProject(B#2), A#2 alone
+        receives it; PutBack(bk); y = CreateProject(B#2), A alone receives it
+act     B#3 = Restore(bk){Rejoin}, answered by A#2 -> Open
+assert  after exchanges with A, A#2, A, A#2, either asks: B#3 Open, y not held, OwnChangesLacked at x
+        CreateProject(B#3) reaches A#2
+```
+
+### C-199 The mark of a site's own retired stream (I-7, I-10)
+```
+setup   w = TwoSites; bkA = TakeBackup(A); B#2 = Restore(TakeBackup(B)){Rejoin}; bk = TakeBackup(B#2)
+        x = CreateProject(B#2); pull A<-B#2; B#3 = Restore(bk){Rejoin, stop}: the mark of the stream == x
+act     PutBack(bkA); hs, or pull, B#3<-A
+assert  the mark is what B#3 holds; CompleteRestore Open; no GoneBack; settle; fresh-ok
+named   the same with bkA taken after pull A<-B#2 Through(x), so that A, put back, reports the stream
+        without knowing its incarnation: the mark falls too; OwnChangesLacked at x until A has the row,
+        and x is then pulled
+```
+
+### C-200 A restore left with no peer (K-4, I-7, D-10)
+```
+setup   w = TwoSites; settle; p = CreateProject(A); A#2 = Restore(TakeBackup(A)){Rejoin}
+        q = CreatePage(A#2, p); pull B<-A#2 Through(q): q waits for p; B deregisters A
+        B#2 from TakeBackup(B): Restore{Rejoin}; or {Rejoin, stop} and CompleteRestore; or isolated and
+        EnableReplication
+assert  Open, not degraded; q in the buffer; LostHistory at once, with q and p; A#2 knows no B#2
+        B#2 registers A; pull B#2<-A#2; hs: p and q Applied, buffer empty, no alert; fresh-ok
+other   a label an hour ahead, or Unknown(Label Create) at B: Open, ClockSkewDeferred or BufferedUnknown, no
+        LostHistory; an hour passes, or SetBuild(Current): it waits on; registered: it waits on; hs: Applied
+purge   r2 waits for r1, whose purge waits as unknown: no LostHistory; after 25 h WaitingForUnknownPurge
+        a purge forged with an ExtraDependency, and what waits for its entity: LostHistory names both
+```
+
+### What of part B the contract does not show
+
+- **Row 150 (2)**, an older instance that answers the second of two completions at a restore without the
+  row. Both have asked before either is answered, and the contract cannot do a third action between two
+  others. Each side holds it by tests on its own host.
+- **That one transaction** applies the row, lifts the fence, registers the peer and records the report
+  (K-4), and that a fence or an alert was not lifted and set again within an exchange: the tests read the
+  state after the exchange.
+- **The order in which kept reports are merged** (I-5), beyond which incarnation is current afterwards.
+
+**An answer more than the rules ask for.** `OlderInstanceTests`, *An acknowledgement given with an isolated
+load opens nothing at a mark that stands and is reached either*: the older instance answers once more after
+the pull that brought the row. By decision 148 (1) the load that rejoins opens degraded without that answer.
+When the tests were written it replayed there on both sides, and the answer was given to get past that. It
+goes once part B is in on both sides.
 
 ## Rule questions
 
