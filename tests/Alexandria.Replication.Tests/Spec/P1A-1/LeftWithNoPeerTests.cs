@@ -12,7 +12,7 @@ public sealed class LeftWithNoPeerTests
 {
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
     private static readonly TimeSpan PastTheBound = TimeSpan.FromHours(25);
-    private static readonly EntityRef NeverArrives = new(EntityKind.Page, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000c2001")));
+    internal static readonly EntityRef NeverArrives = new(EntityKind.Page, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000c2001")));
 
     /// <summary>How the backup of a site that has deregistered its peer comes to be open.</summary>
     public enum OpenedBy
@@ -50,11 +50,10 @@ public sealed class LeftWithNoPeerTests
         Assert.Equal(waiting.Coordinates.Stream.Site, lost.Origin);
         Assert.Equal([project.Value], lost.Subjects);
         Assert.Equal([waiting.Id], lost.Changes.Select(c => c.Id));
-        Assert.Null((await w.Replication(a2)).IncarnationOf((await w.Replication(b2)).CurrentIncarnation)); // K-4: nothing was asked.
+        Assert.Null((await w.Replication(a2)).IncarnationOf((await w.Replication(b2)).CurrentIncarnation)); // No exchange was made; a call would tell A#2 nothing.
 
         await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, a2, PeerAction.Register));
-        (await w.Pull(b2, a2)).AssertExchange(ExchangeResult.Completed);
-        (await w.Handshake(b2, a2)).AssertExchange(ExchangeResult.Completed); // T-4, D-5: the buffer is judged at an exchange.
+        (await w.Pull(b2, a2)).AssertExchange(ExchangeResult.Completed); // D-5: what waited is judged in the batch that brings what it waited for.
 
         (await w.Replication(b2)).AssertBufferEmpty();
         (await w.Disposition(b2, project.Last())).AssertDisposition(ChangeDisposition.Applied, "the project, which was missing");
@@ -161,6 +160,19 @@ public sealed class LeftWithNoPeerTests
     public async Task C200_a_purge_that_itself_waits_for_a_missing_dependency_accounts_for_nothing_and_both_are_reported_at_once()
     {
         await using var w = await SpecWorld.TwoSites();
+        var (a2, page, renamed, purge) = await PurgeThatWaitsForAMissingDependencyAtB(w);
+
+        var b2 = await OpenedWithNoPeer(w, a2, OpenedBy.Rejoining);
+
+        AssertReportsBothAsLost(await w.Report(b2), page, renamed, purge);
+    }
+
+    /// <summary>
+    /// B holds in its buffer, for a missing dependency each, a second change of a page that it lacks, and the page's purge, forged to
+    /// depend on a page that never arrives as well. Gives the peer that wrote them, the page and the two.
+    /// </summary>
+    internal static async Task<(SiteRef Peer, EntityRef Page, ChangeRef Renamed, ChangeRef Purge)> PurgeThatWaitsForAMissingDependencyAtB(SpecWorld w)
+    {
         await w.Settle();
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p", "P"))).Value;
         await w.Settle();
@@ -172,12 +184,17 @@ public sealed class LeftWithNoPeerTests
         var purge = (await w.ActAssertCommitted(new Expunge(a2, w.Admin, ExpungeTarget.Of(page), "removed"))).Changes[0];
         var forged = Assert.Single((await w.DeliverForged(w.B, purge, new Forgery.ExtraDependency(NeverArrives))).Delivered);
         forged.AssertBuffered(BufferReason.MissingDependencies, "the purge, also depending on a page that never arrives");
+        return (a2, page, renamed, forged.Change);
+    }
 
-        var b2 = await OpenedWithNoPeer(w, a2, OpenedBy.Rejoining);
-
-        var lost = Assert.Single((await w.Report(b2)).AssertAlertActive(AlertKind.LostHistory));
+    /// <summary>One report of lost history names the page, the page that never arrives, and both changes, and no other report names any.</summary>
+    internal static void AssertReportsBothAsLost(SiteReport report, EntityRef page, ChangeRef renamed, ChangeRef purge)
+    {
+        var lost = Assert.Single(report.AssertAlertActive(AlertKind.LostHistory));
         Assert.Equal(new HashSet<EntityRef> { page, NeverArrives }, lost.Subjects.ToHashSet());
-        Assert.Equal(new HashSet<ChangeId> { renamed.Id, forged.Change.Id }, lost.Changes.Select(c => c.Id).ToHashSet());
+        Assert.Equal(new HashSet<ChangeId> { renamed.Id, purge.Id }, lost.Changes.Select(c => c.Id).ToHashSet());
+        report.AssertNoActiveAlert(AlertKind.WaitingForUnknownPurge);
+        report.AssertNoActiveAlert(AlertKind.BufferedUnknown);
     }
 
     /// <summary>A creates a project that B does not pull, and is replaced by a restore: what it writes from then on is in another stream.</summary>
