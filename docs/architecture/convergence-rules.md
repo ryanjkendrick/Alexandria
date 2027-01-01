@@ -709,9 +709,9 @@ at a load, a completion, an enabling and a start alike, each as far as it makes 
 reads the clock, and a clock put right mends neither. So an instance that holds another change than
 its peer and whose clock is out stops as gone back, and is not refused as uncorroborated. Where the
 call of a load, a completion or a start is not answered nothing is compared, and the clock and the
-counter decide alone; an enabling then adopts nothing (I-6), but at a site left with no peer (K-4).
-The read-only incarnation call tells the side that answers nothing of what the caller has received,
-and judges nothing there.
+counter decide alone; an enabling then leaves the site open isolated (K-2), but at a site left with
+no peer, where it goes on under the incarnation that the site has (K-4). The read-only incarnation
+call tells the side that answers nothing of what the caller has received, and judges nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
