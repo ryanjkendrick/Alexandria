@@ -140,6 +140,79 @@ public sealed class WordOfAnOlderInstanceModelTests
         await AssertPrunedHistory(w, a2, siteB, false);
     }
 
+    // K-1: of that report nothing but the word on the stream that its giver writes under is kept beyond the next one: "and of from where it serves any stream but the one it writes under" goes. B#1 has pruned
+    // all that it held of B#0's stream and of its own, and A lacks some of both. Once B#1 serves its own stream again, nothing is left to raise the alert, since B#2 shows that it serves B#0's.
+    [RuleTheory("K-1")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K1_an_older_instances_word_on_another_stream_is_not_kept_beside_its_word_on_its_own(bool aAsks)
+    {
+        await using var w = await World();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var ofB0 = await w.CurrentStream(w.B);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "lacked", "Lacked by A"));
+        var b1 = await RestoredBeside(w, w.B, await w.TakeBackup(w.B), unreachable: w.A);
+        await w.StopInstance(w.B);
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var b2 = await RestoredBeside(w, b1, await w.TakeBackup(b1), unreachable: w.A);
+        var beforePruning = await PrunesWhatALacks(w, b1);
+        AssertSetup((await w.Replication(b1)).LogStarts.ContainsKey(ofB0), "B#1 to have pruned of B#0's stream too");
+        await w.Heal(w.A, b1);
+        (await w.Handshake(w.A, b1)).AssertExchange(ExchangeResult.Completed);
+        await w.Heal(w.A, b2);
+
+        await Reports(w, w.A, b2, aAsks);
+
+        await AssertPrunedHistory(w, w.A, siteB, true);
+        await w.PutBack(beforePruning);
+        await w.ActAssertCommitted(new ConfigurePeer(b1, w.Admin, w.A, PeerAction.Register));
+        (await w.Handshake(w.A, b1)).AssertExchange(ExchangeResult.Completed);
+        var state = await w.Replication(w.A);
+        AssertSetup(state.Cursors.All(c => c.Key != ofB0 || c.Value.Received < state.IncarnationOf(ofB0.Incarnation)!.Fence), "A to go on lacking the project of B#0");
+        await AssertPrunedHistory(w, w.A, siteB, false);
+    }
+
+    // K-1: "asked when the alert is judged, and not when the word is kept", also for what it says as an older one. A#2 knows B#2 when B#1, which does not know yet that it is retired, tells it in a
+    // request of its own what it has pruned (its answer to A#2's request would give its fence with that). A#2 knows B#1 as retired at what A#2 has received. B#1's fence comes to it by way of A#1 and B#2.
+    [RuleTheory("K-1", "I-7")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K1_what_an_instance_says_as_an_older_one_is_kept_by_what_the_site_has_received(bool aAsks)
+    {
+        await using var w = await World();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var ofB1 = await w.CurrentStream(w.B);
+        var b2 = await RestoredBeside(w, w.B, await w.TakeBackup(w.B), unreachable: w.A);
+        await w.Heal(w.A, b2);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, b2);
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var loaded = await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        AssertSetup(loaded is { Step: RestoreStep.OpenDegraded, Refusal: null }, $"A#2 to open degraded ({loaded.Step})");
+        var a2 = loaded.Instance;
+        await PrunesWhatALacks(w, w.B);
+        var unaware = await w.TakeBackup(w.B);
+        await w.Heal(w.A, w.B);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await w.PutBack(unaware);
+        await w.Heal(a2, w.B);
+
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+
+        await w.Cut(a2, w.B);
+        var state = await w.Replication(a2);
+        AssertSetup(state.IncarnationOf(ofB1.Incarnation)!.Fence == state.Cursors[ofB1].Received, "A#2 to know B#1 as retired at what A#2 has received");
+        await AssertPrunedHistory(w, a2, siteB, false);
+        await w.Heal(w.A, b2);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.Heal(a2, b2);
+        await Reports(w, a2, b2, aAsks);
+        await AssertPrunedHistory(w, a2, siteB, true);
+    }
+
     // C-163: "What the older one says later of that stream takes the place of what it said of it before". B#1 is put back to before it pruned, and says at an exchange, asked or asking, that it serves the
     // whole of its stream; the handshake brings none of the changes. It says so while its first word is still in the report that is kept, or once that stands beside B#2's; the alert ends with it, and
     // neither the replacement nor a registration again brings it back.
