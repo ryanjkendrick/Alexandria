@@ -403,7 +403,9 @@ enable that does not go ahead leaves the site as it is, but for the record of a 
 as deregistered, or of an answer that ends an alert (rules K-2 and K-4), and says where the restore
 stands: for a restore that the check of step 3 has stopped, and that is not open isolated, it
 reports pruned history and no refusal, as completing that restore does: nothing is wrong with the
-command, and the remedy is a seed (rule K-2).
+command, and the remedy is a seed (rule K-2). It reports the same where that check refuses the
+enable itself and the site stays open isolated. What the peer reported in answer is not kept then,
+and the next enable asks again.
 
 **Have the peer register the site first** where the peer has deregistered it. An enable at a peer
 that has deregistered this site is answered by that refusal. The site then stays open isolated and
