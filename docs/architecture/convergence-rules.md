@@ -2040,15 +2040,18 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   pruned history before, since the peer is asked and the refusal recorded again. An enabling that is
   refused for anything else, or that cannot reach its peer and leaves its site open isolated for
   that, records nothing and stores nothing; a refusal as deregistered is recorded as K-4 says.
-  Whether the instance is open isolated is asked before the call: an enabling at one that is not is
-  refused there, as invalid or for where its restore has stopped: it asks the peer nothing, so that
-  it meets no refusal, and records and stores nothing. Only one that called from an instance open
-  isolated can find, when the answer comes, that another enabling has taken it out of that: it is
-  refused as invalid then, and records nothing but a refusal as deregistered (K-4). An instance that
-  has adopted no incarnation runs no job and makes no transaction at the interval, so neither stores
-  anything there. What it does commit stores the counter as any transaction does: the load, an
-  attempt at adoption that records why it was refused, an event of the index feed; and so does its
-  service when it stops. A responder that refuses a request as deregistered or as not registered
+  Whether the instance is open isolated is asked before the call: an enabling at one that is not
+  asks the peer nothing, so that it meets no refusal by the peer, and records and stores nothing.
+  Where the instance has gone back it answers that (I-10). Where its restore or seed load has
+  stopped at pruned history it reports that step, with the incarnation where one was adopted, and no
+  refusal, as a completion there does: nothing is wrong with the command, and the remedy is a seed.
+  Anywhere else it is refused as invalid. Only one that called from an instance open isolated can
+  find, when the answer comes, that another enabling has taken it out of that: it answers then as
+  one that begins there would, and records nothing but a refusal as deregistered (K-4). An instance
+  that has adopted no incarnation runs no job and makes no transaction at the interval, so neither
+  stores anything there. What it does commit stores the counter as any transaction does: the load,
+  an attempt at adoption that records why it was refused, an event of the index feed; and so does
+  its service when it stops. A responder that refuses a request as deregistered or as not registered
   records nothing and stores nothing, wherever in its handling the refusal is found; the puller that
   is refused records the refusal and stores the counter, unless it has gone back meanwhile (I-10);
   where it has deregistered the peer meanwhile, it stores the counter and nothing of the refusal
