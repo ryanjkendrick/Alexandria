@@ -246,9 +246,9 @@ Part B:
 - At a start on a build whose rule version is not the one in `ProjectionRuleVersion`, later or earlier, the
   same field is emptied for every peer, in the transaction that sets that version (X-3, row 163). This holds
   at every site, and for a state that was put back.
-- **The product:** the load of a backup, or its adoption, re-projects before the first exchange where the
-  build's rule version differs from the one that the backup's projections were computed under, and sets
-  `ProjectionRuleVersion` with it (P-9, row 163). Kept as the backup had it, that version is false until the
+- **The product:** the load of a backup, or its adoption, re-projects before the instance exchanges or opens,
+  where the build's rule version differs from the one that the backup's projections were computed under, and
+  sets `ProjectionRuleVersion` with it (P-9, row 163). Kept as the backup had it, that version is false until the
   next start. A start on a build of that same version, within the freshness window, then finds nothing to do,
   and retention can purge while the peer runs another.
 - A refusal as deregistered that an enabling's call meets is recorded also where another enabling has meanwhile
