@@ -221,9 +221,12 @@ alert of the guard while it has no incarnation, and its adoption is attempted ag
 completion, so that it goes on once the wall clock has passed the counter's millisecond. A start of
 the service attempts it too. A loaded instance that has not adopted, its adoption refused as a write
 is or as uncorroborated, or not finished, attempts the adoption when it starts, as the load did: it
-asks its peer where it has one and makes every check an adoption makes, and where it is refused
-again it goes on having adopted nothing, and records why (K-2) and what its peer answered (K-4). One
-that the pruned-history check has stopped is not attempted again (I-9).
+asks its peer where it has one and makes every check an adoption makes, in their order: whether the
+instance has gone back, the pruned-history check, and then the clock and the counter (I-10). Where
+it is refused again it goes on having adopted nothing, and records why (K-2) and what its peer
+answered (K-4). Where it is stopped, the stop is what the instance reports from then on, and no
+longer why an earlier attempt was refused. One that the pruned-history check has stopped is not
+attempted again (I-9), nor is one that has gone back (I-10).
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
 passes the changes deferred for skew through the skew check as they are, and does nothing else:
@@ -700,8 +703,14 @@ it stands and does not open: before its adoption where the answer to the incarna
 so that it adopts nothing and refuses writes as not adopted (I-9), and in its replay otherwise; the
 remedy is a backup from before the instance went back, or a seed, and for a seed so stopped one
 exported after the stop. The comparison comes before the pruned-history check (I-7), which judges
-whether to go on from rows that this one may show are wrong. The read-only incarnation call tells
-the side that answers nothing of what the caller has received, and judges nothing there.
+whether to go on from rows that this one may show are wrong. Both come before the clock and the
+counter are judged for an adoption (T-5), where the answer to a call is what the adoption rests on:
+at a load, a completion, an enabling and a start alike, each as far as it makes the check. Neither
+reads the clock, and a clock put right mends neither. So an instance that holds another change than
+its peer and whose clock is out stops as gone back, and is not refused as uncorroborated. Where the
+call is not answered nothing is compared, and the clock and the counter decide alone. The read-only
+incarnation call tells the side that answers nothing of what the caller has received, and judges
+nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
