@@ -360,6 +360,25 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// K-4: the row of a peer registered again. It starts with no report, but for what an older instance of the peer said of the stream it writes under. Decision 165: "A site that holds no row of the
+    /// peer's site cannot tell whether the instance that reported last is such a one. Of that report it therefore keeps, in the same way, from where that instance serves the stream it writes under,
+    /// where the site still needs any of what was pruned there". It stays the word of the last report, which the next one replaces, "whichever instance gives it", and which the peer's row, if it comes
+    /// before that, judges as any kept report (<see cref="DropWhatAnOlderInstanceReported"/>).
+    /// </summary>
+    private PeerRecord RowOfAPeerRegisteredAgain(SiteId peer, PeerRecord registered)
+    {
+        var row = new PeerRecord { PrunedByOlder = registered.PrunedByOlder };
+        if (!KnowsIncarnationsOf(peer) && registered.PrunedBy is { } giver
+            && registered.Pruned.TryGetValue(new OriginStream(peer, giver), out var own) && StillNeeded(new OriginStream(peer, giver), own))
+        {
+            row.Pruned[new OriginStream(peer, giver)] = own;
+            row.PrunedBy = giver;
+        }
+
+        return row;
+    }
+
+    /// <summary>
     /// K-4 (decisions 91 and 95): a restore that rejoined, an enabling after an isolated restore included, and could not register the peer it was pointed at in its
     /// adoption, its loaded rows holding no row for it, registers that peer at the peer's first answer (an exchange's or a completion's call's, from any instance of the
     /// peer; a refusal is none) at which the site may write: an enabled peer and the audit event any registration writes, in one transaction. Where the site may not
