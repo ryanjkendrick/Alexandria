@@ -86,13 +86,15 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void NoteReport(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> report, bool inExchange = true)
     {
-        // Decision 104: the streams whose incarnation the peer does not know are read by the alert of a parted stream and by nothing else: for what an older instance holds
-        // above the fence, and for another change at one sequence, which needs no report of the peer's current incarnation (C-164).
+        // Decision 104: the streams whose incarnation the peer does not know are read by the alert of a parted stream, for what an older instance holds above the fence, and for
+        // another change at one sequence, which needs no report of the peer's current incarnation (C-164). Decision 154: "from the peer's current incarnation it is that
+        // incarnation's last report of the stream" all the same, for what may be asked of an older instance and for the alert of what this site lacks.
         var reported = Known(report);
         Store.LastReportByOlder = IsOlderToARestore(peer, by, reported);
         if (IsCurrentOnceMerged(peer, by, reported))
         {
-            Store.CurrentPeerReport = reported.Where(e => e.Site == Site).ToDictionary(e => e.Stream, e => e.Head);
+            Store.CurrentPeerReport = report.Where(e => e.Site == Site).ToDictionary(e => e.Stream, e => e.Head);
+            Store.CurrentPeerUnknown = [.. report.Where(e => e.Site == Site && SaysNothingOfItsIncarnation(e)).Select(e => e.Stream)];
             Store.CurrentPeerReportBy = (peer, by!.Value);
             Store.CurrentPeerWaiting = [.. report.SelectMany(e => e.Waiting.Select(w => (e.Stream, w.Sequence, w.Id)))]; // I-7 (decision 106): of whatever stream.
             return;
@@ -208,7 +210,7 @@ internal sealed partial class SiteLogic
     {
         if (answer is not null)
         {
-            NoteReport(answer.Peer, answer.By, answer.Entries, inExchange: false);
+            NoteReport(answer.Peer, answer.By, answer.Report, inExchange: false);
         }
     }
 
@@ -228,6 +230,17 @@ internal sealed partial class SiteLogic
     /// </summary>
     public bool TakesNothingFrom(SiteId peer, IncarnationId? by, OriginStream stream) =>
         stream.Site == Site && !WritesUnder(stream) && KnownAsOlder(peer, by, []) && !MayAskAnOlderInstance(stream);
+
+    /// <summary>
+    /// I-10 (decision 154): the streams of this site that it does not write under, of which the peer's current incarnation last reported more than this site has received without knowing the
+    /// stream's incarnation, each at the first sequence that this site lacks: the peer offers it nothing of them. Nothing where the site has deregistered that peer: "while a site is
+    /// deregistered nothing it reported is read" (K-4).
+    /// </summary>
+    private IEnumerable<(SiteId Peer, OriginStream Stream, Sequence First)> OwnChangesLacked() =>
+        ReportOfThePeersCurrent is { } report && Store.CurrentPeerReportBy is { } from && !HasDeregistered(from.Peer)
+            ? Store.CurrentPeerUnknown.Where(s => !WritesUnder(s) && Received(s) < report[s]).OrderBy(s => s.Incarnation, IdentifierOrder.Incarnations)
+                .Select(s => (from.Peer, s, new Sequence(Received(s).Value + 1)))
+            : [];
 
     /// <summary>I-10 (decision 99): the report kept, while the incarnation that gave it is still the peer's current one: a newer one has to report for itself.</summary>
     private Dictionary<OriginStream, Sequence>? ReportOfThePeersCurrent =>
@@ -279,6 +292,7 @@ internal sealed partial class SiteLogic
     public void StopGoneBack(SiteId peer, bool beforeAdoption = false)
     {
         var restoring = beforeAdoption || Store.Mode == SiteMode.Maintenance;
+        Store.StoppedUnopened = HasGoneBack ? Store.StoppedUnopened : restoring;
         if (beforeAdoption)
         {
             Store.NotAdopted = true; // I-9: it adopts nothing, and refuses writes as not adopted, before any other refusal.

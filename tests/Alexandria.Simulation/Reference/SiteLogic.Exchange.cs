@@ -234,8 +234,8 @@ internal sealed partial class SiteLogic
     public static bool SaysNothingOfItsIncarnation(IncarnationEntry entry) => !entry.IsCurrent && entry.Fence is null;
 
     /// <summary>
-    /// Decision 104: the entries of a report that say something of their incarnation. Everything a site does with a peer's report reads these alone, as before the
-    /// decision; only the alert for what an older instance holds above the fence (<see cref="NoteReport"/>) reads the streams whose incarnation the peer does not know.
+    /// Decision 104: the entries of a report that say something of their incarnation. All that a site merges, credits, asks for or takes a mark from is in these. The streams whose
+    /// incarnation the peer does not know are read by the comparison of I-10 (<see cref="ShowsGoneBack"/>, decision 154) and by what is kept of the last report (<see cref="NoteReport"/>).
     /// </summary>
     public static List<IncarnationEntry> Known(IEnumerable<IncarnationEntry> report) => [.. report.Where(e => !SaysNothingOfItsIncarnation(e))];
 
@@ -528,8 +528,8 @@ internal sealed partial class SiteLogic
             // tells the puller nothing. Of a stream of this site that it does not write under, only the peer's current incarnation is heard, as this site knows that
             // incarnation once the request is merged (decision 97); told of one by an older instance, it goes on, and serves it nothing of that stream.
             var report = ((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
-            var reported = Known(report); // decision 104: read as before; the streams whose incarnation the puller does not know feed the alert alone.
-            if (ShowsGoneBack(caller, ReadBy(request), reported))
+            var reported = Known(report); // decision 104: what is merged and credited; the streams whose incarnation the puller does not know are read by the comparison (decision 154) and by NoteReport.
+            if (ShowsGoneBack(caller, ReadBy(request), report))
             {
                 StopGoneBack(caller);
                 return Refusal(OutOfExchange);
@@ -787,7 +787,8 @@ internal sealed partial class SiteLogic
         // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back. Of a stream of
         // its site that it does not write under, only the peer's current incarnation is heard, as this site knows it once the answer is merged (decision 97); told of one by
         // an older instance, it goes on, and that instance serves it nothing of the stream, which it asks for from where it holds it.
-        if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), Known(((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)))))
+        // Decision 154: of every stream that the responder names, whether or not it knows the stream's incarnation.
+        if (result == "Ok" && ShowsGoneBack(peerSite, ReadBy(answer), [.. ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))]))
         {
             StopGoneBack(peerSite);
             return new PullHandshake(ExchangeResult.GoneBack);
@@ -813,7 +814,7 @@ internal sealed partial class SiteLogic
         }
 
         var report = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
-        var entries = Known(report); // decision 104: read as before; the streams whose incarnation the responder does not know feed the alert alone.
+        var entries = Known(report); // decisions 104 and 154: what is merged, asked for and credited; the streams whose incarnation the responder does not know are read by NoteReport alone.
         var fromOlder = KnownAsOlder(peerSite, ReadBy(answer), entries); // I-10 (decision 98): judged as this site will know the peer once the answer is merged.
         NoteReport(peerSite, ReadBy(answer), report);
         var pullerFenced = Learn(entries);
@@ -896,7 +897,7 @@ internal sealed partial class SiteLogic
         {
             // Decision 59 (n101), round thirteen (c49, c101): a mark already taken falls with the answer of the peer as it now is, also at a site that has not registered the peer its
             // restore was pointed at. I-6, K-4 (decision 72, M38): an exchange gives no pending mark: what it brings is applied, and the next completion still asks.
-            LowerMarkTo(peerSite, entries);
+            LowerMarkTo(entries);
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now, each change at its turn (D-5). X-4 (decision 139): this is the first part, in the
@@ -969,12 +970,13 @@ internal sealed partial class SiteLogic
     /// <summary>
     /// I-6, I-7, K-1, decision 59 (n101): a restore's mark is what the peer's current incarnation reports, and it falls with that report. Where the peer, seeded since, now
     /// reports less of a stream than a mark not yet reached asks for, the changes above it existed only at the peer's lost instance and no exchange can bring them: the mark is
-    /// what the peer now reports, and the restore can complete. A stream of the peer's own that its current incarnation does not report at all, it reports none of.
+    /// what the peer now reports, and the restore can complete. A stream that its current incarnation does not report at all, whosever it is, it reports none of; and one of this site's
+    /// "whose incarnation the peer does not know, or no longer knows, counts here as not reported" (decision 154), which <paramref name="entries"/> leaves out.
     /// Decision 61 (M1): the fall is of the peer's part of the mark alone. A mark never falls below what the site itself has received of the stream, the loaded rows and what
     /// it has received since, which it holds already and has nothing to wait for. Nor is a mark ever raised here (decision 101): where the site has received more than it asks
     /// for, part of it waiting in the buffer, the mark stays.
     /// </summary>
-    private void LowerMarkTo(SiteId peerSite, IReadOnlyList<IncarnationEntry> entries)
+    private void LowerMarkTo(IReadOnlyList<IncarnationEntry> entries)
     {
         // A load whose adoption was refused shows Replaying (round fourteen) but has captured no mark of its own: what it holds is the backup's, which nothing lowers.
         if (Store.Mode != SiteMode.Maintenance || Store.AdoptionRefused || Store.RestoreStep is not (RestoreStep.Adopted or RestoreStep.Replaying) || MarkPending || Store.HighWaterMark.Count == 0)
@@ -985,8 +987,8 @@ internal sealed partial class SiteLogic
         var buffered = Buffered();
         foreach (var (stream, mark) in Store.HighWaterMark.ToList())
         {
-            var reported = entries.FirstOrDefault(e => e.Stream == stream)?.Head ?? (stream.Site == peerSite ? Sequence.Zero : (Sequence?)null);
-            if (reported is { } head && head < mark && Applied(stream, buffered) < mark)
+            var head = entries.FirstOrDefault(e => e.Stream == stream)?.Head ?? Sequence.Zero;
+            if (head < mark && Applied(stream, buffered) < mark)
             {
                 var lower = Received(stream) > head ? Received(stream) : head;
                 Store.HighWaterMark[stream] = lower < mark ? lower : mark;

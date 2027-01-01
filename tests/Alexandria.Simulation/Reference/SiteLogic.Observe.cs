@@ -391,6 +391,13 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.StreamParted, true) { Origin = peer, Position = new Coordinates(stream.Site, stream.Incarnation, sequence) });
         }
 
+        // I-10 (decision 154): one alert for each stream, "once it is open". It "stands for as long as that is the peer's last report and the instance has received less", also where the instance
+        // has since gone back: what ends with that stop is listed there, and this is not in the list.
+        if (Store.Mode != SiteMode.Maintenance && !(HasGoneBack && Store.StoppedUnopened))
+        {
+            alerts.AddRange(OwnChangesLacked().Select(l => new Alert(AlertKind.OwnChangesLacked, true) { Origin = l.Peer, Position = new Coordinates(l.Stream.Site, l.Stream.Incarnation, l.First) }));
+        }
+
         if (Store.LastAnswerDeregistered && Store.Incarnation is not null && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.
         {
             alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));

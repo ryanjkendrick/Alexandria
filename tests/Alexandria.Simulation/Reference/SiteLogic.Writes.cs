@@ -995,6 +995,7 @@ internal sealed partial class SiteLogic
                         Store.CurrentPeerReport = null;
                         Store.CurrentPeerReportBy = null;
                         Store.CurrentPeerWaiting = [];
+                        Store.CurrentPeerUnknown = [];
                     }
                 }
 

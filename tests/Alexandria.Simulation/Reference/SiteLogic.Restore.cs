@@ -7,8 +7,14 @@ namespace Alexandria.Simulation.Reference;
 // enabling of replication, with the high-water mark of the replay, and the open check.
 
 /// <summary>What the read-only incarnation call answered: the peer's incarnations and its wall clock (T-5, I-6).</summary>
-internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall, SiteId Peer)
+internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Report, DateTimeOffset Wall, SiteId Peer)
 {
+    /// <summary>
+    /// What it says of the incarnations it knows, which is all that the merge, a mark and a fence are taken from (decisions 104 and 154). <see cref="Report"/> gives every stream it has
+    /// received of as well, which the comparison of I-10 reads, and what is kept of the last report.
+    /// </summary>
+    public IReadOnlyList<IncarnationEntry> Entries { get; } = SiteLogic.Known(Report);
+
     /// <summary>I-10 (decision 97): the incarnation of the instance that answered, which a load hears of a stream it does not write under only where it is current.</summary>
     public IncarnationId? By { get; init; }
 }
@@ -437,7 +443,7 @@ internal sealed partial class SiteLogic
     {
         // I-10: "An instance compares what it is told of every stream of its own site", the answer to the incarnation call too. A seed brings no log, but the log start of each starting cursor
         // (K-1, decision 122) holds the change there. As at a restore: one that finds another there stops before its adoption, and the answer is merged by nothing before it.
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer);
         }
@@ -485,7 +491,7 @@ internal sealed partial class SiteLogic
         // I-10, decision 94: a restore whose loaded rows the answer to the incarnation call shows have gone back stops before its adoption, adopting nothing. The loaded
         // rows are compared by identifier alone: a peer that holds more of a stream than a backup is no evidence. The check comes first: the answer is merged by nothing
         // before it.
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer);
         }
@@ -650,7 +656,7 @@ internal sealed partial class SiteLogic
 
         Hear(peer, refusedAsDeregistered, Store.RestorePeer ?? pending.Exporter);
 
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, on what the peer answers now, before the adoption.
         }
@@ -703,7 +709,7 @@ internal sealed partial class SiteLogic
         }
 
         // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report))
         {
             return StopGoneBackAfterAdoption(peer.Peer);
         }
@@ -866,7 +872,7 @@ internal sealed partial class SiteLogic
             }
 
             var peer = asked ? answer : pending.Peer;
-            if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+            if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
             {
                 return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, before the adoption attempted again.
             }
@@ -1008,7 +1014,7 @@ internal sealed partial class SiteLogic
         }
 
         // I-10, decision 94: the answer is compared first; a restore that finds it has gone back stops in its replay, having adopted, and one that has opened stops as any site does.
-        if (ShowsGoneBack(answer.Peer, answer.By, answer.Entries, loaded: AdoptedNone))
+        if (ShowsGoneBack(answer.Peer, answer.By, answer.Report, loaded: AdoptedNone))
         {
             if (AdoptedNone)
             {

@@ -594,6 +594,12 @@ internal sealed class ReferenceStore
     /// </summary>
     public HashSet<(OriginStream Stream, Sequence Sequence, ChangeId Id)> CurrentPeerWaiting { get; set; } = [];
 
+    /// <summary>I-10 (decision 154): the streams of this site that the same report named without knowing their incarnation.</summary>
+    public HashSet<OriginStream> CurrentPeerUnknown { get; set; } = [];
+
+    /// <summary>I-10: the instance that has gone back had not opened when it stopped.</summary>
+    public bool StoppedUnopened { get; set; }
+
     /// <summary>I-7 (decision 106): the exporter, where this instance was loaded from a seed; null at a restore from a backup, a backup of a seeded instance included.</summary>
     public SiteId? SeededFrom { get; set; }
 
@@ -833,6 +839,8 @@ internal sealed class ReferenceStore
         CurrentPeerReport = CurrentPeerReport is null ? null : new(CurrentPeerReport),
         CurrentPeerReportBy = CurrentPeerReportBy,
         CurrentPeerWaiting = [.. CurrentPeerWaiting],
+        CurrentPeerUnknown = [.. CurrentPeerUnknown],
+        StoppedUnopened = StoppedUnopened,
         SeededFrom = SeededFrom,
         Rejoins = Rejoins,
         LastReportByOlder = LastReportByOlder,
@@ -939,6 +947,8 @@ internal sealed class ReferenceStore
         CurrentPeerReport = other.CurrentPeerReport;
         CurrentPeerReportBy = other.CurrentPeerReportBy;
         CurrentPeerWaiting = other.CurrentPeerWaiting;
+        CurrentPeerUnknown = other.CurrentPeerUnknown;
+        StoppedUnopened = other.StoppedUnopened;
         SeededFrom = other.SeededFrom;
         Rejoins = other.Rejoins;
         LastReportByOlder = other.LastReportByOlder;
