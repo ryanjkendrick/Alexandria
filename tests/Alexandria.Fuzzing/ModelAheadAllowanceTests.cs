@@ -78,34 +78,70 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>A report that the product shows and the model never had is excused, whichever part of it; one that the model shows too, or that the product dropped, is not.</summary>
+    /// <summary>
+    /// What a history is given by its name it is given at one step and one instance: the acknowledgement stays on both sides there, and a model that shows none of it at A#2 is found at the first step at
+    /// which the product shows one; and the same excuse given one step or one instance aside excuses nothing, nor does one that no history has bound.
+    /// </summary>
+    [Theory]
+    [InlineData(OlderReport)]
+    [InlineData(LoweredMark)]
+    public async Task What_is_given_by_name_is_given_at_its_step_and_its_instance(string name)
+    {
+        var second = new SiteRef("A", 2);
+        var lost = await Run(name, FixedSeedRuns.ExcusesOf(name), null, Implementation.Model,
+            (site, state) => site == second ? Peers(state, p => p with { AcknowledgedWatermarks = ValueMap<OriginStream, Sequence>.Empty }) : state);
+        Assert.Equal("Replication differs at Replication.Peers", lost.Findings[0].Signature);
+
+        var bound = FixedSeedRuns.ExcusesOf(name).Except(KnownDisagreements.All).ToList();
+        Assert.NotEmpty(bound);
+        Assert.All(bound, e => Assert.Equal(second, e.Only!.Value.Site));
+        foreach (var moved in new Func<KnownDisagreement, KnownDisagreement>[]
+        {
+            e => e.At(e.Only!.Value.Step - 1, "A", 2), e => e.At(e.Only!.Value.Step, "A", 1), e => KnownDisagreements.Named(e.Name)[0],
+        })
+        {
+            var run = await Run(name, [.. KnownDisagreements.All, .. bound.Select(moved)], null);
+            Assert.Equal(bound[0].Only!.Value.Step, run.Findings[0].Step);
+            Assert.All(bound, e => Assert.DoesNotContain(e.Name, run.Excused.Keys));
+        }
+    }
+
+    /// <summary>
+    /// A success that the product shows and the model never had is excused, and an acknowledgement, each by its own allowance and neither by the other's; one that the model shows too, or that the
+    /// product dropped, is not.
+    /// </summary>
     [Fact]
     public void Only_a_report_that_the_model_dropped_is_excused()
     {
-        var pair = KnownDisagreements.ReportOfAnOlderInstanceKept.Pair!;
+        var (pair, acknowledged) = (KnownDisagreements.ReportOfAnOlderInstanceKept.Pair!, KnownDisagreements.AcknowledgementOfAnOlderInstanceKept.Pair!);
         var noAcknowledgement = View.Replace("{siteA/#1=>7}, IsCurrent", "{}, IsCurrent", StringComparison.Ordinal);
         var noSuccess = View.Replace(Heads, NoHeads, StringComparison.Ordinal);
-        var noRules = View.Replace(Rules, "null", StringComparison.Ordinal);
-        foreach (var dropped in new[] { noAcknowledgement, noSuccess, noAcknowledgement.Replace(Heads, NoHeads, StringComparison.Ordinal) })
+        var neither = noAcknowledgement.Replace(Heads, NoHeads, StringComparison.Ordinal);
+        Assert.Equal(4, new[] { View, noAcknowledgement, noSuccess, neither }.Distinct().Count());
+        foreach (var (product, model, success, acknowledgement) in new[]
         {
-            Assert.NotEqual(View, dropped);
-            Assert.True(pair(View, dropped), dropped);
-            Assert.False(pair(dropped, View), "the product dropped it: " + dropped);
+            (View, noSuccess, true, false), (View, noAcknowledgement, false, true), (View, neither, false, false), (View, View, false, false),
+            (noAcknowledgement, neither, true, false), (noSuccess, neither, false, true),
+            (noSuccess, View, false, false), (noAcknowledgement, View, false, false), (neither, View, false, false),
+        })
+        {
+            Assert.Equal((success, acknowledgement), (pair(product, model), acknowledged(product, model)));
         }
 
         // Decision 162 (5): the rule versions last heard stay.
-        Assert.False(pair(View, noRules));
+        var noRules = View.Replace(Rules, "null", StringComparison.Ordinal);
+        Assert.False(pair(View, noRules) || acknowledged(View, noRules));
 
-        // Where the acknowledgement goes the last pull counts no more, so the peer may be current in the product alone (the row of RegisteredAgainTests); not in the model alone, nor where the
+        // Where the acknowledgement goes the last pull counts no more, so the peer may be current in the product alone (the row of RegisteredAgainTests); not in the model, nor where the
         // acknowledgement is the same. A success dropped at a peer that either calls current would be another difference.
         static string Current(string view) => view.Replace("IsCurrent=false", "IsCurrent=true", StringComparison.Ordinal);
-        Assert.True(pair(Current(View), Current(noAcknowledgement)));
-        Assert.True(pair(Current(View), noAcknowledgement));
-        Assert.False(pair(View, Current(noAcknowledgement)));
+        Assert.True(acknowledged(Current(View), noAcknowledgement));
+        Assert.False(acknowledged(Current(View), Current(noAcknowledgement)));
+        Assert.False(acknowledged(View, Current(noAcknowledgement)));
+        Assert.False(acknowledged(Current(View), View));
         Assert.False(pair(Current(View), View));
         Assert.False(pair(Current(View), Current(noSuccess)));
         Assert.False(pair(Current(View), noSuccess));
-        Assert.False(pair(View, View));
         foreach (var (from, to) in new[]
         {
             ("{siteA/#1=>7}, IsCurrent", "{siteA/#1=>6}, IsCurrent"), ("ReportedHeads={siteA/#1=>7}", "ReportedHeads={siteA/#1=>6}"), ("ReportedHeads={siteA/#1=>7}", "ReportedHeads={}"),
@@ -115,7 +151,7 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
         {
             var other = View.Replace(from, to, StringComparison.Ordinal);
             Assert.NotEqual(View, other);
-            Assert.False(pair(View, other), other);
+            Assert.False(pair(View, other) || acknowledged(View, other), other);
         }
     }
 
@@ -186,6 +222,159 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
         var ran = false;
         var after = await RunPurge(KnownDisagreements.All, [13], Implementation.Model, (site, state) => ran ? NotCurrent(site, state) : state, action => ran |= action is RunJob);
         Assert.Equal(15, after.Findings[0].Step);
+    }
+
+    private static PullStep Pull(int id, string puller, string responder) => new(id, puller, responder, "Everything", [], 0, 0L, null, false, null);
+
+    /// <summary>A project at A, settled: each side has pulled from the other.</summary>
+    private static readonly Step[] s_settled = [new CreateProjectStep(1, "A", "p1", "ops"), new SettleStep(2, 20)];
+
+    /// <summary>
+    /// The histories in which a peer is not current for another reason than the pull that counts no more. In each the product is made to show A's peer as current from a pull on.
+    /// </summary>
+    private static readonly Dictionary<string, (int From, Step[] Steps)> s_notCurrentForAnotherReason = new(StringComparer.Ordinal)
+    {
+        // X-3: "nothing from it is buffered". B's clock is an hour ahead, so its label waits at A for skew; the pull that brings it (6) has completed.
+        ["a change that waits"] = (6,
+        [
+            .. s_settled,
+            new SetBuildStep(3, "A", "Rules:2:1"),
+            new ClockChangeStep(4, "B", "Elapse", 3600L, false, 0L),
+            new CreateLabelStep(5, "B", "l5", "waits"),
+            Pull(6, "A", "B"),
+            new CreateLabelStep(7, "A", "l7", "after"),
+            Pull(8, "A", "B"),
+        ]),
+
+        // I-10, X-3 (decision 100): an instance that has gone back treats no peer as current. A is put back behind what B has of it, and the pull (8) shows it: no pull has completed since.
+        ["an instance that has gone back"] = (8,
+        [
+            .. s_settled,
+            new TakeBackupStep(3, "A", "b3"),
+            new CreateLabelStep(4, "A", "l4", "lost"),
+            Pull(5, "B", "A"),
+            new SetBuildStep(6, "A", "Rules:2:1"),
+            new PutBackStep(7, "b3"),
+            Pull(8, "A", "B"),
+            new CreateLabelStep(9, "B", "l9", "after"),
+        ]),
+    };
+
+    public static TheoryData<string, bool> NotCurrentForAnotherReason => new(s_notCurrentForAnotherReason.Keys.SelectMany(k => new[] { (k, true), (k, false) }));
+
+    /// <summary>
+    /// The allowance ends with the next completed pull, and is not given where another rule decides: a product that shows its peer as current where a change waits or where it has gone back is found at
+    /// the step that shows it, as it is without the change of build. The same history without the plant is clean.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotCurrentForAnotherReason))]
+    public async Task A_peer_that_is_not_current_for_another_reason_is_found(string name, bool changesBuild)
+    {
+        var (from, steps) = s_notCurrentForAnotherReason[name];
+        var history = new History(1UL, true, [.. steps.Where(s => changesBuild || s is not SetBuildStep)]);
+        async Task<RunReport> Run(bool planted)
+        {
+            var (pulls, at) = (0, steps.Where(s => s.Id <= from).Count(s => s is PullStep { Puller: "A" }));
+            var run = await Oracle.Run(history, new OracleOptions
+            {
+                MaxFindings = 50,
+                Comparisons = Comparisons.ProductAgainstModel,
+                Plant = (implementation, inner) => !planted || implementation != Implementation.Product ? inner : new PlantedWorld(inner)
+                {
+                    Outcome = (action, result) =>
+                    {
+                        pulls += action is Alexandria.Simulation.Pull { Puller.Name: "A" } ? 1 : 0;
+                        return result;
+                    },
+                    Replication = (site, state) => pulls >= at && site == new SiteRef("A", 1) ? Peers(state, p => p with { IsCurrent = true }) : state,
+                },
+            });
+            output.WriteLine(run.Summary());
+            return run;
+        }
+
+        var clean = await Run(planted: false);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.Null(clean.CrossStopped);
+        Assert.Equal(changesBuild, clean.Excused.ContainsKey(KnownDisagreements.PullUnderAnotherRuleVersionCounted.Name));
+
+        var found = (await Run(planted: true)).Findings[0];
+        Assert.Equal(from, found.Step);
+        Assert.Equal("Replication differs at Replication.Peers", found.Signature);
+        Assert.Contains("IsCurrent=true", Assert.Single(found.Product), StringComparison.Ordinal);
+        Assert.Contains("IsCurrent=false", Assert.Single(found.Model), StringComparison.Ordinal);
+    }
+
+    /// <summary>X-3: an instance that is open isolated treats no peer as current, and neither does one in maintenance, whatever rule version it starts on there: a product that does is found at that start.</summary>
+    [Theory]
+    [InlineData(SiteMode.OpenIsolated)]
+    [InlineData(SiteMode.Maintenance)]
+    public async Task A_peer_shown_as_current_where_no_peer_is_is_found(SiteMode mode)
+    {
+        var (second, started, seen) = (new SiteRef("A", 2), false, new List<SiteMode>());
+        var run = await Oracle.Run(new History(1UL, true,
+        [
+            .. s_settled,
+            new TakeBackupStep(3, "A", "b3"),
+            new RestoreBackupStep(4, "b3", mode == SiteMode.Maintenance, mode == SiteMode.Maintenance, true, false, null),
+            new SetBuildStep(5, "A#2", "Rules:2:1"),
+        ]), new OracleOptions
+        {
+            MaxFindings = 50,
+            Comparisons = Comparisons.ProductAgainstModel,
+            Plant = (implementation, inner) => implementation != Implementation.Product ? inner : new PlantedWorld(inner)
+            {
+                Outcome = (action, result) =>
+                {
+                    started |= action is SetBuild;
+                    return result;
+                },
+                Replication = (site, state) =>
+                {
+                    if (!started || site != second)
+                    {
+                        return state;
+                    }
+
+                    seen.Add(state.Mode);
+                    return Peers(state, p => p with { IsCurrent = true });
+                },
+            },
+        });
+        output.WriteLine(run.Summary());
+        Assert.All(seen, m => Assert.Equal(mode, m));
+        Assert.Equal((5, "Replication differs at Replication.Peers"), (run.Findings[0].Step, run.Findings[0].Signature));
+        Assert.Empty(run.Excused);
+    }
+
+    /// <summary>
+    /// X-3: a pull counts only if the peer's current incarnation answered it. A knows B#2 as B's current instance (5) and starts on rule version 2 (6); the pull that B#1 answers then (7) completes and
+    /// is no pull from the peer, so the last one is still that of B#2, and counts no more in the model. The next pull from B#2 (9) ends it.
+    /// </summary>
+    [Fact]
+    public async Task A_pull_that_an_older_instance_answers_ends_nothing()
+    {
+        var run = await Oracle.Run(new History(1UL, true,
+        [
+            .. s_settled,
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            Pull(5, "A", "B#2"),
+            new LinkStep(10, "A", "B#1", true),
+            new SetBuildStep(6, "A", "Rules:2:1"),
+            Pull(7, "A", "B#1"),
+            new CreateLabelStep(8, "A", "l8", "after"),
+            Pull(9, "A", "B#2"),
+        ]), new OracleOptions { MaxFindings = 50, Comparisons = Comparisons.ProductAgainstModel, Watch = new Dictionary<int, Func<WorldRun, StepResult, Task<string>>> { [7] = Facts.Outcome("A") } });
+        output.WriteLine(run.Summary());
+        foreach (var fact in run.Facts.SelectMany(f => f.Value))
+        {
+            output.WriteLine(fact);
+        }
+
+        Assert.False(run.Failed, run.Summary());
+        Assert.Null(run.CrossStopped);
+        Assert.Equal(3, run.Excused[KnownDisagreements.PullUnderAnotherRuleVersionCounted.Name]);
     }
 
     /// <summary>X-3: what follows from it is no part of the allowance: the product purges where the model does not, and the two are found to differ there. With a pull between, both purge.</summary>

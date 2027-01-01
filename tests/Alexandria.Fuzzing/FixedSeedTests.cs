@@ -6965,7 +6965,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             // Taken out by: decision 122, part B, step 2.
             Ahead = new("K-1, I-7 (C-161): A#2 holds no Site row of B, so the answer of an older instance lowers no mark in the model; and the model drops that report once the row has come")
             {
-                Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept, KnownDisagreements.MarkLoweredWithoutTheRow],
+                Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept.At(17, "A", 2), KnownDisagreements.MarkLoweredWithoutTheRow.At(17, "A", 2)],
             },
             Counters = [Ledger.RetiredWhereNoPeerAnswers, Oracle.RetiredPeerHolderGoneKey],
         },
@@ -7347,7 +7347,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             // Taken out by: decision 122, part B, step 2.
             Ahead = new("K-1 (decision 122 (2)): A#2 kept the answer of B#1, and the row that came with it shows B#1 to be an older instance: the model drops that report")
             {
-                Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept],
+                Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept.At(75, "A", 2)],
             },
             Counters = [Oracle.Decision57BesideOlderKey],
         },

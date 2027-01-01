@@ -234,9 +234,9 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
         var run = await Oracle.Run(history, new OracleOptions
         {
             MaxFindings = 50,
-            Excuses = ahead ? [.. KnownDisagreements.All, KnownDisagreements.ReportOfAnOlderInstanceKept] : KnownDisagreements.All,
+            Excuses = ahead ? [.. KnownDisagreements.All, .. new[] { 4, 5, 6, 7 }.Select(s => KnownDisagreements.AcknowledgementOfAnOlderInstanceKept.At(s, "A", 1))] : KnownDisagreements.All,
         });
-        Assert.Equal(ahead, run.Excused.ContainsKey(KnownDisagreements.ReportOfAnOlderInstanceKept.Name));
+        Assert.Equal(ahead, run.Excused.ContainsKey(KnownDisagreements.AcknowledgementOfAnOlderInstanceKept.Name));
         output.WriteLine(run.Summary());
         foreach (var asked in run.RegisteredPastPruned)
         {

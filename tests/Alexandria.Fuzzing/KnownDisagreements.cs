@@ -5,6 +5,9 @@ using Alexandria.Simulation;
 
 namespace Alexandria.Fuzzing;
 
+/// <summary>A step of a history and the instance it is looked at, for what is excused there and nowhere else.</summary>
+public readonly record struct Place(int Step, SiteRef? Site);
+
 /// <summary>
 /// One known disagreement between the product and the reference model, excused by name so that the
 /// search can go on past it while the lead rules and the owner of the wrong side fixes it. Each is in
@@ -31,6 +34,15 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
     /// Taken out by: decision 122, part B, step 2.
     /// </summary>
     public bool OnlySinceAnotherRuleVersion { get; init; }
+
+    /// <summary>
+    /// The one step and the one instance at which it excuses; null for one that excuses wherever its shape is met. One that is given to a history by its name stands at no place until the history
+    /// binds it (<see cref="At"/>), and excuses nothing before. Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public Place? Only { get; init; }
+
+    /// <summary>The same, at this step and this instance alone.</summary>
+    public KnownDisagreement At(int step, string site, int instance) => this with { Only = new Place(step, new SiteRef(site, instance)) };
 
     /// <summary>The differing lines left once every excuse has done what it covers, and how many each excused.</summary>
     public static (List<string> Product, List<string> Model, Dictionary<string, int> Excused) Apply(
@@ -309,23 +321,35 @@ public static partial class KnownDisagreements
 
     /// <summary>
     /// Decision 122, part B (K-1, decision 162 (5)): "A report kept from an instance that the row shows to be an older one is dropped". The product keeps it until the row's transaction drops it there
-    /// too. Covers one view of a peer that differs only in the last success with its heads, at a peer current on neither side, in the acknowledgement, or in both, each of which the product shows and
-    /// the model shows as never given; and, where the acknowledgement goes, in that the peer is current in the product alone: "the last pull counts no more for X-3, whoever answered it". The rule
-    /// versions stay on both sides. Given to a history by its name.
+    /// too. Covers one view of a peer, current on neither side, that differs only in the last success with its heads, which the product shows and the model shows as never given. The acknowledgement
+    /// and the rule versions are the same on both sides. Given to a history by its name, at a step and an instance.
     /// Taken out by: decision 122, part B, step 2.
     /// </summary>
     public static KnownDisagreement ReportOfAnOlderInstanceKept { get; } = new("D122B-report-of-an-older-instance-kept", _ => null, _ => null)
     {
-        Pair = OnlyAReportDropped,
+        Only = default(Place),
+        Pair = OnlyASuccessDropped,
+    };
+
+    /// <summary>
+    /// The same sentence for the acknowledgement: "the last pull counts no more for X-3, whoever answered it". Covers one view of a peer whose acknowledgement the product shows and the model shows as
+    /// never given, and which is current in the product alone or on neither side; every other member is the same. Given to a history by its name, at a step and an instance.
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public static KnownDisagreement AcknowledgementOfAnOlderInstanceKept { get; } = new("D122B-acknowledgement-of-an-older-instance-kept", _ => null, _ => null)
+    {
+        Only = default(Place),
+        Pair = OnlyAnAcknowledgementDropped,
     };
 
     /// <summary>
     /// Decision 122, part B (C-161, I-7, K-1): a site without its peer's <c>Site</c> row lowers no mark, whichever instance answers. The product lowers it on an older instance's answer. Covers a
-    /// mark that both sides show of one stream, lower in the product. Given to a history by its name.
+    /// mark that both sides show of one stream, lower in the product. Given to a history by its name, at a step and an instance.
     /// Taken out by: decision 122, part B, step 2.
     /// </summary>
     public static KnownDisagreement MarkLoweredWithoutTheRow { get; } = new("D122B-mark-lowered-without-the-row", _ => null, _ => null)
     {
+        Only = default(Place),
         Pair = (product, model) => Mark().Match(product) is { Success: true } p && Mark().Match(model) is { Success: true } m
             && p.Groups["stream"].Value == m.Groups["stream"].Value
             && long.Parse(p.Groups["mark"].Value, CultureInfo.InvariantCulture) < long.Parse(m.Groups["mark"].Value, CultureInfo.InvariantCulture),
@@ -333,8 +357,8 @@ public static partial class KnownDisagreements
 
     /// <summary>
     /// Decision 163 (X-3, P-9): "from a start on a build of another rule version than the site's stored projections were computed under, later or earlier, the last pull from each peer counts no more".
-    /// The product goes on counting it. Covers one view of a peer that the product shows as current and the model does not, every other member the same, at an instance that has run another rule version
-    /// since its last pull. It stands for every run, since any history that changes a site's rule version shows it. A purge that follows from it is another difference, and is found.
+    /// The product goes on counting it. Covers one view of a peer that the product shows as current and the model does not, every other member the same, from an instance's start on another rule version
+    /// to its next completed pull from that peer, and not while the instance has gone back, is in maintenance or is open isolated, where it treats no peer as current for that reason. It stands for every run, since any history that changes a site's rule version shows it. A purge that follows from it is another difference, and is found.
     /// Taken out by: decision 122, part B, step 2.
     /// </summary>
     public static KnownDisagreement PullUnderAnotherRuleVersionCounted { get; } = new("D122B-pull-under-another-rule-version-counted", _ => null, _ => null)
@@ -342,26 +366,24 @@ public static partial class KnownDisagreements
         OnlySinceAnotherRuleVersion = true,
         Pair = (product, model) => PeerViewParts().Match(product) is { Success: true } p && PeerViewParts().Match(model) is { Success: true } m
             && OnlyCurrentInTheProduct(p, m)
-            && new[] { "acknowledged", "success", "peer", "heads", "rules", "status" }.All(part => p.Groups[part].Value == m.Groups[part].Value),
+            && Same(p, m, "acknowledged", "success", "peer", "heads", "rules", "status"),
     };
 
     private static bool OnlyCurrentInTheProduct(Match product, Match model) => product.Groups["current"].Value == "true" && model.Groups["current"].Value == "false";
 
-    private static bool OnlyAReportDropped(string product, string model)
-    {
-        var (p, m) = (PeerViewParts().Match(product), PeerViewParts().Match(model));
-        if (!p.Success || !m.Success)
-        {
-            return false;
-        }
+    private static bool Same(Match product, Match model, params string[] parts) => parts.All(part => product.Groups[part].Value == model.Groups[part].Value);
 
-        bool Same(string part) => p.Groups[part].Value == m.Groups[part].Value;
-        bool Dropped(string part, string never) => p.Groups[part].Value != never && m.Groups[part].Value == never;
-        return product != model && Same("peer") && Same("status") && Same("rules")
-            && (Same("acknowledged") || Dropped("acknowledged", "{}"))
-            && (Same("current") || (Dropped("acknowledged", "{}") && OnlyCurrentInTheProduct(p, m)))
-            && ((Same("success") && Same("heads")) || (m.Groups["current"].Value == "false" && Dropped("success", "null") && m.Groups["heads"].Value == "{}"));
-    }
+    private static bool Dropped(Match product, Match model, string part, string never) => product.Groups[part].Value != never && model.Groups[part].Value == never;
+
+    private static bool OnlyASuccessDropped(string product, string model) =>
+        PeerViewParts().Match(product) is { Success: true } p && PeerViewParts().Match(model) is { Success: true } m
+            && Same(p, m, "acknowledged", "current", "peer", "rules", "status")
+            && m.Groups["current"].Value == "false" && Dropped(p, m, "success", "null") && m.Groups["heads"].Value == "{}";
+
+    private static bool OnlyAnAcknowledgementDropped(string product, string model) =>
+        PeerViewParts().Match(product) is { Success: true } p && PeerViewParts().Match(model) is { Success: true } m
+            && Same(p, m, "success", "peer", "heads", "rules", "status")
+            && m.Groups["current"].Value == "false" && Dropped(p, m, "acknowledged", "{}");
 
     [GeneratedRegex(@"^Replication\.Peers\[\] = PeerView\{AcknowledgedWatermarks=(?<acknowledged>\{[^}]*\}), IsCurrent=(?<current>\w+), LastSuccessAt=(?<success>[^,]*), Peer=(?<peer>[^,]*), ReportedHeads=(?<heads>\{[^}]*\}), ReportedRules=(?<rules>null|RuleVersions\{.*\}), Status=(?<status>\w+)\}$")]
     private static partial Regex PeerViewParts();
