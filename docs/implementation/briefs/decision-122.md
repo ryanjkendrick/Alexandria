@@ -100,6 +100,7 @@ until it first pulls from it, so most cases without the row need no other world.
 | C-200 | a restore with rejoin, and an enabling, whose rows hold the peer deregistered and a change waiting for what that peer holds: open at once, the change reported; applied after a registration again | contract, by reading: the peer creates a project, is backed up and restored, and writes a page in that project under its new incarnation. The site pulls through the page only, which brings the new stream and not the old one, so the page waits for the project. It deregisters the peer, is backed up, and is restored, once with rejoin and once isolated and then enabled. It registers the peer again and pulls everything | B |
 | Row 150 (2) | see above | **not through the contract:** both completions have asked before either is answered, and the contract cannot have a third action done between two others. Tests on the model's own host and on the product's | B |
 | Row 162 (2), (4) | a refusal recorded while a pull that will bring the row is under way, once with the same fence standing from before; an older instance's answer that finds a mark standing, and one of an instance not known so | **not through the contract**, for the same reason as row 150 (2): tests on each side's own host | B |
+| Row 162 (5), the rule versions | the current instance, on another rule version, answers a handshake; then an older one on the site's own sends a request; then the row comes. Retention purges nothing of a delete in the current stream, held past the minimum age, until the current one has answered again and runs the site's version | each side's own host: no second rule version exists for the contract (the rules, under Cases). The part that needs none, that no pull counts once the row has come, perhaps through the contract, by reading, with the row held for skew and the override as in C-160 | B |
 | Row 162 (1), (3), (5) | the alert of a refusal as not registered ends at a refusal of another kind without the row; the alert for what a site lacks, at an instance that stops; each item that goes and each that stays | contract, by reading, as far as it shows the item; otherwise each side's own host | B |
 | Part 5 of row 122 | the commit is on disk before the answer | no test shows a power cut. The settings are read back, by P1A-1's tests | closed |
 
@@ -220,14 +221,21 @@ Part B:
   That answer counts as of its handshake (row 162 (2)). A refusal recorded since, by another exchange or call,
   stands, and under its fence the transaction does not register the peer. The same refusal met a second time is
   recorded since as well, though the state shows no difference, so comparing the fence before and after does not
-  tell. A pull does not outlive its process, so the order may be kept in memory. Where the transaction
-  registers the peer, it moves the answer kept in the field below to the new row, and does not write its own
-  exchange's over it where that one is the earlier.
+  tell. A pull does not outlive its process, so the order may be kept in memory, as long as every pull,
+  completion and enabling runs in the service that does the replication. For the enabling no document says so
+  yet: that is owed by the package of the hosts, or else a stored order is.
+- Where another report was kept since that handshake, whoever gave it, the transaction writes nothing of the
+  answer: not its pull, its heads or its versions. Where the transaction registers the peer, it moves the
+  answer kept in the field below to the new row. If each handshake writes what it was answered there, the
+  field always holds the latest and can simply be moved.
 - A refusal by the peer is not such an answer: as deregistered or for a rule version, it ends the alert of a
   refusal as not registered without the row too (row 162 (1)).
 - What is dropped of a kept report when the row shows its sender to be an older instance is listed in K-1, item
   by item (row 162 (5)). Of its word on pruning, only that on the stream it writes under is kept. The rule
-  versions last heard stand, whoever gave them: nothing names the giver, and no field is owed for it.
+  versions last heard stand, whoever gave them: nothing names the giver, and no field is owed for it. But
+  where the last acknowledgement kept is not the current incarnation's after the merge, or names no giver, the
+  record of the last pull is cleared, whoever answered it. Otherwise X-3 reads one instance's versions beside
+  another's pull, and a purge can follow.
 - The last answer of a peer that is not registered is kept in the field above, and the alert of pruned
   history is judged from it. Registering the peer moves it to the peer's row. The same field holds, beside that
   answer and by incarnation, from where each older instance serves the stream it writes under, which the next
