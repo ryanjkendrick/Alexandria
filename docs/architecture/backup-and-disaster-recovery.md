@@ -344,11 +344,13 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    goes on and waits for the peer's current instance, and the tool says that it waits for that one.
    Where that one is lost for good, step 5 says what to do.
 
-   Before this check comes another (rule I-10): whether the peer holds other changes than the
-   loaded rows do. The restore compares the identifiers the peer gives with its log rows, and where
-   the backup's log was pruned to exactly the sequence compared, with the identifier kept at the log
-   start. A restore that finds another change there stops, and the remedy is a backup from before
-   the site went back, or a seed.
+   Before this check comes another (rule I-10): whether the peer holds other changes than the loaded
+   rows do. At the adoption of a restore that rejoins, both are made on the answer to the call of
+   step 2 and before the clock guard judges the adoption: a restore that either stops reports that
+   stop, and not that its time is uncorroborated. The restore compares the identifiers the peer
+   gives with its log rows, and where the backup's log was pruned to exactly the sequence compared,
+   with the identifier kept at the log start. A restore that finds another change there stops, and
+   the remedy is a backup from before the site went back, or a seed.
 4. **Replay all required origin streams with dependency handling.** The peer holds this site's own
    changes from retired incarnations up to their fences, as well as its own changes. All streams are
    pulled from the snapshot's cursors with the normal protocol, including received-cursor
