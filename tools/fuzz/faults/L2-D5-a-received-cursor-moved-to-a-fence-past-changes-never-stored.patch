@@ -19,10 +19,9 @@ index ae8202e..3baa1b8 100644
  
          await context.Data.Flush(context.CancellationToken);
 diff --git a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
-index ace2bae..8f9e449 100644
 --- a/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
 +++ b/tests/Alexandria.Simulation/Reference/SiteLogic.Exchange.cs
-@@ -226,6 +226,10 @@ internal sealed partial class SiteLogic
+@@ -305,6 +305,10 @@
              var received = Received(entry.Stream);
              var merged = new Sequence(Math.Max(fence.Value, received.Value));
              Store.Retired[entry.Incarnation] = Store.Retired.TryGetValue(entry.Incarnation, out var held) && held.Fence >= merged ? held : (entry.Site, merged);
@@ -32,4 +31,4 @@ index ace2bae..8f9e449 100644
 +            }
          }
  
-         foreach (var site in incoming.Where(e => e.IsCurrent).Select(e => e.Site).Distinct().ToList())
+         // Decision 160: a side "that knows no current incarnation of a site sends the retired ones alone", and what it retires is no candidate here either: every site the report speaks of is judged.

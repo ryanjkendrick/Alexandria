@@ -5672,6 +5672,46 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SettleStep(8, 20),
             new ConvergeStep(9),
         ])),
+        // G-7 (decision 158, (b) and (c)): "An entry names a source and a space and no generation: it asks for the vectors, in that space, of the generation that is the source's lexically active
+        // one (P-8) when they are published." B's pass queues A's source while n8 is active; n11 becomes active. B's own vectors of n8 take nothing off, and those of n11 take the entry off.
+        ("g7-vectors-of-the-generation-before-leave-the-source-due", new History(12232UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreateChunkingConfigurationStep(2, "A", "k2", 0),
+            new CreateEmbeddingSpaceStep(3, "A", "s3", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(4, "A", "f4", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s3"),
+            new SettleStep(5, 20),
+            new SetEmbeddingRoleStep(6, "B", "s3", "f4", EmbeddingSpaceRole.Active),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "two generations"),
+            new PublishGenerationStep(8, "A", "n8", "r7", "g7", 1, 1, "k2", ["chunk one", "chunk two"]),
+            new SettleStep(9, 20),
+            new RunJobStep(10, "B", SiteJob.EmbeddingReconciler),
+            new PublishGenerationStep(11, "A", "n11", "r7", "g7", 2, 1, "k2", ["chunk one", "chunk three"]),
+            new SettleStep(12, 20),
+            new PublishEmbeddingsStep(13, "B", "r7", "g7", "n8", "s3", false, 0),
+            new PublishEmbeddingsStep(14, "B", "r7", "g7", "n11", "s3", false, 1),
+            new ConvergeStep(15),
+        ])),
+        // G-7 (decision 158, (a)): the second of two generations is active already when B's pass queues the source. B's own vectors of the first take nothing off, and the next pass, which decides
+        // anew, queues the source again.
+        ("g7-vectors-of-the-first-of-two-generations-leave-the-source-due", new History(12233UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreateChunkingConfigurationStep(2, "A", "k2", 0),
+            new CreateEmbeddingSpaceStep(3, "A", "s3", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(4, "A", "f4", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s3"),
+            new SettleStep(5, 20),
+            new SetEmbeddingRoleStep(6, "B", "s3", "f4", EmbeddingSpaceRole.Active),
+            new CreatePageStep(7, "A", "g7", "r7", "p1", null, "two generations"),
+            new PublishGenerationStep(8, "A", "n8", "r7", "g7", 1, 1, "k2", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(9, "A", "n9", "r7", "g7", 2, 1, "k2", ["chunk one", "chunk three"]),
+            new SettleStep(10, 20),
+            new RunJobStep(11, "B", SiteJob.EmbeddingReconciler),
+            new PublishEmbeddingsStep(12, "B", "r7", "g7", "n8", "s3", false, 0),
+            new RunJobStep(13, "B", SiteJob.EmbeddingReconciler),
+            new PublishEmbeddingsStep(14, "B", "r7", "g7", "n9", "s3", false, 1),
+            new ConvergeStep(15),
+        ])),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -7621,6 +7661,28 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                     "job ChangeLogPruning: 0 purged, 5 pruned, 0 collected, 0 vectors removed, 0 queued; log start of A at 8 naming that of A, of B at 3 naming that of A"),
                 (8, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B")),
                     "A Open, B Open; alerts ChangeRejected naming A")],
+        },
+        ["g7-vectors-of-the-generation-before-leave-the-source-due"] = new(15, 0)
+        {
+            Counters = [Oracle.OtherGenerationWhileDueKey],
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
+                    "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued; 1 due"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
+                    "committed: EmbeddingSet PublishEmbeddings listing 2; 1 due"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
+                    "committed: EmbeddingSet PublishEmbeddings listing 2; nothing due")],
+        },
+        ["g7-vectors-of-the-first-of-two-generations-leave-the-source-due"] = new(15, 0)
+        {
+            Counters = [Oracle.OtherGenerationWhileDueKey],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
+                    "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued; 1 due"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
+                    "committed: EmbeddingSet PublishEmbeddings listing 2; 1 due"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
+                    "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued; 1 due"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
+                    "committed: EmbeddingSet PublishEmbeddings listing 2; nothing due")],
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
         {

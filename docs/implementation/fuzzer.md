@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 303 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 305 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 303 fixed histories first without any fault (they must find nothing), then each of the 216 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 305 fixed histories first without any fault (they must find nothing), then each of the 217 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -325,7 +325,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 241 patches, and `faults.txt` lists the 216 run (nine for decisions 129 to 131 joined last, under "The model ahead of the product, and the product caught up"; the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, and seven for going back and registering again, I17 to I20 and K7 to K9, with I21 kept and not run, under "P1A-0", and two after decision 97, I22 and I23, under "P1A-0, after decision 97"; the later ones under the P1A-0 sections that follow, K11 to K13 under "P1A-0, after decisions 101 and 102", K14 under "P1A-0, the open seeds of the hosted surveys", and D104a, D104c and D104d, with D104b kept and not run, under "P1A-0, decision 104", and D106a to D106g under "Decision 106, part two"): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 242 patches, and `faults.txt` lists the 217 run (nine for decisions 129 to 131 joined last, under "The model ahead of the product, and the product caught up"; the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85; three in P1A-0 for the ledger, L1 to L3, and seven for going back and registering again, I17 to I20 and K7 to K9, with I21 kept and not run, under "P1A-0", and two after decision 97, I22 and I23, under "P1A-0, after decision 97"; the later ones under the P1A-0 sections that follow, K11 to K13 under "P1A-0, after decisions 101 and 102", K14 under "P1A-0, the open seeds of the hosted surveys", and D104a, D104c and D104d, with D104b kept and not run, under "P1A-0, decision 104", and D106a to D106g under "Decision 106, part two"): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -2552,6 +2552,45 @@ of the 36 long seeds has both in one pull.
 
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
+
+## Decision 158: what an entry of the queue asks for
+
+G-7 says since decision 158 that an entry of the queue for local embedding asks for the vectors of the generation that is its source's lexically active one when they are published. The product took the entry off at any vectors of the source; the model read the generation already. The contract shows the queue (`DerivedDataState.DueForLocalEmbedding`), so a history can hold the sentence. Two do, written from
+the rule, the decision and the model before `src` was opened.
+
+| History | The decision's letters | The facts |
+|---|---|---|
+| `g7-vectors-of-the-generation-before-leave-the-source-due` (12232, 15 steps) | (b), (c) | step 10: one source queued; step 13, B's own vectors of the generation that was active at the pass: 1 due; step 14, those of the one active now: nothing due |
+| `g7-vectors-of-the-first-of-two-generations-leave-the-source-due` (12233, 15) | (a) | step 11: one source queued, the second generation active already; step 12, vectors of the first: 1 due; step 13, the next pass: 1 due; step 14, vectors of the second: nothing due |
+
+The counter `G-7 own vectors of a generation not lexically active, the source due` counts such a publication by what stood before it, whatever became of the entry. Its floor is 2. That the entry of another space of the same source stays, which the decision says of each letter, has no history here: both have one space.
+
+**With the same wrong reading in product and model** nothing differs, and the facts alone hold the rule: step 13 of the first history and step 12 of the second give `nothing due` on both sides where `1 due` is wanted. Every other fact stays as it is, step 13 of the second too, since the pass queues the source again.
+
+**The queue is compared at each publication of vectors now.** The oracle compared what a site has derived at the convergence point and at the last step alone. Over the whole fixed set it did not find the fault below: in both histories the last publication takes the entry off in either reading, and the end is the same. So the two sides' queues are compared
+at the publishing site after every such step (`Oracle`, "Derived.DueForLocalEmbedding"). That was added once `src` was open; it says nothing of which side is right. A difference in the queue that a raced publication makes, or anything but a publication, is still seen at the end alone.
+
+**G22-G7 is the reading the product had.** It is found by the first of the two histories, at step 13, by that comparison; alone against the second it is found at step 12.
+
+**Three listed patches no longer applied**, and are made again with the same meaning:
+
+| Patch | Why it no longer applied | Found by |
+|---|---|---|
+| G12-G5 | the product's publication keeps, two lines below the check that the patch takes out, whether the generation is the active one. The patch took out the reading of the active generation with the check; it leaves that reading now | `f153`, as before |
+| G13-G7 | the line that the patch takes out stands under the new condition. The patch takes out both | `m68`, as before |
+| L2-D5 | it changes product and model alike, and its place in the product is as it was. In the model, the line after its place is the head of the loop over the sites, which decision 160 changed. What it adds is the same | the core seed 148, as before |
+
+**Runs**, each fault alone in a scratch copy over its seeds with the comparisons of its line, a budget of 1,800 s and a limit of 2,100 s, on a machine shared with another run:
+
+| Run | Found by | Seconds |
+|---|---|---|
+| G22-G7 | `g7-vectors-of-the-generation-before-leave-the-source-due`, step 13, `[product-model] Derived.DueForLocalEmbedding` | 1,492 |
+| G12-G5 | `f153`, step 123, `[product-model] outcome.Changes` | 432 |
+| G13-G7 | `m68`, step 114, `[product-model] Derived` at `Derived.DueForLocalEmbedding` | 393 |
+| L2-D5 | core seed 148, step 56, `[ledger]` the received cursor passed a committed change the instance never stored | 18 |
+| none, every comparison | nothing: 322 histories clean and compared to the end | 1,382 |
+
+G22-G7 comes late because its history is the last but one of the set.
 
 ## Decision 122, part A, step 3: the seeded faults
 

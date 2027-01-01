@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Derived.cs b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Derived.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+@@ -408,11 +408,7 @@
+ 
+         // G-7 (decision 158): which generation is lexically active was read under this transaction's
+         // exclusion, and an embedding set changes no generation and no configuration.
+-        if (_isLexicallyActive)
+-        {
+-            await writer.Data.RemoveDueEmbedding(source, space, cancellationToken);
+-        }
+-
++        await writer.Data.RemoveDueEmbedding(source, space, cancellationToken);
+         return true;
+     }
+ 
