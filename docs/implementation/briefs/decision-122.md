@@ -38,13 +38,13 @@ things of decision 122:
 | The field `SiteState.LastReportedIncarnationsWithoutPeerRow` | may be null; the last answer of a peer that this site has not registered | the same |
 | The settings of durable commits | `synchronous=FULL` on every SQLite connection; `synchronous_commit` on, as a startup parameter, on every PostgreSQL connection; a check of the server's `fsync` that a program can call at its start | part 5 of the row is closed here. No program calls the check yet. That stays in the hosts' brief and is not owed here |
 
-No other table or field was built for the cases below. **One new field
-is expected in this package, and one changed stored form, both in part B.** The field is that of row 154. The
-changed form is that of `ReplicationPeer.LastReportedIncarnations`: the column stays, and its value holds,
-beside the list, the incarnation that the instance which gave the report writes under (row 165 (2)). The
-comparison of the data model's fields does not see that change. The number of changes is counted when the
-request is judged and is not stored. Whoever finds that a field is missing stops and says so. A database pruned before this change has no
-log start and stays silent until its next pruning; nothing is released, so nothing is migrated.
+No other table or field was built for the cases below. **One new field is expected in this package, and one
+changed stored form, both in part B.** The field is that of row 154. The changed form is that of
+`ReplicationPeer.LastReportedIncarnations`: the column stays, and its value holds, beside the list, the
+incarnation that the instance which gave the report writes under (row 165 (2)). The comparison of the data
+model's fields does not see that change. The number of changes is counted when the request is judged and is
+not stored. Whoever finds that a field is missing stops and says so. A database pruned before this change has
+no log start and stays silent until its next pruning; nothing is released, so nothing is migrated.
 
 Later rows and reviews sent these to this package:
 
@@ -272,10 +272,10 @@ Part B:
   any change below it. The next report replaces it. It is not moved to `OlderInstancesServeFrom` before the
   row shows that instance to be an older one, or no report would replace it (K-4, row 165 (2)).
   The product's field is a list of incarnations and does not name who gave the report, and it is written at an
-  answer and at a request. `WatermarksReportedBy` and `LastSuccessAnsweredBy` do not tell which of the two came
-  last. So the field has to hold the giver, as `UnregisteredPeerReport` does, in the one value and with no new column;
-  the giver is the incarnation it writes under, and not the one it names as current. Dropping what an older instance
-  reported, when the row comes, needs it as well (row 162 (5)).
+  answer and at a request. `WatermarksReportedBy` and `LastSuccessAnsweredBy` do not tell which of the two
+  came last. So the field has to hold the giver, as `UnregisteredPeerReport` does, in the one value and with
+  no new column; the giver is the incarnation it writes under, and not the one it names as current. Dropping
+  what an older instance reported, when the row comes, needs it as well (row 162 (5)).
 - On the answer to the call of a load, a completion, an enabling or a start, the comparison of I-10 comes
   first, then the pruned-history check where one is made there, then the clock and the counter (row 165 (3)).
 - The last answer of a peer that is not registered is kept in the field above, and the alert of pruned
