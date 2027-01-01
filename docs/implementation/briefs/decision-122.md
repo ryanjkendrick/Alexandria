@@ -220,13 +220,18 @@ Part B:
   That answer counts as of its handshake (row 162 (2)). A refusal recorded since, by another exchange or call,
   stands, and under its fence the transaction does not register the peer. The same refusal met a second time is
   recorded since as well, though the state shows no difference, so comparing the fence before and after does not
-  tell. A pull does not outlive its process, so the order may be kept in memory.
+  tell. A pull does not outlive its process, so the order may be kept in memory. Where the transaction
+  registers the peer, it moves the answer kept in the field below to the new row, and does not write its own
+  exchange's over it where that one is the earlier.
 - A refusal by the peer is not such an answer: as deregistered or for a rule version, it ends the alert of a
   refusal as not registered without the row too (row 162 (1)).
 - What is dropped of a kept report when the row shows its sender to be an older instance is listed in K-1, item
-  by item (row 162 (5)). Of its word on pruning, only that on the stream it writes under is kept.
+  by item (row 162 (5)). Of its word on pruning, only that on the stream it writes under is kept. The rule
+  versions last heard stand, whoever gave them: nothing names the giver, and no field is owed for it.
 - The last answer of a peer that is not registered is kept in the field above, and the alert of pruned
-  history is judged from it. Registering the peer moves it to the peer's row.
+  history is judged from it. Registering the peer moves it to the peer's row. The same field holds, beside that
+  answer and by incarnation, from where each older instance serves the stream it writes under, which the next
+  answer does not replace and the registration moves to `OlderInstancesServeFrom` (row 162 (5)).
 - The comparison of I-10 reads every stream of this site that a report names, at each place that compares
   (row 154): of the stream the site writes under, whichever instance reports it, one that the site knows as
   neither current nor older included; of a retired one, from the peer's current incarnation too. Such a stream,
