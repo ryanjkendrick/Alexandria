@@ -301,7 +301,11 @@ public sealed record JobReport(SiteJob Job)
 /// <summary>Where a restore or seed stands, with the instance it produced.</summary>
 public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
 {
-    /// <summary>The incarnation adopted, once adoption is done.</summary>
+    /// <summary>
+    /// The incarnation adopted, once adoption is done. Of an enabling that the pruned-history check refuses, the one that the site
+    /// goes on writing under. Of an instance that has gone back, the one that it wrote under when it stopped, also at a site that was
+    /// never restored and at an instance that was retired before, and none where it had adopted none (I-10, K-2, decision 168).
+    /// </summary>
     public IncarnationId? Incarnation { get; init; }
 
     /// <summary>
@@ -309,8 +313,9 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
     /// learned that its incarnation is retired (I-8), and where the instance has gone back: there it is the refusal that its
     /// writes meet, <see cref="RefusalKind.NotAdopted"/> where it stopped before it adopted an incarnation, and read-only,
     /// <see cref="ReadOnlyReason.GoneBack"/>, otherwise (I-10, decision 165). None where a restore or the load of a seed has
-    /// stopped at pruned history, whether a load, a completion or an enabling reports it: the step says that, and nothing is
-    /// wrong with the command (K-2, decision 165).
+    /// stopped at pruned history, whether a load, a completion or an enabling reports it, and none where the pruned-history check
+    /// refuses an enabling, whose site stays open isolated: the step says that, and nothing is wrong with the command (K-2,
+    /// decisions 165 and 168).
     /// </summary>
     public Refusal? Refusal { get; init; }
 

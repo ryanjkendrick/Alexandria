@@ -147,9 +147,11 @@ public sealed class EnablingElsewhereTests
 
     // I-10: "A report that a load, a completion, an enabling or a start gives of it carries the refusal that its writes meet: as not
     // adopted, and no incarnation, where it stopped before it adopted, and as read-only for that otherwise." B holds "lost" where the
-    // backup holds "since". The open site was never restored, and no rule says what incarnation a report of it names.
-    // Catches: the refusal dropped with the one beside the step of pruned history; one and the same refusal at both.
-    [SubjectTheory(Subjects.RefusalOfOneGoneBackHeld, "I-10", "I-9", "165")]
+    // backup holds "since". The report "names no incarnation where the instance had adopted none, and otherwise the one that the instance
+    // wrote under when it stopped, also at a site that was never restored" (decision 168, point 4).
+    // Catches: the refusal dropped with the one beside the step of pruned history; one and the same refusal at both; the incarnation
+    // given as one that a restore adopted, and so none at the site that was never restored.
+    [SubjectTheory(Subjects.RefusalOfOneGoneBackHeld, "I-10", "I-9", "165", "168")]
     [InlineData(Shown.ByTheLoad)]
     [InlineData(Shown.ByACompletion)]
     [InlineData(Shown.ByAnEnabling)]
@@ -207,15 +209,44 @@ public sealed class EnablingElsewhereTests
         Assert.Equal(
             shown == Shown.ByTheLoad ? (RefusalKind.NotAdopted, null) : (RefusalKind.ReadOnly, ReadOnlyReason.GoneBack),
             (write?.Kind, write?.ReadOnlyReason));
-        IncarnationId? adopted = shown == Shown.ByTheLoad ? null : (await w.Replication(a)).CurrentIncarnation;
+        IncarnationId? wroteUnder = shown == Shown.ByTheLoad ? null : (await w.CurrentStream(a)).Incarnation;
         foreach (var report in reports)
         {
             Assert.Equal(RestoreStep.GoneBack, report.Step);
             Assert.Equal((write?.Kind, write?.ReadOnlyReason), (report.Refusal?.Kind, report.Refusal?.ReadOnlyReason));
-            if (shown != Shown.ByAnExchangeOfAnOpenSite)
-            {
-                Assert.Equal(adopted, report.Incarnation);
-            }
+            Assert.Equal(wroteUnder, report.Incarnation);
+        }
+    }
+
+    // A has given the sequence of "lost" to "since", and A#2 is A's current instance. B, put back to before "lost", tells A that it is
+    // retired and holds nothing that contradicts it. B is then put back to where it held "lost", and contradicts it.
+    // Catches: the site's current incarnation named, which wrote nothing of what has to be carried over by hand.
+    [SubjectFact(Subjects.RefusalOfOneGoneBackHeld, "I-10", "I-8", "168")]
+    public async Task A_report_of_an_instance_that_was_retired_before_it_was_found_gone_back_names_its_own_incarnation()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (earlier, withoutIt) = (await w.TakeBackup(w.A), await w.TakeBackup(w.B));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "lost", "Lost"));
+        await w.Settle();
+        var withIt = await w.TakeBackup(w.B);
+        await w.PutBack(earlier);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "since", "Since"));
+        var own = (await w.CurrentStream(w.A)).Incarnation;
+        await w.PutBack(withoutIt);
+        var beside = await w.Restore(new RestoreBackup(earlier) { Rejoin = true, ReplaceInstance = false });
+        AssertSetup(beside.Step == RestoreStep.Open, $"A#2 to open ({beside.Step})");
+        (await w.Handshake(w.B, beside.Instance)).AssertExchange(ExchangeResult.Completed);
+        await w.Handshake(w.A, w.B);
+        var state = await w.Replication(w.A);
+        AssertSetup((state.Mode, state.ReadOnly) == (SiteMode.Open, ReadOnlyReason.IncarnationRetired), $"A to know that it is retired, and nothing more ({state.Mode}, {state.ReadOnly})");
+        await w.PutBack(withIt);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.GoneBack);
+
+        foreach (var report in new[] { await w.Act(new CompleteRestore(w.A)), await w.Act(new EnableReplication(w.A)) })
+        {
+            Assert.Equal((RestoreStep.GoneBack, own), (report.Step, report.Incarnation));
+            Assert.Equal(ReadOnlyReason.GoneBack, report.Refusal?.ReadOnlyReason);
         }
     }
 
