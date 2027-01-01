@@ -358,7 +358,7 @@ public sealed class StoppedRestoreTests
     }
 
     /// <summary>The backup restored with rejoin, and stopped at pruned history: at its load, or after it adopted, at its first exchange.</summary>
-    private static async Task<SiteRef> StoppedAssertPrunedHistory(SpecWorld w, BackupRef backup, bool adopted)
+    internal static async Task<SiteRef> StoppedAssertPrunedHistory(SpecWorld w, BackupRef backup, bool adopted)
     {
         if (!adopted)
         {

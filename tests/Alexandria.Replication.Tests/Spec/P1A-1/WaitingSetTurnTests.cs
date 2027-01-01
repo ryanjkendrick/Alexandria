@@ -49,6 +49,8 @@ public sealed class WaitingSetTurnTests
         (await w.Disposition(w.B, b.First)).AssertDisposition(ChangeDisposition.Applied, "the first purge");
         (await w.Disposition(w.B, b.Set)).AssertDisposition(ChangeDisposition.Discarded(3), "the set of a space that B has retired, at its turn");
         Assert.NotNull((await w.Replication(w.B)).BufferEntryOf(b.Second));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed); // T-4: a site that is asked judges nothing.
+        Assert.NotNull((await w.Replication(w.B)).BufferEntryOf(b.Second));
 
         (await w.Handshake(w.B, w.A)).FromBufferOf(b.Second).AssertDisposition(ChangeDisposition.Applied, "the second purge, in the next exchange");
         (await w.Replication(w.B)).AssertBufferEmpty();

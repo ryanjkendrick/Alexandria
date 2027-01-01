@@ -180,6 +180,15 @@ internal static class Subjects
     public const string LackedAtAStop = "P1A-1/lacked-at-a-stop";
 
     /// <summary>
+    /// Of decision 164 (1), which has no case: a site judges its buffer when it pulls and is answered, and neither when it is asked
+    /// nor where its pull is refused (T-4).
+    /// </summary>
+    public const string JudgedAtTheSitesOwnPullHeld = "P1A-1/judged-at-the-sites-own-pull-held";
+
+    /// <summary>Of decision 164 (2), which has no case: an enabling at an instance that is not open isolated (K-2).</summary>
+    public const string EnablingElsewhereHeld = "P1A-1/enabling-elsewhere-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>
