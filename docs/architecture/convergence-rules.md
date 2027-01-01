@@ -1902,8 +1902,8 @@ site knows no incarnation of it to be retired, but for the pruned-history check 
 whether its peer is out of reach (I-7): it keeps the report, and counts no acknowledgement from it
 until the row arrives. Nor does it take the answer for one of the peer's current incarnation: until
 it holds that row, no answer lifts the fence of a refusal as deregistered; none ends the alert of a
-refusal as not registered, but for one that shows that the site has gone back (K-4); and none lowers
-a mark (I-7). The transaction that applies the row
+refusal as not registered, but for one that shows that the site has gone back and one that the site
+refuses for a rule version (K-4); and none lowers a mark (I-7). The transaction that applies the row
 merges what was kept (I-5). From then on the answer of the exchange it belongs to is judged as K-4
 judges one at a site that held the row when the exchange began. A mark falls with the next report of
 the peer's current incarnation, which a restore waits for in any case (I-10). If the instance that
