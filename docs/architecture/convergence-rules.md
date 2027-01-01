@@ -1947,13 +1947,13 @@ it still runs; if it is lost, the site is not told of what it had pruned. A site
 judges an answer once what it says of incarnations is merged. What the site does on that judgement
 stands: a newer incarnation that it learns of later changes what it reads from then on, and undoes
 nothing but a mark that the older one gave (I-6). A request that names no reporting incarnation, as
-an older build's does, is credited to none, and nothing it reports is kept, its rule versions no
-more than the rest, unless it is refused for them (P-9). A peer on such a build acknowledges nothing
-and is never current (X-3): pruning and retention wait for its upgrade. Until this site learns of
-the restore it reads the old report: what it prunes then is met by the pruned-history check, and
-what it purges then is the restore inside the freshness window that X-3 accepts. A backup older than
-the minimum age may therefore need history its peer has pruned; it is then refused by the
-pruned-history check and the site is seeded.
+an older build's does, is credited to none and leaves no report: its rule versions are not kept
+either, unless it is refused for them (P-9). What it says of incarnations is merged as what any
+other says (I-5). A peer on such a build acknowledges nothing and is never current (X-3): pruning
+and retention wait for its upgrade. Until this site learns of the restore it reads the old report:
+what it prunes then is met by the pruned-history check, and what it purges then is the restore
+inside the freshness window that X-3 accepts. A backup older than the minimum age may therefore need
+history its peer has pruned; it is then refused by the pruned-history check and the site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is the creation
