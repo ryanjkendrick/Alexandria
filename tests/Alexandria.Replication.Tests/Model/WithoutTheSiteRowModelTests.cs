@@ -658,6 +658,33 @@ public sealed class WithoutTheSiteRowModelTests
         (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
     }
 
+    // And where the word is that of B's current instance, B#2, and B#1, an older one, gives the mark: without the row no instance is known for an older one where a mark is taken. B#2 has pruned what A lacks of
+    // B#1's stream, which lies below that mark; the completion asks nobody and does not stop, since what the site keeps of an earlier report "stops no restore".
+    [RuleFact("I-7", "I-6")]
+    public async Task I7_without_the_row_the_kept_word_of_the_current_instance_stops_no_restore_whose_mark_an_older_one_gave()
+    {
+        var (w, _) = await World();
+        await using var _w = w;
+        var ofB1 = await w.CurrentStream(w.B);
+        var (_, b2) = await CurrentInstance(w);
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
+        await w.Elapse(PastTheAge);
+        await w.RunJob(b2, SiteJob.ChangeLogPruning);
+        var asked = (await w.Act(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Register))).AssertRefused(RefusalKind.Unacknowledged).PrunedChanges;
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = asked });
+        AssertSetup((await w.Replication(b2)).LogStarts.ContainsKey(ofB1), "B#2 to have pruned of B#1's stream");
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.PrunedHistory);
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, b2);
+        var a2 = await Adopted(w, backup, acknowledged: false);
+        AssertSetup((await w.Replication(a2)).HighWaterMark.TryGetValue(ofB1, out var mark) && mark.Value > 0, "B#1 to give a mark for its stream");
+
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(a2))).Step);
+
+        (await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory);
+    }
+
     // Decision 148 (1), at a completion that asks nobody: A had heard from B#2, and then from B#1, that B#1 has pruned its stream. The backup holds both. B#2 answers the load, which takes its mark
     // from it; the completion finds the mark standing. "They show its incarnation retired or another that wins over it": it is B#1's word, and stops nothing.
     [RuleFact("I-7", "I-5")]

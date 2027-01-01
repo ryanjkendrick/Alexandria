@@ -336,6 +336,78 @@ public sealed class WordOfAnOlderInstanceModelTests
         await AssertPrunedHistory(w, w.A, siteB, false);
     }
 
+    // ---- At a restore ---------------------------------------------------------------------------------------------------------------------------------
+
+    // I-7 (decision 168): "What the site keeps of an earlier report, from before its backup or since its load, stops no restore: it raises the alert alone, in maintenance too". The backup holds the word of
+    // B#1, B's current instance, and the row by which A knows B#0 as an older one. B#0 alone answers the load, or nobody: the restore replays, and opens degraded on the acknowledgement. B#1 then shows the
+    // gap itself: "the check is made at every handshake", and stops a restore that still replays; one that has opened "keeps its alert and goes on".
+    [RuleTheory("I-7", "K-1", "I-6")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task I7_the_kept_word_of_the_current_instance_stops_no_restore_that_an_older_one_or_nobody_answers(bool theOlderAnswers, bool acknowledged)
+    {
+        await using var w = await World();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var b1 = await RestoredBeside(w, w.B, await w.TakeBackup(w.B), unreachable: w.A);
+        await w.Heal(w.A, b1);
+        (await w.Pull(w.A, b1)).AssertExchange(ExchangeResult.Completed);
+        await PrunesWhatALacks(w, b1);
+        (await w.Handshake(w.A, b1)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+        var ofA = await w.TakeBackup(w.A);
+        await w.Cut(w.A, b1);
+        if (theOlderAnswers)
+        {
+            await w.Heal(w.A, w.B);
+        }
+
+        var a2 = (await w.Restore(new RestoreBackup(ofA) { Rejoin = true, StopBeforeReplay = true, OpenDegradedIfUnreachable = acknowledged })).Instance;
+        await AssertPrunedHistory(w, a2, siteB, true);
+        if (theOlderAnswers)
+        {
+            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        Assert.Equal(acknowledged ? RestoreStep.OpenDegraded : RestoreStep.Replaying, (await w.Act(new CompleteRestore(a2))).Step);
+        await AssertPrunedHistory(w, a2, siteB, true);
+
+        await w.Heal(a2, b1);
+        (await w.Handshake(a2, b1)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal((acknowledged ? SiteMode.OpenDegraded : SiteMode.Maintenance, acknowledged ? RestoreStep.OpenDegraded : RestoreStep.PrunedHistory),
+            ((await w.Replication(a2)).Mode, (await w.Replication(a2)).RestoreStep));
+        await AssertPrunedHistory(w, a2, siteB, true);
+    }
+
+    // The same where B's current instance, which gave the word, has been put back since to before it pruned: it answers the load, gives the mark and serves everything. A completion that comes before the first
+    // handshake of the replay, and asks nobody, finds its first word still kept, and does not stop; the restore opens at its mark.
+    [RuleFact("I-7", "K-1")]
+    public async Task I7_the_kept_word_of_the_current_instance_stops_no_restore_at_a_completion_that_asks_nobody()
+    {
+        await using var w = await World();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var beforePruning = await PrunesWhatALacks(w, w.B);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        var ofA = await w.TakeBackup(w.A);
+        await w.PutBack(beforePruning);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        var loaded = await w.Restore(new RestoreBackup(ofA) { Rejoin = true, StopBeforeReplay = true });
+        var ofB = await w.CurrentStream(w.B);
+        var state = await w.Replication(loaded.Instance);
+        AssertSetup(loaded.Step == RestoreStep.Adopted && state.HighWaterMark[ofB] > state.Cursors[ofB].Received, $"A#2 to adopt and to lack what lies below its mark ({loaded.Step})");
+        await AssertPrunedHistory(w, loaded.Instance, siteB, true);
+
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(loaded.Instance))).Step);
+
+        (await w.Pull(loaded.Instance, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(loaded.Instance))).Step);
+        await AssertPrunedHistory(w, loaded.Instance, siteB, false);
+    }
+
     // ---- Helpers --------------------------------------------------------------------------------------------------------------------------------------
 
     /// <param name="A2">A restored from a backup that holds B#1's report, which was made while B#1 was B's current instance as far as A knew.</param>
