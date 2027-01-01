@@ -2043,17 +2043,18 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   Whether the instance is open isolated is asked before the call: an enabling at one that is not is
   refused there, as invalid or for where its restore has stopped: it asks the peer nothing, so that
   it meets no refusal, and records and stores nothing. Only one that called from an instance open
-  isolated can find, when the answer comes, that another enabling has taken it out of that. An
-  instance that has adopted no incarnation runs no job and makes no transaction at the interval, so
-  neither stores anything there. What it does commit stores the counter as any transaction does: the
-  load, an attempt at adoption that records why it was refused, an event of the index feed; and so
-  does its service when it stops. A responder that refuses a request as deregistered or as not
-  registered records nothing and stores nothing, wherever in its handling the refusal is found; the
-  puller that is refused records the refusal and stores the counter, unless it has gone back
-  meanwhile (I-10); where it has deregistered the peer meanwhile, it stores the counter and nothing
-  of the refusal (K-4). A refusal by rule version stores it, and records the caller's rule versions
-  (P-9) unless this site knows the caller to be an old instance of the peer: a request from one says
-  nothing of what the peer now runs (K-1), and the versions recorded stay as they were.
+  isolated can find, when the answer comes, that another enabling has taken it out of that: it is
+  refused as invalid then, and records nothing but a refusal as deregistered (K-4). An instance that
+  has adopted no incarnation runs no job and makes no transaction at the interval, so neither stores
+  anything there. What it does commit stores the counter as any transaction does: the load, an
+  attempt at adoption that records why it was refused, an event of the index feed; and so does its
+  service when it stops. A responder that refuses a request as deregistered or as not registered
+  records nothing and stores nothing, wherever in its handling the refusal is found; the puller that
+  is refused records the refusal and stores the counter, unless it has gone back meanwhile (I-10);
+  where it has deregistered the peer meanwhile, it stores the counter and nothing of the refusal
+  (K-4). A refusal by rule version stores it, and records the caller's rule versions (P-9) unless
+  this site knows the caller to be an old instance of the peer: a request from one says nothing of
+  what the peer now runs (K-1), and the versions recorded stay as they were.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
