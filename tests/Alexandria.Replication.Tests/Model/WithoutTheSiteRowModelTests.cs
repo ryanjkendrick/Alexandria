@@ -176,6 +176,35 @@ public sealed class WithoutTheSiteRowModelTests
             state.PeerOf(siteB)?.LastSuccessAt is not null);
     }
 
+    // The row may also be released from the buffer in an exchange (T-4): the handshake that releases it is then the exchange whose answer is judged. B was initialised with its clock five minutes ahead, so
+    // its row waits at A for clock skew, until time has passed and a handshake judges the buffer again.
+    [RuleTheory("K-1", "K-4", "T-4")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K1_the_handshake_that_releases_the_row_from_the_buffer_has_its_own_answer_judged(bool currentAnswers)
+    {
+        var (w, _) = await World(spec => spec with
+        {
+            SecondSiteInitialised = true,
+            Sites = new ValueList<SiteSpec>([spec.Sites[0], spec.Sites[1] with { WallClockOffset = TimeSpan.FromMinutes(5) }]),
+        });
+        await using var _w = w;
+        var siteB = (await w.Replication(w.B)).Site;
+        var b2 = await RefusedAsNotRegisteredByTheCurrentInstance(w);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup(!await HoldsTheRow(w, w.A, siteB) && (await w.Replication(w.A)).Buffer.Any(), "the row of B's site to wait for clock skew");
+        await w.Clock(b2, new ClockStep.JumpWallClock(-s_jump));
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.AdminOf(b2), w.A, PeerAction.Register));
+        await w.Elapse(TimeSpan.FromMinutes(10));
+        Assert.False(await HoldsTheRow(w, w.A, siteB));
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.PeerNotRegistered);
+
+        (await w.Handshake(w.A, currentAnswers ? b2 : w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.True(await HoldsTheRow(w, w.A, siteB));
+        Assert.Equal(!currentAnswers, (await w.Report(w.A)).Alerts.Any(a => a.Kind == AlertKind.PeerNotRegistered && a.IsActive));
+    }
+
     // "The answer of the exchange it belongs to is judged as K-4 judges one at a site that held the row when the exchange began": such a site had taken that answer before the refusal came. B registers A
     // again and answers a handshake; it serves the row, deregisters A, and refuses another pull, all before A has applied the row.
     [RuleFact("K-1", "K-4")]
