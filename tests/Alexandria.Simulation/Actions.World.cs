@@ -619,7 +619,11 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// decision 145). Where it enables an instance that a refusal as deregistered has fenced and adopts nothing afresh, the
 /// exchange that lifts the fence registers the peer, in the transaction that lifts it (K-4, decision 146).
 /// An instance that has gone back, isolated or not, answers an enabling for that,
-/// before any other reason: <see cref="RestoreStep.GoneBack"/> with the refusal its writes meet. An
+/// before any other reason: <see cref="RestoreStep.GoneBack"/> with the refusal its writes meet. One whose restore or seed load
+/// has stopped at pruned history, and which is not open isolated, answers as a completion there does:
+/// <see cref="RestoreStep.PrunedHistory"/>, with the incarnation where one was adopted and no refusal. At any other that is not
+/// open isolated the enabling is refused as invalid. In all three it asks the peer nothing, and records and stores nothing
+/// (K-2, decisions 164 and 165). An
 /// enabling that finds it of the loaded rows stops the instance, and reports and shows the same
 /// step, as a restore that rejoins does (I-10, decision 97). It opens as a restore that rejoins does,
 /// only after the peer's current incarnation has reported to it (I-10, decision 98), but never degraded: an

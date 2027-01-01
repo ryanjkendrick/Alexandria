@@ -304,7 +304,14 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
     /// <summary>The incarnation adopted, once adoption is done.</summary>
     public IncarnationId? Incarnation { get; init; }
 
-    /// <summary>A refusal, when the state machine stopped (pruned history, or the command refused).</summary>
+    /// <summary>
+    /// Given where the command was refused, where an adoption was refused and the instance waits with it, where the instance
+    /// learned that its incarnation is retired (I-8), and where the instance has gone back: there it is the refusal that its
+    /// writes meet, <see cref="RefusalKind.NotAdopted"/> where it stopped before it adopted an incarnation, and read-only,
+    /// <see cref="ReadOnlyReason.GoneBack"/>, otherwise (I-10, decision 165). None where a restore or the load of a seed has
+    /// stopped at pruned history, whether a load, a completion or an enabling reports it: the step says that, and nothing is
+    /// wrong with the command (K-2, decision 165).
+    /// </summary>
     public Refusal? Refusal { get; init; }
 
     /// <summary>

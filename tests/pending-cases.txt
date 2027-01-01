@@ -128,6 +128,13 @@ P1A-1/loaded-under-another-rule-version 1A
 P1A-1/kept-of-an-older-instance 1A
 P1A-1/lacked-at-a-stop 1A
 #
+# Decision 165 (Spec/P1A-1: EnablingElsewhereTests and RegisteredAgainWithoutTheRowTests). The first subject waits for the refusal beside the step of pruned history to go, the
+# second, which is the last sentence of C-163, for what a registration again keeps without the row. C-163 is not listed, since a line
+# for it would skip what it holds. The product's step of part B takes both out. The subjects P1A-1/refusal-of-one-gone-back-held,
+# P1A-1/registered-again-without-the-row-held and P1A-1/order-of-an-adoption-held pass, and are not listed.
+P1A-1/enabling-where-stopped 1A
+P1A-1/registered-again-without-the-row 1A
+#
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

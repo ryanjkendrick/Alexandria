@@ -198,6 +198,27 @@ internal static class Subjects
     public const string EnablingElsewhereHeld = "P1A-1/enabling-elsewhere-held";
 
     /// <summary>
+    /// Of decision 165 (1), which has no case: what an enabling reports where the restore or the seed load has stopped at pruned
+    /// history and is not open isolated (K-2).
+    /// </summary>
+    public const string EnablingWhereStopped = "P1A-1/enabling-where-stopped";
+
+    /// <summary>Of decision 165 (1), which has no case: the refusal in a report of an instance that has gone back (I-10).</summary>
+    public const string RefusalOfOneGoneBackHeld = "P1A-1/refusal-of-one-gone-back-held";
+
+    /// <summary>
+    /// The last sentence of C-163 (decision 165 (2)): a registration again at a site without the row of its peer's site. It is not
+    /// under the case, whose other tests pass and would be skipped with it.
+    /// </summary>
+    public const string RegisteredAgainWithoutTheRow = "P1A-1/registered-again-without-the-row";
+
+    /// <summary>As <see cref="RegisteredAgainWithoutTheRow"/>, for what goes of the report.</summary>
+    public const string RegisteredAgainWithoutTheRowHeld = "P1A-1/registered-again-without-the-row-held";
+
+    /// <summary>Of decision 165 (3), which has no case: gone back, then pruned history, then the clock and the counter (I-10, T-5).</summary>
+    public const string OrderOfAnAdoptionHeld = "P1A-1/order-of-an-adoption-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>

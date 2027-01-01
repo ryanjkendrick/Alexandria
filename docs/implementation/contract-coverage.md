@@ -1774,6 +1774,8 @@ current w = TwoSites; settle; ConfigurePeer(B, A, Deregister); CreateProject(B);
 older   the history of C-142: the alert rests on the word of an older instance of B
         A deregisters B -> none; A registers B -> active at once; the row holds no report
 ```
+The last sentence of the case, on a site that holds no row of B's site, has the subject
+`P1A-1/registered-again-without-the-row` until both sides have it (decision 165 (2)), and is below with decision 165.
 
 ### C-164 An older instance's word after a registration again (I-10, K-4)
 ```
@@ -1951,8 +1953,8 @@ lacks   the same where A received x2 after x; or Restore(bk) with nothing put ba
         either asks: OwnChangesLacked (A, the stream, x2 or x), nothing held there
         seed A from B#3; settle: no alert; fresh-ok
 later   PutBack(bk); y; cut A|B#2; Restore(TakeBackup(B#2)) reaches nobody: {Rejoin, stop}; isolated; or {Rejoin} on a machine 5 min
-        ahead that nothing corroborates, which adopts nothing. heal; CompleteRestore; EnableReplication; or the clock
-        put right, stop and start: GoneBack
+        ahead that nothing corroborates, which adopts nothing. heal; CompleteRestore; EnableReplication {stop}, so
+        that no handshake of its replay compares in its place; or the clock put right, stop and start: GoneBack
 two     lacks; bk3 = TakeBackup(B#3); z = CreateProject(B#3); pull A<-B#3; B#4 = Restore(bk3){Rejoin} -> Open: two OwnChangesLacked, at
         x and at z; B#4 deregisters A: none; registers it: none; either asks: both
 seed    B#2 = Restore(TakeBackup(B)){Rejoin}; x = CreateProject(B#2); pull A<-B#2 Through(x), no row; s = ExportSeed(A)
@@ -2055,12 +2057,50 @@ enable  A is open, open degraded, replaying, or stopped at pruned history at its
         A, open, has gone back and nobody has told it: EnableReplication(A) -> Invalid; A goes on writing; hs: GoneBack
 ```
 
+### Decision 165, which has no case but the last sentence of C-163
+The subjects `P1A-1/enabling-where-stopped` and `P1A-1/registered-again-without-the-row`, which are pending, and
+`P1A-1/refusal-of-one-gone-back-held`, `P1A-1/registered-again-without-the-row-held` and
+`P1A-1/order-of-an-adoption-held`.
+```
+stopped a restore at its load, a restore after it adopted, a seed load after it adopted, each at pruned history:
+        EnableReplication == CompleteRestore == (PrunedHistory, the incarnation where adopted, no refusal), twice
+back    A has gone back, found by a load; by a completion; by an enabling; by an exchange of the open site. The
+        report of that, and of each completion and enabling after it: (GoneBack, no incarnation, NotAdopted) where
+        the load found it, (GoneBack, the incarnation, ReadOnly GoneBack) otherwise, which is what a write meets
+again   w = TwoSites; B deregisters A, which has received nothing and hears nothing of it; prune B; B registers A with
+        the number; either asks (hs): PrunedHistory naming B, no row
+        A deregisters B -> none; A registers B -> active at once, no report held; either asks x2: active
+other   the same; B#2 = Restore(a backup of before all that) beside B, degraded; either asks: none; pull A<-B#2
+        brings the row: none
+stream  B deregisters A; prune B; B#2 = Restore(TakeBackup(B)){Rejoin}, which registers A: B#2 reports last and has
+        pruned a stream that it does not write under. A deregisters, registers it: none; either asks: active
+row     the skewed world of C-160: the row waits at A; B prunes what A lacks and asks; again; AcceptSkew(A, B)
+        brings the row: active, no report held; pull A<-B: active
+        the same with B#2, restored beside B before that and heard of by A, as the current one: pull A<-B#2: active
+order   A's clock is out. The call of a load; of a completion, or a start, after a load whose adoption the clock
+        refused; of a completion, or an enabling {stop}, that has to adopt afresh, A#3 having adopted since
+        x neither: refused for the clock; gone back: GoneBack; B has pruned what A lacks: PrunedHistory; both:
+        GoneBack, and no alert of pruned history
+counter A applies a copy of its own delete with MaximalCounter, and no time passes: the same four, at a load and at a
+        completion after a load that the exhausted counter refused
+```
+After the start, B is cut off and a completion reports where the start has left the instance: a start gives no report.
+
 ### What of part B the contract does not show
 
 - **Of decision 164 (2)**, that an enabling at a site that is not open isolated asks its peer nothing. The peer
   records nothing of an incarnation call, and `PeerCall` is null where the host does not say, so a call whose
   answer is dropped looks like no call. Shown instead: nothing is recorded or stored of an answer that an enabling
   would act on. The model counts the calls on its own host.
+- **Of decision 165 (1)**, the second of two enablings side by side, which finds after its call that the other has taken the
+  site out of open isolated: a `Race` has no order. Each side holds it on its own host. And the report of a start: the
+  contract gives none, so that what a start found is read from the instance, and from a completion after it.
+- **Of decision 165 (2)**, where the entry that is kept is stored, and that it names its giver: no view shows either. What it
+  acknowledges, nothing, is read from the view of the peer. That what is kept goes once another instance has brought what was
+  pruned is not shown either: the exchange that brings it is a report that replaces it.
+- **Of decision 165 (3)**, that nothing is compared where nobody answers: what is shown is that the clock or the counter alone
+  then decides. The counter is exhausted at a load and a completion only: the two that have to adopt afresh, and the start,
+  have the clock out.
 - **Decision 162 (2)**, a refusal recorded, or another exchange answered, between the handshake of a pull and
   the batch that brings the row, and **(4)**, an older instance's answer to a completion's call that finds a mark
   standing where another instance has answered meanwhile. Each needs two calls under way in a given order. A
