@@ -4518,8 +4518,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new AcceptSkewStep(18, "B", "A"),
             new ConvergeStep(19),
         ])),
-        // K-4 (decision 146 (5)): A is restored from before it registered B, which has deregistered it, and opens degraded, fenced, with B to register. B registers it again, and one handshake lifts the
-        // fence and registers B (9).
+        // K-4, K-1 (decisions 122 (2) and 146 (5)): A is restored from before it registered B, which has deregistered it, and opens degraded, fenced, with B to register. It holds no Site row of B, so once B
+        // has registered it again a handshake credits nobody: the fence stands and B is not registered (9). The pull that brings the row lifts the fence and registers B in the transaction that applies it (10).
         ("d146-a-peer-registered-in-the-exchange-that-lifts-the-fence", new History(8160UL, false,
         [
             new CreateProjectStep(1, "A", "p1", "ops"),
@@ -6685,7 +6685,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["d146-a-peer-registered-in-the-exchange-that-lifts-the-fence"] = new(11, 0)
         {
             Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, read-only DeregisteredByPeer, B Open; no peer"),
-                (9, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, B Open; peers B Enabled")],
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, read-only DeregisteredByPeer, B Open; no peer"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, B Open; peers B Enabled")],
         },
         ["d147-a-pull-completed-at-the-stop-with-changes-left-behind"] = new(15, 0)
         {
