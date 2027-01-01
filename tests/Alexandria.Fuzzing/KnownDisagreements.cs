@@ -23,11 +23,28 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
     /// <summary>A model line that may stand without a product line, once every excuse has mapped it.</summary>
     public Func<string, bool>? ModelAlone { get; init; }
 
+    /// <summary>A product line and a model line that are excused together, each as it stands: for a difference that one line alone does not show.</summary>
+    public Func<string, string, bool>? Pair { get; init; }
+
     /// <summary>The differing lines left once every excuse has done what it covers, and how many each excused.</summary>
     public static (List<string> Product, List<string> Model, Dictionary<string, int> Excused) Apply(
         IReadOnlyList<KnownDisagreement> excuses, IReadOnlyList<string> product, IReadOnlyList<string> model)
     {
         var excused = new Dictionary<string, int>(StringComparer.Ordinal);
+        var (leftProduct, leftModel) = (product.ToList(), model.ToList());
+        foreach (var excuse in excuses.Where(e => e.Pair is not null))
+        {
+            foreach (var line in product)
+            {
+                if (leftModel.FirstOrDefault(m => excuse.Pair!(line, m)) is { } other && leftProduct.Remove(line))
+                {
+                    leftModel.Remove(other);
+                    excused[excuse.Name] = excused.GetValueOrDefault(excuse.Name) + 1;
+                }
+            }
+        }
+
+        (product, model) = (leftProduct, leftModel);
         (string Original, string Mapped, List<string> By) Map(string line, bool isProduct)
         {
             var by = new List<string>();
@@ -283,6 +300,51 @@ public static partial class KnownDisagreements
             .Where(p => p.PropertyType == typeof(KnownDisagreement)).Select(p => (KnownDisagreement)p.GetValue(null)!).ToDictionary(k => k.Name, StringComparer.Ordinal);
         return [.. names.Select(n => known.TryGetValue(n, out var k) ? k : throw new ArgumentException($"No known disagreement is named {n}.", nameof(names)))];
     }
+
+    /// <summary>
+    /// Decision 122, part B (K-1): "A report kept from an instance that the row shows to be an older one is dropped". The product keeps it until the row's transaction drops it there too. Covers one
+    /// view of a peer that differs only in the last success with its heads, at a peer current on neither side, the rule versions, the acknowledgement, or several of these, each of which the
+    /// product shows and the model shows as never given. Given to a history by its name.
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public static KnownDisagreement ReportOfAnOlderInstanceKept { get; } = new("D122B-report-of-an-older-instance-kept", _ => null, _ => null)
+    {
+        Pair = OnlyAReportDropped,
+    };
+
+    /// <summary>
+    /// Decision 122, part B (C-161, I-7, K-1): a site without its peer's <c>Site</c> row lowers no mark, whichever instance answers. The product lowers it on an older instance's answer. Covers a
+    /// mark that both sides show of one stream, lower in the product. Given to a history by its name.
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public static KnownDisagreement MarkLoweredWithoutTheRow { get; } = new("D122B-mark-lowered-without-the-row", _ => null, _ => null)
+    {
+        Pair = (product, model) => Mark().Match(product) is { Success: true } p && Mark().Match(model) is { Success: true } m
+            && p.Groups["stream"].Value == m.Groups["stream"].Value
+            && long.Parse(p.Groups["mark"].Value, CultureInfo.InvariantCulture) < long.Parse(m.Groups["mark"].Value, CultureInfo.InvariantCulture),
+    };
+
+    private static bool OnlyAReportDropped(string product, string model)
+    {
+        var (p, m) = (PeerViewParts().Match(product), PeerViewParts().Match(model));
+        if (!p.Success || !m.Success)
+        {
+            return false;
+        }
+
+        bool Same(string part) => p.Groups[part].Value == m.Groups[part].Value;
+        bool Dropped(string part, string never) => p.Groups[part].Value != never && m.Groups[part].Value == never;
+        return product != model && Same("current") && Same("peer") && Same("status")
+            && (Same("acknowledged") || Dropped("acknowledged", "{}"))
+            && (Same("rules") || Dropped("rules", "null"))
+            && ((Same("success") && Same("heads")) || (m.Groups["current"].Value == "false" && Dropped("success", "null") && m.Groups["heads"].Value == "{}"));
+    }
+
+    [GeneratedRegex(@"^Replication\.Peers\[\] = PeerView\{AcknowledgedWatermarks=(?<acknowledged>\{[^}]*\}), IsCurrent=(?<current>\w+), LastSuccessAt=(?<success>[^,]*), Peer=(?<peer>[^,]*), ReportedHeads=(?<heads>\{[^}]*\}), ReportedRules=(?<rules>null|RuleVersions\{.*\}), Status=(?<status>\w+)\}$")]
+    private static partial Regex PeerViewParts();
+
+    [GeneratedRegex(@"^Replication\.HighWaterMark\[(?<stream>[^\]]*)\] = (?<mark>\d+)$")]
+    private static partial Regex Mark();
 
     private static string? LoadedPeerView(string line) =>
         line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)

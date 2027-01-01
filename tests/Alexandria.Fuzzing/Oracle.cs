@@ -193,6 +193,12 @@ public sealed class RunReport
     }
 }
 
+/// <summary>
+/// A step at which the model does what the rules ask and the product does not yet, so that the two worlds differ from there on. Excused only where the lines that differ at that step are exactly
+/// these, no more and no fewer; the comparison of the two worlds stops there, and each goes on alone. Taken out by: decision 122, part B, step 2.
+/// </summary>
+public sealed record Parting(string Name, int Step, string[] Product, string[] Model);
+
 /// <summary>How one run is checked.</summary>
 public sealed record OracleOptions
 {
@@ -200,6 +206,12 @@ public sealed record OracleOptions
 
     /// <summary>The known disagreements excused, by name (see <see cref="KnownDisagreements"/>).</summary>
     public IReadOnlyList<KnownDisagreement> Excuses { get; init; } = KnownDisagreements.All;
+
+    /// <summary>
+    /// The one step at which this history's two worlds are known to part, with every line in which they then differ (see <see cref="Parting"/>). Null but in a run of that history by its name.
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public Parting? Parting { get; init; }
 
     /// <summary>Stop at the first finding (the reducer and the seeded faults); otherwise collect up to a limit.</summary>
     public bool StopAtFirst { get; init; }
@@ -1019,7 +1031,12 @@ public static partial class Oracle
                 await PairExpunge(step, p, m!);
                 await PairOutcomes(p, m!);
                 await PairObservations();
+                var before = report.Findings.Count;
                 await CompareWorlds(step, p, m!);
+                if (options.Parting is { } parting && parting.Step == step.Id)
+                {
+                    ExcuseParting(parting, before);
+                }
 
                 // R4 of the review: once what is benign by construction is left out, a conflict of the pairing is a
                 // finding: the first pairing wins and a wrong one renames every later line. It is reported after the
@@ -1237,6 +1254,21 @@ public static partial class Oracle
             world.GoneBackLeft = 0;
         }
 
+
+        /// <summary>Takes back what the step's comparison found from <paramref name="first"/> on where it is the parting and nothing else. The comparison stays stopped.</summary>
+        private void ExcuseParting(Parting parting, int first)
+        {
+            var found = report.Findings.Skip(first).ToList();
+            if (found.Count == 0 || found.Any(f => f.Comparison != "product-model")
+                || !found.SelectMany(f => f.Product).SequenceEqual(parting.Product) || !found.SelectMany(f => f.Model).SequenceEqual(parting.Model))
+            {
+                return;
+            }
+
+            report.Findings.RemoveRange(first, found.Count);
+            report.Excused[parting.Name] = parting.Product.Length + parting.Model.Length;
+            report.CrossStopped = string.Create(CultureInfo.InvariantCulture, $"step {parting.Step} ({parting.Name})");
+        }
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
         private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)

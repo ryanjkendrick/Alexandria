@@ -6002,6 +6002,24 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         /// <summary>The registrations again past pruned changes the history makes (K-4, decisions 122 and 152): each step's, with the number to acknowledge, a convergence point's own among them.</summary>
         public (int Step, long Number)[] PastPruned { get; init; } = [];
+
+        /// <summary>Where the model is ahead of the product in this history: what it waits for, and what is excused in it.</summary>
+        public ModelAhead? Ahead { get; init; }
+
+        /// <summary>What the product shows at the step: its own fact where it is behind there, or else the one that the rules give.</summary>
+        public string OfTheProduct(int step, string wanted) => Ahead?.Facts.Where(f => f.Step == step).Select(f => f.Got).FirstOrDefault() ?? wanted;
+    }
+
+    /// <summary>
+    /// A history in which the model already does what decision 122, part B, asks and the product does not yet: the rule it waits for, what the product shows at a stated fact that it does not meet
+    /// yet, the differences excused in this history and in no other, and the step at which the two worlds part, if they do. The record goes with its last use.
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public sealed record ModelAhead(string Case, params (int Step, string Got)[] Facts)
+    {
+        public KnownDisagreement[] Excuses { get; init; } = [];
+
+        public Parting? Parting { get; init; }
     }
 
     public static readonly Dictionary<string, Expectation> Expected = new(StringComparer.Ordinal)
@@ -6684,6 +6702,25 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["d146-a-peer-registered-in-the-exchange-that-lifts-the-fence"] = new(11, 0)
         {
+            // Taken out by: decision 122, part B, step 2.
+            Ahead = new("K-1, K-4 (decisions 122 (2) and 146 (5), C-159): without B's Site row the handshake lifts no fence and registers no peer in the model; in the product it does both",
+                (9, "A Stopped, A#2 OpenDegraded, B Open; peers B Enabled"))
+            {
+                Parting = new("D122B-d146-fence-lifted-and-peer-registered-without-the-row", 9,
+                    [
+                        "State.Registers.AuditEvents[?1] = AuditEventView{Action=\"PeerChanged\", AuditEvent=AuditEvent:?1, Class=Administrative, Hlc=1767225600000.3@siteA/#24, Origin=siteA/#24#3, Site=siteA, Target=Site:siteB}",
+                        "Report.OldestHeldBackByPeer[siteB] = 00:00:00",
+                        "Replication.LastHlc = 1767225600000.3@siteA/#24",
+                        "Replication.Peers[] = PeerView{AcknowledgedWatermarks={}, IsCurrent=false, LastSuccessAt=2026-01-01T00:00:00.0000000, Peer=siteB, ReportedHeads={siteA/#1=>8, siteA/#24=>0, siteB/#3=>5}, ReportedRules=RuleVersions{Current=RuleVersion{Value=1}, MinimumCompatible=RuleVersion{Value=1}}, Status=Enabled}",
+                        "Replication.ReadOnly = null",
+                    ],
+                    [
+                        "Report.OldestHeldBackByPeer = {}",
+                        "Replication.LastHlc = 1767225600000.2@siteA/#24",
+                        "Replication.Peers = []",
+                        "Replication.ReadOnly = DeregisteredByPeer",
+                    ]),
+            },
             Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, read-only DeregisteredByPeer, B Open; no peer"),
                 (9, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, read-only DeregisteredByPeer, B Open; no peer"),
                 (10, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Peers("A")), "A Stopped, A#2 OpenDegraded, B Open; peers B Enabled")],
@@ -6925,6 +6962,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["s105038-the-newest-fenced-beside-a-restore-left-to-f8"] = new(7, 0)
         {
+            // Taken out by: decision 122, part B, step 2.
+            Ahead = new("K-1, I-7 (C-161): A#2 holds no Site row of B, so the answer of an older instance lowers no mark in the model; and the model drops that report once the row has come")
+            {
+                Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept, KnownDisagreements.MarkLoweredWithoutTheRow],
+            },
             Counters = [Ledger.RetiredWhereNoPeerAnswers, Oracle.RetiredPeerHolderGoneKey],
         },
         ["p10-one-name-at-two-sites"] = new(16, 0)
@@ -7302,6 +7344,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {
+            // Taken out by: decision 122, part B, step 2.
+            Ahead = new("K-1 (decision 122 (2)): A#2 kept the answer of B#1, and the row that came with it shows B#1 to be an older instance: the model drops that report")
+            {
+                Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept],
+            },
             Counters = [Oracle.Decision57BesideOlderKey],
         },
         ["i7-older-instance-pruned-a-stream-not-asked-for"] = new(16, 0)
@@ -7796,7 +7843,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     {
         var clock = Stopwatch.StartNew();
         var runs = Seeds.Select(seed => (Func<Task<RunReport>>)(() => Oracle.Run(Generator.Draw(seed, Weights))))
-            .Concat(Histories.Select(h => (Func<Task<RunReport>>)(() => Oracle.Run(h.History, new OracleOptions { Watch = WatchOf(h.Name) }))))
+            .Concat(Histories.Select(h => (Func<Task<RunReport>>)(() => Oracle.Run(h.History, new OracleOptions { Watch = WatchOf(h.Name), Excuses = ExcusesOf(h.Name), Parting = PartingOf(h.Name) }))))
             .ToArray();
         var reports = new RunReport[runs.Length];
         var next = -1;
@@ -7822,6 +7869,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         Elapsed = clock.Elapsed;
     }
+
+    /// <summary>The excuses a run of the fixed history has: those that stand for every run, and its own where the model is ahead in it.</summary>
+    public static IReadOnlyList<KnownDisagreement> ExcusesOf(string? name) =>
+        name is not null && Expected.GetValueOrDefault(name)?.Ahead is { } ahead ? [.. KnownDisagreements.All, .. ahead.Excuses] : KnownDisagreements.All;
+
+    /// <summary>The step at which the two worlds of the fixed history part, where they do.</summary>
+    public static Parting? PartingOf(string? name) => name is null ? null : Expected.GetValueOrDefault(name)?.Ahead?.Parting;
 
     internal static Dictionary<int, Func<WorldRun, StepResult, Task<string>>>? WatchOf(string name) =>
         Expected.TryGetValue(name, out var expected) && expected.Facts.Length > 0 ? expected.Facts.ToDictionary(f => f.Step, f => f.Fact) : null;
@@ -7868,6 +7922,12 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
         var report = runs.HistoryReports[name];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary());
+        if (FixedSeedRuns.PartingOf(name) is { } parting)
+        {
+            Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"step {parting.Step} ({parting.Name})"), report.CrossStopped);
+            return;
+        }
+
         Assert.True(report.CrossStopped is null, $"the fixed history {name} compared product and model only until {report.CrossStopped}");
     }
 
@@ -7897,9 +7957,17 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
             Assert.True(report.Coverage[counter] > 0, $"the fixed history {name} no longer reaches {counter}");
         }
 
+        if (expected.Ahead is { } ahead)
+        {
+            output.WriteLine("the model is ahead: " + ahead.Case);
+            Assert.All(ahead.Facts, f => Assert.Contains(expected.Facts, e => e.Step == f.Step && e.Wanted != f.Got));
+            Assert.All(ahead.Excuses.Select(e => e.Name).Concat(ahead.Parting is { } parting ? [parting.Name] : []), e =>
+                Assert.True(report.Excused.ContainsKey(e), $"{name} no longer shows the difference {e} excused in it: take the excuse out"));
+        }
+
         foreach (var (step, wanted, got) in facts)
         {
-            Assert.Equal(["product: " + wanted, "model: " + wanted], got);
+            Assert.Equal(["product: " + expected.OfTheProduct(step, wanted), "model: " + wanted], got);
         }
 
         // K-4 (decisions 122 and 152): the numbers a registration again acknowledged. A step states its number itself, so that a wrong count of the harness is told from it.
