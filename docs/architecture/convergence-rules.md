@@ -2238,17 +2238,18 @@ peer; a refusal is none. An answer that stops the restore at pruned history (I-7
 or in an exchange, is one too: the peer is registered before the restore stops. So is one that lifts
 the fence of a refusal as deregistered: the transaction that lifts it registers the peer once it has
 done so, where nothing else refuses the site's writes, and what the answer reports is recorded after
-that, unless another exchange has been answered since (K-1). An adoption whose call is answered is
-judged by the clock and the counter alone, and registers the peer under that fence too. An answer
-that names an incarnation of the site adopted above the restore's own registers the peer only in the
-fresh adoption made on it (I-6). Enabling replication after an isolated restore is such a restore,
-and registers the peer at the answer to the enable's call, where it adopts afresh or the site may
-write; pointed at a peer its loaded rows hold no row for, it waits as below from its load on, while
-it is open isolated too. An enabling that is refused registers nothing, and the site waits on. A row
-that says the peer is deregistered is a row, and is left as it is. Until the peer is registered, the
-site is not a site with no peer, for its clock (T-5) as for its retention: it purges, prunes and
-removes nothing by retention. A peer that never answers is registered by an operator, which ends the
-wait, and who may then deregister it. A restore pointed at no peer waits for none.
+that, unless another exchange has been answered since (K-1). An adoption whose call is answered, and
+that no stop comes before (I-10), is judged by the clock and the counter alone, and registers the
+peer under that fence too. An answer that names an incarnation of the site adopted above the
+restore's own registers the peer only in the fresh adoption made on it (I-6). Enabling replication
+after an isolated restore is such a restore, and registers the peer at the answer to the enable's
+call, where it adopts afresh or the site may write; pointed at a peer its loaded rows hold no row
+for, it waits as below from its load on, while it is open isolated too. An enabling that is refused
+registers nothing, and the site waits on. A row that says the peer is deregistered is a row, and is
+left as it is. Until the peer is registered, the site is not a site with no peer, for its clock
+(T-5) as for its retention: it purges, prunes and removes nothing by retention. A peer that never
+answers is registered by an operator, which ends the wait, and who may then deregister it. A restore
+pointed at no peer waits for none.
 
 Every replication request from a site that was never registered is refused as not registered, the
 read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
