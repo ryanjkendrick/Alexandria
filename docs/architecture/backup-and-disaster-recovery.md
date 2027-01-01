@@ -515,13 +515,14 @@ adoption creates it (rule I-9).
 was stopped because the peer holds other changes than its rows do (rule I-10). An exporter that has
 run on soundly since the export never differs from its own seed, so this one was put back to an
 earlier state since then, or replaced. Nothing says so: the seeded site reports that it has gone
-back itself, and names the peer; and where the stop came at the load, the exporter has been told
-nothing and shows no alert. What the exporter wrote or received between the state it was put back to
-and the export may then be in the stopped seed alone. A new seed does not hold it, loads cleanly,
-and no alert tells of the loss. So find out first whether the exporter was put back or replaced, and
-when. Where it may have been, keep the stopped export, with the blobs of it that have arrived, until
-what it alone holds has been carried over by hand. A seed that cannot reach its exporter opens (rule
-I-6), so the same export can be read on a scratch machine that reaches neither site.
+back itself, and names the peer; and the exporter as a rule shows no alert, neither where the stop
+came at the load, of which it is told nothing, nor where it came in the replay. What the exporter
+wrote or received between the state it was put back to and the export may then be in the stopped
+seed alone. A new seed does not hold it, loads cleanly, and no alert tells of the loss. So find out
+first whether the exporter was put back or replaced, and when. Where it may have been, keep the
+stopped export, with the blobs of it that have arrived, until what it alone holds has been carried
+over by hand. A seed that cannot reach its exporter opens (rule I-6), so the same export can be read
+on a scratch machine that reaches neither site.
 
 ## Restore scenarios
 
