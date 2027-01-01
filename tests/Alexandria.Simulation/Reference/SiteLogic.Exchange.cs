@@ -903,7 +903,7 @@ internal sealed partial class SiteLogic
             LowerMarkTo(entries);
         }
 
-        // T-4: the buffer is judged again in every exchange, under the build as it is now, each change at its turn (D-5). X-4 (decision 139): this is the first part, in the
+        // T-4: the buffer is judged again in every exchange in which the site pulls and is not refused (decision 164), under the build as it is now, each change at its turn (D-5). X-4 (decision 139): this is the first part, in the
         // transaction that records the handshake; where a purge bounds it, the host runs the parts that follow, each a transaction of its own.
         foreach (var record in Store.Records.Where(r => r.Own || r.Disposition is not null))
         {
