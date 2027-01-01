@@ -9,7 +9,7 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 
 // What a site that lacks its peer's `Site` row has kept of the peer's instances, once the row arrives and shows one of them to be
 // an older instance (K-1, X-3; decision 162, point 5). A lacks the row of B's site and has B registered, unless the test says
-// otherwise. B#1 is the older instance, and B#2, restored beside it, the current one; in the last test the older one is a seed.
+// otherwise. B#1 is the older instance, and B#2, restored beside it, the current one; in the last two tests the older one is a seed, or restored from one.
 public sealed class KeptOfAnOlderInstanceTests
 {
     private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
@@ -151,8 +151,8 @@ public sealed class KeptOfAnOlderInstanceTests
 
     // The older instance is a seed of B, B#2, which has pruned the first changes of the stream it writes under and serves the row still; B#3 is
     // the current one and has pruned nothing. K-1: what goes is its word "of from where it serves any stream but the one it writes
-    // under". At a site that has not registered the peer that word is kept too: "the next answer does not replace it", and the
-    // registration moves it.
+    // under". By decision 162 that word is kept at a site that has not registered the peer too: "the next answer does not replace it,
+    // and the registration moves it".
     // Catches: the word on its own stream dropped with the rest, or replaced by the current instance's answer, so that the alert of
     // pruned history ends though A needs those changes still; lost at the registration; or standing once A has them.
     [SubjectTheory(Subjects.KeptOfAnOlderInstance, "K-1", "I-7", "162")]
@@ -178,7 +178,7 @@ public sealed class KeptOfAnOlderInstanceTests
         (await w.Pull(w.A, current)).AssertExchange(ExchangeResult.Completed);
 
         (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.PrunedHistory);
-        AssertSetup((await w.Replication(w.A)).CursorOf(stream)?.Received >= start, "A to hold what the older instance has pruned");
+        Assert.True((await w.Replication(w.A)).CursorOf(stream)?.Received >= start, "I-7: the peer's current incarnation serves what the older instance has pruned.");
     }
 
     // The control: the older instance, restored from that seed, writes under an incarnation of its own and has pruned the first
