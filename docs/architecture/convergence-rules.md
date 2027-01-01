@@ -685,34 +685,37 @@ does not know that a newer instance of its peer exists. An older instance of the
 runs is therefore to be stopped, or cut off, before a restore.
 
 An instance that has gone back stops for good. It refuses every write as read-only for that, before
-any other reason, and answers a completion and an enabling for that too, before any other reason. It
-takes part in no exchange, so that whatever calls it finds it out of reach, treats no peer as
-current (X-3), applies and records nothing of one that was under way when it stopped, a refusal
-included (what the pull then answers, I-9), gives no seed, purges, prunes and removes nothing by
-retention, ends its alert of a refusal as not registered or as deregistered (K-4), and raises an
-alert that stands and names the peer. The alert of what it lacks of a retired stream, said above,
-goes on standing where the instance had raised it: the peer still holds those changes, and the
-instance takes in no report that could end it. One that stops before it has opened, in the replay of
-an enabling included, shows none. It goes on serving readers. It tells the peer nothing, and its
-incarnation is not retired by this: the restore or seed that replaces it does that. What it wrote
-since it went back may exist nowhere else, and is carried over by hand. So is what it wrote before,
-where an older instance of the peer that still runs alone received it: the alert that stands is the
-notice of that loss too. A seed from the peer's current instance does not bring it, and the
-comparison may not show it again once the seed has replaced this instance. A restore or the load of
-a seed that finds so of its loaded rows, an enabling after an isolated restore included, stops where
-it stands and does not open: before its adoption where the answer to the incarnation call shows it,
-so that it adopts nothing and refuses writes as not adopted (I-9), and in its replay otherwise; the
-remedy is a backup from before the instance went back, or a seed, and for a seed so stopped one
-exported after the stop. The comparison comes before the pruned-history check (I-7), which judges
-whether to go on from rows that this one may show are wrong. Both come before the clock and the
-counter are judged for an adoption (T-5), where the answer to a call is what the adoption rests on:
-at a load, a completion, an enabling and a start alike, each as far as it makes the check. Neither
-reads the clock, and a clock put right mends neither. So an instance that holds another change than
-its peer and whose clock is out stops as gone back, and is not refused as uncorroborated. Where the
-call of a load, a completion or a start is not answered nothing is compared, and the clock and the
-counter decide alone; an enabling then leaves the site open isolated (K-2), but at a site left with
-no peer, where it goes on under the incarnation that the site has (K-4). The read-only incarnation
-call tells the side that answers nothing of what the caller has received, and judges nothing there.
+any other reason, and answers a completion and an enabling for that too, before any other reason. A
+report that a load, a completion, an enabling or a start gives of it carries the refusal that its
+writes meet: as not adopted, and no incarnation, where it stopped before it adopted, and as
+read-only for that otherwise; one of a stop at pruned history carries none (K-2). It takes part in
+no exchange, so that whatever calls it finds it out of reach, treats no peer as current (X-3),
+applies and records nothing of one that was under way when it stopped, a refusal included (what the
+pull then answers, I-9), gives no seed, purges, prunes and removes nothing by retention, ends its
+alert of a refusal as not registered or as deregistered (K-4), and raises an alert that stands and
+names the peer. The alert of what it lacks of a retired stream, said above, goes on standing where
+the instance had raised it: the peer still holds those changes, and the instance takes in no report
+that could end it. One that stops before it has opened, in the replay of an enabling included, shows
+none. It goes on serving readers. It tells the peer nothing, and its incarnation is not retired by
+this: the restore or seed that replaces it does that. What it wrote since it went back may exist
+nowhere else, and is carried over by hand. So is what it wrote before, where an older instance of
+the peer that still runs alone received it: the alert that stands is the notice of that loss too. A
+seed from the peer's current instance does not bring it, and the comparison may not show it again
+once the seed has replaced this instance. A restore or the load of a seed that finds so of its
+loaded rows, an enabling after an isolated restore included, stops where it stands and does not
+open: before its adoption where the answer to the incarnation call shows it, so that it adopts
+nothing and refuses writes as not adopted (I-9), and in its replay otherwise; the remedy is a backup
+from before the instance went back, or a seed, and for a seed so stopped one exported after the
+stop. The comparison comes before the pruned-history check (I-7), which judges whether to go on from
+rows that this one may show are wrong. Both come before the clock and the counter are judged for an
+adoption (T-5), where the answer to a call is what the adoption rests on: at a load, a completion,
+an enabling and a start alike, each as far as it makes the check. Neither reads the clock, and a
+clock put right mends neither. So an instance that holds another change than its peer and whose
+clock is out stops as gone back, and is not refused as uncorroborated. Where the call of a load, a
+completion or a start is not answered nothing is compared, and the clock and the counter decide
+alone; an enabling then leaves the site open isolated (K-2), but at a site left with no peer, where
+it goes on under the incarnation that the site has (K-4). The read-only incarnation call tells the
+side that answers nothing of what the caller has received, and judges nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
