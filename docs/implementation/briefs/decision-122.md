@@ -268,6 +268,10 @@ Part B:
   the incarnation the last reporter writes under and where it serves that stream from, while the site needs
   any change below it. The next report replaces it. It is not moved to `OlderInstancesServeFrom` before the
   row shows that instance to be an older one, or no report would replace it (K-4, row 165 (2)).
+  The product's field is a list of incarnations and does not name who gave the report, and it is written at an
+  answer and at a request. `WatermarksReportedBy` and `LastSuccessAnsweredBy` do not tell which of the two came
+  last. So the field has to hold the giver, as `UnregisteredPeerReport` does; dropping what an older instance
+  reported, when the row comes, needs it as well (row 162 (5)).
 - On the answer to the call of a load, a completion, an enabling or a start, the comparison of I-10 comes
   first, then the pruned-history check where one is made there, then the clock and the counter (row 165 (3)).
 - The last answer of a peer that is not registered is kept in the field above, and the alert of pruned
