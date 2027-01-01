@@ -475,6 +475,7 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
         Store.EnableRefusedAsPruned = false;
+        Store.PrunedFrom = null; // I-7 (decision 168): a load of a backup starts with no stop at pruned history and nobody who showed one, "since the restore makes the check itself".
         Store.AdoptionRefused = false; // the backup may be of an instance whose own adoption was refused (T-5): this load attempts its own, and has nothing of that one's to attempt again.
         Store.PendingAdoption = null;
 
