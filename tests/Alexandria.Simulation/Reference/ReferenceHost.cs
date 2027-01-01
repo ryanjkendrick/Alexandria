@@ -701,7 +701,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             l =>
             {
                 stopped = l.HasGoneBack;
-                recordsTheRefusal = deregistered && l.Store.Mode == SiteMode.OpenIsolated;
+
+                // K-4 (decision 162): "recorded whichever instance of the peer gives it, at an enabling as at any other call or exchange, also where another enabling has meanwhile taken the site
+                // out of open isolated". The exceptions are those of every refusal: an instance that has gone back, and a peer that this site has deregistered by then.
+                recordsTheRefusal = deregistered && !l.HasDeregistered(PeerSite(peer.Peer));
                 if (recordsTheRefusal)
                 {
                     l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));

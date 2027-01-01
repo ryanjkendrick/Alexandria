@@ -332,7 +332,7 @@ internal sealed partial class SiteLogic
     /// K-4 (decision 153): whether this site has itself deregistered <paramref name="peer"/> and not registered it again. A refusal of that peer's, as deregistered or as not
     /// registered, that is recorded only now "records nothing": the site works without that peer by its own choice, and under a fence it could not register it again.
     /// </summary>
-    private bool HasDeregistered(SiteId peer) => Store.Peers.TryGetValue(peer, out var record) && record.Status == PeerStatus.Deregistered;
+    public bool HasDeregistered(SiteId peer) => Store.Peers.TryGetValue(peer, out var record) && record.Status == PeerStatus.Deregistered;
 
     /// <summary>K-4: the age of the oldest change each registered peer is holding back.</summary>
     public ValueMap<SiteId, TimeSpan> OldestHeldBack()
