@@ -5898,18 +5898,22 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     ];
 
     /// <summary>
-    /// X-3 (decision 166): the product purges the page at a site that holds a second copy of its delete at other coordinates, and the model does not. The lines are all that follows from one purge: the
+    /// X-3 (decision 166): the product purges the page at a site that holds a second copy of its delete at other coordinates, with the same HLC or with another (<paramref name="copied"/>), and the model does not. The lines are all that follows from one purge: the
     /// page and its revision go, with their log rows' content, and the purge and its audit event stand at the two next sequences of the stream that the site writes under.
     /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
-    private static Parting PurgedBesideASecondCopy(string site, string stream, int purge)
+    private static Parting PurgedBesideASecondCopy(string site, string stream, int purge, string? copied = null)
     {
         const string Start = "2026-01-01T00:00:00.0000000", Now = "2026-04-02T00:00:00.0000000", Deleted = "1767225600000.4@siteB/#3", Applied = "ChangeDisposition{DiscardStep=null, Kind=Applied, Rejection=null}";
         const string OfThePage = "PurgeScope{Entities=[Page:#24], IsEmpty=false}", OfTheRevision = "PurgeScope{Entities=[Page:#24, PageRevision:#25], IsEmpty=false}", Created = "1767225600000.3@siteA/#1";
         const string Graph = "RevisionGraphFields{MergedFrom=[], Owner=Page:#24, Parent=null}", Nothing = "PurgeScope{Entities=[], IsEmpty=true}";
+        var copy = copied ?? Deleted;
         string hlc = "1775088000000.0@" + stream, ofA = site == "siteA" ? "null" : Applied, ofB = site == "siteA" ? Applied : "null";
 
-        static string Delete(string origin) => $"ContentDeleteRecord{{CreatedAt={Start}, DeletedHeads=[#25], DeletedHlc={Deleted}, Origin={origin}}}";
+        static string Delete(string at, string origin) => $"ContentDeleteRecord{{CreatedAt={Start}, DeletedHeads=[#25], DeletedHlc={at}, Origin={origin}}}";
+
+        // The latest delete stands first, and of two with one HLC the one at the lower coordinates.
+        string first = Delete(Deleted, "siteB/#3#4"), second = Delete(copy, "siteB/#3#forged"), deletes = copied is null ? $"{first}, {second}" : $"{second}, {first}";
 
         // One row of the log: its name and place, when it was written, what it says, and the form it is kept in.
         static string Row(string place, string when, string what, string scope, string held, string disposition) => $"{place} {when} {what} {held.Replace("SCOPE", scope, StringComparison.Ordinal)} {Start} rt00:00:00 {disposition}";
@@ -5934,7 +5938,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Row($"#26 siteB/#3#4 {Deleted}", Start, "Page:#24 Page.Delete", OfThePage, Stub("null"), ofB),
             $"?1 {stream}#{purge} {hlc} {Now} Page:#24 Page.Purge stub false scope {Nothing} deps [] actor jobs graph null removal RemovalVersion{{Value=1}} root Page:#24 purged null payload held blobs [] Whole {Now} rt91.00:00:00 null",
             $"?2 {stream}#{purge + 1} {hlc} {Now} AuditEvent:?3 AuditEvent.Create stub false scope {Nothing} deps [] actor jobs graph null removal null root null purged null payload held blobs [] Whole {Now} rt91.00:00:00 null",
-            Row($"?4 siteB/#3#forged {Deleted}", Start, "Page:#24 Page.Delete", OfThePage, Stub("null"), Applied),
+            Row($"?4 siteB/#3#forged {copy}", Start, "Page:#24 Page.Delete", OfThePage, Stub("null"), Applied),
             "Removals = [RowRemoval{Cause=Purge, PurgedEntity=Page:#24, Row=Page:#24, Table=\"-\"}, RowRemoval{Cause=Purge, PurgedEntity=Page:#24, Row=PageRevision:#25, Table=\"-\"}]",
         ],
         [
@@ -5942,18 +5946,18 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             "State.Projections.Content[#24] = ContentProjection{CurrentRevision=PageRevision:#25, EffectiveHeads=[#25], IsDeleteConflicted=false, IsDeleted=true, IsInConflict=false, IsOrphaned=false}",
             "State.Projections.Sources[#25] = SourceProjection{EmbeddableIn=[], IsCurrent=true, IsLive=false, LexicallyActiveGeneration=null, Root=Page:#24, Source=PageRevision:#25}",
             "State.Projections.Tree[#24] = TreeProjection{IsDisplaced=false, Parent=null}",
-            $"State.Registers.Pages[#24] = PageView{{Deletes=[{Delete("siteB/#3#4")}, {Delete("siteB/#3#forged")}], Origin=siteA/#1#9, Page=Page:#24, Position=\"\"@{Created}, ProjectId=Project:#21@{Created}, "
+            $"State.Registers.Pages[#24] = PageView{{Deletes=[{deletes}], Origin=siteA/#1#9, Page=Page:#24, Position=\"\"@{Created}, ProjectId=Project:#21@{Created}, "
                 + $"ProjectIdOrigin=siteA/#1#9, RequestedParent=null@{Created}, RestoreHlc=null, Title=\"Page g2\"@{Created}}}",
             "State.Registers.PurgeSet = {}",
             $"State.Registers.Revisions[#25] = RevisionView{{Author=Principal:admin, BlobHash=null, Comment=null, Content=\"text\", FileName=null, Hlc={Created}, IsStub=false, MediaType=null, MergedFrom=[], "
                 + "Origin=siteA/#1#10, Owner=Page:#24, Parent=null, Revision=PageRevision:#25, SizeBytes=null, Summary=null}",
             "Report.HlcAheadOfWallClock = -91.00:00:00",
             .. site == "siteA" ? ["Report.OldestHeldBackByPeer = {}"] : Array.Empty<string>(),
-            $"Replication.LastHlc = {Deleted}",
+            $"Replication.LastHlc = {copy}",
             Row($"#22 siteA/#1#9 {Created}", Start, "Page:#24 Page.Create", OfThePage, Whole("Project:#21", "null"), ofA),
             Row($"#23 siteA/#1#10 {Created}", Start, "PageRevision:#25 PageRevision.AddRevision", OfTheRevision, Whole("Page:#24", Graph), ofA),
             Row($"#26 siteB/#3#4 {Deleted}", Start, "Page:#24 Page.Delete", OfThePage, Whole("PageRevision:#25", "null"), ofB),
-            Row($"?1 siteB/#3#forged {Deleted}", Start, "Page:#24 Page.Delete", OfThePage, Whole("PageRevision:#25", "null"), Applied),
+            Row($"?1 siteB/#3#forged {copy}", Start, "Page:#24 Page.Delete", OfThePage, Whole("PageRevision:#25", "null"), Applied),
             "Removals = []",
         ]);
     }
@@ -8071,6 +8075,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["x3-a-forged-delete-alone-the-latest-in-the-stream-of-the-peer"] = new(9, 0)
         {
             Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.InPurgeSet("A", "g2")), "current B; job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 not purged")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("X-3 (decision 166): the model waits for the forged record, the latest of the two, which no peer can ever acknowledge though its stream is the peer's own; the product purges",
+                (9, "current B; job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 purged"))
+            {
+                Parting = PurgedBesideASecondCopy("siteA", "siteA/#1", 11, "1767225600000.4294967295@siteB/#3"),
+            },
         },
         ["x3-the-purge-comes-from-the-site-without-the-second-copy"] = new(11, 0)
         {

@@ -31,6 +31,8 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
 
     private const string CopyAtTheWriter = "x3-a-second-copy-of-a-delete-at-the-site-that-wrote-it";
 
+    private const string CopyThatIsTheLatest = "x3-a-forged-delete-alone-the-latest-in-the-stream-of-the-peer";
+
     private const string CopyAtTheReceiver = "x3-a-second-copy-of-a-delete-at-the-site-that-received-it";
 
     private const string View = "Replication.Peers[] = PeerView{AcknowledgedWatermarks={siteA/#1=>7}, IsCurrent=false, LastSuccessAt=2026-01-01T00:00:00.0000000, Peer=siteB, ReportedHeads={siteA/#1=>7}, "
@@ -154,6 +156,7 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
     [Theory]
     [InlineData(CopyAtTheWriter, "B")]
     [InlineData(CopyAtTheReceiver, "A")]
+    [InlineData(CopyThatIsTheLatest, "A")]
     public async Task The_purge_beside_a_second_copy_is_excused_only_as_it_stands(string name, string holder)
     {
         var parting = FixedSeedRuns.PartingOf(name)!;
