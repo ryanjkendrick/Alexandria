@@ -365,11 +365,12 @@ public enum RestoreStep
     OpenDegraded,
 
     /// <summary>
-    /// The restore found that its loaded rows have gone back (I-10): the peer reported, of a stream
+    /// The restore, or the load of a seed, found that its loaded rows have gone back (I-10, decision 161): the peer reported, of a stream
     /// of the restoring site, a change other than the one the loaded rows hold at that sequence, or
     /// said that it holds another change at the sequence the replay asked from. It stopped where it
     /// stood and does not open, takes part in no exchange, and completing it again answers the same;
-    /// the remedy is a backup from before the instance went back, or a seed. It shows
+    /// the remedy is a backup from before the instance went back, or a seed, and for a seed one exported
+    /// afterwards. It shows
     /// <see cref="SiteMode.GoneBack"/> and the alert <see cref="AlertKind.GoneBack"/>. One that stopped
     /// before it adopted an incarnation refuses writes as <see cref="RefusalKind.NotAdopted"/>, as
     /// every such instance does (I-9), and reports no incarnation; one that had adopted refuses them

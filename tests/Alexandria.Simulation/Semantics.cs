@@ -64,10 +64,11 @@
 //
 // - **`Pull`** is one exchange from a puller to a responder, through the product's procedures. The
 //   request carries the puller's applied watermarks (its acknowledgement), the puller's wall clock,
-//   its current incarnation with its adoption HLC, and its retired map with the fences, which the
-//   responder merges as any incarnation update (I-5, I-8). The answer comes first with the
-//   handshake: protocol and rule versions, the responder's wall clock, and every incarnation it
-//   knows with heads, adoption HLCs and fences.
+//   the incarnation it writes under, and every incarnation it knows, of every site: the current one,
+//   where it knows one, with its adoption HLC, and the retired ones with their fences. The responder
+//   merges them as any incarnation update (I-5, I-8, decision 160). The answer comes first with the
+//   handshake: protocol and rule versions, the responder's wall clock, and every incarnation the
+//   responder knows, of every site, in the same way, with the heads of the streams.
 //   Then the selected changes are applied in batches, then any chunk sets the puller asks for
 //   under G-8. Each side sees the other's wall clock, so either side may be corroborated (T-5).
 // - **`PullSelection.Everything`** is what the product's puller selects: every stream the
@@ -87,19 +88,39 @@
 //   and at an exchange refused in another way, as deregistered or for a
 //   rule version (whichever side finds it), whichever instance of the peer answers it, and at a
 //   restore's, a completion's, an enabling's or a seed's read-only call refused as deregistered; a completed exchange answered by
-//   an old instance of the peer does not clear it (K-4, decision 82). A site loading a seed or
+//   an old instance of the peer does not clear it (K-4, decision 82). A site that holds no `Site` row
+//   of the peer credits no answer: see "A site without its peer's row", below. A site loading a seed or
 //   restoring, and one being enabled, treats the refusal as not registered as a peer it cannot reach
 //   (I-6): it records nothing, so it raises no alert and ends none, and a seed then opens, not
 //   degraded. A site that stops because it has gone back ends its alert of either refusal as it
 //   stops, whichever instance of the peer showed it and whichever side asked, and keeps the fence of
-//   a refusal as deregistered (I-10, decision 143). A refusal of either kind that is recorded once
+//   a refusal as deregistered (I-10, decision 143). A refusal by the peer, whatever its kind, the one
+//   for a rule version included, that is recorded once
 //   the puller has itself deregistered the responder, and not registered it again, leaves nothing
-//   (K-4, decision 153): no fence and no alert, though the pull still answers with it; and an
+//   (K-4, decisions 153 and 161): no fence and no alert, though the pull still answers with it; and an
 //   enabling whose call was so refused goes on as at a site with no peer. The alert of a refusal
 //   as not registered ends too when the site deregisters that peer. Where the refusal as
 //   deregistered was recorded first, the site is read-only and refuses the deregistration as any
 //   write. A rule version is below the other side's
 //   minimum (P-9, `RefusedRuleVersion`). Nothing else refuses an exchange.
+// - **A site without its peer's row** (K-1, decisions 122, 146, 148 and 161). Two rows are called the
+//   peer's. The `Site` row is replicated, arrives with a pull and says which incarnation is current
+//   (`ReplicationState.Incarnations` names one of the peer's site only once it is held); the peer row
+//   is site-local and says whether the site has the peer registered (`ReplicationState.Peers`). While
+//   a site does not hold the first, whether or not it has the second, it cannot tell which instance
+//   of the peer answers it, and credits no answer: none lifts the fence of a refusal as deregistered,
+//   none ends the alert of a refusal as not registered, and none lowers a mark. Two answers end that
+//   alert there all the same, since nobody is credited by either: one that shows that the site has
+//   gone back (I-10), and one that the site itself refuses for the rule version (P-9). The alert of a
+//   refusal as deregistered rests on no credit and ends at the next answer of any other kind. The
+//   transaction that applies the row, in a batch or as a release from the buffer, merges what the site
+//   has kept and then judges the answer of the exchange it belongs to as at a site that held the row:
+//   it may lift the fence, and then registers the peer where a restore waits to. A mark falls only
+//   with the next report of the peer's current incarnation. A row that `AcceptSkew` applies belongs
+//   to no exchange, and the next exchange decides. Where the peer has pruned the row no exchange
+//   brings it: the fence and the alert stand until the site is seeded, beside `PrunedHistory`, which
+//   names the peer that answered whether or not the site has it registered. A restore there knows an
+//   older instance of its peer for two things alone: see `RestoreBackup`.
 // - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
 //   withdrew N3). A responder that finds its own current incarnation in the retired map of the
 //   request fences itself before it answers: under the same exclusion that allocates sequences
@@ -113,7 +134,10 @@
 //   the identifier of the change received there, kept with the cursor, and a request for a stream's
 //   changes names the change the puller holds where it asks from. Each side compares what it is
 //   told of the streams of its own site with its own log, under the exclusion that allocates
-//   sequences and before anything else the exchange brings is merged. A puller that finds it has
+//   sequences and before anything else the exchange brings is merged. It compares every stream of its
+//   own site that the other reports, also one whose incarnation the other does not know because it
+//   holds no `Site` row of this site (decision 154); such an entry gives no mark, raises no
+//   fence, and is not asked for. A puller that finds it has
 //   gone back stops, and the exchange ends `GoneBack`. A responder that finds it has gone back stops
 //   before it serves anything, and the puller finds it out of reach (`Unreachable`). A responder
 //   that finds a stream of the puller's site has gone back serves nothing of it and says so, and the
@@ -128,7 +152,11 @@
 //   (`AlertKind.StreamParted`), and the instance goes on. It asks an older instance for nothing of
 //   such a stream until the peer's current incarnation has reported to it since its load, or since it
 //   registered the peer again if that is later (K-4, decision 122), nor while it has received less of
-//   the stream than that incarnation last reported (decision 98).
+//   the stream than that incarnation last reported (decision 98), whether or not that one knew the
+//   stream's incarnation (decision 154). Where the peer's current incarnation reports more of a stream
+//   of the instance's site that it does not write under than the instance has received, and does not
+//   know the incarnation, no exchange brings the rest: the instance goes on, and once it is open raises
+//   `AlertKind.OwnChangesLacked`.
 // - **`Settle`** runs rounds. In each round, for every ordered pair (X, Y) of open instances of
 //   different sites (running, neither in maintenance nor opened isolated nor gone back) whose link is up and
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
@@ -512,6 +540,9 @@
 //    seed is loaded; if it is not, the read-only incarnation call meets the deregistered refusal,
 //    the load treats the exporter as a peer it cannot reach, and the instance opens fenced as
 //    deregistered until it is registered again and an exchange completes (K-4).
+//    A mark falls with the report of the peer's current incarnation, of any stream: also of a retired
+//    one of the restoring site, and also where the peer no longer reports the stream or reports it
+//    without knowing its incarnation (I-7, decision 154).
 // 5. **Open.** `CompleteRestore`, or the action itself without `StopBeforeReplay`: open once the
 //    high-water mark is reached and nothing below it is buffered; otherwise `Replaying`. A seed
 //    also opens, `Open` and not degraded, where it has received every stream to its mark and all it
@@ -519,8 +550,13 @@
 //    that the exporter's current incarnation names as waiting so too (I-7, D-10, I-10, decision
 //    106): `HighWaterMark`, `Cursors` and `Buffer` stay as they are, and `Report(x)` shows those
 //    changes as `LostHistory` from then. What a side names as waiting is not observed by itself.
+//    A restore that rejoins, or an enabling, whose rows hold the peer deregistered is left with no peer
+//    and opens over whatever waits in the buffer, `Open` and not degraded (K-4, I-7, decision 157). The
+//    buffer stays as it is; `Report(x)` shows what waits for a missing dependency as `LostHistory` from
+//    then, and what waits for clock skew or as unknown under the alert of that.
 //
-// A restore that finds its loaded rows have gone back (I-10), from the answer to the read-only
+// A restore, or the load of a seed, that finds its loaded rows have gone back (I-10, decision
+// 161), from the answer to the read-only
 // incarnation call or in its replay, stops where it stands and does not open: it reports
 // `RestoreStep.GoneBack` with the refusal its writes meet, shows `SiteMode.GoneBack` and the alert,
 // and every later completion answers the same.

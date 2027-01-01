@@ -228,10 +228,12 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// <summary>
 /// One pull exchange between two instances, through the product's puller and responder procedures
 /// (see Semantics.cs). The request carries the puller's applied watermarks as its acknowledgement,
-/// the puller's wall clock, and its retired map with the fences, which the responder merges as any
-/// incarnation update (I-5); a stale responder that finds its own current incarnation there fences
-/// itself before it answers (I-8). The answer: the handshake (protocol and rule versions, the
-/// responder's wall clock, every incarnation it knows with heads, adoption HLCs and fences), then
+/// the puller's wall clock, the incarnation it writes under, and every incarnation it knows, of every
+/// site: the current one with its adoption HLC and the retired ones with their fences, which the
+/// responder merges as any incarnation update (I-5, decision 160); a stale responder that finds its own
+/// current incarnation retired there fences itself before it answers (I-8). The answer: the handshake
+/// (protocol and rule versions, the responder's wall clock, every incarnation it knows in the same way,
+/// and the heads of the streams), then
 /// the selected changes applied in batches, then the generation chunk sets the puller asks for
 /// under G-8. Each side sees the other's wall clock, so either side's time that awaits
 /// corroboration may be corroborated by the exchange (T-5). The buffer is judged again in every
@@ -250,7 +252,11 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// goes on and raises <see cref="AlertKind.StreamParted"/>. It asks an older instance of the peer for
 /// nothing of such a stream until the peer's current incarnation has reported to it since its load, or
 /// since it registered the peer again if that is later (K-4, decision 122), nor while it has received
-/// less of the stream than that incarnation last reported (I-10).
+/// less of the stream than that incarnation last reported (I-10). The comparison reads every stream of
+/// its own site that the other reports, whether or not the other knows the incarnation (decision 154).
+/// At a side that holds no <c>Site</c> row of the other's site no answer is credited to the other's
+/// current incarnation before the transaction that applies that row (K-1; Semantics.cs, "A site without
+/// its peer's row").
 /// Where the puller has stopped by the time a pull ends whose handshake was completed, the pull answers by that (I-9,
 /// decision 147). Whether it has gone back is asked first: the pull in which that was found answers
 /// <see cref="ExchangeResult.GoneBack"/>, and any other <see cref="ExchangeResult.Unreachable"/>. At a restore or a seed load
@@ -533,8 +539,11 @@ public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
 /// does not stop the restore and that the peer is out of reach. For all else it knows no incarnation of the peer: the older
 /// instance's answer still gives it the mark, and no report counts as the current one's, so the last answer decides whether
 /// the peer is out of reach. Where nothing it was told shows a newer instance, what the one that answers has pruned stops it
-/// (I-6, I-7, K-1, decision 148). Neither the product nor the model does this yet: it is built with decision 122's package,
-/// and until then such a restore knows no older instance at all.
+/// (I-6, I-7, K-1, decision 148). Nor does such a restore lower its mark, whoever answers, until it holds the row and the
+/// peer's current incarnation reports again (K-1). With <see cref="Rejoin"/> and loaded rows that hold the peer deregistered,
+/// the restore asks the peer nothing, is left with no peer, and opens, not degraded, over whatever waits in its buffer; what
+/// waits there for a missing dependency it reports as <see cref="AlertKind.LostHistory"/> from its opening (K-4, I-7, D-10,
+/// decision 157).
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -605,6 +614,8 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// step, as a restore that rejoins does (I-10, decision 97). It opens as a restore that rejoins does,
 /// only after the peer's current incarnation has reported to it (I-10, decision 98), but never degraded: an
 /// acknowledgement given with the isolated load counts for nothing, and an enabling has none of its own (I-6, decision 148).
+/// An enabling of an instance whose rows hold the peer deregistered asks nobody and opens as a restore with no peer does,
+/// over whatever waits in the buffer (K-4, decisions 155 and 157).
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {
@@ -614,7 +625,7 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// <summary>
 /// Ends a restore or seed stopped before its replay: checks that the cursors reached the high-water
 /// mark and nothing below it is buffered (or, at a seed, only what its exporter holds waiting for a
-/// missing dependency too: I-7, decision 106), and opens the instance; otherwise reports
+/// missing dependency too: I-7, decision 106; and at a restore left with no peer whatever it is: K-4, decision 157), and opens the instance; otherwise reports
 /// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance. A restore that has received everything up
 /// to its mark, some of it waiting in the buffer, is replaying: what its peer has pruned does not stop it
 /// (I-7, decision 140). An instance that learned
@@ -660,7 +671,11 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// the last to answer is an instance that the site knows to be an older one, a restore opens degraded where the operator
 /// acknowledged that at the load. It does so whatever its mark says: reached, not reached, or pending, also where this
 /// completion asked and the mark that the answer gave is pending by its end; but not where the completion found a mark
-/// standing, and so asked nobody, and that mark is pending by its end (I-6, decisions 146 and 148). Where the peer's current
+/// standing, and so asked nobody, and that mark is pending by its end (I-6, decisions 146 and 148). A restore that holds no
+/// row of the peer's site judges by what it was told whether the last to answer is an older one: the reports it has kept and
+/// that answer, merged in their order; it counts no report as the current incarnation's, so there the last answer alone
+/// decides, and an answer not shown to be an older instance's brings the peer back in reach (I-6, I-7, decision 148). What
+/// such an older instance has pruned does not stop it there either, and its answer gives the mark all the same. Where the peer's current
 /// incarnation has reported and the mark stands, the restore opens at its mark or waits for that incarnation, also with the
 /// acknowledgement and whoever answers meanwhile. An instance that was enabled never opens degraded: it replays until the
 /// peer's current incarnation answers.
@@ -719,6 +734,9 @@ public sealed record ForgeSeed(SeedRef Seed, EntityRef Generation, ValueList<Chu
 /// the exporter registers it again and an exchange completes (K-4). An exporter that is out of
 /// reach, or never registered the rebuilt site and refuses the call as not registered, is a peer
 /// the load cannot reach, and the seed opens, not degraded (K-4, I-6).
+/// A load whose rows are shown to have gone back (I-10), because the peer that answers names another change at a sequence of a
+/// stream of the rebuilt site, or says that it holds another where the replay asks from, stops as a restore does: before its adoption at the answer to the load's
+/// call, or in its replay, with <see cref="RestoreStep.GoneBack"/>. The remedy is a seed exported afterwards (decision 161).
 /// A seed is checked for pruned history at its handshakes alone: where the answer to the load's call shows already that the
 /// exporter has pruned what the seed needs, it adopts all the same, and the first handshake that shows it stops it, whether
 /// or not the exporter is an older instance of its site (I-7, decision 149).

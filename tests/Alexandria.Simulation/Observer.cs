@@ -198,7 +198,8 @@ public sealed record Alert(AlertKind Kind, bool IsActive)
 
     /// <summary>
     /// <see cref="AlertKind.StreamParted"/>: the stream the older instance told of, and the lowest
-    /// sequence it was told of (I-10).
+    /// sequence it was told of (I-10). <see cref="AlertKind.OwnChangesLacked"/>: the stream, and the first
+    /// sequence of it that the site lacks (I-10).
     /// </summary>
     public Coordinates? Position { get; init; }
 }
@@ -273,7 +274,10 @@ public enum AlertKind
     /// gone back, whichever instance of the peer showed it and whichever side asked (I-10, decision 143); the fence stands then.
     /// A refusal as not registered of a load's, a restore's or an enabling's call does not end it. The fence itself lifts only when the
     /// peer has registered the site again and an exchange with it completes (K-4). A refusal recorded once the site has itself deregistered
-    /// the peer, and not registered it again, raises neither the alert nor the fence (decision 153).
+    /// the peer, and not registered it again, raises neither the alert nor the fence (decision 153). At a site that holds no
+    /// <c>Site</c> row of the peer the alert ends as anywhere, at the next answer of another kind, an older instance's too; the
+    /// fence stands until the transaction that applies that row, and lifts there only where the peer's current incarnation
+    /// answered the exchange (K-1).
     /// </summary>
     DeregisteredByPeer,
 
@@ -288,7 +292,10 @@ public enum AlertKind
     /// gone back, whichever instance of the peer showed it and whichever side asked (I-10, decision
     /// 143); and when the site deregisters that peer, after which such a refusal does not raise it
     /// until the peer is registered again (decision 153). A load, a restore and an enabling so refused
-    /// neither raise it nor end it. The site does
+    /// neither raise it nor end it. At a site that holds no <c>Site</c> row of the peer no answer is credited to the peer's
+    /// current incarnation, so the alert stands until the transaction that applies that row, which judges the answer of its own
+    /// exchange; only an answer that shows that the site has gone back, and one that the site refuses for the rule version,
+    /// end it there before that (K-1, decision 161). The site does
     /// not fence itself: the peer has not registered it yet, which is configuration, not a fault.
     /// </summary>
     PeerNotRegistered,
@@ -298,7 +305,10 @@ public enum AlertKind
     /// naming that origin in <see cref="Alert.Origin"/>; its <see cref="Alert.Subjects"/> are the missing identifiers those
     /// changes wait for, all of them, and its <see cref="Alert.Changes"/> the waiting changes (decision 56, finding 141).
     /// A seed that opened over such changes, its exporter holding each waiting too, reports them from its opening, without
-    /// waiting for the bound (decision 106).
+    /// waiting for the bound (decision 106). So does a restore that rejoins, or an enabling, that was left with no peer because
+    /// its rows hold the peer deregistered, whatever waits there for a missing dependency; but what waits for an entity of a purge that is itself buffered as unknown or for
+    /// clock skew is reported with that purge, and of that nothing is said here (K-4, D-10, decision 157). The report of a change ends when
+    /// the change leaves the buffer.
     /// </summary>
     LostHistory,
 
@@ -411,16 +421,18 @@ public enum AlertKind
     /// <summary>
     /// Restore step 3: the peer no longer holds history this site needs. At an open site it reads the peer's last report, made in
     /// its pull request or its answer (K-1): a responder learns it from its puller's request as a puller does from an answer
-    /// (decision 51, finding 96; decision 56, finding 139).
+    /// (decision 51, finding 96; decision 56, finding 139). <see cref="Alert.Origin"/> names the peer that answered, also at a site
+    /// that has not registered it and at one that holds no <c>Site</c> row of it, as where the peer has pruned that row (K-1).
     /// </summary>
     PrunedHistory,
 
     /// <summary>
-    /// I-10: this instance has gone back. An exchange, on either side, or the answer to a restore's
-    /// read-only incarnation call, showed that its peer has received more of the stream it writes
+    /// I-10: this instance has gone back. An exchange, on either side, or the answer to the read-only
+    /// incarnation call of a restore, of the load of a seed, of a completion, of an enabling or of a start, showed that its peer has received more of the stream it writes
     /// under than it has written, or a change other than the one it holds at a sequence of a stream of
     /// its own site; or the peer said that it holds another change at the sequence this instance asked
-    /// from. <see cref="Alert.Origin"/> names the peer whose report or answer showed it. It stands for
+    /// from. That holds of a stream whose incarnation the peer does not know as well (decision 154).
+    /// <see cref="Alert.Origin"/> names the peer whose report or answer showed it. It stands for
     /// good, while the instance is stopped and after it starts again, as the instance stays stopped
     /// for good (<see cref="SiteMode.GoneBack"/>); a restore or a seed replaces the instance, and the
     /// new instance starts without it. The instance tells the peer nothing of it.
@@ -441,4 +453,19 @@ public enum AlertKind
     /// does not hold. Nothing is refused on it.
     /// </summary>
     StreamParted,
+
+    /// <summary>
+    /// I-10 (decision 154): the last report of the peer's current incarnation names, of a stream of this
+    /// instance's own site that it does not write under, more than the instance has received, and the
+    /// peer does not know the stream's incarnation, so that it offers the site nothing of it: the
+    /// instance lacks changes that its own site made, and no exchange brings them. It is no going back,
+    /// and the instance goes on. One alert for each stream: <see cref="Alert.Origin"/> names the peer and
+    /// <see cref="Alert.Position"/> the stream and the first sequence that the instance lacks. An instance
+    /// shows it once it is open, and only where it knows the one that
+    /// reported as the peer's current incarnation, and so holds the <c>Site</c> row of the peer's site. It
+    /// is no one's to dismiss. It stands while that is the peer's last report and the instance has received
+    /// less, and so ends where the peer reports less of the stream, or reports it knowing the incarnation,
+    /// or has been seeded from the site and has reported. Nothing is refused on it.
+    /// </summary>
+    OwnChangesLacked,
 }

@@ -69,7 +69,11 @@ public sealed record ReplicationState(
     /// they are what it said, whether or not the same answer retires the instance's
     /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).
     /// A captured mark names every stream the site then keeps a cursor for; a stream of which nothing
-    /// was received is named at zero.
+    /// was received is named at zero. A mark falls with the report of the peer's current incarnation where that
+    /// reports less of a stream than the mark asks for, no longer reports it, or reports it without knowing its
+    /// incarnation: to what it reports, or to nothing, and never below what the site has received (I-7, decision 154).
+    /// It does not fall while the site holds no <c>Site</c> row of the peer, nor in the transaction that applies that
+    /// row, but with the next such report (K-1).
     /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }
