@@ -5712,6 +5712,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PublishEmbeddingsStep(14, "B", "r7", "g7", "n9", "s3", false, 1),
             new ConvergeStep(15),
         ])),
+
+        // C-162 (K-1, K-4, I-7), its second half, met by seeds 107,933 and 108,489: B deregisters A before A has received anything (3), prunes by age all it wrote (5) and registers A again (6),
+        // acknowledging what that asks. A's pull (7) is answered and can bring no change: A raises the alert of pruned history, "also where it has not registered the other".
+        ("c162-pruned-history-at-a-site-that-has-registered-no-peer", new History(12234UL, true,
+        [
+            new CreateLabelStep(1, "B", "l1", "one"),
+            new CreateLabelStep(2, "B", "l2", "two"),
+            new ConfigurePeerStep(3, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(5, "B", SiteJob.ChangeLogPruning),
+            // B's three changes of its initialisation, its two labels and the deregistration.
+            new RegisterPeerStep(6, "B", "A", "None") { PrunedChanges = 6 },
+            Pull(7, "A", "B"),
+        ])
+        { Unregistered = true }),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -7731,6 +7746,17 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                     "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued; 1 due"),
                 (14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")),
                     "committed: EmbeddingSet PublishEmbeddings listing 2; nothing due")],
+        },
+        ["c162-pruned-history-at-a-site-that-has-registered-no-peer"] = new(7, 0)
+        {
+            PastPruned = [(6, 6)],
+            Facts = [(5, Fuzzing.Facts.Outcome("B"), "job ChangeLogPruning: 0 purged, 6 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A"), Fuzzing.Facts.AlertsNaming("A")), "pull Completed: ; no peer; alerts PrunedHistory naming B")],
+            Ahead = new("C-162 (K-1, I-7): the alert of pruned history at a site that has not registered the peer that answered: the model raises it and the product does not",
+                (7, "pull Completed: ; no peer; no alert"))
+            {
+                Excuses = [KnownDisagreements.PrunedHistoryWithoutThePeer.At(7, "A", 1)],
+            },
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
         {

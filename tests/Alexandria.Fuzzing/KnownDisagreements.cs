@@ -356,6 +356,17 @@ public static partial class KnownDisagreements
     };
 
     /// <summary>
+    /// C-162 (K-1, K-4, I-7): the alert of pruned history is raised "also where it has not registered the other". The product raises none at a site that has not registered the peer that answered.
+    /// Covers a site whose report holds no alert at all in the product and that one alone in the model. Given to a history by its name, at a step and an instance.
+    /// Taken out by: decision 122, part B, step 2.
+    /// </summary>
+    public static KnownDisagreement PrunedHistoryWithoutThePeer { get; } = new("D122B-pruned-history-without-the-peer", _ => null, _ => null)
+    {
+        Only = default(Place),
+        Pair = (product, model) => product == "Report.Alerts = []" && PrunedHistoryOfAPeer().IsMatch(model),
+    };
+
+    /// <summary>
     /// Decision 163 (X-3, P-9): "from a start on a build of another rule version than the site's stored projections were computed under, later or earlier, the last pull from each peer counts no more".
     /// The product goes on counting it. Covers one view of a peer that the product shows as current and the model does not, every other member the same, from an instance's start on another rule version
     /// to its next completed pull from that peer, and not while the instance has gone back, is in maintenance or is open isolated, where it treats no peer as current for that reason. It stands for every run, since any history that changes a site's rule version shows it. A purge that follows from it is another difference, and is found.
@@ -387,6 +398,9 @@ public static partial class KnownDisagreements
 
     [GeneratedRegex(@"^Replication\.Peers\[\] = PeerView\{AcknowledgedWatermarks=(?<acknowledged>\{[^}]*\}), IsCurrent=(?<current>\w+), LastSuccessAt=(?<success>[^,]*), Peer=(?<peer>[^,]*), ReportedHeads=(?<heads>\{[^}]*\}), ReportedRules=(?<rules>null|RuleVersions\{.*\}), Status=(?<status>\w+)\}$")]
     private static partial Regex PeerViewParts();
+
+    [GeneratedRegex(@"^Report\.Alerts\[\] = Alert\{Changes=\[\], Figure=null, IsActive=true, Kind=PrunedHistory, Origin=site[AB], Position=null, Subjects=\[\]\}$")]
+    private static partial Regex PrunedHistoryOfAPeer();
 
     [GeneratedRegex(@"^Replication\.HighWaterMark\[(?<stream>[^\]]*)\] = (?<mark>\d+)$")]
     private static partial Regex Mark();

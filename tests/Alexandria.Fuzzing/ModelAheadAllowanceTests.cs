@@ -15,6 +15,8 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
 
     private const string Parted = "d146-a-peer-registered-in-the-exchange-that-lifts-the-fence";
 
+    private const string NoPeer = "c162-pruned-history-at-a-site-that-has-registered-no-peer";
+
     private const string View = "Replication.Peers[] = PeerView{AcknowledgedWatermarks={siteA/#1=>7}, IsCurrent=false, LastSuccessAt=2026-01-01T00:00:00.0000000, Peer=siteB, ReportedHeads={siteA/#1=>7}, "
         + "ReportedRules=RuleVersions{Current=RuleVersion{Value=1}, MinimumCompatible=RuleVersion{Value=1}}, Status=Enabled}";
 
@@ -41,20 +43,42 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
 
     private static ReplicationState Peers(ReplicationState state, Func<PeerView, PeerView> altered) => state with { Peers = new ValueList<PeerView>(state.Peers.Select(altered)) };
 
-    /// <summary>With its allowances each history runs clean to its end; without them it shows, at its last step and at A#2 alone, the members they cover and nothing else.</summary>
+    /// <summary>With its allowances each history runs clean to its end; without them it shows, at its last step and at one instance of A alone, the members they cover and nothing else.</summary>
     [Theory]
-    [InlineData(OlderReport, 75, "Replication.Peers[]")]
-    [InlineData(LoweredMark, 17, "Replication.HighWaterMark[siteB/#22]", "Replication.Peers[]")]
-    public async Task The_allowances_cover_all_there_is_to_excuse(string name, int step, params string[] members)
+    [InlineData(OlderReport, 75, "A#2", "Replication.Peers[]")]
+    [InlineData(NoPeer, 7, "A", "Report.Alerts")]
+    [InlineData(LoweredMark, 17, "A#2", "Replication.HighWaterMark[siteB/#22]", "Replication.Peers[]")]
+    public async Task The_allowances_cover_all_there_is_to_excuse(string name, int step, string instance, params string[] members)
     {
         var with = await Run(name, FixedSeedRuns.ExcusesOf(name), null);
         Assert.False(with.Failed, with.Summary());
         Assert.Null(with.CrossStopped);
         var finding = Assert.Single((await Run(name, KnownDisagreements.All, null)).Findings);
         Assert.Equal(step, finding.Step);
-        Assert.StartsWith("at A#2:", finding.Detail, StringComparison.Ordinal);
-        Assert.Equal(members, finding.Product.Select(l => l.Split(" = ")[0]));
-        Assert.Equal(members, finding.Model.Select(l => l.Split(" = ")[0]));
+        Assert.StartsWith($"at {instance}:", finding.Detail, StringComparison.Ordinal);
+        Assert.Equal(members, finding.Product.Select(Member));
+        Assert.Equal(members, finding.Model.Select(Member));
+
+        // A list with nothing in it is shown without the brackets of its members.
+        string Member(string line) => line.Split(" = ")[0] is var member && name == NoPeer ? member.TrimEnd('[', ']') : member;
+    }
+
+    /// <summary>C-162: only the one alert, of a peer, at a site that the product shows with no alert at all.</summary>
+    [Fact]
+    public void Only_the_alert_of_pruned_history_that_the_model_alone_raises_is_excused()
+    {
+        const string Alert = "Report.Alerts[] = Alert{Changes=[], Figure=null, IsActive=true, Kind=PrunedHistory, Origin=siteB, Position=null, Subjects=[]}";
+        var pair = KnownDisagreements.PrunedHistoryWithoutThePeer.Pair!;
+        Assert.True(pair("Report.Alerts = []", Alert));
+        Assert.False(pair(Alert, "Report.Alerts = []"));
+        Assert.False(pair(Alert, Alert));
+        foreach (var other in new[] { "Kind=LostHistory", "Kind=GoneBack" })
+        {
+            Assert.False(pair("Report.Alerts = []", Alert.Replace("Kind=PrunedHistory", other, StringComparison.Ordinal)));
+        }
+
+        Assert.False(pair("Report.Alerts = []", Alert.Replace("Origin=siteB", "Origin=null", StringComparison.Ordinal)));
+        Assert.False(pair("Report.Alerts = []", Alert.Replace("IsActive=true", "IsActive=false", StringComparison.Ordinal)));
     }
 
     /// <summary>A neighbouring member of the same observation, wrong on either side, is found beside what is excused.</summary>
