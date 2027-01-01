@@ -317,12 +317,18 @@ public sealed class MistakenPeerDirectTests
         await AssertOpensWithoutItsPeer(restored, admin);
     }
 
-    // I-10 comes first: "one that shows that the site has gone back stops it", whoever the peer is.
-    // Catches: the answer set aside before it is compared.
+    // K-4: of such an answer nothing is taken, "but one that shows that the site has gone back stops it first (I-10)", whoever the peer is.
+    // The loaded stream is not the one the restore writes under, so only the peer's current incarnation shows it (decision 97): which that
+    // is stands on the row of the site that answered, and the site that a link names wrongly has none.
+    // Catches: the answer set aside before it is compared; the instance that answered judged by the row of the site the link names.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task An_answer_of_a_deregistered_peer_that_shows_a_going_back_stops_the_restore(bool atTheLoad)
+    [InlineData("the load", true)]
+    [InlineData("the load", false)]
+    [InlineData("the completion", true)]
+    [InlineData("the completion", false)]
+    [InlineData("the enabling", true)]
+    [InlineData("the enabling", false)]
+    public async Task An_answer_of_a_deregistered_peer_that_shows_a_going_back_stops_the_restore(string at, bool named)
     {
         var (a, b, _) = await BesideAMistakenOne();
         await using var siteA = a;
@@ -336,14 +342,14 @@ public sealed class MistakenPeerDirectTests
                 return Task.FromResult<byte[]?>(
                     (said with { Incarnations = [.. said.Incarnations.Select(i => i.Stream == loaded ? i with { HeadChangeId = AnotherChange } : i)] }).ToBytes());
             }),
-            null);
+            named ? Mistaken : null);
 
         var progress = await restored.Site.RestoreBackup(
-            new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: false), atTheLoad ? link : null, Cancel);
-        if (!atTheLoad)
+            new RestoreOptions(Rejoin: at != "the enabling", OpenDegradedIfUnreachable: false, StopBeforeReplay: false), at == "the load" ? link : null, Cancel);
+        if (at != "the load")
         {
             AssertSetup(!progress.GoneBack, "the load to adopt");
-            progress = await restored.Site.CompleteRestore(link, Cancel);
+            progress = at == "the completion" ? await restored.Site.CompleteRestore(link, Cancel) : await restored.Site.EnableReplication(link, Cancel);
         }
 
         Assert.True(progress.GoneBack);
