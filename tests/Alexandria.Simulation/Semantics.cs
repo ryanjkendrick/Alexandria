@@ -52,7 +52,10 @@
 // - **Principals.** `ISimulation.Administrator` exists at both sites from the start; it is a local
 //   principal whose credential is not break-glass. No break-glass account exists unless a test
 //   creates one with `SetCredential { IsBreakGlass = true }`. `ISimulation.Jobs` is the actor of
-//   background jobs.
+//   background jobs. Where the second site is initialised by itself
+//   (`WorldSpec.SecondSiteInitialised`), each site has an administrator and a jobs principal of its
+//   own, from its own first start; the other site holds neither until an exchange brings them. A
+//   test then names the actor by the site: `ISimulation.AdministratorOf(site)`.
 //
 // ## Changes move only through Pull and Settle
 //

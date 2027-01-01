@@ -84,7 +84,8 @@ public interface ISiteHost : IAsyncDisposable
     Task Stop();
 
     /// <summary>
-    /// Starts the service and initialises the first site of a world on its empty database: its first
+    /// Starts the service and initialises a site on its empty database, the first of a world and, with
+    /// <see cref="WorldSpec.SecondSiteInitialised"/>, the second too: its first
     /// incarnation and the bootstrap System Administrator, a local principal with a local
     /// credential that is not break-glass. Returns that principal and the principal background
     /// jobs act as.
