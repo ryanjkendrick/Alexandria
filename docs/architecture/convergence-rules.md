@@ -248,16 +248,16 @@ site's HLC over every change of the named origin that is deferred for skew and w
 event, stamped after them, in one transaction; it is refused there or not at all. Those changes are
 then judged, each purge among them in a transaction of its own (X-4), and they pass the skew check
 because the reference time has reached them (T-4). If the site stops in between, the rest stays
-deferred until the next exchange, or the override run again, judges it. A failure of the store after
-that first transaction is no refusal: the answer is that the changes were accepted, and how many are
-still deferred. A failure that is not of the store is a fault of the build and is not turned into
-that answer, and a cancellation or a stop is let out as it is; what is committed stands in each
-case. The alert that the override was run names the origin and stands until the site's wall clock
-has passed the HLC of that audit event, since until then the site's clock runs ahead because of it;
-it is worked out from the audit event, which is kept, and not from the change log, which is pruned.
-The site's own next stamps then follow from that HLC, and the guard of T-5 measures from them, as it
-does after any applied change: the site never stamps further ahead than the HLC it already held plus
-the bound.
+deferred until the site's next pull, or the override run again, judges it (T-4). A failure of the
+store after that first transaction is no refusal: the answer is that the changes were accepted, and
+how many are still deferred. A failure that is not of the store is a fault of the build and is not
+turned into that answer, and a cancellation or a stop is let out as it is; what is committed stands
+in each case. The alert that the override was run names the origin and stands until the site's wall
+clock has passed the HLC of that audit event, since until then the site's clock runs ahead because
+of it; it is worked out from the audit event, which is kept, and not from the change log, which is
+pruned. The site's own next stamps then follow from that HLC, and the guard of T-5 measures from
+them, as it does after any applied change: the site never stamps further ahead than the HLC it
+already held plus the bound.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
 Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
@@ -1135,13 +1135,13 @@ names happens to a generation of its own source, after the last round there too.
 embeds a generation, so the others that wait for its source are judged again, in the same order,
 until none is applied. A purge is never judged there, since it has a transaction of its own (X-4):
 it is judged at its turn, and one whose turn went by while it waited for a dependency, which no
-origin writes, at its turn at the next exchange. A change that the skew check holds at its turn has
-had its turn: it is held until the buffer is judged for skew again (T-4), though the clock has moved
-meanwhile, and so is every later change of its stream whose HLC is no lower, whether that one waits
-for skew as well, or arrives in the batch before which the first was held or in the one that brought
-it. Where only the changes deferred for skew are taken, those of a stream before a batch of it (T-4)
-or those of the origin it names by the override (T-6), the turns are theirs alone, and what else
-waits for one of them is judged at the end.
+origin writes, at its turn when the buffer is next judged (T-4). A change that the skew check holds
+at its turn has had its turn: it is held until the buffer is judged for skew again (T-4), though the
+clock has moved meanwhile, and so is every later change of its stream whose HLC is no lower, whether
+that one waits for skew as well, or arrives in the batch before which the first was held or in the
+one that brought it. Where only the changes deferred for skew are taken, those of a stream before a
+batch of it (T-4) or those of the origin it names by the override (T-6), the turns are theirs alone,
+and what else waits for one of them is judged at the end.
 
 A write of the site's own judges nothing in the buffer, D-4's own case apart: where the write, a job
 or a fetch of the site publishes, embeds or collects a generation, or comes to hold the chunks of
