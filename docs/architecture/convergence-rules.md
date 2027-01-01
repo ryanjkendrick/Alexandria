@@ -1443,6 +1443,17 @@ site issues a purge for such an entity when all of these hold:
 - every registered peer reported, in the last completed pull from it, the rule version this site
   runs (P-9).
 
+Where several delete records of the entity share the highest HLC, which no origin writes (T-3), each
+of them is its latest: every peer's applied watermark has to have passed each, and the minimum age
+has to have passed since each, by that record's own times (K-2). No applied watermark passes a
+delete record whose coordinates are no part of their stream as this site holds it (D-5): it is
+served to nobody, and nothing that a peer acknowledges of the stream, or has written in it where the
+stream is its own (K-1), shows that the peer has seen that record. While such a record is the
+entity's latest, or one of them, the condition does not hold at a site with a registered peer, and
+retention there purges the entity only where it purges the project that holds it (X-4). The purge
+can still come from a site that does not hold the record, and an expunge waits for none of this
+(X-7). All this is asked for a purge alone: what is pruned from the log stays as K-1 has it.
+
 The acknowledgement shows that the peer saw the delete. It does not show that the peer has left the
 entity deleted: during a partition the peer may have restored it and worked on it for months, and a
 purge issued here would destroy that work for good (X-1). The freshness condition is what closes
