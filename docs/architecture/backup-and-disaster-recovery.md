@@ -519,15 +519,30 @@ back itself, and names the peer; and the exporter as a rule shows no alert, neit
 came at the load, of which it is told nothing, nor where it came in the replay. What the exporter
 wrote or received between the state it was put back to and the export may then be in the stopped
 seed alone. A new seed does not hold it, loads cleanly, and no alert tells of the loss. So find out
-first whether the exporter was put back or replaced, and when. Where it may have been, keep the
-stopped export, with the blobs of it that have arrived, until what it alone holds has been carried
-over by hand. A seed that cannot reach its exporter opens (rule I-6), at the operator's request
-where blobs of it are missing (`--open-before-blobs`), so the same export can be read on a scratch
-machine that reaches neither site. It opens there as one more instance of the seeded site, with an
-incarnation of its own and the exporter registered as its peer. If it ever reached the exporter, it
-could retire the instance that works (rule I-8), or stop the exporter as gone back (rule I-10). So
-nothing is written in it, and it is destroyed once it has been read, before that machine is
-connected to either site.
+first whether the exporter was put back or replaced, and when. Where it may have been, keep what was
+stopped, as follows, until what it alone holds has been carried over by hand.
+
+**The rows.** Keep the stopped export. Keep the database of the stopped site as well, and copy it
+before another seed is loaded: whether `alexandria site seed --from` leaves an export that can be
+kept is not settled.
+
+**The blobs,** which are urgent. They are fetched after the rows and the catch-up, so a seed stopped
+in this way has as a rule none that came over the link; an export written with `--with-blobs` has
+them on its media. Otherwise copy out, at the exporter, the blobs that the stopped export names, and
+do it at once. Where only the exporter's database was put back they may still be in its blob store.
+The pins of the export went with that database, though, and nothing holds a blob that no row there
+references any more. The collector condemns it at its next pass and deletes it once the sweep grace
+period (default 72 hours) has passed from then, or without waiting where an expunge condemned it
+(rules K-5 and X-7).
+
+**To read it,** load the export again. A seed that cannot reach its exporter opens (rule I-6), at
+the operator's request where blobs of it are missing (`--open-before-blobs`), so the same export can
+be read on a scratch machine that reaches neither site. It opens there as one more instance of the
+seeded site, with an incarnation of its own and the exporter registered as its peer. If it ever
+reached the exporter, it could retire the instance that works (rule I-8), or stop the exporter as
+gone back (rule I-10). So nothing is written in it, and it is destroyed once it has been read,
+before that machine is connected to either site. Where no export was left, the rows are read in the
+copy of the stopped site's database with the database's own tools, since that site does not open.
 
 ## Restore scenarios
 
