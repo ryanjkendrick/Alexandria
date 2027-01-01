@@ -344,11 +344,13 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    goes on and waits for the peer's current instance, and the tool says that it waits for that one.
    Where that one is lost for good, step 5 says what to do.
 
-   Before this check comes another (rule I-10): whether the peer holds other changes than the
-   loaded rows do. The restore compares the identifiers the peer gives with its log rows, and where
-   the backup's log was pruned to exactly the sequence compared, with the identifier kept at the log
-   start. A restore that finds another change there stops, and the remedy is a backup from before
-   the site went back, or a seed.
+   Before this check comes another (rule I-10): whether the peer holds other changes than the loaded
+   rows do. At the adoption of a restore that rejoins, both are made on the answer to the call of
+   step 2 and before the clock guard judges the adoption: a restore that either stops reports that
+   stop, and not that its time is uncorroborated. The restore compares the identifiers the peer
+   gives with its log rows, and where the backup's log was pruned to exactly the sequence compared,
+   with the identifier kept at the log start. A restore that finds another change there stops, and
+   the remedy is a backup from before the site went back, or a seed.
 4. **Replay all required origin streams with dependency handling.** The peer holds this site's own
    changes from retired incarnations up to their fences, as well as its own changes. All streams are
    pulled from the snapshot's cursors with the normal protocol, including received-cursor
@@ -396,11 +398,12 @@ content after an incident. `alexandria replication enable` later runs steps 3 to
 high-water mark captured at that moment. It puts the site back into **maintenance mode** first and
 reopens it at step 5, as `--rejoin` does: step 4 is where the revocations, disabled accounts,
 changed passwords and removals made at the peer since the backup arrive, and users admitted before
-it finishes would be using access the peer has since withdrawn. It is refused while step 3 fails. A
-refused enable leaves the site as it is, but for the record of a stop, of a refusal as deregistered,
-or of an answer that ends an alert (rules K-2 and K-4), and says where the restore stands: for a
-restore that the check of step 3 has stopped, and that is not open isolated, it reports pruned
-history, as completing that restore does.
+it finishes would be using access the peer has since withdrawn. It is refused while step 3 fails. An
+enable that does not go ahead leaves the site as it is, but for the record of a stop, of a refusal
+as deregistered, or of an answer that ends an alert (rules K-2 and K-4), and says where the restore
+stands: for a restore that the check of step 3 has stopped, and that is not open isolated, it
+reports pruned history and no refusal, as completing that restore does: nothing is wrong with the
+command, and the remedy is a seed (rule K-2).
 
 **Have the peer register the site first** where the peer has deregistered it. An enable at a peer
 that has deregistered this site is answered by that refusal. The site then stays open isolated and
