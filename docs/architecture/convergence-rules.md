@@ -933,32 +933,35 @@ complete one.
 lowest rule version a release can safely replicate with (its *minimum compatible* version), are
 carried in every exchange, one that is only a handshake included. A release that raises the rule
 version carries a **re-projection step** that recomputes every projection from registers, sets and
-graphs under the new rules, which P-1 makes possible. Wherever that step runs, at a start on an
-earlier version and on a state that was put back as well, the last pull from each peer counts no
-more for retention from then on (X-3). While two sites run different rule versions: registers, sets
-and graphs still replicate; the claim that projections are equal is suspended, and both dashboards
-say so; and **retention issues no purge** (X-3) at either site, because a purge is final and its
-conditions are projections the two sites may compute differently. An expunge names its entities and
-reads no projection, and stays available. A release whose rule change would be unsafe even so
-(anything access decisions read: project liveness, keys, tree placement across projects) sets its
-minimum compatible version above the old one, and a site refuses to replicate with a peer below its
-minimum, as for a protocol mismatch. Each site judges the other by its own minimum alone. A site
-that finds its own version below the minimum that a request gives answers it as any other request,
-and records what it reports; the site that asked refuses the answer. Where the versions do not fit,
-exactly one of the two sites refuses, whichever asks, since no build's minimum is above its own
-version. The check is made in the handshake, not left to release notes. The alert that a peer is
-below the minimum stands whenever the peer's last report is below the minimum the site now runs, so
-it appears as soon as the site is upgraded and not only at the next exchange. A request or an answer
-refused for the rule version records the peer's rule versions, so that this alert can stand, and
-nothing else of what it reports. Two other things in such a message are read: what it reports of
-this site's own streams, which I-10 compares before this refusal is judged, and the incarnation it
-names as its sender's, which tells whose versions they are. Neither is merged into anything. A
-refusal received from the peer names no sender, and the versions in it are not recorded; the peer's
-own request brings them. A message from an instance that this site knows to be an old one of the
-peer is refused the same and records none (K-2). From any other the versions are recorded, also
-where this site has not heard of its incarnation, since a refused message tells it of none. Where
-two instances of the peer run, each such message replaces the versions the one before it left, until
-an exchange that is not refused tells this site that one of them is old (I-5).
+graphs under the new rules, which P-1 makes possible. An instance exchanges nothing, and opens to
+nobody, on projections computed under another version than its build's: a start runs the step where
+the two differ, and the load of a backup or a seed does no later than its adoption. Wherever that
+step runs, at a start on an earlier version and on a state that was put back as well, the last pull
+from each peer counts no more for retention from then on (X-3). While two sites run different rule
+versions: registers, sets and graphs still replicate; the claim that projections are equal is
+suspended, and both dashboards say so; and **retention issues no purge** (X-3) at either site,
+because a purge is final and its conditions are projections the two sites may compute differently.
+An expunge names its entities and reads no projection, and stays available. A release whose rule
+change would be unsafe even so (anything access decisions read: project liveness, keys, tree
+placement across projects) sets its minimum compatible version above the old one, and a site refuses
+to replicate with a peer below its minimum, as for a protocol mismatch. Each site judges the other
+by its own minimum alone. A site that finds its own version below the minimum that a request gives
+answers it as any other request, and records what it reports; the site that asked refuses the
+answer. Where the versions do not fit, exactly one of the two sites refuses, whichever asks, since
+no build's minimum is above its own version. The check is made in the handshake, not left to release
+notes. The alert that a peer is below the minimum stands whenever the peer's last report is below
+the minimum the site now runs, so it appears as soon as the site is upgraded and not only at the
+next exchange. A request or an answer refused for the rule version records the peer's rule versions,
+so that this alert can stand, and nothing else of what it reports. Two other things in such a
+message are read: what it reports of this site's own streams, which I-10 compares before this
+refusal is judged, and the incarnation it names as its sender's, which tells whose versions they
+are. Neither is merged into anything. A refusal received from the peer names no sender, and the
+versions in it are not recorded; the peer's own request brings them. A message from an instance that
+this site knows to be an old one of the peer is refused the same and records none (K-2). From any
+other the versions are recorded, also where this site has not heard of its incarnation, since a
+refused message tells it of none. Where two instances of the peer run, each such message replaces
+the versions the one before it left, until an exchange that is not refused tells this site that one
+of them is old (I-5).
 
 **P-10. Sign-in name.** Inputs: the `SignInName` registers of every local credential, enabled or
 not. A name is made of 1 to 64 ASCII letters, digits, dots, hyphens and underscores, and does not
