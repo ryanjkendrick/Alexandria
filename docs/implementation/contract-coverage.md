@@ -2082,7 +2082,10 @@ stream  B deregisters A; prune B; B#2 = Restore(TakeBackup(B)){Rejoin}, which re
         pruned a stream that it does not write under. A deregisters, registers it: none; either asks: active
 row     the skewed world of C-160: the row waits at A; B prunes what A lacks and asks; again; AcceptSkew(A, B)
         brings the row: active, no report held; pull A<-B: active
-        the same with B#2, restored beside B before that and heard of by A, as the current one: pull A<-B#2: active
+        the same with B#2, restored beside B before that and heard of by A, as the current one: none once the row is there, and
+        none after pull A<-B#2. A knows B's stream retired at what it has received itself, and needs nothing above (I-7)
+        the same where B had told A its fence, which is its head: active at both (B learns of B#2 from A's answer once A has let the
+        row pass; A is then put back to where the row waits)
 order   A's clock is out. The call of a load; of a completion, or a start, after a load whose adoption the clock
         refused; of a completion, or an enabling {stop}, that has to adopt afresh, A#3 having adopted since
         x neither: refused for the clock; gone back: GoneBack; B has pruned what A lacks: PrunedHistory; both:

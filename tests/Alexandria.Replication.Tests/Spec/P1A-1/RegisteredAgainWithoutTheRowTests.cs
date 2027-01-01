@@ -100,27 +100,42 @@ public sealed class RegisteredAgainWithoutTheRowTests
     public enum Reporter
     {
         TheCurrentInstance,
+
+        /// <summary>It does not know that it is retired, and tells no fence: A, without the row, tells it nothing of its site's incarnations.</summary>
         AnOlderInstance,
+
+        /// <summary>It knows that it is retired, and its request tells A the fence of the stream that it wrote under.</summary>
+        AnOlderInstanceThatToldItsFence,
     }
 
     // K-4: "Where the row arrives before that, it stands as an older instance's word if the row shows that instance to be one, and
     // otherwise until the current one reports." Two sites initialised apart, B's clock five minutes ahead, so that B's row waits at A
-    // for clock skew. B prunes a project that A lacks. A is asked and asks nobody until the override lets the row pass. In the second
-    // row B#2, restored from before the project, is the current one: A has heard of it, B reported last, and is never heard again.
+    // for clock skew. B prunes a project that A lacks. A is asked and asks nobody until the override lets the row pass. In the other
+    // rows B#2, restored from before the project, is the current one: A has heard of it, B reported last, and is never heard again.
+    //
+    // Until the row arrives A knows no incarnation of B's site to be retired (K-1), and needs what B pruned in every row. Once the row
+    // is there, what A kept is merged, and B's stream is retired. A has received it to where B#2's backup held it, and B#2 adopted with
+    // its fence there. A needs nothing above the fence it knows (I-7), and a site that learns that an incarnation is retired sets the
+    // fence no lower than what it has received (I-3), which is the same place. All that B pruned and A lacks lies above it. So where
+    // nobody has told a higher fence, the alert ends with the row, by the fence, and B#2's report, which tells no other, does not bring
+    // it back. Where B has told its own, which is the head of what it wrote, A needs what lies between, and the alert stands: at the
+    // arrival on what was kept, and after B#2's report on the same word as an older instance's.
     // Catches: what was kept dropped with the move to the peer's row; dropped at the current instance's report, though an older one
-    // gave it, which may never say it again.
+    // gave it, which may never say it again; the fence not asked, so that the alert asks for what no site would take in.
     [SubjectTheory(Subjects.RegisteredAgainWithoutTheRow, "K-4", "K-1", "I-7", "165")]
     [InlineData(Reporter.TheCurrentInstance)]
     [InlineData(Reporter.AnOlderInstance)]
+    [InlineData(Reporter.AnOlderInstanceThatToldItsFence)]
     public async Task What_is_kept_stands_when_the_row_arrives_before_the_next_report(Reporter reporter)
     {
         await using var w = await KeptOfAnOlderInstanceTests.RowWaitsForSkew();
         var siteB = (await w.Replication(w.B)).Site;
+        var stream = await w.CurrentStream(w.B);
         (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
         AssertSetup(!await HoldsTheRow(w, w.A, siteB), "the row to wait at A");
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed); // B's backup holds the row of A's site, so that B#2 opens at its load.
         SiteRef? current = null;
-        if (reporter == Reporter.AnOlderInstance)
+        if (reporter != Reporter.TheCurrentInstance)
         {
             var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false });
             AssertSetup(restored.Step == RestoreStep.Open, $"B#2 to open ({restored.Step})");
@@ -135,6 +150,16 @@ public sealed class RegisteredAgainWithoutTheRowTests
         AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "B to prune its stream");
         var asked = (await w.Act(new ConfigurePeer(w.B, w.AdminOf(w.B), w.A, PeerAction.Register))).AssertRefused(RefusalKind.Unacknowledged);
         await w.ActAssertCommitted(new ConfigurePeer(w.B, w.AdminOf(w.B), w.A, PeerAction.Register) { AcknowledgedPrunedChanges = asked.PrunedChanges });
+        if (reporter == Reporter.AnOlderInstanceThatToldItsFence)
+        {
+            // A lets the row pass once, so that its answer tells B of B#2, and is put back to where the row waits.
+            var waiting = await w.TakeBackup(w.A);
+            await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
+            (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+            AssertSetup((await w.Replication(w.B)).ReadOnly == ReadOnlyReason.IncarnationRetired, "B to have learned from A's answer that it is retired");
+            await w.PutBack(waiting);
+        }
+
         (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
         await AssertPrunedHistory(w, siteB);
         AssertSetup(!await HoldsTheRow(w, w.A, siteB), "the row to wait at A still, which has asked nobody");
@@ -144,7 +169,7 @@ public sealed class RegisteredAgainWithoutTheRowTests
         await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
 
         AssertSetup(await HoldsTheRow(w, w.A, siteB), "the override to let the row pass");
-        await AssertPrunedHistory(w, siteB);
+        await AssertAlertAsTheFenceHasIt();
         await AssertNoReport(w, siteB);
         if (current is { } b2)
         {
@@ -154,7 +179,21 @@ public sealed class RegisteredAgainWithoutTheRowTests
         }
 
         (await w.Pull(w.A, current ?? w.B)).AssertExchange(ExchangeResult.Completed);
-        await AssertPrunedHistory(w, siteB);
+        await AssertAlertAsTheFenceHasIt();
+
+        async Task AssertAlertAsTheFenceHasIt()
+        {
+            if (reporter == Reporter.AnOlderInstance)
+            {
+                var state = await w.Replication(w.A);
+                AssertSetup(state.IncarnationOf(stream.Incarnation)?.Fence == state.CursorOf(stream)?.Received, "A to know no fence of B's stream above what it has received");
+                (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+            }
+            else
+            {
+                await AssertPrunedHistory(w, siteB);
+            }
+        }
     }
 
     /// <summary>
