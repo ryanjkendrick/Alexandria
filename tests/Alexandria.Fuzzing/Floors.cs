@@ -112,6 +112,7 @@ public static class Floors
         ["Exchange Unreachable"] = 20,
         ["G-5 vectors removed"] = 2,
         ["G-6 chunks collected"] = 6,
+        [Oracle.OtherGenerationWhileDueKey] = 2,
         ["G-7 queued for local embedding"] = 2,
         ["G-8 chunk set obtained"] = 1,
         ["I-8 puller fenced in the exchange"] = 1,
