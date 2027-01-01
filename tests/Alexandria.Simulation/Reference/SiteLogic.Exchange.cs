@@ -308,16 +308,15 @@ internal sealed partial class SiteLogic
         if (IsOlder(record.AcknowledgedBy))
         {
             (record.Acknowledged, record.AcknowledgedBy, record.AcknowledgedUnder) = ([], null, null);
+
+            // K-1, X-3 (decision 162): "where the acknowledgement kept is an older instance's, the last pull counts no more for X-3, whoever answered it: the versions may have come with that
+            // acknowledgement". The rule versions themselves stay, "whoever gave them, until a message that records others"; so do the time of the pull and the heads, where it stays.
+            record.LastPullCountsNoMore();
         }
 
         if (IsOlder(record.LastSuccessBy))
         {
             (record.ReportedHeads, record.LastSuccessAt, record.LastSuccessRun, record.LastSuccessUnder, record.LastSuccessBy) = ([], null, null, null, null);
-        }
-
-        if (IsOlder(record.ReportedRulesBy))
-        {
-            (record.ReportedRules, record.ReportedRulesBy) = (null, null);
         }
     }
 
@@ -368,7 +367,7 @@ internal sealed partial class SiteLogic
 
         // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then; whether that pull has completed is judged when a decision reads it.
         peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
-        (peer.ReportedRules, peer.ReportedRulesBy) = (peer.LastRules, exchange.By);
+        peer.ReportedRules = peer.LastRules;
         peer.LastSuccessAt = exchange.At;
         peer.LastSuccessRun = exchange.Run;
         peer.LastSuccessUnder = Store.Incarnation;
@@ -564,7 +563,7 @@ internal sealed partial class SiteLogic
                 peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
                 peer.AcknowledgedBy = reporter;
                 peer.AcknowledgedUnder = Store.Incarnation;
-                (peer.ReportedRules, peer.ReportedRulesBy) = (theirs, reporter); // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
+                peer.ReportedRules = theirs; // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
 
                 // K-1, I-7, decision 51 (96), decision 56 (139): a report counts wherever it arrived. A request carries, as an answer does, where its sender serves each
                 // stream from: a responder learns from its puller's request that the puller serves a stream only from above this site's cursor, and the alert of pruned
@@ -657,7 +656,7 @@ internal sealed partial class SiteLogic
     {
         if (by is not { } sender || !Store.Retired.ContainsKey(sender))
         {
-            (peer.ReportedRules, peer.ReportedRulesBy) = (theirs, null);
+            peer.ReportedRules = theirs;
         }
     }
 

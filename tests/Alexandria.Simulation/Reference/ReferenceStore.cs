@@ -409,10 +409,8 @@ internal sealed class PeerRecord
 
     public Dictionary<OriginStream, Sequence> ReportedHeads { get; set; } = [];
 
+    /// <summary>P-9, K-1 (decision 162): the rule versions last heard, in a report or in a message refused for them. Nothing names who gave them, and they stand until a message that records others.</summary>
     public RuleVersions? ReportedRules { get; set; }
-
-    /// <summary>K-1: the instance whose kept report gave <see cref="ReportedRules"/>; null where a refused message did (P-9), which is no such report.</summary>
-    public IncarnationId? ReportedRulesBy { get; set; }
 
     public bool RefusedAsNotRegistered { get; set; }
 
@@ -459,6 +457,9 @@ internal sealed class PeerRecord
     /// </summary>
     public long PurgedSinceDeregistered { get; set; }
 
+    /// <summary>X-3 (decisions 162 and 163): the last pull counts no more for retention. When it was and the heads it reported stay, for T-7, K-4 and G-7.</summary>
+    public void LastPullCountsNoMore() => LastSuccessUnder = null;
+
     public PeerRecord Copy() => new()
     {
         PurgedSinceDeregistered = PurgedSinceDeregistered,
@@ -468,7 +469,6 @@ internal sealed class PeerRecord
         Acknowledged = new(Acknowledged),
         ReportedHeads = new(ReportedHeads),
         ReportedRules = ReportedRules,
-        ReportedRulesBy = ReportedRulesBy,
         RefusedAsNotRegistered = RefusedAsNotRegistered,
         AcknowledgedBy = AcknowledgedBy,
         AcknowledgedUnder = AcknowledgedUnder,
