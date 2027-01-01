@@ -310,20 +310,23 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    update of the site's own `Site` row, or its creation where the backup holds none (rule I-9). It
    merges every incarnation the peer knows for this site, except the new one, into the grow-only
    retired map, each with the **maximum** of the backup's own counter and the peer's received
-   sequence for that incarnation. If the peer is unreachable, or refuses the call because this site
-   is not a registered peer there (rule K-4), only the backup's counter is known; that is safe
-   because fences only rise, and the peer raises the fence to cover whatever it received when the
-   link returns (see the replication document). The identifier is random, not an increment of the
-   snapshot's value, so restoring the same backup twice produces two distinct incarnations; the
-   later one supersedes the earlier by HLC among the non-retired incarnations, and the peer retires
-   the earlier automatically with a fence covering what it received. Fencing is a high-water mark:
-   changes under a retired incarnation at or below its fence are still accepted, so the restored
-   site's own unreplicated changes from the backup are not lost; a stale instance that is still
-   running self-fences when it learns of the retirement, and what it wrote until then is under the
-   fence it reports and reaches the peer (rule I-8). The site also records a cursor for each
-   incarnation of its own that it has just retired, at the sequence the backup had reached, so that
-   its own earlier changes count as applied (rule I-7). Without it, a project deleted later would
-   report all of its older content as unseen.
+   sequence for that incarnation. If the peer is unreachable, or is not asked because the backup
+   holds it deregistered, or refuses the call because this site is not a registered peer there (rule
+   K-4), only the backup's counter is known; that is safe because fences only rise, and the peer
+   raises the fence to cover whatever it received when the link returns (see the replication
+   document). The identifier is random, not an increment of the snapshot's value, so restoring the
+   same backup twice produces two distinct incarnations; the later one supersedes the earlier by HLC
+   among the non-retired incarnations, and the peer retires the earlier automatically with a fence
+   covering what it received. It is the other way round only where the earlier was adopted at a time
+   that the site's clock has not reached yet, and the later restore does not learn of it from the
+   peer before the two exchange (rule I-6). Fencing is a high-water mark: changes under a retired
+   incarnation at or below its fence are still accepted, so the restored site's own unreplicated
+   changes from the backup are not lost; a stale instance that is still running self-fences when it
+   learns of the retirement, and what it wrote until then is under the fence it reports and reaches
+   the peer (rule I-8). The site also records a cursor for each incarnation of its own that it has
+   just retired, at the sequence the backup had reached, so that its own earlier changes count as
+   applied (rule I-7). Without it, a project deleted later would report all of its older content as
+   unseen.
 3. **Check for pruned history** (before any replay, and before the adoption writes anything). Each
    side reports, for every stream it holds, the lowest sequence from which it can serve: its first
    log row, or one past what it holds where it has no row of the stream, as a site seeded from its
@@ -408,6 +411,45 @@ registered it, a later enable has passed and an exchange has completed. Where th
 refuses that enable, the site stays open isolated and read-only. It may be enabled again, but that
 passes only if the peer can by then serve what the site lacks. Otherwise it is seeded, or restored
 from a later backup.
+
+**Restore isolated a backup that holds the peer deregistered**, where the site is to work with that
+peer again. With `--rejoin` such a restore asks the peer nothing (rule K-4), and adopts above those
+incarnations of this site alone that its own rows name (rule I-6). The peer may know a later one,
+which a restore made since that backup adopted at a time that the site's clock has not reached yet.
+The site then opens, and is retired and becomes read-only for good once the peer is registered again
+and the two exchange (rule I-8). The same restore made again ends in the same way until the site's
+clock has passed that adoption. Restored without `--rejoin`, the site opens isolated; the peer is
+registered at the site, and the site at the peer, before `alexandria replication enable`, which then
+asks the peer and adopts above what it names. A site that has been retired so already has two more
+ways out: a backup of the site as it stands is restored with `--rejoin`, since its rows do not hold
+the peer deregistered, or the site is seeded. Whichever way such a site takes, the isolated restore
+included, the peer first pulls what the site wrote (rule I-6): a restore of an earlier backup, or a
+seed, does not bring back what the peer has not pulled. Where the peer cannot pull it, as where the
+site was retired before it had registered the peer, the backup of the site as it stands is the way
+to take: the restored site serves what was written there to the peer. If that restore stops at the
+check of step 3, only a seed is left, and what the site wrote is copied out by hand before it.
+
+**Expect the peer to hold the site's changes back for a time** after any of these ways. The site has
+then adopted above the later adoption, so what it writes is stamped no earlier than that. Where that
+time is more than the skew bound ahead of the peer's clock, the peer defers the site's changes, and
+shows the alert of skew that names the site (rule T-4). Once it is open, the site writes and takes
+the peer's changes as usual, but nobody at the peer sees its new changes until the peer's time has
+come within the bound, when the next exchange applies them. Where that is soon, wait. Where it is
+not, first see that the site's clock is right, and then run `alexandria replication accept-skew
+--origin <site>` at the peer, once it has deferred something (rule T-6). That carries the peer's own
+stamps ahead as well, until the wall clock has passed them. A peer that has already accepted in this
+way what the site wrote under that later adoption defers nothing on this account.
+
+**The site itself may have to wait before it opens.** The peer tells it when that later adoption was
+made, and not how far the site's clock ran on after it. Where the site wrote under that adoption for
+longer than the skew bound, the restored site may defer those changes when it pulls them back, also
+where the peer has accepted them, and with them what the peer has written since it did. It then
+stays in its replay, closed to users, until its time has come within the bound of them (rules T-4
+and I-7). Where that is too long, run the same command at the site, with the site itself as the
+origin, which is allowed during the replay (rule T-6). It accepts one origin at a time: if the alert
+of skew names the peer after the next exchange, run it again with the peer as the origin. A seed
+waits so only where it was taken before the peer had accepted those changes: one taken afterwards
+carries a clock that is past them (rule T-5).
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of
