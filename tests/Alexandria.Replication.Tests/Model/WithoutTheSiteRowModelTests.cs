@@ -286,17 +286,20 @@ public sealed class WithoutTheSiteRowModelTests
                 AssertSetup((await w.Replication(a)).HighWaterMark.Count == 0, "the mark to be pending");
                 await host.CompleteRestore();
                 AssertSetup((await w.Replication(a)).HighWaterMark.Count != 0, "B to answer the call, and to give the mark");
-            },
+            }
+            ,
             Since.AnotherAnswer => async () =>
             {
                 await PrunesAllOfItsStream(w, w.B);
                 (await w.Handshake(a, w.B)).AssertExchange(ExchangeResult.Completed);
-            },
+            }
+            ,
             Since.AnAnswerThatThisSiteRefuses => async () =>
             {
                 await w.SetBuild(w.B, Builds.Rules(1, 1));
                 (await w.Handshake(a, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
-            },
+            }
+            ,
             _ => default(Func<Task>),
         };
         var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), siteA, w.B)
