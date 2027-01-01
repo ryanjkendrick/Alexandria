@@ -87,6 +87,98 @@ public sealed class ReportOfRetiredIncarnationsAloneModelTests
         AssertTellsTheRetiredAlone((await Open(hosts, w.B, w.A, siteB)).Answer, siteA, first);
     }
 
+    // K-1: "A site keeps for each peer the last report made by the incarnation it knows as that peer's current one, once it has merged what the request says of incarnations: a report from any other
+    // instance is not kept and replaces nothing"; X-3: "A pull counts, too, only if the peer's current incarnation answered it, as this site knows once it has merged the answer". Where B holds A's row
+    // and knows none as current, that is nobody: nor one that it has not been told of. A#2 says that A#1 is retired, and its own incarnation is left out.
+    [RuleTheory("K-1", "X-3", "I-5")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K1_while_none_is_current_a_report_from_an_incarnation_the_site_was_not_told_of_is_credited_to_nobody(bool inTheRequest)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var (siteA, siteB, first) = await Sites(w);
+        var ofB = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "ofb", "Of B"))).Last();
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        var a2 = await RestoredUnheardOf(w, await w.TakeBackup(w.A), w.B);
+        var before = await w.Replication(w.B);
+        AssertSetup(AcknowledgedOf(before) < ofB.Coordinates.Sequence, "A#1 not to have acknowledged what B wrote last");
+        await w.Elapse(TimeSpan.FromMinutes(1));
+
+        await Exchanged(leftOut: true);
+
+        var told = await w.Replication(w.B);
+        Assert.DoesNotContain(told.Incarnations, i => i.Site == siteA && i.IsCurrent);
+        Assert.Null(told.IncarnationOf(a2.Incarnation));
+        Assert.Equal(
+            (before.PeerOf(siteA)!.LastSuccessAt, AcknowledgedOf(before), before.PeerOf(siteA)!.ReportedHeads),
+            (told.PeerOf(siteA)!.LastSuccessAt, AcknowledgedOf(told), told.PeerOf(siteA)!.ReportedHeads));
+        Assert.False(told.PeerOf(siteA)!.IsCurrent);
+
+        // The same message with nothing left out is credited.
+        await Exchanged(leftOut: false);
+        var after = await w.Replication(w.B);
+        Assert.True(after.IncarnationOf(a2.Incarnation)?.IsCurrent);
+        if (inTheRequest)
+        {
+            Assert.Equal(ofB.Coordinates.Sequence, AcknowledgedOf(after));
+        }
+        else
+        {
+            Assert.True(after.PeerOf(siteA)!.LastSuccessAt > before.PeerOf(siteA)!.LastSuccessAt);
+        }
+
+        Sequence AcknowledgedOf(ReplicationState state) => state.PeerOf(siteA)!.AcknowledgedWatermarks.TryGetValue(ofB.Coordinates.Stream, out var sequence) ? sequence : Sequence.Zero;
+
+        Task Exchanged(bool leftOut)
+        {
+            JsonObject Altered(JsonObject m) => leftOut ? LeaveOut(m, siteA, first, a2.Incarnation) : m;
+            return inTheRequest ? Open(hosts, a2.Instance, w.B, siteA, request: Altered) : Open(hosts, w.B, a2.Instance, siteB, answer: Altered);
+        }
+    }
+
+    // K-4: the fence of a refusal as deregistered is lifted by an exchange that the peer's current incarnation answers; K-1 judges whose answer it is "once what it says of incarnations is merged".
+    [RuleFact("K-1", "K-4", "I-5")]
+    public async Task K1_while_none_is_current_such_an_answer_does_not_lift_the_fence_of_a_refusal_as_deregistered()
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var (siteA, siteB, first) = await Sites(w);
+        var registered = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        var a2 = await RestoredUnheardOf(w, registered, w.B);
+        AssertSetup((await w.Replication(w.B)).ReadOnly == ReadOnlyReason.DeregisteredByPeer, "B to have fenced itself");
+
+        await Open(hosts, w.B, a2.Instance, siteB, answer: m => LeaveOut(m, siteA, first, a2.Incarnation));
+
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.B)).ReadOnly);
+        await Open(hosts, w.B, a2.Instance, siteB);
+        Assert.Null((await w.Replication(w.B)).ReadOnly);
+    }
+
+    // K-1: "A mark falls with the next report of the peer's current incarnation". B#2, a seed, takes its mark from A#1, which wrote a project after the export that A#2, restored from before it, lacks.
+    // (I-6: the mark that A#1 gave a restore would be pending once A#1 is known to be retired; one given to a seed is not.)
+    [RuleFact("K-1", "I-7", "I-5")]
+    public async Task K1_while_none_is_current_such_an_answer_lowers_no_mark()
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = await World(hosts);
+        var (siteA, siteB, first) = await Sites(w);
+        var ofA = await w.TakeBackup(w.A);
+        var seed = await w.ExportSeed(w.A);
+        var lost = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ofa", "Of A"))).Last().Coordinates;
+        var b2 = (await w.Act(new SeedSite(seed, w.B) { StopBeforeReplay = true })).Instance;
+        AssertSetup((await w.Replication(b2)).HighWaterMark[lost.Stream] == lost.Sequence, "the mark of B#2 to name what A#1 wrote last");
+        var a2 = await RestoredUnheardOf(w, ofA, b2);
+
+        await Open(hosts, b2, a2.Instance, siteB, answer: m => LeaveOut(m, siteA, first, a2.Incarnation));
+
+        Assert.Equal(lost.Sequence, (await w.Replication(b2)).HighWaterMark[lost.Stream]);
+        await Open(hosts, b2, a2.Instance, siteB);
+        Assert.True((await w.Replication(b2)).HighWaterMark[lost.Stream] < lost.Sequence);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------------------
 
     private static async Task AssertNoneIsCurrent(SpecWorld w, SiteId site, IncarnationId retired, ReplicationState before, SiteRef? at = null)
@@ -126,6 +218,26 @@ public sealed class ReportOfRetiredIncarnationsAloneModelTests
         entry.Remove("Hlc");
         entry["Fence"] = (long)entry["Head"]!;
         return message;
+    }
+
+    /// <summary>What the message says of the site is that its first incarnation is retired: the one that is current, under which the sender writes, is left out.</summary>
+    private static JsonObject LeaveOut(JsonObject message, SiteId site, IncarnationId retired, IncarnationId current)
+    {
+        var told = EntriesOf(message, site);
+        AssertSetup(Guid.Parse((string)message["By"]!) == current.Value, "the message to be sent by the incarnation left out");
+        ((JsonArray)message["Incs"]!).Remove(Assert.Single(told, e => (bool)e["C"]! && Guid.Parse((string)e["I"]!) == current.Value));
+        AssertTellsTheRetiredAlone(message, site, retired);
+        return message;
+    }
+
+    /// <summary>A#2, restored from the backup while the peer was out of reach, so that the peer has not been told of it.</summary>
+    private static async Task<(SiteRef Instance, IncarnationId Incarnation)> RestoredUnheardOf(SpecWorld w, BackupRef backup, SiteRef peer)
+    {
+        await w.Cut(w.A, peer);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"A#2 to open degraded ({restored.Step})");
+        AssertSetup((await w.Replication(peer)).IncarnationOf(restored.Incarnation!.Value) is null, "the peer not to have been told of A#2");
+        return (restored.Instance, restored.Incarnation.Value);
     }
 
     private static async Task<(JsonObject Request, JsonObject Answer)> Open(
