@@ -678,47 +678,51 @@ in the answer to the incarnation call. It counts while the instance that gave it
 current incarnation: a newer one has to report for itself. An answer to a completion's call that
 finds a mark standing (I-6), judged as if what it says of the peer's incarnations were merged, or
 that finds the instance open, brings no such report: it may be older than the one that came with the
-mark. Without that report, what a lost instance wrote after it went back, received by an older
-instance alone, could come in first, and the peer's current incarnation would then stop a site that
-was restored from a sound backup. For the same reason a restore that rejoins opens only after such a
-report, unless it opens degraded (I-6) or asks nothing of its peer (K-4): a restore whose loaded
-rows hold no row of the peer's site needs one exchange more after that row has arrived, and a backup
-of a site that had gone back is found by it before anyone writes. None of this helps a site that
-does not know that a newer instance of its peer exists. An older instance of the peer that still
-runs is therefore to be stopped, or cut off, before a restore.
+mark. Nor does the answer to an enabling that is refused, whoever gave it: such an enabling leaves
+the site as it was, but for what K-2 and K-4 have it record, and the next one asks again. Without
+that report, what a lost instance wrote after it went back, received by an older instance alone,
+could come in first, and the peer's current incarnation would then stop a site that was restored
+from a sound backup. For the same reason a restore that rejoins opens only after such a report,
+unless it opens degraded (I-6) or asks nothing of its peer (K-4): a restore whose loaded rows hold
+no row of the peer's site needs one exchange more after that row has arrived, and a backup of a site
+that had gone back is found by it before anyone writes. None of this helps a site that does not know
+that a newer instance of its peer exists. An older instance of the peer that still runs is therefore
+to be stopped, or cut off, before a restore.
 
 An instance that has gone back stops for good. It refuses every write as read-only for that, before
 any other reason, and answers a completion and an enabling for that too, before any other reason. A
 report that a load, a completion, an enabling or a start gives of it carries the refusal that its
-writes meet: as not adopted, and no incarnation, where it stopped before it adopted, and as
-read-only for that otherwise; one of a stop at pruned history carries none (K-2). It takes part in
-no exchange, so that whatever calls it finds it out of reach, treats no peer as current (X-3),
-applies and records nothing of one that was under way when it stopped, a refusal included (what the
-pull then answers, I-9), gives no seed, purges, prunes and removes nothing by retention, ends its
-alert of a refusal as not registered or as deregistered (K-4), and raises an alert that stands and
-names the peer. The alert of what it lacks of a retired stream, said above, goes on standing where
-the instance had raised it: the peer still holds those changes, and the instance takes in no report
-that could end it. One that stops before it has opened, in the replay of an enabling included, shows
-none. It goes on serving readers. It tells the peer nothing, and its incarnation is not retired by
-this: the restore or seed that replaces it does that. What it wrote since it went back may exist
-nowhere else, and is carried over by hand. So is what it wrote before, where an older instance of
-the peer that still runs alone received it: the alert that stands is the notice of that loss too. A
-seed from the peer's current instance does not bring it, and the comparison may not show it again
-once the seed has replaced this instance. A restore or the load of a seed that finds so of its
-loaded rows, an enabling after an isolated restore included, stops where it stands and does not
-open: before its adoption where the answer to the incarnation call shows it, so that it adopts
-nothing and refuses writes as not adopted (I-9), and in its replay otherwise; the remedy is a backup
-from before the instance went back, or a seed, and for a seed so stopped one exported after the
-stop. The comparison comes before the pruned-history check (I-7), which judges whether to go on from
-rows that this one may show are wrong. Both come before the clock and the counter are judged for an
-adoption (T-5), where the answer to a call is what the adoption rests on: at a load, a completion,
-an enabling and a start alike, each as far as it makes the check. Neither reads the clock, and a
-clock put right mends neither. So an instance that holds another change than its peer and whose
-clock is out stops as gone back, and is not refused as uncorroborated. Where the call of a load, a
-completion or a start is not answered nothing is compared, and the clock and the counter decide
-alone; an enabling then leaves the site open isolated (K-2), but at a site left with no peer, where
-it goes on under the incarnation that the site has (K-4). The read-only incarnation call tells the
-side that answers nothing of what the caller has received, and judges nothing there.
+writes meet: as not adopted where it stopped before it adopted, and as read-only for that otherwise.
+It names no incarnation where the instance had adopted none, and otherwise the one that the instance
+wrote under when it stopped, also at a site that was never restored. A report of a stop at pruned
+history carries no refusal (K-2). An instance that has gone back takes part in no exchange, so that
+whatever calls it finds it out of reach, treats no peer as current (X-3), applies and records
+nothing of one that was under way when it stopped, a refusal included (what the pull then answers,
+I-9), gives no seed, purges, prunes and removes nothing by retention, ends its alert of a refusal as
+not registered or as deregistered (K-4), and raises an alert that stands and names the peer. The
+alert of what it lacks of a retired stream, said above, goes on standing where the instance had
+raised it: the peer still holds those changes, and the instance takes in no report that could end
+it. One that stops before it has opened, in the replay of an enabling included, shows none. It goes
+on serving readers. It tells the peer nothing, and its incarnation is not retired by this: the
+restore or seed that replaces it does that. What it wrote since it went back may exist nowhere else,
+and is carried over by hand. So is what it wrote before, where an older instance of the peer that
+still runs alone received it: the alert that stands is the notice of that loss too. A seed from the
+peer's current instance does not bring it, and the comparison may not show it again once the seed
+has replaced this instance. A restore or the load of a seed that finds so of its loaded rows, an
+enabling after an isolated restore included, stops where it stands and does not open: before its
+adoption where the answer to the incarnation call shows it, so that it adopts nothing and refuses
+writes as not adopted (I-9), and in its replay otherwise; the remedy is a backup from before the
+instance went back, or a seed, and for a seed so stopped one exported after the stop. The comparison
+comes before the pruned-history check (I-7), which judges whether to go on from rows that this one
+may show are wrong. Both come before the clock and the counter are judged for an adoption (T-5),
+where the answer to a call is what the adoption rests on: at a load, a completion, an enabling and a
+start alike, each as far as it makes the check. Neither reads the clock, and a clock put right mends
+neither. So an instance that holds another change than its peer and whose clock is out stops as gone
+back, and is not refused as uncorroborated. Where the call of a load, a completion or a start is not
+answered nothing is compared, and the clock and the counter decide alone; an enabling then leaves
+the site open isolated (K-2), but at a site left with no peer, where it goes on under the
+incarnation that the site has (K-4). The read-only incarnation call tells the side that answers
+nothing of what the caller has received, and judges nothing there.
 
 To a restore, a peer that has gone back is one it cannot reach (I-6). Where one site has gone back
 and the other is being restored, the operator restores again, opening degraded, and then seeds the
@@ -2073,29 +2077,31 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   answers so. Any other completion of a restore that has adopted stores the counter, whatever it
   answers: the one at which the restore stops for either among them, and one that finds the instance
   retired (I-8). So does an enabling that is refused for either, also where one was refused at
-  pruned history before, since the peer is asked and the refusal recorded again. An enabling that is
-  refused for anything else, or that cannot reach its peer and leaves its site open isolated for
-  that, records nothing and stores nothing; a refusal as deregistered is recorded as K-4 says.
-  Whether the instance is open isolated is asked before the call: an enabling at one that is not
-  asks the peer nothing, so that it meets no refusal by the peer, and records and stores nothing.
-  Where the instance has gone back it answers that (I-10). Where its restore or seed load has
-  stopped at pruned history it reports that step, with the incarnation where one was adopted, and no
-  refusal, as a completion there does: nothing is wrong with the command, and the remedy is a seed.
-  Anywhere else it is refused as invalid. Only one that called from an instance open isolated can
-  find, when the answer comes, that another enabling has taken it out of that. Where the answer
-  shows that the instance has gone back, it stops the instance, as any enabling does (I-10).
-  Otherwise it answers as one that begins there would, and records nothing but a refusal as
-  deregistered (K-4). An instance that has adopted no incarnation runs no job and makes no
-  transaction at the interval, so neither stores anything there. What it does commit stores the
-  counter as any transaction does: the load, an attempt at adoption that records why it was refused,
-  an event of the index feed; and so does its service when it stops. A responder that refuses a
-  request as deregistered or as not registered records nothing and stores nothing, wherever in its
-  handling the refusal is found; the puller that is refused records the refusal and stores the
-  counter, unless it has gone back meanwhile (I-10); where it has deregistered the peer meanwhile,
-  it stores the counter and nothing of the refusal (K-4). A refusal by rule version stores it, and
-  records the caller's rule versions (P-9) unless this site knows the caller to be an old instance
-  of the peer: a request from one says nothing of what the peer now runs (K-1), and the versions
-  recorded stay as they were.
+  pruned history before, since the peer is asked and the refusal recorded again. One that the
+  pruned-history check refuses on that answer (I-7) reports the step of pruned history, with the
+  incarnation that the site goes on writing under, and no refusal: nothing is wrong with the
+  command, and the site stays open isolated. An enabling that is refused for anything else, or that
+  cannot reach its peer and leaves its site open isolated for that, records nothing and stores
+  nothing; a refusal as deregistered is recorded as K-4 says. Whether the instance is open isolated
+  is asked before the call: an enabling at one that is not asks the peer nothing, so that it meets
+  no refusal by the peer, and records and stores nothing. Where the instance has gone back it
+  answers that (I-10). Where its restore or seed load has stopped at pruned history it reports that
+  step, with the incarnation where one was adopted, and no refusal, as a completion there does:
+  nothing is wrong with the command, and the remedy is a seed. Anywhere else it is refused as
+  invalid. Only one that called from an instance open isolated can find, when the answer comes, that
+  another enabling has taken it out of that. Where the answer shows that the instance has gone back,
+  it stops the instance, as any enabling does (I-10). Otherwise it answers as one that begins there
+  would, and records nothing but a refusal as deregistered (K-4). An instance that has adopted no
+  incarnation runs no job and makes no transaction at the interval, so neither stores anything
+  there. What it does commit stores the counter as any transaction does: the load, an attempt at
+  adoption that records why it was refused, an event of the index feed; and so does its service when
+  it stops. A responder that refuses a request as deregistered or as not registered records nothing
+  and stores nothing, wherever in its handling the refusal is found; the puller that is refused
+  records the refusal and stores the counter, unless it has gone back meanwhile (I-10); where it has
+  deregistered the peer meanwhile, it stores the counter and nothing of the refusal (K-4). A refusal
+  by rule version stores it, and records the caller's rule versions (P-9) unless this site knows the
+  caller to be an old instance of the peer: a request from one says nothing of what the peer now
+  runs (K-1), and the versions recorded stay as they were.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
