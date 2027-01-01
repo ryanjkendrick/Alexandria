@@ -41,7 +41,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             return false;
         }
 
-        Store.ProjectedUnder = build.Rules.Current; // the model computes projections when they are read; what it stores of the step is the rule version.
+        Store.Reproject(build.Rules.Current); // the model computes projections when they are read; what it stores of the step is the rule version.
         return true;
     }
 

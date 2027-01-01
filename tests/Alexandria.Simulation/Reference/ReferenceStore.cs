@@ -71,7 +71,7 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
             target.Build = build;
             if (under is { } projected && projected != build.Rules.Current)
             {
-                target.ProjectedUnder = build.Rules.Current;
+                target.Reproject(build.Rules.Current);
             }
         }
 
@@ -409,10 +409,8 @@ internal sealed class PeerRecord
 
     public Dictionary<OriginStream, Sequence> ReportedHeads { get; set; } = [];
 
+    /// <summary>P-9, K-1 (decision 162): the rule versions last heard, in a report or in a message refused for them. Nothing names who gave them, and they stand until a message that records others.</summary>
     public RuleVersions? ReportedRules { get; set; }
-
-    /// <summary>K-1: the instance whose kept report gave <see cref="ReportedRules"/>; null where a refused message did (P-9), which is no such report.</summary>
-    public IncarnationId? ReportedRulesBy { get; set; }
 
     public bool RefusedAsNotRegistered { get; set; }
 
@@ -459,6 +457,9 @@ internal sealed class PeerRecord
     /// </summary>
     public long PurgedSinceDeregistered { get; set; }
 
+    /// <summary>X-3 (decisions 162 and 163): the last pull counts no more for retention. When it was and the heads it reported stay, for T-7, K-4 and G-7.</summary>
+    public void LastPullCountsNoMore() => LastSuccessUnder = null;
+
     public PeerRecord Copy() => new()
     {
         PurgedSinceDeregistered = PurgedSinceDeregistered,
@@ -468,7 +469,6 @@ internal sealed class PeerRecord
         Acknowledged = new(Acknowledged),
         ReportedHeads = new(ReportedHeads),
         ReportedRules = ReportedRules,
-        ReportedRulesBy = ReportedRulesBy,
         RefusedAsNotRegistered = RefusedAsNotRegistered,
         AcknowledgedBy = AcknowledgedBy,
         AcknowledgedUnder = AcknowledgedUnder,
@@ -754,6 +754,12 @@ internal sealed class ReferenceStore
     /// <summary>K-4, K-1: how many refusals as deregistered, and how many as not registered, were recorded here: an answer judged later than it came undoes none that came after it.</summary>
     public (long Deregistered, long NotRegistered) Refusals { get; set; }
 
+    /// <summary>
+    /// K-1 (decision 162): how many exchanges were answered here, by any instance of any peer, one whose answer this site refused for its rule version among them. The answer to a call, and a
+    /// refusal by the peer, are none.
+    /// </summary>
+    public long ExchangesAnswered { get; set; }
+
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
     public bool IsolatedRestore { get; set; }
 
@@ -820,6 +826,19 @@ internal sealed class ReferenceStore
     /// </summary>
     public RuleVersion? ProjectedUnder { get; set; }
 
+    /// <summary>
+    /// P-9, X-3 (decision 163): the re-projection step, of which the model stores the rule version alone. "Wherever that step runs", on an earlier version or a later one and on a state put back as
+    /// well, "the last pull from each peer counts no more for retention from then on".
+    /// </summary>
+    public void Reproject(RuleVersion under)
+    {
+        ProjectedUnder = under;
+        foreach (var peer in Peers.Values)
+        {
+            peer.LastPullCountsNoMore();
+        }
+    }
+
     public ReferenceStore Clone() => new()
     {
         Records = [.. Records.Select(r => r.Copy())],
@@ -884,6 +903,7 @@ internal sealed class ReferenceStore
         KeptReports = [.. KeptReports],
         Unregistered = Unregistered.ToDictionary(p => p.Key, p => p.Value.Copy()),
         Refusals = Refusals,
+        ExchangesAnswered = ExchangesAnswered,
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditDetails = new(AuditDetails),
         MessagesWritten = new(MessagesWritten),
@@ -992,6 +1012,7 @@ internal sealed class ReferenceStore
         KeptReports = other.KeptReports;
         Unregistered = other.Unregistered;
         Refusals = other.Refusals;
+        ExchangesAnswered = other.ExchangesAnswered;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditDetails = other.AuditDetails;
         MessagesWritten = other.MessagesWritten;

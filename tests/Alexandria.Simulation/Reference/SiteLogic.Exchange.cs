@@ -308,21 +308,20 @@ internal sealed partial class SiteLogic
         if (IsOlder(record.AcknowledgedBy))
         {
             (record.Acknowledged, record.AcknowledgedBy, record.AcknowledgedUnder) = ([], null, null);
+
+            // K-1, X-3 (decision 162): "where the acknowledgement kept is an older instance's, the last pull counts no more for X-3, whoever answered it: the versions may have come with that
+            // acknowledgement". The rule versions themselves stay, "whoever gave them, until a message that records others"; so do the time of the pull and the heads, where it stays.
+            record.LastPullCountsNoMore();
         }
 
         if (IsOlder(record.LastSuccessBy))
         {
             (record.ReportedHeads, record.LastSuccessAt, record.LastSuccessRun, record.LastSuccessUnder, record.LastSuccessBy) = ([], null, null, null, null);
         }
-
-        if (IsOlder(record.ReportedRulesBy))
-        {
-            (record.ReportedRules, record.ReportedRulesBy) = (null, null);
-        }
     }
 
-    /// <summary>The answer to the handshake of an exchange: who gave it, when it came, and how many refusals this site had recorded by then.</summary>
-    public sealed record ExchangeAnswer(SiteId Peer, IncarnationId? By, JsonObject Content, DateTimeOffset At, RunningTime Run, (long Deregistered, long NotRegistered) Refusals);
+    /// <summary>The answer to the handshake of an exchange: who gave it, when it came, and how many refusals and how many answers this site had recorded by then, this one among them.</summary>
+    public sealed record ExchangeAnswer(SiteId Peer, IncarnationId? By, JsonObject Content, DateTimeOffset At, RunningTime Run, (long Deregistered, long NotRegistered) Refusals, long ExchangesAnswered);
 
     /// <summary>The exchange that the transaction in hand belongs to, if it belongs to one (K-1).</summary>
     public ExchangeAnswer? OfExchange { get; set; }
@@ -348,7 +347,10 @@ internal sealed partial class SiteLogic
         if (Store.DeregisteredByPeer && Store.Refusals.Deregistered == exchange.Refusals.Deregistered)
         {
             Store.DeregisteredByPeer = false;
-            if (RegisterThePeerPointedAt(exchange.Peer))
+
+            // K-1 (decision 162): "Where another exchange has been answered since, whoever answered it, the transaction writes nothing of its own answer: not its pull, its heads or its rule
+            // versions. Where it registers the peer it then moves the answer that was kept", which the registration does, "and the peer is not current until the next exchange".
+            if (RegisterThePeerPointedAt(exchange.Peer) && Store.ExchangesAnswered == exchange.ExchangesAnswered)
             {
                 RecordAnswer(Store.Peers[exchange.Peer], exchange);
             }
@@ -365,7 +367,7 @@ internal sealed partial class SiteLogic
 
         // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then; whether that pull has completed is judged when a decision reads it.
         peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
-        (peer.ReportedRules, peer.ReportedRulesBy) = (peer.LastRules, exchange.By);
+        peer.ReportedRules = peer.LastRules;
         peer.LastSuccessAt = exchange.At;
         peer.LastSuccessRun = exchange.Run;
         peer.LastSuccessUnder = Store.Incarnation;
@@ -561,7 +563,7 @@ internal sealed partial class SiteLogic
                 peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
                 peer.AcknowledgedBy = reporter;
                 peer.AcknowledgedUnder = Store.Incarnation;
-                (peer.ReportedRules, peer.ReportedRulesBy) = (theirs, reporter); // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
+                peer.ReportedRules = theirs; // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
 
                 // K-1, I-7, decision 51 (96), decision 56 (139): a report counts wherever it arrived. A request carries, as an answer does, where its sender serves each
                 // stream from: a responder learns from its puller's request that the puller serves a stream only from above this site's cursor, and the alert of pruned
@@ -654,7 +656,7 @@ internal sealed partial class SiteLogic
     {
         if (by is not { } sender || !Store.Retired.ContainsKey(sender))
         {
-            (peer.ReportedRules, peer.ReportedRulesBy) = (theirs, null);
+            peer.ReportedRules = theirs;
         }
     }
 
@@ -801,6 +803,7 @@ internal sealed partial class SiteLogic
 
         Store.Peers.TryGetValue(peerSite, out var peer);
         Store.LastAnswerDeregistered = false; // decision 58 (n134): any other answer ends the alert of the refusal as deregistered.
+        Store.ExchangesAnswered++; // K-1 (decision 162): also where this site refuses the answer for its rule version: the peer has spoken later.
         if (RulesRefused(ReadRules(answer["Rules"]!)))
         {
             if (peer is not null)
@@ -830,7 +833,7 @@ internal sealed partial class SiteLogic
         // K-1 (decision 122): "Nor does it take the answer for one of the peer's current incarnation: until it holds that row, no answer lifts the fence of a refusal as deregistered; none ends
         // the alert of a refusal as not registered ...; and none lowers a mark". The transaction that applies the row judges the answer of its own exchange (JudgeTheAnswerOf).
         var ofTheCurrent = IsCurrentOnceMerged(peerSite, answeredBy, []);
-        var exchange = OfExchange = new ExchangeAnswer(peerSite, answeredBy, answer, Now, RunTime, Store.Refusals);
+        var exchange = OfExchange = new ExchangeAnswer(peerSite, answeredBy, answer, Now, RunTime, Store.Refusals, Store.ExchangesAnswered);
         if (ofTheCurrent)
         {
             // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not one, since it

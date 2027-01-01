@@ -234,6 +234,277 @@ public sealed class WithoutTheSiteRowModelTests
         Assert.Equal((true, true), await HeldOfTheLastAnswer(w, w.A, w.B));
     }
 
+    /// <summary>What comes between the handshake of the exchange that brings the row and the row.</summary>
+    public enum Since
+    {
+        Nothing,
+
+        /// <summary>A completion's call, which B answers.</summary>
+        AnAnswerToACall,
+
+        /// <summary>Another exchange, which B answers after it has pruned the whole of its stream.</summary>
+        AnotherAnswer,
+
+        /// <summary>Another exchange that B answers before the first has asked for the row.</summary>
+        AnotherAnswerBeforeTheRequest,
+
+        /// <summary>Another exchange, whose answer A refuses for its rule version.</summary>
+        AnAnswerThatThisSiteRefuses,
+    }
+
+    // "Where another exchange has been answered since, whoever answered it, the transaction writes nothing of its own answer: not its pull, its heads or its rule versions. Where it registers the peer
+    // it then moves the answer that was kept, and the peer is not current until the next exchange." One that A refused for its rule version counts; the answer to a call does not. A is a restore under
+    // the fence of a refusal as deregistered, whose first exchange since B registered it again brings the row.
+    [RuleTheory("K-1", "K-4", "X-3")]
+    [InlineData(Since.Nothing)]
+    [InlineData(Since.AnAnswerToACall)]
+    [InlineData(Since.AnotherAnswer)]
+    [InlineData(Since.AnotherAnswerBeforeTheRequest)]
+    [InlineData(Since.AnAnswerThatThisSiteRefuses)]
+    public async Task K1_the_answer_that_brings_the_row_writes_nothing_of_its_own_where_another_exchange_was_answered_since(Since since)
+    {
+        var refusesIt = since == Since.AnAnswerThatThisSiteRefuses;
+        var (w, hosts) = await World(spec => spec with
+        {
+            RegisterPeers = false,
+            Sites = refusesIt ? new ValueList<SiteSpec>([spec.Sites[0] with { Build = Builds.Rules(2, 2) }, spec.Sites[1] with { Build = Builds.Rules(2, 1) }]) : spec.Sites,
+        });
+        await using var _ = w;
+        var (siteA, siteB) = ((await w.Replication(w.A)).Site, (await w.Replication(w.B)).Site);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        var a = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = since == Since.AnAnswerToACall, OpenDegradedIfUnreachable = true })).Instance;
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        AssertSetup(await HeldOfTheLastAnswer(w, a, w.B) == (true, true) && (await w.Replication(a)).PeerOf(siteB) is null, "A to be fenced and to have registered nobody");
+        var row = await CreationOfTheRow(w, w.B, siteB);
+        var host = hosts.HostOf(a);
+        var opened = false;
+        var beside = since switch
+        {
+            Since.AnAnswerToACall => async () =>
+            {
+                AssertSetup((await w.Replication(a)).HighWaterMark.Count == 0, "the mark to be pending");
+                await host.CompleteRestore();
+                AssertSetup((await w.Replication(a)).HighWaterMark.Count != 0, "B to answer the call, and to give the mark");
+            }
+            ,
+            Since.AnotherAnswer => async () =>
+            {
+                await PrunesAllOfItsStream(w, w.B);
+                (await w.Handshake(a, w.B)).AssertExchange(ExchangeResult.Completed);
+            }
+            ,
+            Since.AnAnswerThatThisSiteRefuses => async () =>
+            {
+                await w.SetBuild(w.B, Builds.Rules(1, 1));
+                (await w.Handshake(a, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+            }
+            ,
+            _ => default(Func<Task>),
+        };
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), siteA, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                if (opened)
+                {
+                    opened = false; // a completion's call goes over this link as well: the site follows the instance that answered its handshake.
+                    await (beside?.Invoke() ?? Task.CompletedTask);
+                }
+            },
+        };
+        Assert.Equal(ExchangeResult.Completed, (await host.OpenPull(link)).Result);
+        if (since == Since.AnotherAnswerBeforeTheRequest)
+        {
+            (await w.Handshake(a, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+
+        opened = true;
+
+        Assert.Equal(ExchangeResult.Completed, (await host.PullChanges(link, new StreamFetch(row.Coordinates.Stream, row.Coordinates.Sequence))).Result);
+
+        Assert.True(await HoldsTheRow(w, a, siteB));
+        var after = await w.Replication(a);
+        var peer = after.PeerOf(siteB);
+        Assert.NotEqual(ReadOnlyReason.DeregisteredByPeer, after.ReadOnly);
+        Assert.Equal(PeerStatus.Enabled, peer?.Status);
+        var writes = since is Since.Nothing or Since.AnAnswerToACall;
+        Assert.Equal((writes, writes, writes), (peer!.LastSuccessAt is not null, peer.ReportedHeads.Count != 0, peer.ReportedRules is not null));
+        Assert.False(!writes && peer.IsCurrent);
+        Assert.Equal(since == Since.AnotherAnswer ? [siteB] : [], (await w.Report(a)).Alerts.Where(x => x.Kind == AlertKind.PrunedHistory && x.IsActive).Select(x => x.Origin!.Value));
+        if (refusesIt)
+        {
+            await w.SetBuild(w.B, Builds.Rules(2, 1));
+        }
+
+        (await w.Handshake(a, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.NotNull((await w.Replication(a)).PeerOf(siteB)!.LastSuccessAt);
+    }
+
+    // "Whoever answered it": the later answer is an older instance's, and goes as the row is applied. The earlier one, of the current instance, "is not brought back in its place".
+    [RuleFact("K-1", "K-4")]
+    public async Task K1_an_earlier_answer_is_not_brought_back_where_an_older_instance_answered_later()
+    {
+        var (w, hosts) = await World();
+        await using var _ = w;
+        var (siteB, b2) = await CurrentInstanceKnownByItsRequest(w);
+        var siteA = (await w.Replication(w.A)).Site;
+        var row = await CreationOfTheRow(w, b2, siteB);
+        var host = hosts.HostOf(w.A);
+        var opened = false;
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(b2), siteA, b2)
+        {
+            Meanwhile = async () =>
+            {
+                if (opened)
+                {
+                    (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+                    AssertSetup((await w.Replication(w.A)).PeerOf(siteB)!.LastSuccessAt is not null, "what B#1 answered to be kept");
+                }
+            },
+        };
+        Assert.Equal(ExchangeResult.Completed, (await host.OpenPull(link)).Result);
+        opened = true;
+
+        Assert.Equal(ExchangeResult.Completed, (await host.PullChanges(link, new StreamFetch(row.Coordinates.Stream, row.Coordinates.Sequence))).Result);
+
+        Assert.True(await HoldsTheRow(w, w.A, siteB));
+        var peer = (await w.Replication(w.A)).PeerOf(siteB)!;
+        Assert.Null(peer.LastSuccessAt);
+        Assert.Empty(peer.ReportedHeads);
+        Assert.False(peer.IsCurrent);
+    }
+
+    // "It lifts and ends nothing that was recorded since": the alert of a refusal as not registered, as the fence above. B answers a handshake and serves its row, is put back to before it registered A,
+    // and refuses another pull, all before A has applied the row.
+    [RuleFact("K-1", "K-4")]
+    public async Task K1_the_answer_that_brought_the_row_does_not_end_the_alert_of_a_refusal_as_not_registered_that_came_after_it()
+    {
+        var (w, hosts) = await World(spec => spec with { RegisterPeers = false, SecondSiteInitialised = true });
+        await using var _ = w;
+        var (siteA, siteB) = ((await w.Replication(w.A)).Site, (await w.Replication(w.B)).Site);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var before = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.AdminOf(w.B), w.A, PeerAction.Register));
+        var row = await CreationOfTheRow(w, w.B, siteB);
+        var host = hosts.HostOf(w.A);
+        var opened = false;
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), siteA, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                if (opened)
+                {
+                    await w.PutBack(before);
+                    (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.NotRegistered);
+                }
+            },
+        };
+        Assert.Equal(ExchangeResult.Completed, (await host.OpenPull(link)).Result);
+        opened = true;
+
+        Assert.Equal(ExchangeResult.Completed, (await host.PullChanges(link, new StreamFetch(row.Coordinates.Stream, row.Coordinates.Sequence))).Result);
+
+        Assert.True(await HoldsTheRow(w, w.A, siteB));
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.PeerNotRegistered);
+    }
+
+    // "Where the acknowledgement kept is an older instance's, the last pull counts no more for X-3, whoever answered it ... When it was and the heads it reported stay", and "the rule versions last
+    // heard stay, whoever gave them". The history of the decisions log: A holds an aged delete of B#2's own stream and lacks the row, which B#2 has pruned. Two pulls are under way: B#1 answers, then
+    // B#2, which gives the pull that is recorded; then B#1 asks, and with it come its acknowledgement and its versions; then the batch of B#1 brings the row. And where B#1 has not asked there is no
+    // acknowledgement, and the pull of B#2 "goes on counting".
+    [RuleTheory("K-1", "X-3", "P-9")]
+    [InlineData(true, 2)]
+    [InlineData(true, 1)]
+    [InlineData(false, 1)]
+    public async Task K1_the_last_pull_counts_no_more_for_retention_where_the_acknowledgement_kept_was_an_older_instances(bool theOlderAsks, int versionOfTheCurrent)
+    {
+        var (w, hosts) = await World();
+        await using var _ = w;
+        await w.Elapse(PastTheAge);
+        var last = (await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "stores the running time"))).Last();
+        var (siteB, b2) = await CurrentInstance(w);
+        await w.SetBuild(b2, Builds.Rules(versionOfTheCurrent, 1));
+        var row = await CreationOfTheRow(w, w.B, siteB);
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
+        AssertSetup((await w.RunJob(b2, SiteJob.ChangeLogPruning)).ChangesPruned.Contains(row), "B#2 to prune the creation of the row");
+        var registers = new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Register);
+        await w.ActAssertCommitted(registers with { AcknowledgedPrunedChanges = (await w.Act(registers)).AssertRefused(RefusalKind.Unacknowledged).PrunedChanges });
+        var page = (await w.CreateProjectWithPageAssertCommitted(b2)).Page;
+        await w.ActAssertCommitted(new Delete(b2, w.Admin, page));
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup(!await HoldsTheRow(w, w.A, siteB) && (await w.Registers(w.A)).Pages.ContainsKey(page.Id), "A to hold what B#2 wrote, and no row of B's site");
+        await w.Elapse(PastTheAge);
+
+        var (siteA, host, opened) = ((await w.Replication(w.A)).Site, hosts.HostOf(w.A), false);
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), siteA, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                if (opened)
+                {
+                    (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+                    if (theOlderAsks)
+                    {
+                        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+                    }
+                }
+            },
+        };
+        Assert.Equal(ExchangeResult.Completed, (await host.OpenPull(link)).Result);
+        opened = true;
+        Assert.Equal(ExchangeResult.Completed, (await host.PullChanges(link, new StreamFetch(last.Coordinates.Stream, last.Coordinates.Sequence))).Result);
+
+        Assert.True(await HoldsTheRow(w, w.A, siteB));
+        var peer = (await w.Replication(w.A)).PeerOf(siteB)!;
+        Assert.NotNull(peer.LastSuccessAt);
+        Assert.NotEmpty(peer.ReportedHeads);
+        Assert.Equal(RuleVersion.One, peer.ReportedRules?.Current);
+        Assert.Empty(peer.AcknowledgedWatermarks);
+        Assert.Equal(!theOlderAsks, peer.IsCurrent);
+        Assert.Equal(theOlderAsks ? [] : [page], (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.True((await w.Replication(w.A)).PeerOf(siteB)!.IsCurrent);
+        Assert.Equal(theOlderAsks && versionOfTheCurrent == 1 ? [page] : [], (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+    }
+
+    // "An answer to a completion's call that finds a mark standing never puts a restore's peer out of reach, whoever gave it. At a restore without the row of the peer's site ... one from an instance not
+    // known so is the last answer as any other is, and the peer is in reach." While a completion's call is under way another completion takes the mark from B#2, and B#1, which A knows as an older one,
+    // is the last to answer an exchange: on the operator's acknowledgement the restore would open degraded.
+    [RuleTheory("I-6", "I-10")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task I6_without_the_row_an_answer_that_finds_a_mark_standing_puts_the_peer_in_reach_but_for_an_older_instances(bool currentAnswers)
+    {
+        var asked = new Asked();
+        var (w, hosts) = await World(null, asked.On);
+        await using var _ = w;
+        var (siteB, b2) = await CurrentInstanceKnownByItsRequest(w);
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, currentAnswers ? w.B : b2); // the load, and the completion's call, go to the other.
+        asked.IsAnswered = false;
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, OpenDegradedIfUnreachable = true })).Instance;
+        asked.IsAnswered = true;
+        await w.Heal(a2, currentAnswers ? w.B : b2);
+        AssertSetup((await w.Replication(a2)).HighWaterMark.Count == 0, "the mark to be pending");
+        var host = hosts.HostOf(a2);
+        var asks = asked.Asks;
+        asked.Before = async () =>
+        {
+            (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
+            Assert.Equal(RestoreStep.Replaying, (await host.CompleteRestore()).Step);
+            AssertSetup((await w.Replication(a2)).HighWaterMark.Count != 0, "B#2 to give the mark");
+            (await w.Handshake(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+            AssertSetup(!await HoldsTheRow(w, a2, siteB), "A#2 to hold no row of B's site");
+        };
+
+        var completed = await host.CompleteRestore();
+
+        AssertSetup(asked.Asks > asks, "the completion to ask");
+        Assert.Equal((currentAnswers ? RestoreStep.Replaying : RestoreStep.OpenDegraded, null), (completed.Step, completed.Refusal));
+    }
+
     // "A report kept from an instance that the row shows to be an older one is dropped." B#1 is the last to answer, and what it said of its heads is kept until its pull brings the row.
     [RuleFact("K-1", "I-5")]
     public async Task K1_what_an_older_instance_reported_is_dropped_with_the_row_and_what_the_current_one_reported_stays()

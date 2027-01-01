@@ -102,6 +102,27 @@ public sealed class ReportedWithoutItsIncarnationModelTests
         Assert.Equal(expected, await Lacked(w, b4));
     }
 
+    // I-10: the alert "stands for as long as that is the peer's last report and the instance has received less", and the stop as gone back is no end of it: a stopped instance records no report and
+    // receives nothing. B#3 lacks x, has opened, and is put back to before it wrote p, which A holds.
+    [RuleFact("I-10")]
+    public async Task I10_the_alert_stands_at_an_open_instance_that_has_gone_back()
+    {
+        await using var w = await World();
+        var (_, sound, _) = await PeerHoldsTheStreamAlone(w);
+        var b3 = (await w.Restore(new RestoreBackup(sound) { Rejoin = true })).Instance;
+        var lacked = await Lacked(w, b3);
+        Assert.Single(lacked);
+        var before = await w.TakeBackup(b3);
+        var p = (await w.ActAssertCommitted(new CreateProject(b3, w.Admin, "p", "P"))).Last();
+        (await w.PullThrough(w.A, b3, p)).AssertExchange(ExchangeResult.Completed);
+        await w.PutBack(before);
+
+        (await w.Handshake(b3, w.A)).AssertExchange(ExchangeResult.GoneBack);
+
+        Assert.Equal(SiteMode.GoneBack, (await w.Replication(b3)).Mode);
+        Assert.Equal(lacked, await Lacked(w, b3));
+    }
+
     // I-10: "If the peer has yet to receive the row of the instance's site, it will know the incarnation then and report its fence; the alert ends, and the changes are pulled."
     [RuleFact("I-10")]
     public async Task I10_the_alert_ends_once_the_peer_knows_the_incarnation_and_the_changes_are_pulled()

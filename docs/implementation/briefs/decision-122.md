@@ -59,6 +59,8 @@ Later rows and reviews sent these to this package:
 | Row 154 | C-197: the comparison of I-10 reads the streams whose incarnation the peer does not know, also in the report of the peer's current incarnation. That report bounds what is asked of an older instance (C-198), and the site raises an alert for what it lacks. A mark falls for the site's own retired streams too (C-199) | B |
 | Row 155 | an enabling that finds the peer deregistered here in its transaction goes on as at a site with no peer, whatever became of its call, unless the answer shows a going back. Both sides take a mark from the current incarnation's answer today, and stay isolated at an older one's | A |
 | Row 157 | C-200: a restore left with no peer, or an enabling, opens over whatever waits in the buffer, and reports what waits for a missing dependency as lost history at once. Today it stays closed. A purge that waits for a missing dependency accounts for no change that waits for its entity; the model counts it, and follows | B |
+| Row 162 | what the first step of part B left open at a site without the row: a refusal recorded between a handshake and the row, an answer that finds a mark standing, what is dropped of an older instance's report; and the alert of row 154 (4) at an instance that stops as gone back | B |
+| Row 163 | from a start on another rule version the last pull counts no more for retention, at every site; C-075 is amended | B |
 | The author of the specification tests | a load that rejoins, without the row, replays on both sides where row 148 (1) has it open degraded. A test needed one more answer to get past that. The extra answer goes once part B is in | B |
 | The fuzzer's document | `s105422-two-histories-joined-past-a-pruned-stream`, a known finding that both sides share, is restated in step 1 as the product behind the model, and goes to the fixed set in step 2 | A |
 | The fuzzer's document | `i10-no-identifier` holds that a seed of a pruned head names no change. A seed names it now, so the facts are stated again. The seeded fault I19-I10 is found by that history alone and loses it: see what the fuzzer can show | A |
@@ -98,6 +100,10 @@ until it first pulls from it, so most cases without the row need no other world.
 | C-199 | the peer is put back during the replay to before it held the site's row: the mark of the site's own stream falls, and the restore opens | contract, by reading: the restore is stopped before its replay. The state the peer is put back to is taken after it has registered the site and before its first pull, and the peer has written nothing of its own since that the site received | B |
 | C-200 | a restore with rejoin, and an enabling, whose rows hold the peer deregistered and a change waiting for what that peer holds: open at once, the change reported; applied after a registration again | contract, by reading: the peer creates a project, is backed up and restored, and writes a page in that project under its new incarnation. The site pulls through the page only, which brings the new stream and not the old one, so the page waits for the project. It deregisters the peer, is backed up, and is restored, once with rejoin and once isolated and then enabled. It registers the peer again and pulls everything | B |
 | Row 150 (2) | see above | **not through the contract:** both completions have asked before either is answered, and the contract cannot have a third action done between two others. Tests on the model's own host and on the product's | B |
+| Row 162 (2), (4) | a refusal recorded while a pull that will bring the row is under way, once with the same fence standing from before; an older instance's answer that finds a mark standing, and one of an instance not known so | **not through the contract**, for the same reason as row 150 (2): tests on each side's own host | B |
+| Row 162 (5), the rule versions | the current instance, on another rule version, answers a handshake; then an older one on the site's own sends a request; then the row comes. Retention purges nothing of a delete in the current stream, held past the minimum age, until the current one has answered again and runs the site's version. Beside it: a first contact without an acknowledgement, whose pull goes on counting | the contract sets a site's rule version, so through it as far as the order can be driven, perhaps with the row held for skew and the override as in C-160; the test's author establishes that. Otherwise each side's own host | B |
+| C-075, as row 163 amends it | a site started on another rule version purges nothing by retention before its next pull has completed; once to the peer's own version, and once back to an older one that it had refused | contract, by reading: a change of build is an action of it. The new moment is a test under a subject of its own until both sides have it, and then one of C-075: the pending list goes by case or subject and not by test, so a line for the case would skip what it holds today | B |
+| Row 162 (1), (3), (5) | the alert of a refusal as not registered ends at a refusal of another kind without the row; the alert for what a site lacks, at an instance that stops; each item that goes and each that stays | contract, by reading, as far as it shows the item; otherwise each side's own host | B |
 | Part 5 of row 122 | the commit is on disk before the answer | no test shows a power cut. The settings are read back, by P1A-1's tests | closed |
 
 **The world of C-160 and of the first half of C-162.** In every world of today the second site holds the first
@@ -214,8 +220,43 @@ Part B:
 - No answer lifts, ends or lowers anything while the `Site` row is not held. The transaction that applies
   the row, a batch or a release from the buffer in an exchange, merges what was kept, then judges the answer
   of its own exchange, then lifts, registers and records, in that order.
+  That answer counts as of its handshake (row 162 (2)). A refusal recorded since, by another exchange or call,
+  stands, and under its fence the transaction does not register the peer. The same refusal met a second time is
+  recorded since as well, though the state shows no difference, so comparing the fence before and after does not
+  tell. A pull does not outlive its process, so the order may be kept in memory, as long as every pull,
+  completion and enabling runs in the service that does the replication. For the enabling no document says so
+  yet: that is owed by the package of the hosts, or else a stored order is.
+- Where another exchange was answered since that handshake, whoever answered it, the transaction writes nothing
+  of its own answer: not its pull, its heads or its versions. Where the transaction registers the peer, it moves
+  the answer kept in the field below to the new row. If each handshake writes what it was answered there, the
+  field always holds the latest and can simply be moved. An answer that this site refused for its rule version
+  counts as one answered since. The answer to a call does not, and leaves no word on pruning in that field or
+  on the peer's row (I-5).
+- A refusal by the peer is not such an answer: as deregistered or for a rule version, it ends the alert of a
+  refusal as not registered without the row too (row 162 (1)).
+- What is dropped of a kept report when the row shows its sender to be an older instance is listed in K-1, item
+  by item (row 162 (5)). Of its word on pruning, only that on the stream it writes under is kept. The rule
+  versions last heard stand, whoever gave them: nothing names the giver, and no field is owed for it. But
+  where the acknowledgement kept is an older instance's, seen after the merge, the last pull counts no more,
+  whoever answered it: `LastSuccessIncarnation` is emptied, and the rest of the pull's record stays. Otherwise
+  X-3 reads one instance's versions beside another's pull, and a purge can follow. Where no acknowledgement is
+  kept, as at a first contact, the current instance's pull goes on counting. A pull that an older instance
+  answered goes whole. A request that names no incarnation leaves no versions, but for a refused one; its word
+  on incarnations is merged.
+- At a start on a build whose rule version is not the one in `ProjectionRuleVersion`, later or earlier, the
+  same field is emptied for every peer, in the transaction that sets that version (X-3, row 163). This holds
+  at every site, and for a state that was put back.
+- **The product:** the load of a backup, or its adoption, re-projects before the instance exchanges or opens,
+  where the build's rule version differs from the one that the backup's projections were computed under, and
+  sets `ProjectionRuleVersion` with it (P-9, row 163). Kept as the backup had it, that version is false until the
+  next start. A start on a build of that same version, within the freshness window, then finds nothing to do,
+  and retention can purge while the peer runs another.
+- A refusal as deregistered that an enabling's call meets is recorded also where another enabling has meanwhile
+  taken the site out of open isolated (K-4, row 162 (2)).
 - The last answer of a peer that is not registered is kept in the field above, and the alert of pruned
-  history is judged from it. Registering the peer moves it to the peer's row.
+  history is judged from it. Registering the peer moves it to the peer's row. The same field holds, beside that
+  answer and by incarnation, from where each older instance serves the stream it writes under, which the next
+  answer does not replace and the registration moves to `OlderInstancesServeFrom` (row 162 (5)).
 - The comparison of I-10 reads every stream of this site that a report names, at each place that compares
   (row 154): of the stream the site writes under, whichever instance reports it, one that the site knows as
   neither current nor older included; of a retired one, from the peer's current incarnation too. Such a stream,
@@ -226,6 +267,7 @@ Part B:
   is open the alert of row 154 (4) stands. Which streams the report named without knowing the incarnation goes
   into a new field, `SiteState.PeerReportedUnknown`, written and cleared with the heads, also at the answer to
   a call. The peer's last report of incarnations is not written there and does not serve.
+  The stop as gone back does not end that alert, and an instance that never opened shows none (row 162 (3)).
 - A mark falls for this site's own retired streams as for the peer's; a stream reported without its
   incarnation, or not at all, leaves the mark at what the site has received (C-199).
 - The open check of a restore, or an enabling, that is left with no peer passes over everything that waits in
@@ -234,6 +276,8 @@ Part B:
   or for clock skew (D-10). What waits for skew or as unknown keeps its own alert and is not in the field.
 - The check of a restore, at the adoption, at a completion and at a handshake, knows an older instance by
   the kept reports and the answer. `OlderPeerAnswered` follows the same judgement. An enabling's check stays.
+  But an older instance's answer to a completion's call that finds a mark standing does not set the field; one
+  from an instance not known so clears it as any answer does (row 162 (4)).
 
 **The model**, from the rules and the contract, never reading the product: the same behaviour, and every
 report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile, at a
