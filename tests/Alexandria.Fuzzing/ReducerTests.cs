@@ -102,7 +102,7 @@ public sealed class ReducerTests
     }
 
     /// <summary>
-    /// What a history is given by its name goes to the reduced test as it was given: an excuse with its step and its instance, and the parting. Taken out by: decision 122, part B, step 2.
+    /// What a history is given by its name goes to the reduced test as it was given: an excuse with its step and its instance, one of a step's own answer with the step, and the parting. Taken out by: decision 122, part B, step 2b.
     /// </summary>
     [Fact]
     public void A_reduced_test_carries_what_its_history_is_given_by_name()
@@ -110,18 +110,19 @@ public sealed class ReducerTests
         var report = new RunReport { History = new History(5UL, true, [new ConvergeStep(1)]) };
         var text = Reducer.AsTest(report, new OracleOptions
         {
-            Excuses = [.. KnownDisagreements.All, KnownDisagreements.MarkLoweredWithoutTheRow.At(17, "A", 2)],
+            Excuses = [.. KnownDisagreements.All, KnownDisagreements.MarkLoweredWithoutTheRow.At(17, "A", 2), KnownDisagreements.EnablingRefusedWherePrunedHistoryStopped.AtTheOutcomeOf(14)],
             Parting = new Parting("parts", 9, ["at \"A\""], ["b", "c"]),
         });
         Assert.Contains(
-            "Excuses = [.. KnownDisagreements.Named(\"D122B-pull-under-another-rule-version-counted\"), KnownDisagreements.Named(\"D122B-mark-lowered-without-the-row\")[0].At(17, \"A\", 2)], "
+            "Excuses = [.. KnownDisagreements.Named(\"D122B-pull-under-another-rule-version-counted\"), KnownDisagreements.Named(\"D122B-mark-lowered-without-the-row\")[0].At(17, \"A\", 2), "
+                + "KnownDisagreements.Named(\"D122B-enabling-refused-where-pruned-history-stopped\")[0].AtTheOutcomeOf(14)], "
                 + "Parting = new Parting(\"parts\", 9, [\"at \\\"A\\\"\"], [\"b\", \"c\"]) }",
             text, StringComparison.Ordinal);
     }
 
     /// <summary>
     /// The reducer runs its candidates with the parting: a failure planted in the history whose two worlds are known to part is reduced to that failure, and never to the parting. Taken out by:
-    /// decision 122, part B, step 2.
+    /// decision 122, part B, step 2b.
     /// </summary>
     [Fact]
     public async Task A_failure_in_a_history_that_parts_is_not_reduced_to_the_parting()

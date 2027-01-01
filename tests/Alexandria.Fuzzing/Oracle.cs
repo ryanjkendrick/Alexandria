@@ -195,7 +195,7 @@ public sealed class RunReport
 
 /// <summary>
 /// A step at which the model does what the rules ask and the product does not yet, so that the two worlds differ from there on. Excused only where the lines that differ at that step are exactly
-/// these, no more and no fewer; the comparison of the two worlds stops there, and each goes on alone. Taken out by: decision 122, part B, step 2.
+/// these, no more and no fewer; the comparison of the two worlds stops there, and each goes on alone. Taken out by: decision 122, part B, step 2b.
 /// </summary>
 public sealed record Parting(string Name, int Step, string[] Product, string[] Model);
 
@@ -209,7 +209,7 @@ public sealed record OracleOptions
 
     /// <summary>
     /// The one step at which this history's two worlds are known to part, with every line in which they then differ (see <see cref="Parting"/>). Null but in a run of that history by its name.
-    /// Taken out by: decision 122, part B, step 2.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public Parting? Parting { get; init; }
 
@@ -1255,7 +1255,7 @@ public static partial class Oracle
         }
 
 
-        // ---- The pulls of another rule version (X-3, decision 163). Taken out by: decision 122, part B, step 2. ----
+        // ---- The pulls of another rule version (X-3, decision 163). Taken out by: decision 122, part B, step 2b. ----
 
         /// <summary>The rule version each instance ran when it was last looked at.</summary>
         private readonly Dictionary<SiteRef, RuleVersion> _ruleVersionSeen = [];

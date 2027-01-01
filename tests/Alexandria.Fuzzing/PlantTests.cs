@@ -1393,7 +1393,7 @@ public sealed class PlantTests(ITestOutputHelper output)
     private static History TwoRestoresBesideAnOlderPeer() =>
         FixedSeedRuns.Histories.Single(h => h.Name == "s100091-two-restores-beside-an-older-peer-instance").History;
 
-    /// <summary>What is excused in that history while the model is ahead of the product. Taken out by: decision 122, part B, step 2.</summary>
+    /// <summary>What is excused in that history while the model is ahead of the product. Taken out by: decision 122, part B, step 2b.</summary>
     private static IReadOnlyList<KnownDisagreement> ExcusedBesideAnOlderPeer => FixedSeedRuns.ExcusesOf("s100091-two-restores-beside-an-older-peer-instance");
 
     /// <summary>Decision 98: an older instance of the peer that A#2 knows as older is no way out of decision 57's limit; counted.</summary>

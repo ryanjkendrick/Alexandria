@@ -5,7 +5,7 @@ namespace Alexandria.Fuzzing;
 
 /// <summary>
 /// Decision 122, part B, step 1: what is excused while the model is ahead of the product is no wider than it says. The whole class goes with the allowances.
-/// Taken out by: decision 122, part B, step 2.
+/// Taken out by: decision 122, part B, step 2b.
 /// </summary>
 public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
 {
@@ -17,6 +17,22 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
 
     private const string NoPeer = "c162-pruned-history-at-a-site-that-has-registered-no-peer";
 
+    private const string HoldsTheRow = "c162-pruned-history-at-a-site-that-holds-the-row-and-never-registered-its-peer";
+
+    private const string RegisteredAgain = "c163-registered-again-without-the-row-of-the-peer";
+
+    private const string LearnedToBeOlder = "c163-the-word-of-an-instance-learned-later-to-be-an-older-one";
+
+    private const string LaterWord = "c163-the-later-word-of-an-instance-learned-later-to-be-an-older-one";
+
+    private const string StoppedAdopted = "k2-an-enabling-where-the-restore-stopped-at-pruned-history-after-its-adoption";
+
+    private const string StoppedNotAdopted = "k2-an-enabling-where-the-restore-stopped-at-pruned-history-before-its-adoption";
+
+    private const string CopyAtTheWriter = "x3-a-second-copy-of-a-delete-at-the-site-that-wrote-it";
+
+    private const string CopyAtTheReceiver = "x3-a-second-copy-of-a-delete-at-the-site-that-received-it";
+
     private const string View = "Replication.Peers[] = PeerView{AcknowledgedWatermarks={siteA/#1=>7}, IsCurrent=false, LastSuccessAt=2026-01-01T00:00:00.0000000, Peer=siteB, ReportedHeads={siteA/#1=>7}, "
         + "ReportedRules=RuleVersions{Current=RuleVersion{Value=1}, MinimumCompatible=RuleVersion{Value=1}}, Status=Enabled}";
 
@@ -27,15 +43,21 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
     private const string Rules = "RuleVersions{Current=RuleVersion{Value=1}, MinimumCompatible=RuleVersion{Value=1}}";
 
     private async Task<RunReport> Run(string name, IReadOnlyList<KnownDisagreement> excuses, Parting? parting, Implementation side = Implementation.Model,
-        Func<SiteRef, ReplicationState, ReplicationState>? replication = null)
+        Func<SiteRef, ReplicationState, ReplicationState>? replication = null, Func<SimulationAction, object?, object?>? outcome = null, int? without = null)
     {
-        var run = await Oracle.Run(FixedSeedRuns.Histories.Single(h => h.Name == name).History, new OracleOptions
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == name).History;
+        var run = await Oracle.Run(history with { Steps = [.. history.Steps.Where(s => s.Id != without)] }, new OracleOptions
         {
             MaxFindings = 50,
             Excuses = excuses,
             Parting = parting,
             Comparisons = Comparisons.ProductAgainstModel,
-            Plant = replication is null ? null : (implementation, inner) => implementation != side ? inner : new PlantedWorld(inner) { Replication = replication },
+            Watch = FixedSeedRuns.WatchOf(name),
+            Plant = replication is null && outcome is null ? null : (implementation, inner) => implementation != side ? inner : new PlantedWorld(inner)
+            {
+                Replication = replication ?? ((_, state) => state),
+                Outcome = outcome ?? ((_, result) => result),
+            },
         });
         output.WriteLine(run.Summary());
         return run;
@@ -43,10 +65,14 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
 
     private static ReplicationState Peers(ReplicationState state, Func<PeerView, PeerView> altered) => state with { Peers = new ValueList<PeerView>(state.Peers.Select(altered)) };
 
-    /// <summary>With its allowances each history runs clean to its end; without them it shows, at its last step and at one instance of A alone, the members they cover and nothing else.</summary>
+    /// <summary>With its allowances each history runs clean to its end; without them it shows, at the first step that has one and at one instance of A alone, the members they cover and nothing else.</summary>
     [Theory]
     [InlineData(OlderReport, 75, "A#2", "Replication.Peers[]")]
     [InlineData(NoPeer, 7, "A", "Report.Alerts")]
+    [InlineData(HoldsTheRow, 8, "A", "Report.Alerts")]
+    [InlineData(RegisteredAgain, 9, "A", "Report.Alerts")]
+    [InlineData(LearnedToBeOlder, 17, "A#2", "Report.Alerts")]
+    [InlineData(LaterWord, 18, "A#2", "Report.Alerts")]
     [InlineData(LoweredMark, 17, "A#2", "Replication.HighWaterMark[siteB/#22]", "Replication.Peers[]")]
     public async Task The_allowances_cover_all_there_is_to_excuse(string name, int step, string instance, params string[] members)
     {
@@ -60,13 +86,151 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
         Assert.Equal(members, finding.Model.Select(Member));
 
         // A list with nothing in it is shown without the brackets of its members.
-        string Member(string line) => line.Split(" = ")[0] is var member && name == NoPeer ? member.TrimEnd('[', ']') : member;
+        static string Member(string line) => line.Split(" = ")[0] is var member && member.StartsWith("Report.Alerts", StringComparison.Ordinal) ? member.TrimEnd('[', ']') : member;
     }
 
-    /// <summary>C-162: only the one alert, of a peer, at a site that the product shows with no alert at all.</summary>
+    /// <summary>
+    /// K-2 (decision 165 (1)): with its allowance each of the two histories of an enabling is clean to its end, and without it shows a refusal in the answer of its last step and nothing else. A product
+    /// that refuses for another reason, names an entity or a number, gives another step or another incarnation is found there beside the allowance, and so is one that is out of its step.
+    /// </summary>
+    [Theory]
+    [InlineData(StoppedAdopted, 14)]
+    [InlineData(StoppedNotAdopted, 11)]
+    public async Task Only_a_refusal_as_invalid_beside_the_step_is_excused_of_an_enabling(string name, int step)
+    {
+        var with = await Run(name, FixedSeedRuns.ExcusesOf(name), null);
+        Assert.False(with.Failed, with.Summary());
+        Assert.Null(with.CrossStopped);
+        var finding = Assert.Single((await Run(name, KnownDisagreements.All, null)).Findings);
+        Assert.Equal((step, "outcome differs at outcome.Refusal.Entity"), (finding.Step, finding.Signature));
+        Assert.Equal(5, finding.Product.Count);
+        Assert.Equal(["outcome.Refusal = null"], finding.Model);
+
+        foreach (var altered in new Func<RestoreReport, RestoreReport>[]
+        {
+            r => r with { Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.Maintenance } },
+            r => r with { Refusal = r.Refusal! with { PrunedChanges = 1 } },
+            r => r with { Step = RestoreStep.Replaying },
+            r => r with { Incarnation = r.Incarnation is null ? new IncarnationId(Guid.Parse("00000000-0000-7000-8000-0000000000aa")) : null },
+        })
+        {
+            var run = await Run(name, FixedSeedRuns.ExcusesOf(name), null, Implementation.Product, outcome: (action, result) => action is EnableReplication && result is RestoreReport r ? altered(r) : result);
+            Assert.Equal(step, run.Findings[0].Step);
+            Assert.StartsWith("outcome differs", run.Findings[0].Signature, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(step, (await Run(name, [KnownDisagreements.EnablingRefusedWherePrunedHistoryStopped.AtTheOutcomeOf(step - 1)], null)).Findings[0].Step);
+        Assert.Equal(step, (await Run(name, [KnownDisagreements.EnablingRefusedWherePrunedHistoryStopped.At(step, "A", 2)], null)).Findings[0].Step);
+    }
+
+    /// <summary>
+    /// What is given of the alert of pruned history is given at its step and its instance: moved a step or an instance aside it excuses nothing; and each name says one direction alone.
+    /// </summary>
+    [Theory]
+    [InlineData(HoldsTheRow, 8)]
+    [InlineData(RegisteredAgain, 9)]
+    [InlineData(LearnedToBeOlder, 17)]
+    [InlineData(LaterWord, 18)]
+    public async Task The_word_on_pruning_is_excused_at_its_step_and_its_instance(string name, int step)
+    {
+        var first = FixedSeedRuns.ExcusesOf(name).Except(KnownDisagreements.All).First();
+        Assert.Equal(step, first.Only!.Value.Step);
+        foreach (var moved in new Func<KnownDisagreement, KnownDisagreement>[]
+        {
+            e => e.At(e.Only!.Value.Step - 1, "A", e.Only!.Value.Site!.Instance), e => e.At(e.Only!.Value.Step, "A", 3 - e.Only!.Value.Site!.Instance),
+            e => (name == LaterWord ? KnownDisagreements.WordOfAnInstanceLearnedToBeOlder : KnownDisagreements.FirstWordOfAnOlderInstanceKept) with { Only = e.Only },
+        })
+        {
+            var run = await Run(name, [moved(first)], null);
+            Assert.Equal((step, "Report differs at Report.Alerts"), (run.Findings[0].Step, run.Findings[0].Signature));
+            Assert.Empty(run.Excused);
+        }
+    }
+
+    /// <summary>
+    /// X-3 (decision 166): the purge beside a second copy is excused as it stands, at its step, and the two worlds are not compared after it. It is found where it is not given, and where one more member
+    /// differs beside it. Without the copy both sides purge, and nothing is excused.
+    /// </summary>
+    [Theory]
+    [InlineData(CopyAtTheWriter, "B")]
+    [InlineData(CopyAtTheReceiver, "A")]
+    public async Task The_purge_beside_a_second_copy_is_excused_only_as_it_stands(string name, string holder)
+    {
+        var parting = FixedSeedRuns.PartingOf(name)!;
+        var with = await Run(name, KnownDisagreements.All, parting);
+        Assert.False(with.Failed, with.Summary());
+        Assert.Equal($"step 9 ({parting.Name})", with.CrossStopped);
+
+        var purged = false;
+        ReplicationState Altered(SiteRef site, ReplicationState state) => site != new SiteRef(holder, 1) || !purged ? state
+            : state with { Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.ToDictionary(c => c.Key, c => c.Value with { Applied = new Sequence(c.Value.Applied.Value + 1) })) };
+        foreach (var run in new[]
+        {
+            await Run(name, KnownDisagreements.All, null),
+            await Run(name, KnownDisagreements.All, parting with { Step = 8 }),
+            await Run(name, KnownDisagreements.All, parting, Implementation.Product, Altered, (_, result) =>
+            {
+                purged |= result is JobReport { PurgesIssued.Count: > 0 };
+                return result;
+            }),
+        })
+        {
+            Assert.Equal(9, run.Findings[0].Step);
+        }
+
+        var alone = await Run(name, KnownDisagreements.All, parting, without: 6);
+        Assert.False(alone.Failed, alone.Summary());
+        Assert.Null(alone.CrossStopped);
+        Assert.Empty(alone.Excused);
+        Assert.All(alone.Facts[9], f => Assert.Contains("1 purged", f, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// What the allowance of a start on another rule version can hide, and where it is seen all the same: from the start to the next completed pull a product that shows its peer as current though its last
+    /// pull is out of the window, or a change of it waits, differs by the one field that is excused there. The run is clean, and the fixed history's own fact tells it.
+    /// </summary>
+    [Theory]
+    [InlineData("x3-a-start-on-another-rule-version-and-a-pull-too-long-ago", 11, 12)]
+    [InlineData("x3-a-start-on-another-rule-version-and-a-change-that-waits", 12, 13)]
+    public async Task What_the_allowance_of_a_start_hides_the_fact_of_a_fixed_history_shows(string name, params int[] steps)
+    {
+        var started = false;
+        var run = await Run(name, KnownDisagreements.All, null, Implementation.Product,
+            (site, state) => started && site == new SiteRef("A", 1) ? Peers(state, p => p with { IsCurrent = true }) : state,
+            (action, result) =>
+            {
+                started = action is SetBuild || (started && action is not Alexandria.Simulation.Pull);
+                return result;
+            });
+        Assert.False(run.Failed, run.Summary());
+        Assert.Null(run.CrossStopped);
+        Assert.True(run.Excused.ContainsKey(KnownDisagreements.PullUnderAnotherRuleVersionCounted.Name));
+        Assert.All(steps, step =>
+        {
+            Assert.StartsWith("product: current B", run.Facts[step][0], StringComparison.Ordinal);
+            Assert.StartsWith("model: no peer current", run.Facts[step][1], StringComparison.Ordinal);
+            Assert.StartsWith("no peer current", FixedSeedRuns.Expected[name].Facts.Single(f => f.Step == step).Wanted, StringComparison.Ordinal);
+        });
+    }
+
+    /// <summary>C-162, C-163: only the one alert, of a peer, at a site that the other side shows with no alert at all: the model's alone under three names, the product's alone under the fourth.</summary>
     [Fact]
     public void Only_the_alert_of_pruned_history_that_the_model_alone_raises_is_excused()
     {
+        foreach (var other in new[] { KnownDisagreements.PrunedHistoryOnceRegisteredAgain, KnownDisagreements.WordOfAnInstanceLearnedToBeOlder })
+        {
+            Assert.Equal((KnownDisagreements.PrunedHistoryWithoutThePeer.Pair, default(Place)), (other.Pair, other.Only));
+        }
+
+        var first = KnownDisagreements.FirstWordOfAnOlderInstanceKept.Pair!;
+        foreach (var (kind, excused) in new[] { ("PrunedHistory", true), ("LostHistory", false) })
+        {
+            var alert = $"Report.Alerts[] = Alert{{Changes=[], Figure=null, IsActive=true, Kind={kind}, Origin=siteB, Position=null, Subjects=[]}}";
+            Assert.Equal(excused, first(alert, "Report.Alerts = []"));
+            Assert.False(first("Report.Alerts = []", alert));
+            Assert.False(first(alert, alert));
+        }
+
         const string Alert = "Report.Alerts[] = Alert{Changes=[], Figure=null, IsActive=true, Kind=PrunedHistory, Origin=siteB, Position=null, Subjects=[]}";
         var pair = KnownDisagreements.PrunedHistoryWithoutThePeer.Pair!;
         Assert.True(pair("Report.Alerts = []", Alert));

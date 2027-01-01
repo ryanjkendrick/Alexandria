@@ -31,18 +31,21 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
 
     /// <summary>
     /// It excuses only at an instance that runs another rule version than the one it ran when it last completed a pull, as the harness follows it (<c>Oracle</c>, "the pulls of another rule version").
-    /// Taken out by: decision 122, part B, step 2.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public bool OnlySinceAnotherRuleVersion { get; init; }
 
     /// <summary>
     /// The one step and the one instance at which it excuses; null for one that excuses wherever its shape is met. One that is given to a history by its name stands at no place until the history
-    /// binds it (<see cref="At"/>), and excuses nothing before. Taken out by: decision 122, part B, step 2.
+    /// binds it (<see cref="At"/>), and excuses nothing before. Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public Place? Only { get; init; }
 
     /// <summary>The same, at this step and this instance alone.</summary>
     public KnownDisagreement At(int step, string site, int instance) => this with { Only = new Place(step, new SiteRef(site, instance)) };
+
+    /// <summary>The same, in what this step itself answers and nowhere else.</summary>
+    public KnownDisagreement AtTheOutcomeOf(int step) => this with { Only = new Place(step, null) };
 
     /// <summary>The differing lines left once every excuse has done what it covers, and how many each excused.</summary>
     public static (List<string> Product, List<string> Model, Dictionary<string, int> Excused) Apply(
@@ -305,7 +308,7 @@ public static partial class KnownDisagreements
         LoadedPeerView);
 
     /// <summary>
-    /// The excuses that stand for every run: the one of decision 163, until the product follows (decision 122, part B, step 2). The two of part A came out with its step 2. Findings 104 (a publication of embeddings
+    /// The excuses that stand for every run: the one of decision 163, until the product follows (decision 122, part B, step 2b). The two of part A came out with its step 2. Findings 104 (a publication of embeddings
     /// that writes no vector) and 105 (an instance with no incarnation taking part in an exchange) change what the worlds hold
     /// afterwards, so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
@@ -323,7 +326,7 @@ public static partial class KnownDisagreements
     /// Decision 122, part B (K-1, decision 162 (5)): "A report kept from an instance that the row shows to be an older one is dropped". The product keeps it until the row's transaction drops it there
     /// too. Covers one view of a peer, current on neither side, that differs only in the last success with its heads, which the product shows and the model shows as never given. The acknowledgement
     /// and the rule versions are the same on both sides. Given to a history by its name, at a step and an instance.
-    /// Taken out by: decision 122, part B, step 2.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public static KnownDisagreement ReportOfAnOlderInstanceKept { get; } = new("D122B-report-of-an-older-instance-kept", _ => null, _ => null)
     {
@@ -334,7 +337,7 @@ public static partial class KnownDisagreements
     /// <summary>
     /// The same sentence for the acknowledgement: "the last pull counts no more for X-3, whoever answered it". Covers one view of a peer whose acknowledgement the product shows and the model shows as
     /// never given, and which is current in the product alone or on neither side; every other member is the same. Given to a history by its name, at a step and an instance.
-    /// Taken out by: decision 122, part B, step 2.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public static KnownDisagreement AcknowledgementOfAnOlderInstanceKept { get; } = new("D122B-acknowledgement-of-an-older-instance-kept", _ => null, _ => null)
     {
@@ -345,7 +348,7 @@ public static partial class KnownDisagreements
     /// <summary>
     /// Decision 122, part B (C-161, I-7, K-1): a site without its peer's <c>Site</c> row lowers no mark, whichever instance answers. The product lowers it on an older instance's answer. Covers a
     /// mark that both sides show of one stream, lower in the product. Given to a history by its name, at a step and an instance.
-    /// Taken out by: decision 122, part B, step 2.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public static KnownDisagreement MarkLoweredWithoutTheRow { get; } = new("D122B-mark-lowered-without-the-row", _ => null, _ => null)
     {
@@ -357,20 +360,71 @@ public static partial class KnownDisagreements
 
     /// <summary>
     /// C-162 (K-1, K-4, I-7): the alert of pruned history is raised "also where it has not registered the other". The product raises none at a site that has not registered the peer that answered.
-    /// Covers a site whose report holds no alert at all in the product and that one alone in the model. Given to a history by its name, at a step and an instance.
-    /// Taken out by: decision 122, part B, step 2.
+    /// Decision 167 has it so "at any site", also one that holds the <c>Site</c> row of the peer it never registered. Covers a site whose report holds no alert at all in the product and that one alone
+    /// in the model. Given to a history by its name, at a step and an instance.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public static KnownDisagreement PrunedHistoryWithoutThePeer { get; } = new("D122B-pruned-history-without-the-peer", _ => null, _ => null)
     {
         Only = default(Place),
-        Pair = (product, model) => product == "Report.Alerts = []" && PrunedHistoryOfAPeer().IsMatch(model),
+        Pair = OnlyTheModelSaysPruned,
+    };
+
+    /// <summary>
+    /// Decision 122, part B (K-4, K-1, decision 165 (2), C-163): at a site without its peer's <c>Site</c> row, a registration again keeps from where the instance that reported last serves the stream it
+    /// writes under, and the alert of pruned history "stands again from the registration on, until another report replaces that one". The product clears the whole report and raises it at the next
+    /// exchange. Covers a site whose report holds no alert at all in the product and that one alone in the model. Given to a history by its name, at a step and an instance.
+    /// Taken out by: decision 122, part B, step 2b.
+    /// </summary>
+    public static KnownDisagreement PrunedHistoryOnceRegisteredAgain { get; } = new("D122B-pruned-history-once-registered-again", _ => null, _ => null)
+    {
+        Only = default(Place),
+        Pair = OnlyTheModelSaysPruned,
+    };
+
+    /// <summary>
+    /// Decision 122, part B (K-1, K-4, decision 168 (2), C-163): what an instance, learned since to be an older one of the peer, has pruned of the stream it writes under raises the alert after the report
+    /// of the peer's current incarnation too, and from a registration again on. The product drops that word with the rest of the report. Covers the same two lines. Given to a history by its name, at a
+    /// step and an instance.
+    /// Taken out by: decision 122, part B, step 2b.
+    /// </summary>
+    public static KnownDisagreement WordOfAnInstanceLearnedToBeOlder { get; } = new("D122B-word-of-an-instance-learned-to-be-older", _ => null, _ => null)
+    {
+        Only = default(Place),
+        Pair = OnlyTheModelSaysPruned,
+    };
+
+    /// <summary>
+    /// The other way round (K-1, decision 168 (2), C-163): "What the instance says later of that stream, on either side of an exchange, takes the place of what it said before", also "in the last report or
+    /// answer that the site still keeps of it from when it was the peer's current one". The product keeps the first word until the peer's current incarnation reports. Covers a site whose report holds
+    /// that alert alone in the product and none at all in the model. Given to a history by its name, at a step and an instance.
+    /// Taken out by: decision 122, part B, step 2b.
+    /// </summary>
+    public static KnownDisagreement FirstWordOfAnOlderInstanceKept { get; } = new("D122B-first-word-of-an-older-instance-kept", _ => null, _ => null)
+    {
+        Only = default(Place),
+        Pair = (product, model) => OnlyTheModelSaysPruned(model, product),
+    };
+
+    /// <summary>
+    /// Decision 122, part B (K-2, decision 165 (1)): an enabling where the restore has stopped at pruned history reports that step "and no refusal, as a completion there does". The product refuses it as
+    /// invalid beside the step. Covers a refusal as invalid, with nothing beside its kind, that the product gives and the model does not; the step, the incarnation and all else of the answer are
+    /// compared. Given to a history by its name, in the answer of one step.
+    /// Taken out by: decision 122, part B, step 2b.
+    /// </summary>
+    public static KnownDisagreement EnablingRefusedWherePrunedHistoryStopped { get; } = new("D122B-enabling-refused-where-pruned-history-stopped", _ => null, _ => null)
+    {
+        Only = default(Place),
+        ProductAlone = line => line is "outcome.Refusal.Kind = Invalid" or "outcome.Refusal.Entity = null" or "outcome.Refusal.PrunedChanges = null" or "outcome.Refusal.PurgedEntities = null"
+            or "outcome.Refusal.ReadOnlyReason = null",
+        ModelAlone = line => line == "outcome.Refusal = null",
     };
 
     /// <summary>
     /// Decision 163 (X-3, P-9): "from a start on a build of another rule version than the site's stored projections were computed under, later or earlier, the last pull from each peer counts no more".
     /// The product goes on counting it. Covers one view of a peer that the product shows as current and the model does not, every other member the same, from an instance's start on another rule version
     /// to its next completed pull from that peer, and not while the instance has gone back, is in maintenance or is open isolated, where it treats no peer as current for that reason. It stands for every run, since any history that changes a site's rule version shows it. A purge that follows from it is another difference, and is found.
-    /// Taken out by: decision 122, part B, step 2.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public static KnownDisagreement PullUnderAnotherRuleVersionCounted { get; } = new("D122B-pull-under-another-rule-version-counted", _ => null, _ => null)
     {
@@ -379,6 +433,8 @@ public static partial class KnownDisagreements
             && OnlyCurrentInTheProduct(p, m)
             && Same(p, m, "acknowledged", "success", "peer", "heads", "rules", "status"),
     };
+
+    private static bool OnlyTheModelSaysPruned(string product, string model) => product == "Report.Alerts = []" && PrunedHistoryOfAPeer().IsMatch(model);
 
     private static bool OnlyCurrentInTheProduct(Match product, Match model) => product.Groups["current"].Value == "true" && model.Groups["current"].Value == "false";
 
