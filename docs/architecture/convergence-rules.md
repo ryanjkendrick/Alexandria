@@ -129,8 +129,9 @@ watermark does not pass a deferred change. An alert names the origin; it stands 
 that origin is deferred for skew, and clears when none is. The buffer is judged again in every
 exchange in which the site pulls, one that is only a handshake included, so a deferred change is
 retried at each. A site that is asked judges nothing in its buffer: it receives no change in that
-exchange, and no answer. The changes of a stream that are deferred for skew are also judged again,
-in sequence order, before each batch of that stream is judged: the reference time moves between the
+exchange, and no answer. Nor does one whose pull is refused, by the peer or by the site itself for
+the rule version (P-9). The changes of a stream that are deferred for skew are also judged again, in
+sequence order, before each batch of that stream is judged: the reference time moves between the
 batches of one pull, and no later change of a stream passes the skew check while an earlier one is
 held by it (D-7). Within a stream HLCs rise with sequences (T-2), so whenever a later change would
 pass, the earlier one passes too. That is a consequence and not a second check: the skew check reads
