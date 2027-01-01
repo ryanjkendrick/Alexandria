@@ -123,6 +123,7 @@ public static class Floors
         ["Job Retention"] = 34,
         ["Job Retention after a restore or a seed"] = 24,
         ["K-1 pruned"] = 31,
+        [Oracle.PrunedBesideAPeerKey] = 1,
         // P1A-0, part D: the ledger's names over the core seeds and the fixed histories (4,026; 142; 14; 8 when they were set).
         [Ledger.Received] = 2700,
         [Ledger.StubOrPurged] = 95,

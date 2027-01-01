@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/LocalWrite.cs b/src/Alexandria.Replication/Sites/LocalWrite.cs
+--- a/src/Alexandria.Replication/Sites/LocalWrite.cs
++++ b/src/Alexandria.Replication/Sites/LocalWrite.cs
+@@ -215,7 +215,7 @@
+     /// 61, the fuzzer's l59): the reason, that anything it wrote would reach nobody, is the same.
+     /// </summary>
+     public static bool IsDeregistered(IEnumerable<ReplicationPeerRow> peers, SiteStateRow? state) =>
+-        peers.Any(p => p.IsPeer && p.FencedAsDeregistered) || state?.FencedAsDeregisteredWithoutPeerRow == true;
++        peers.Any(p => p.FencedAsDeregistered) || state?.FencedAsDeregisteredWithoutPeerRow == true;
+ 
+     /// <summary>
+     /// K-4: whether a peer of this site answered it last with the deregistered refusal, which the

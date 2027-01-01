@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -485,7 +485,7 @@
+         if (!fresh && call is not null)
+         {
+             var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, reported, call.UnknownStreams, cancellationToken);
+-            if (verdict.GoneBack)
++            if (false && verdict.GoneBack)
+             {
+                 var stopped = await GoneBackCheck.Stopped(writer, state with { AdoptionRefusal = null }, call.Responder, cancellationToken);
+                 await writer.Put(stopped, cancellationToken);

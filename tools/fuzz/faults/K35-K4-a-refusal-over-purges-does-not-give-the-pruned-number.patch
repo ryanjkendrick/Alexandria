@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -447,7 +447,7 @@
+             : new WriteRefusal(WriteRefusalKind.Unacknowledged)
+             {
+                 PurgedEntities = purged == 0 ? null : purged,
+-                PrunedChanges = pruned == 0 ? null : pruned,
++                PrunedChanges = pruned == 0 || purged != 0 ? null : pruned,
+             };
+     }
+ 

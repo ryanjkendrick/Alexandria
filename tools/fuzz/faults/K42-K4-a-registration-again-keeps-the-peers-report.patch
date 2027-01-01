@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -517,7 +517,7 @@
+                 FencedAsDeregisteredWithoutPeerRow = false,
+                 LastAnsweredDeregisteredWithoutPeerRow = false,
+             };
+-            if (deregistered is not null)
++            if (deregistered is { IsPeer: true })
+             {
+                 next = next with
+                 {

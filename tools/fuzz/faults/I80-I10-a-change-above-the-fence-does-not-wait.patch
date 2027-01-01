@@ -1,0 +1,11 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -402,7 +402,6 @@
+ 
+         await writer.Flush(cancellationToken);
+         if (await writer.State(cancellationToken) is not { } state
+-            || !await ReportCounts(writer, state, self, cancellationToken)
+             || (await writer.Sites(cancellationToken)).FirstOrDefault(s => s.Id == self) is not { } own)
+         {
+             return;

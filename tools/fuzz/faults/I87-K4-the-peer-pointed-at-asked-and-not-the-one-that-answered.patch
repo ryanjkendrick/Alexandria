@@ -1,0 +1,21 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -475,7 +475,7 @@
+         var reported = call?.Incarnations ?? [];
+         var isSeed = state.Loaded == LoadKind.Seed;
+         var refusedBy = isSeed ? state.Exporter : askedOf ?? state.PeerToRegister;
+-        var meant = call?.Responder ?? askedOf;
++        var meant = askedOf ?? call?.Responder;
+ 
+         // I-10: where the answer to the incarnation call shows that the loaded rows have gone back,
+         // the restore stops before it adopts, so it adopts nothing and refuses writes as not adopted
+@@ -1040,7 +1040,7 @@
+             }
+ 
+             var call = asked?.Answer;
+-            var noPeerLeft = await NoPeerLeft(writer, state, call?.Responder ?? pointedAt, cancellationToken);
++            var noPeerLeft = await NoPeerLeft(writer, state, pointedAt ?? call?.Responder, cancellationToken);
+             if (call is null && !noPeerLeft)
+             {
+                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = asked?.Failure });

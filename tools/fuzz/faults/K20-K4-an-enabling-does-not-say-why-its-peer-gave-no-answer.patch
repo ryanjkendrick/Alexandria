@@ -1,10 +1,9 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index 56443e0..0d026c3 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -887,7 +887,7 @@ public sealed partial class SiteService
-             var reported = call?.Incarnations ?? [];
-             if (call is null && !NoPeerLeft(await writer.Peers(cancellationToken)))
+@@ -1043,7 +1043,7 @@
+             var noPeerLeft = await NoPeerLeft(writer, state, call?.Responder ?? pointedAt, cancellationToken);
+             if (call is null && !noPeerLeft)
              {
 -                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = asked?.Failure });
 +                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -1252,7 +1252,8 @@
+         }
+ 
+         var counter = await reader.Counter(cancellationToken);
+-        if (await GoneBackCheck.Differs(reader, counter, request.Stream, request.After, request.AfterChangeId, cancellationToken))
++        var atAfter = request.After > Sequence.Zero ? await reader.ChangeAt(new Coordinates(request.Stream.Site, request.Stream.Incarnation, request.After), cancellationToken) : null;
++        if (await GoneBackCheck.Differs(reader, counter, request.Stream, request.After, atAfter is null ? null : request.AfterChangeId, cancellationToken))
+         {
+             // Of a stream of this site, judged again under the exclusion: this site has gone back, or
+             // an older instance of the peer has shown that the stream has parted (decision 98).

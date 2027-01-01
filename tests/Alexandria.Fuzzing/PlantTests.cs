@@ -2170,6 +2170,131 @@ public sealed class PlantTests(ITestOutputHelper output)
         },
             "invariant", "Model X-3 retention purged before the minimum age");
 
+    /// <summary>
+    /// K-1, a site prunes beside a registered peer: B's first instance has pulled all but A's last label, B#2 is restored to rejoin and has pulled everything, and A knows both. A prunes (9) its
+    /// own changes, those of B#1 and those of B#2 it holds, all acknowledged but the label (8), which B#2 has not pulled.
+    /// </summary>
+    private static History PrunedBesideAPeer() => new(8188UL, false,
+    [
+        new SettleStep(1, 20),
+        new CreateLabelStep(2, "B", "l2", "of the first instance"),
+        new TakeBackupStep(3, "B", "b3"),
+        new RestoreBackupStep(4, "b3", true, false, true, false, null),
+        new SettleStep(5, 20),
+        new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(7, 20),
+        new CreateLabelStep(8, "A", "l8", "not pulled"),
+        new RunJobStep(9, "A", SiteJob.ChangeLogPruning),
+        new ConvergeStep(10),
+    ]);
+
+    /// <summary>
+    /// K-1: "A change row is pruned only when every peer has acknowledged it". No difference shows it where both sides prune too far alike, so the harness holds it itself (step 3 of decision
+    /// 122's part A). Each plant takes one of the rule's conditions away from what the model's world shows, or adds a change to what it says it pruned; without a plant the same run is clean and
+    /// judged in both worlds.
+    /// </summary>
+    [Theory]
+    [InlineData("a change that the peer has not pulled")]
+    [InlineData("the peer acknowledged less of the site's own stream")]
+    [InlineData("the peer's cursor of its retired stream is below the fence")]
+    [InlineData("a newer instance of the peer is known, which has not reported")]
+    [InlineData("the site holds no row of the peer's site")]
+    public async Task Pruning_planted_past_what_a_registered_peer_acknowledged_is_reported_by_the_invariant(string plant)
+    {
+        var clean = await Run(PrunedBesideAPeer(), null);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.True(clean.Coverage[Oracle.PrunedBesideAPeerKey] > 0 && clean.ModelCoverage[Oracle.PrunedBesideAPeerKey] > 0, "no pruning beside a registered peer was judged");
+
+        var label = default(ChangeRef?);
+        static ValueMap<OriginStream, Sequence> Less(ValueMap<OriginStream, Sequence> at, Func<OriginStream, bool> of) =>
+            new(at.Select(kv => of(kv.Key) ? new KeyValuePair<OriginStream, Sequence>(kv.Key, new Sequence(kv.Value.Value - 1)) : kv));
+        ReplicationState Shown(SiteRef site, ReplicationState state)
+        {
+            if (site.Name != "A" || state.Peers.FirstOrDefault() is not { } peer)
+            {
+                return state;
+            }
+
+            var current = state.Incarnations.FirstOrDefault(i => i.Site == peer.Peer && i.IsCurrent)?.Incarnation;
+            return plant switch
+            {
+                "the peer acknowledged less of the site's own stream" =>
+                    state with { Peers = new ValueList<PeerView>([peer with { AcknowledgedWatermarks = Less(peer.AcknowledgedWatermarks, s => s.Site == state.Site) }]) },
+                "the peer's cursor of its retired stream is below the fence" =>
+                    state with { Peers = new ValueList<PeerView>([peer with { AcknowledgedWatermarks = Less(peer.AcknowledgedWatermarks, s => s.Site == peer.Peer && s.Incarnation != current) }]) },
+                "a newer instance of the peer is known, which has not reported" =>
+                    state with
+                    {
+                        Incarnations = new ValueList<KnownIncarnation>(state.Incarnations.Select(i => i.Site == peer.Peer && i.IsCurrent ? i with { IsCurrent = false, Fence = new Sequence(1) } : i)
+                            .Append(new KnownIncarnation(peer.Peer, ElsewhereIncarnation, true))),
+                    },
+                _ => state,
+            };
+        }
+
+        var planted = await Run(PrunedBesideAPeer(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                if (action is CreateLabel { Site.Name: "A" } && result is WriteOutcome<EntityRef> { Changes: var logged })
+                {
+                    label = logged.Last();
+                }
+
+                return plant == "a change that the peer has not pulled" && result is JobReport { Job: SiteJob.ChangeLogPruning, ChangesPruned: var pruned } job
+                    ? job with { ChangesPruned = new ValueList<ChangeRef>([.. pruned, label!.Value]) } : result;
+            },
+            Replication = Shown,
+            State = (site, state) => plant == "the site holds no row of the peer's site" && site.Name == "A"
+                ? state with { Registers = state.Registers with { SiteRows = new(state.Registers.SiteRows.Where(row => row.Key != new SiteId(Guid.Parse("00000000-0000-0000-0000-000000000001")))) } } : state,
+        });
+        var found = Assert.Single(planted.Findings, f => f.Signature == "Model K-1 pruned what a registered peer had not acknowledged");
+        Assert.Equal("invariant", found.Comparison);
+    }
+
+    /// <summary>
+    /// K-1: "a restored site counts no acknowledgement its loaded rows record, and waits for the peer's next report". A's label is acknowledged when A is backed up; A#2, opened degraded with B out
+    /// of reach, prunes what it holds of B's (9). Said to have pruned the label as well, it is accused.
+    /// </summary>
+    [Fact]
+    public async Task Pruning_planted_on_what_a_restored_sites_loaded_rows_record_is_reported_by_the_invariant()
+    {
+        var history = new History(8189UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateLabelStep(2, "A", "l2", "acknowledged before the backup"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new LinkStep(5, "A", "B", false),
+            new RestoreBackupStep(6, "b4", true, false, true, true, null),
+            new CompleteRestoreStep(7, "A"),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(9, "A", SiteJob.ChangeLogPruning),
+            new LinkStep(10, "A", "B", true),
+            new ConvergeStep(11),
+        ]);
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.True(clean.ModelCoverage[Oracle.PrunedBesideAPeerKey] > 0, "no pruning beside a registered peer was judged");
+
+        var label = default(ChangeRef?);
+        var planted = await Run(history, new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                if (action is CreateLabel && result is WriteOutcome<EntityRef> { Changes: var logged })
+                {
+                    label = logged.Last();
+                }
+
+                return result is JobReport { Job: SiteJob.ChangeLogPruning, ChangesPruned: var pruned } job ? job with { ChangesPruned = new ValueList<ChangeRef>([.. pruned, label!.Value]) } : result;
+            },
+        });
+        Assert.Contains(planted.Findings, f => f.Signature == "Model K-1 pruned what a registered peer had not acknowledged" && f.Detail.EndsWith("counts for nothing", StringComparison.Ordinal));
+    }
+
     private static readonly SiteRef OlderA = new("A", 2);
 
     /// <summary>Seed 107,156, no wider: with <paramref name="shown"/> in the model's world, what A#2 (and not only the newest, A#3) holds is reported.</summary>

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -875,8 +875,7 @@
+                         // start where that row was pruned, which the instance names where it asks its own
+                         // stream from (decision 122).
+                         ReceivedChangeId = received > head ? existing?.ReceivedChangeId
+-                            : head > Sequence.Zero ? await GoneBackCheck.HeldAt(writer, new Coordinates(self, stream.Incarnation, head), cancellationToken)
+-                            : null,
++                            : atHead?.Id,
+                         AppliedWatermark = Max(head, existing?.AppliedWatermark ?? Sequence.Zero),
+                         AppliedCreatedAt = atHead?.CreatedAt ?? existing?.AppliedCreatedAt,
+                     },

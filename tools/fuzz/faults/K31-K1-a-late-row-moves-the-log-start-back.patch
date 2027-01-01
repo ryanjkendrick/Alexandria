@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs b/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
+--- a/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
++++ b/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
+@@ -608,7 +608,7 @@
+                 throw new ArgumentException($"The log of stream {stream} pruned through {through} does not start at {start.Sequence} of {start.Stream}.", nameof(start));
+             }
+ 
+-            if (await LogStart(stream, cancellationToken) is not { } held || held.Sequence <= start.Sequence)
++            if (await LogStart(stream, cancellationToken) is not { } held || held.Sequence != start.Sequence)
+             {
+                 await Put(start, cancellationToken);
+             }

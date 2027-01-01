@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -238,7 +238,7 @@
+                 return TransactionEnd<PrunedPart>.Committed(PrunedPart.None, null);
+             }
+ 
+-            await writer.PruneChanges(stream, last, start, cancellationToken);
++            await writer.PruneChanges(stream, last, null, cancellationToken);
+             return TransactionEnd<PrunedPart>.Committed(new PrunedPart(pruned, more), null);
+         }
+     }
