@@ -2553,6 +2553,54 @@ of the 36 long seeds has both in one pull.
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
 
+## Decision 122, part B, step 1: the model ahead of the product
+
+The model has the whole of part B: a site that does not hold its peer's `Site` row credits no answer, and judges the exchange that brings the row in the transaction that applies it (K-1, K-4, I-7). The product has none of it
+and follows in step 2. Until then the search goes on with the allowances below. Every one of them, in the code and here, says "Taken out by: decision 122, part B, step 2". None stands for every run: each is given to a
+history by its name, in the suite, in the faults script and to the reducer (`FixedSeedRuns.ExcusesOf`, `PartingOf`). A drawn seed that shows the same is a finding.
+
+**What is allowed for, by name.**
+
+| Name | What it allows | Where | Rule and case | Taken out by |
+|---|---|---|---|---|
+| `D122B-report-of-an-older-instance-kept` (`KnownDisagreements.ReportOfAnOlderInstanceKept`) | one view of a peer that differs only in the last success with its heads (at a peer current on neither side), the rule versions or the acknowledgement: the product shows it, the model shows it as never given | `s100091-two-restores-beside-an-older-peer-instance`, `s105038-the-newest-fenced-beside-a-restore-left-to-f8`; in `RegisteredAgainTests`, the row "an acknowledgement the row shows to be an older instance's" | K-1 (decision 122 (2)): "A report kept from an instance that the row shows to be an older one is dropped" | decision 122, part B, step 2 |
+| `D122B-mark-lowered-without-the-row` (`KnownDisagreements.MarkLoweredWithoutTheRow`) | a mark of one stream that both sides show, lower in the product | `s105038-the-newest-fenced-beside-a-restore-left-to-f8` alone | C-161, by K-1 and I-7: without the row no answer lowers a mark | decision 122, part B, step 2 |
+| `D122B-d146-fence-lifted-and-peer-registered-without-the-row` (`Parting`) | the nine lines that differ at step 9, exactly those, after which the two worlds are no longer compared | `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence` alone | C-159, by K-1 and K-4, and decision 146 (5): without the row no answer lifts the fence, and the peer is registered in the transaction that applies the row | decision 122, part B, step 2 |
+| `ModelAheadAllowanceTests` | nothing: they hold the three to what they say | | | the class goes with them |
+
+**What the two sides do there.**
+
+- `s100091`, step 75, its last: A#2 is restored from a backup without B's row, and is answered by B#1, whose answer brings the row. That row shows B#1 to be older than B#2, so the model drops what it kept of B#1, the last success and the rule versions.
+  The acknowledgement stays on both sides: B#2 gave it, which is B's current instance as A#2 then knows.
+- `s105038`, step 17, its last: the same, and A#2's mark of a stream of B stays at 2 in the model, where the product lowers it to 0 on the older instance's answer.
+- `RegisteredAgainTests`, step 4: A's pull brings the row with B#2 as B's current instance, and the acknowledgement B#1 gave is dropped. The number to acknowledge is 8 in both worlds all the same.
+- `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence`, step 9, a handshake alone: the product lifts the fence and registers B there; the model does both at step 10, with the row.
+
+**Compared how far.** Every fixed history is compared to its end but the last of these, which is **not compared from step 9 on**: a registration at another step is another change, with another HLC, and the two worlds stay apart.
+Its facts at steps 9 and 10 are still asked of each side, and the invariants of each world to the end.
+
+**The fact that part B changes.** One, and it was restated from the rules and the model before `src` was opened. At step 9 that history stated "A#2 OpenDegraded, B Open; peers B Enabled": decision 146 (5) registered the peer in the handshake "now", and
+"in the transaction that applies the peer's `Site` row once decision 122 (2) is built". It states now that the fence stands and no peer is registered at step 9, and that the fence is lifted and B registered at step 10. The product's own text at step 9 stands beside it until step 2.
+The two tests of `PlantTests` and the row of `RegisteredAgainTests` keep what they state.
+
+**Seeded fault K22-K4** (the exchange that lifts the fence does not register the peer) is found at step 9 of that history still: with the fault the lines that differ there are not the nine allowed for. Once the product registers the peer with the row, its step is 10, and its patch moves with the code.
+
+**No wider than they say** (`ModelAheadAllowanceTests`). Without its allowances each of the two seeds' histories shows the members named above at A#2 at its last step, and nothing else. With them these are found, wrong on either side: whether the peer is current, its state, an acknowledgement one too high, a
+cursor. A report that the model has and the product has not, one with other heads, and a mark lower in the model are not covered. The parting is found where it is not given, where the product registers no peer, where the model lifts the fence too, and where one more member differs.
+
+**The contract's new members.** `PlantedWorld` passes `AdministratorOf` on to the world beneath, so a world whose second site is initialised by itself (`WorldSpec.SecondSiteInitialised`) can be planted in. The generator draws no such world; the histories of part B come in step 2.
+
+**Runs**, on SQLite alone, on a machine shared with another engineer's work:
+
+| Run | Result | Seconds | Limit (s) |
+|---|---|---|---|
+| The set of the faults script with every comparison and no fault (322 histories: the fixed set and the extended seeds) | 322 clean, 321 compared to the end; seed 8160 (`d146-a-peer-registered-in-the-exchange-that-lifts-the-fence`) stops at step 9 | 1,482 | 2,100, its budget 1,800 |
+| The whole fuzzing project | 873 passed, none failed, none skipped | 1,659 | 3,600 |
+| K22-K4 alone against its history, `ProductAgainstModel` | found at step 9 | 7 | 320, its budget 200 |
+| The 23 drawn seeds 110,201 to 110,223, before there was any allowance | 23 clean and compared to the end: none shows a difference of part B | 1,504 | 1,700, its budget 1,500, which ended it |
+
+All 217 listed patches still apply. Of the seeded faults only K22-K4 was run. Twenty-three seeds are few: that a longer survey meets part B's differences is to be expected, and each is then to be held against the rules above before anything is allowed for it.
+
 ## Decision 158: what an entry of the queue asks for
 
 G-7 says since decision 158 that an entry of the queue for local embedding asks for the vectors of the generation that is its source's lexically active one when they are published. The product took the entry off at any vectors of the source; the model read the generation already. The contract shows the queue (`DerivedDataState.DueForLocalEmbedding`), so a history can hold the sentence. Two do, written from
