@@ -1818,6 +1818,31 @@ What the contract does not show of these cases: the words of the refusal (that t
 be seeded, and whether this site was put back); that a log start is written in one transaction with the
 pruning; and a log start that names no change, which no seed written under these rules gives.
 
+## Cases of decision 122, part B
+
+The cases of phase 1A at a site that does not hold the `Site` row of its peer, and those of the rows
+146 to 157 of the decisions log that came to the same package.
+
+### Who acts at the second site of a world whose sites are initialised apart
+
+C-160 and the first half of C-162 want two sites of which neither was seeded from the other, and
+neither has registered the other. The contract said of a world that it has one administrator, created
+at the first site before the second was seeded from it, and one principal that background jobs act as.
+In such a world that principal does not exist at the second site.
+
+**The second site is acted on by its own bootstrap administrator, and its jobs run as its own jobs
+principal.** Nothing new is ruled for it: a first start creates both, in one transaction with the
+site's row (I-1, decision 30; "a first-run wizard creates the bootstrap local administrator" in the
+identity document), and `ISiteHost.Initialise` already answers with both. Each site of this world has
+had a first start, so each has its own. What follows for a test:
+
+- It names the actor by the site it writes at. The administrator of one site is unknown at the other
+  until the two have exchanged, and a write as an unknown principal is no subject of these cases.
+- An instance restored from a backup of a site has that site's administrator, which the backup holds.
+  One that is seeded from the other site has what the other held, and its own former administrator
+  only if the other had received it.
+- `RunJob` names no actor, so nothing is said of one: each site's job acts as its own principal.
+
 ## Rule questions
 
 The questions of the first pass, and R1 to R3 of the first rework, are ruled and the entries follow
