@@ -1957,7 +1957,8 @@ instance wrote from there on is carried over by hand. Whether the site needs any
 when the alert is judged, and not when the word is kept: the need may begin later, as a fence rises
 (I-7). What the instance says later of that stream, on either side of an exchange, takes the place
 of what it said before, wherever that is kept: here, or in the last report or answer that the site
-still keeps of it from when it was the peer's current one. This acknowledges nothing, holds no
+still keeps of it from when it was the peer's current one. A message that does not say from where it
+serves that stream is no later word on it, and replaces none. This acknowledges nothing, holds no
 retention, and stops nothing that I-7 does not stop. A site that holds no row yet for the peer's
 site knows no incarnation of it to be retired, but for the pruned-history check of a restore and for
 whether its peer is out of reach (I-7): it keeps the report, and counts no acknowledgement from it
