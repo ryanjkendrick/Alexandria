@@ -362,6 +362,12 @@ public static partial class Oracle
     public const string PrunedBesideAPeerKey = "K-1 pruned beside a registered peer";
 
     /// <summary>
+    /// G-7 (decision 158): a site published vectors of a generation that is not its source's lexically active one, while its reconciler's queue held the source in that space: the entry asks for
+    /// those of the active one, and stays. Counted by what stood before the write, whatever the write did to the queue.
+    /// </summary>
+    public const string OtherGenerationWhileDueKey = "G-7 own vectors of a generation not lexically active, the source due";
+
+    /// <summary>
     /// I-10, K-1 (decision 122): a site that stops as gone back where its log start of a stream of its own names another change than an instance of its peer holds there, in its row or at its
     /// own log start: what no row of the site could show.
     /// </summary>
@@ -802,6 +808,8 @@ public static partial class Oracle
             var beforeM = Compare(Comparisons.Invariants) && model is not null ? await BeforeRetention(model, step) : null;
             var pruningP = Compare(Comparisons.Invariants) ? await BeforePruning(product, step) : null;
             var pruningM = Compare(Comparisons.Invariants) && model is not null ? await BeforePruning(model, step) : null;
+            var otherP = await OtherGenerationWhileDue(product, step);
+            var otherM = model is not null && await OtherGenerationWhileDue(model, step);
             _logBefore = step is RunJobStep { Job: SiteJob.Retention } run && model is not null && _cross && product.Site(run.Site) is { } ran
                 ? (await LastOwnSequence(product, ran), await LastOwnSequence(model, ran))
                 : null;
@@ -986,6 +994,12 @@ public static partial class Oracle
                     CheckRetention(model, step.Id, beforeM, m!.Outcome);
                     CheckPruning(model, step.Id, pruningM, m.Outcome, modelCoverage);
                 }
+            }
+
+            CountOtherGeneration(otherP, p, coverage);
+            if (m is not null)
+            {
+                CountOtherGeneration(otherM, m, modelCoverage);
             }
 
             await CountBuffers(product, coverage);
@@ -3379,6 +3393,14 @@ public static partial class Oracle
                     var modelLog = await model.Observe.Log(site);
                     CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                 }
+                else if (step is PublishEmbeddingsStep set && product.Site(set.Site) == site)
+                {
+                    // G-7 (decision 158): what a site's own publication does to its queue for local embedding is gone by the end where a later publication or pass puts it right, so the queue is
+                    // compared at the publication.
+                    CompareLines(step.Id, site, "Derived.DueForLocalEmbedding",
+                        WithoutTies(await product.Observe.Derived(site), productState, productTies, site, Implementation.Product).DueForLocalEmbedding,
+                        WithoutTies(await model.Observe.Derived(site), modelState, modelTies, site, Implementation.Model).DueForLocalEmbedding);
+                }
             }
         }
 
@@ -4268,6 +4290,22 @@ public static partial class Oracle
             step is RunJobStep { Job: SiteJob.ChangeLogPruning } run && world.Site(run.Site) is { } site && await world.IsRunning(site)
                 ? await world.RegisteredAgain.OfPruning(site)
                 : null;
+
+        /// <summary>G-7 (decision 158): whether the step publishes vectors of a generation that is not its source's lexically active one, where the site's queue holds the source in that space.</summary>
+        private static async Task<bool> OtherGenerationWhileDue(WorldRun world, Step step) =>
+            step is PublishEmbeddingsStep set && world.Site(set.Site) is { } site && world.Entity(set.Source) is { } source
+            && world.Entity(set.Space) is { } space && world.Entity(set.Generation) is { } generation
+            && (await world.Observe.Derived(site)).DueForLocalEmbedding.Contains(new SourceInSpace(source, space))
+            && (await world.Observe.State(site)).Projections.Sources.TryGetValue(source.Id, out var shown)
+            && shown.LexicallyActiveGeneration is { } active && active != generation;
+
+        private static void CountOtherGeneration(bool before, StepResult result, Coverage coverage)
+        {
+            if (before && result.Outcome is WriteOutcome<Done> { IsCommitted: true })
+            {
+                coverage.Count(OtherGenerationWhileDueKey);
+            }
+        }
 
         /// <summary>
         /// K-1 around a pruning run of a site that has not deregistered its peer: no change is pruned that the peer has not acknowledged, as the harness itself counts an acknowledgement
