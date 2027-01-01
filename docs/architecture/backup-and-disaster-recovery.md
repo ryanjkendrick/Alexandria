@@ -398,12 +398,12 @@ content after an incident. `alexandria replication enable` later runs steps 3 to
 high-water mark captured at that moment. It puts the site back into **maintenance mode** first and
 reopens it at step 5, as `--rejoin` does: step 4 is where the revocations, disabled accounts,
 changed passwords and removals made at the peer since the backup arrive, and users admitted before
-it finishes would be using access the peer has since withdrawn. It is refused while step 3 fails. A
-refused enable leaves the site as it is, but for the record of a stop, of a refusal as deregistered,
-or of an answer that ends an alert (rules K-2 and K-4), and says where the restore stands: for a
-restore that the check of step 3 has stopped, and that is not open isolated, it reports pruned
-history and no refusal, as completing that restore does: nothing is wrong with the command, and the
-remedy is a seed (rule K-2).
+it finishes would be using access the peer has since withdrawn. It is refused while step 3 fails. An
+enable that does not go ahead leaves the site as it is, but for the record of a stop, of a refusal
+as deregistered, or of an answer that ends an alert (rules K-2 and K-4), and says where the restore
+stands: for a restore that the check of step 3 has stopped, and that is not open isolated, it
+reports pruned history and no refusal, as completing that restore does: nothing is wrong with the
+command, and the remedy is a seed (rule K-2).
 
 **Have the peer register the site first** where the peer has deregistered it. An enable at a peer
 that has deregistered this site is answered by that refusal. The site then stays open isolated and
