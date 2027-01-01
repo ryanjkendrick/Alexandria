@@ -137,6 +137,13 @@ P1A-1/lacked-at-a-stop 1A
 P1A-1/enabling-where-stopped 1A
 P1A-1/registered-again-without-the-row 1A
 #
+# Decision 168 (2) (Spec/P1A-1: KeptWordTests): the last four sentences of C-163, on the word of an instance that the site learns later
+# to be an older one. Both sides owe it. At a peer never registered the product needs its part of decision 167 first. The product's step
+# of part B takes the line out. The subjects
+# P1A-1/learned-later-to-be-older-held, P1A-1/kept-word-stops-no-restore-held, P1A-1/enabling-refused-for-pruned-history-held and
+# P1A-1/backup-of-a-stopped-restore-held pass on the product, and are not listed.
+P1A-1/learned-later-to-be-older 1A
+#
 # Decision 166 (Spec/P1A-1: ForgedDeleteRecordTests), which is no part of decision 122: a delete record that is no part of its stream
 # keeps retention from purging. The product's change for X-3 takes it out, whenever it comes. The subject
 # P1A-1/forged-delete-records-held passes, and is not listed.

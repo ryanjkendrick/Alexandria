@@ -234,6 +234,19 @@ internal static class Subjects
     public const string SeedAnsweredByAnOlderInstance = "P1A-1/seed-answered-by-an-older-instance-held";
 
     /// <summary>
+    /// The sentences that decision 168 (2) adds to C-163: the word on pruning of an instance that the site learns later to be an older
+    /// one of its peer, where that outlasts the report it was given in (K-1, K-4). Apart from the case for the reason that
+    /// <see cref="RegisteredAgainWithoutTheRow"/> has.
+    /// </summary>
+    public const string LearnedLaterToBeOlder = "P1A-1/learned-later-to-be-older";
+
+    /// <summary>As <see cref="LearnedLaterToBeOlder"/>, for what of it the product has.</summary>
+    public const string LearnedLaterToBeOlderHeld = "P1A-1/learned-later-to-be-older-held";
+
+    /// <summary>Of decision 168 (1), which has no case: what a site keeps of an earlier report stops no restore (I-7).</summary>
+    public const string KeptWordStopsNoRestoreHeld = "P1A-1/kept-word-stops-no-restore-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>
