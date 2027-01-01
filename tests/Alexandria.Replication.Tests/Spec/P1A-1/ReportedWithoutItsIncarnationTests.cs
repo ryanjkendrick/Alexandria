@@ -124,6 +124,7 @@ public sealed class ReportedWithoutItsIncarnationTests
 
     // Decision 154 (1): the comparison "holds for every report: either side of an exchange, and the answer to the incarnation call at a
     // load, a completion, an enabling and a start". B#2 was put back and has given the sequence of x to y.
+    // The enabling stops before its replay, so that no handshake of that replay makes the comparison in its place.
     // Catches: the answer compared for the incarnations alone that the peer knows at any of the three, so that the instance replays,
     // or opens, over a history that its peer has contradicted.
     [CaseTheory("C-197", "I-10", Phase = "1A")]
@@ -168,7 +169,7 @@ public sealed class ReportedWithoutItsIncarnationTests
         }
         else
         {
-            Assert.Equal(RestoreStep.GoneBack, (call == Call.OfACompletion ? await w.Act(new CompleteRestore(b3)) : await w.Act(new EnableReplication(b3))).Step);
+            Assert.Equal(RestoreStep.GoneBack, (call == Call.OfACompletion ? await w.Act(new CompleteRestore(b3)) : await w.Act(new EnableReplication(b3) { StopBeforeReplay = true })).Step);
         }
 
         Assert.Equal(SiteMode.GoneBack, (await w.Replication(b3)).Mode);
