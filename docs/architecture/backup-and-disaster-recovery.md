@@ -488,27 +488,40 @@ guard as a restore's is, the exporter's clock in the incarnation answer being on
 source (rule T-5). The check of step 3 is not made at its adoption but at the handshakes of its
 replay (rule I-7). The check that comes before it, whether the peer holds other changes than the
 loaded rows do, is made at both (rule I-10), and a seed it stops is replaced by one exported after
-that. A rebuilt site's cursor for an incarnation of its own that it retires starts at what the seed
-holds of that stream, and the fence and the high-water mark take the exporter's head where it is
-higher, so the replay pulls the gap before the site opens (rule I-7). If the exporter is out of
-reach, or refuses the incarnation call as not registered, the seed still opens, and not in degraded
-mode: degraded marks a restore that may lack its own site's later writes, whereas a seed adopts a
-fresh incarnation from the exporter's own state and lacks only what replication brings, which
-arrives once the exporter is reached (rule I-6). Where the exporter answers that call and is then
-lost for good, the site waits, since it has been told of changes that it lacks. The same seed,
-loaded again, then opens, or, where blobs it references have not arrived, at the operator's request
-(`--open-before-blobs`), since the lost exporter can no longer send them. A backup of the site as it
-stands, restored with `--rejoin` and the acknowledgement, opens degraded and keeps what the replay
-has brought. (Whether a backup can complete at a site that still lacks blobs its rows reference is
-to be settled with the backup command in phase 1A.) The seed's blobs are pinned at the exporter and
-transferred over the link or on removable media, resumably, and the site opens when they are all
-present and verified. A rebuilt site therefore loses its previous personal access tokens, user
-preferences, inference host registrations and rendered cache, and the tool reports this; local
-accounts and their passwords arrive with the export, since they replicate. After either a restore or
-a seed the site **re-asserts its own `Site` row** (served embedding spaces, address) from its local
-state with a fresh HLC, because the peer may hold a newer register value describing what the site
-served before it went back in time; where the loaded rows hold no row for the site, as at the first
-seed of a new site, the adoption creates it (rule I-9).
+that, once the operator knows why it stopped, as said below. A rebuilt site's cursor for an
+incarnation of its own that it retires starts at what the seed holds of that stream, and the fence
+and the high-water mark take the exporter's head where it is higher, so the replay pulls the gap
+before the site opens (rule I-7). If the exporter is out of reach, or refuses the incarnation call
+as not registered, the seed still opens, and not in degraded mode: degraded marks a restore that may
+lack its own site's later writes, whereas a seed adopts a fresh incarnation from the exporter's own
+state and lacks only what replication brings, which arrives once the exporter is reached (rule I-6).
+Where the exporter answers that call and is then lost for good, the site waits, since it has been
+told of changes that it lacks. The same seed, loaded again, then opens, or, where blobs it
+references have not arrived, at the operator's request (`--open-before-blobs`), since the lost
+exporter can no longer send them. A backup of the site as it stands, restored with `--rejoin` and
+the acknowledgement, opens degraded and keeps what the replay has brought. (Whether a backup can
+complete at a site that still lacks blobs its rows reference is to be settled with the backup
+command in phase 1A.) The seed's blobs are pinned at the exporter and transferred over the link or
+on removable media, resumably, and the site opens when they are all present and verified. A rebuilt
+site therefore loses its previous personal access tokens, user preferences, inference host
+registrations and rendered cache, and the tool reports this; local accounts and their passwords
+arrive with the export, since they replicate. After either a restore or a seed the site **re-asserts
+its own `Site` row** (served embedding spaces, address) from its local state with a fresh HLC,
+because the peer may hold a newer register value describing what the site served before it went back
+in time; where the loaded rows hold no row for the site, as at the first seed of a new site, the
+adoption creates it (rule I-9).
+
+**Before a stopped seed is discarded, find out what became of its exporter.** This is of a seed that
+was stopped because the peer holds other changes than its rows do (rule I-10). An exporter that has
+run on soundly since the export never differs from its own seed, so this one was put back to an
+earlier state since then, or replaced. Nothing says so: the seeded site reports that it has gone
+back itself, and names the peer; and where the stop came at the load, the exporter has been told
+nothing and shows no alert. What the exporter wrote or received between the state it was put back to
+and the export may then be in the stopped seed alone. A new seed does not hold it, loads cleanly,
+and no alert tells of the loss. So find out first whether the exporter was put back or replaced, and
+when. Where it may have been, keep the stopped export, with the blobs of it that have arrived, until
+what it alone holds has been carried over by hand. A seed that cannot reach its exporter opens (rule
+I-6), so the same export can be read on a scratch machine that reaches neither site.
 
 ## Restore scenarios
 
