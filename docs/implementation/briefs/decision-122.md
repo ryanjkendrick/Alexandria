@@ -398,6 +398,7 @@ alike, and a fact fails; without that it is not finished.
 | C-161, R3's own history | an older instance lowers the mark. The fact is the mark after its answer, and the step of the next completion |
 | C-161 with pruning, with the acknowledgement and without | without the row no older instance is known; only the last report is kept |
 | C-162 at a site that has not registered its peer | the alert rests on a registered peer's row alone |
+| C-162 at a site that holds the `Site` row of its peer and has never registered it (row 167) | the kept answer is written, or judged, only where the `Site` row is lacking |
 | C-197, put back and restored | a stream whose incarnation the reporter does not know is left out of the comparison |
 | C-198 | such a stream is taken for one of which the current incarnation has received nothing |
 | C-199 | only marks of the peer's own streams fall |
