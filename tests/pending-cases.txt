@@ -145,3 +145,9 @@ P1A-1/forged-delete-records 1A
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A
+#
+# The data model document names SiteState.PeerReportedUnknown, the streams that a peer's report named without
+# knowing their incarnation (decision 154 (4)). The document goes first, so until the product holds the field the
+# tests that compare the model with the document wait: the product's step of part B of decision 122, which adds
+# the field, takes the line out.
+P1A-1/data-model 1A
