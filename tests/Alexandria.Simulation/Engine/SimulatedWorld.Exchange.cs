@@ -247,13 +247,13 @@ public sealed partial class SimulatedWorld
 
     /// <summary>
     /// Whether a request from one instance can reach another: different sites, the link up, both
-    /// running, and the peer neither in maintenance nor opened isolated nor gone back (it answers no
+    /// running, or the caller in its start, and the peer neither in maintenance nor opened isolated nor gone back (it answers no
     /// one then).
     /// </summary>
     private async Task<bool> CanReach(Instance caller, Instance peer) =>
         caller.Ref.Name != peer.Ref.Name
         && IsLinkUp(caller.Ref, peer.Ref)
-        && caller.IsRunning
+        && (caller.IsRunning || caller.IsStarting)
         && peer.IsRunning
         && await ModeOf(peer) is not (SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.GoneBack);
 

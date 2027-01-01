@@ -498,8 +498,17 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     {
         if (!instance.IsRunning)
         {
-            await instance.RequireHost.Start();
-            instance.IsRunning = true;
+            instance.IsStarting = true;
+            try
+            {
+                await instance.RequireHost.Start();
+                instance.IsRunning = true;
+            }
+            finally
+            {
+                instance.IsStarting = false;
+            }
+
             Record($"started {instance}: {instance.Clock}");
         }
     }
