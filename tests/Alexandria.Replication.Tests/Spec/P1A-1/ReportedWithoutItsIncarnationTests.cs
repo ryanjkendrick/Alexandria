@@ -161,6 +161,7 @@ public sealed class ReportedWithoutItsIncarnationTests
 
         if (call == Call.OfAStart)
         {
+            await w.Clock(b3, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(-5))); // A's answer corroborates it, so that the clock refuses nothing here.
             await w.StopInstance(b3);
             await w.StartInstance(b3);
             (await w.Act(new CreateProject(b3, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.NotAdopted); // I-9: it stopped before it adopted.

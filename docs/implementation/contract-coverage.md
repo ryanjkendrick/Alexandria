@@ -1951,7 +1951,8 @@ lacks   the same where A received x2 after x; or Restore(bk) with nothing put ba
         either asks: OwnChangesLacked (A, the stream, x2 or x), nothing held there
         seed A from B#3; settle: no alert; fresh-ok
 later   PutBack(bk); y; cut A|B#2; Restore(TakeBackup(B#2)) reaches nobody: {Rejoin, stop}; isolated; or {Rejoin} on a machine 5 min
-        ahead that nothing corroborates, which adopts nothing. heal; CompleteRestore; EnableReplication; or stop and start: GoneBack
+        ahead that nothing corroborates, which adopts nothing. heal; CompleteRestore; EnableReplication; or the clock
+        put right, stop and start: GoneBack
 two     lacks; bk3 = TakeBackup(B#3); z = CreateProject(B#3); pull A<-B#3; B#4 = Restore(bk3){Rejoin} -> Open: two OwnChangesLacked, at
         x and at z; B#4 deregisters A: none; registers it: none; either asks: both
 seed    B#2 = Restore(TakeBackup(B)){Rejoin}; x = CreateProject(B#2); pull A<-B#2 Through(x), no row; s = ExportSeed(A)
