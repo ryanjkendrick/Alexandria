@@ -2109,6 +2109,18 @@ project the page has a copy, and its project is deleted: Retention(holder) purge
 later   the page is restored and deleted again: Retention(holder) purges
 ```
 
+### I-7, a seed whose second attempt an older instance answers
+The subject `P1A-1/seed-answered-by-an-older-instance-held`.
+```
+setup   A#1 is backed up and creates a label, which B holds; ForgeInLog(B, the label, ExtraDependency(never)); A#2 =
+        Restore(backup){Rejoin}, degraded; pull A#2<-B: the label waits at A#2. bk = TakeBackup(A#2); s = ExportSeed(A#2)
+        B#2 = Seed(s), its clock out, answered by A#2: refused for the clock
+        A#3 = Restore(bk) beside A#2, which hears of it from B#1. B#2's clock put right
+act     CompleteRestore(B#2), answered by A#2: adopted, Replaying; pull B#2<-A#2: the label waits; the mark is the label
+        CompleteRestore, hs B#2<-A#2, twice: Replaying
+        hs B#2<-A#3: CompleteRestore Open, the mark and the applied watermark as they were, LostHistory
+```
+
 ### What of part B the contract does not show
 
 - **Of decision 164 (2)**, that an enabling at a site that is not open isolated asks its peer nothing. The peer

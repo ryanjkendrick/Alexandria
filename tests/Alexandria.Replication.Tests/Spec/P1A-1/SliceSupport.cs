@@ -228,6 +228,12 @@ internal static class Subjects
     public const string ForgedDeleteRecordsHeld = "P1A-1/forged-delete-records-held";
 
     /// <summary>
+    /// Of I-7, where C-147 does not say it: whose word on what waits lets a seed open, where its first adoption was refused and an
+    /// older instance of the exporter answers the second attempt.
+    /// </summary>
+    public const string SeedAnsweredByAnOlderInstance = "P1A-1/seed-answered-by-an-older-instance-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>

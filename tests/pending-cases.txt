@@ -132,7 +132,8 @@ P1A-1/lacked-at-a-stop 1A
 # test of decision 167 is under C-162, above). The first subject waits for the refusal beside the step of pruned history to go, the
 # second, which is the last sentence of C-163, for what a registration again keeps without the row. C-163 is not listed, since a line
 # for it would skip what it holds. The product's step of part B takes both out. The subjects P1A-1/refusal-of-one-gone-back-held,
-# P1A-1/registered-again-without-the-row-held and P1A-1/order-of-an-adoption-held pass, and are not listed.
+# P1A-1/registered-again-without-the-row-held, P1A-1/order-of-an-adoption-held and P1A-1/seed-answered-by-an-older-instance-held pass,
+# and are not listed.
 P1A-1/enabling-where-stopped 1A
 P1A-1/registered-again-without-the-row 1A
 #
