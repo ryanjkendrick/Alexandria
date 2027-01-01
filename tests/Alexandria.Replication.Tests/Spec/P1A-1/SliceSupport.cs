@@ -153,6 +153,12 @@ internal static class Subjects
     public const string RegisteredWhereTheFenceIsLifted = "P1A-1/registered-where-the-fence-is-lifted";
 
     /// <summary>
+    /// Of decision 161 (5), which has no case: what ends the alert of a refusal as not registered at a site that holds no row of its
+    /// peer's site. Both sides did it already, and what decision 122 has them build for such a site could undo it.
+    /// </summary>
+    public const string EndedWithoutTheRowHeld = "P1A-1/ended-without-the-row-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>
