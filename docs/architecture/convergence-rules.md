@@ -1452,7 +1452,7 @@ stream is its own (K-1), shows that the peer has seen that record. While such a 
 entity's latest, or one of them, the condition does not hold at a site with a registered peer, and
 retention there purges the entity only where it purges the project that holds it (X-4). The purge
 can still come from a site that does not hold the record, and an expunge waits for none of this
-(X-7).
+(X-7). All this is asked for a purge alone: what is pruned from the log stays as K-1 has it.
 
 The acknowledgement shows that the peer saw the delete. It does not show that the peer has left the
 entity deleted: during a partition the peer may have restored it and worked on it for months, and a
