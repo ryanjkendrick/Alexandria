@@ -119,7 +119,9 @@ public enum SiteJob
 /// change types it does not know and its removal versions (P-9, D-9). A build whose rule version is
 /// not the one the stored projections were computed under, raised or lowered, runs the product's
 /// re-projection procedure: a transaction the site commits, which stores the running-time counter
-/// (K-2, decision 76). A change of build that leaves that rule version as it is carries no
+/// (K-2, decision 76). From then on the last pull from each peer counts no more for retention, until the next has
+/// completed: the peer is not current (<see cref="PeerView.IsCurrent"/>), while when that pull was and what it reported
+/// stay (X-3, P-9, decision 163). A change of build that leaves that rule version as it is takes nothing back, carries no
 /// re-projection, commits nothing and stores nothing; it is not a stop of the service. The peer learns of it only at the next exchange (ruling N9),
 /// and the buffer is not re-judged now: buffered changes are judged again only within an exchange,
 /// or by <see cref="AcceptSkew"/>. A change of build judges nothing (D-9, decision 74): what a waiting
@@ -131,7 +133,9 @@ public enum SiteJob
 /// is, and is made up for neither by a change of build nor by a later purge of another entity, only
 /// when the change is next judged under a build that reads it, which gives it the form of the whole
 /// purge set. A build is set for a site: an instance restored or seeded for that
-/// site runs the build last set for it (ruling of P0-17, finding 78).
+/// site runs the build last set for it (ruling of P0-17, finding 78). Where its backup or its seed was made under another rule
+/// version, the load re-projects no later than its adoption, so that a later change of build is compared with the version
+/// of that build (P-9, decision 163).
 /// </summary>
 public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<Done>;
 
@@ -497,7 +501,9 @@ public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 /// <see cref="StartInstance"/> starts it, a stopped instance too. The machine's clocks are not
 /// moved: the wall clock, the boot and both monotonic readings go on from where they are. What the
 /// database stored goes back with it: the last HLC and the evidence stored beside it (T-5), the
-/// running-time counter as last stored (K-2), the cursors, the log starts (K-1), the peers and their reports. The backup
+/// running-time counter as last stored (K-2), the cursors, the log starts (K-1), the peers and their reports. Where
+/// those projections were computed under another rule version than that of the instance's build, the start computes them
+/// anew, and the last pull from each peer counts no more (X-3, P-9, decision 163). The backup
 /// is kept, and can be put back again or restored. No race on PostgreSQL has it as an action, as
 /// none has <see cref="TakeBackup"/>: a copy there needs its source free of sessions.
 /// The earlier state is named by the backup artefact because a backup is the engine's copy of the
@@ -538,7 +544,7 @@ public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
 /// site has kept and that instance's answer, merged in their order. It knows it for two things alone, that what it has pruned
 /// does not stop the restore and that the peer is out of reach. For all else it knows no incarnation of the peer: the older
 /// instance's answer still gives it the mark, and no report counts as the current one's, so the last answer decides whether
-/// the peer is out of reach. Where nothing it was told shows a newer instance, what the one that answers has pruned stops it
+/// the peer is out of reach, with one exception at a completion (<see cref="CompleteRestore"/>). Where nothing it was told shows a newer instance, what the one that answers has pruned stops it
 /// (I-6, I-7, K-1, decision 148). Nor does such a restore lower its mark, whoever answers, until it holds the row and the
 /// peer's current incarnation reports again (K-1). With <see cref="Rejoin"/> and loaded rows that hold the peer deregistered,
 /// the restore asks the peer nothing, is left with no peer, and opens, not degraded, over whatever waits in its buffer; what
@@ -591,7 +597,8 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// back, it stops, as below. That record stores the running-time counter, each time an enabling is refused so;
 /// one refused for anything else, or that cannot reach its peer, records and stores nothing (T-5, K-2, decision
 /// 140), but for a refusal as deregistered: that fences the instance at once, open as it is, with the alert, and stores
-/// the counter. The fence refuses no enabling. One that is answered ends that alert, and that of a refusal as not
+/// the counter; it is recorded also where another enabling has meanwhile taken the instance out of open isolated (K-4,
+/// decision 162). The fence refuses no enabling. One that is answered ends that alert, and that of a refusal as not
 /// registered where the peer's current incarnation answers, and leaves the fence until an exchange completes: where it
 /// enables the instance, where it is refused at pruned history, after which the instance may be enabled again, and where
 /// it finds that the instance has gone back. An answer that only an instance gives which the site knows to be an older one
@@ -674,7 +681,9 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// standing, and so asked nobody, and that mark is pending by its end (I-6, decisions 146 and 148). A restore that holds no
 /// row of the peer's site judges by what it was told whether the last to answer is an older one: the reports it has kept and
 /// that answer, merged in their order; it counts no report as the current incarnation's, so there the last answer alone
-/// decides, and an answer not shown to be an older instance's brings the peer back in reach (I-6, I-7, decision 148). What
+/// decides, and an answer not shown to be an older instance's brings the peer back in reach (I-6, I-7, decision 148). But an
+/// answer to a completion's call that finds a mark standing, as another attempt may have taken one meanwhile, never puts the
+/// peer out of reach, whoever gave it, since it may be older than the one that came with the mark (I-6, decision 162). What
 /// such an older instance has pruned does not stop it there either, and its answer gives the mark all the same. Where the peer's current
 /// incarnation has reported and the mark stands, the restore opens at its mark or waits for that incarnation, also with the
 /// acknowledgement and whoever answers meanwhile. An instance that was enabled never opens degraded: it replays until the
