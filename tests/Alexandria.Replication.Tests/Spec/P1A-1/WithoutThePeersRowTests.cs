@@ -129,6 +129,62 @@ public sealed class WithoutThePeersRowTests
         await AssertWritesAgain(w, a2);
     }
 
+    // A holds neither row, and has kept what B#2, B's current instance, said of B's incarnations when it answered. B#2 deregisters A
+    // and refuses the call of A's restore, which opens degraded under the fence. B, the older one, still has A registered and answers
+    // next. K-1: "while its fence stands the transaction registers no peer".
+    // Catches: the peer registered by whatever transaction applies the row, or at any answer, whoever gave it and whatever refuses the
+    // site's writes; the fence lifted with the row because the answer completed an exchange.
+    [CaseTheory("C-159", "K-1", "K-4", "I-5", Phase = "1A")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C159_an_older_instance_that_brings_the_row_under_the_current_ones_fence_has_no_peer_registered(bool handshakeFirst)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var ofB = (await w.Replication(w.B)).Site;
+        await w.Cut(w.A, w.B);
+        var beside = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        AssertSetup(beside.Step == RestoreStep.OpenDegraded, $"B#2 to open degraded ({beside.Step})");
+        var b2 = beside.Instance;
+        await w.Heal(w.A, b2);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"the restore to open degraded, its call refused ({restored.Step})");
+        var a2 = restored.Instance;
+        await AssertFenced(w, a2);
+        (await w.Report(a2)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        AssertSetup((await w.Replication(a2)).PeerOf(ofB) is null && !await HoldsTheRow(w, a2, ofB), "the restore to hold neither row");
+        await w.Heal(a2, w.B);
+
+        if (handshakeFirst)
+        {
+            (await w.Handshake(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+            Assert.False(await HoldsTheRow(w, a2, ofB));
+            await AssertFencedWithNobodyRegistered();
+        }
+
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.True((await w.Replication(a2)).IncarnationOf((await w.Replication(b2)).CurrentIncarnation)?.IsCurrent, "I-5: what A kept is merged with the row.");
+        await AssertFencedWithNobodyRegistered();
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        await AssertFencedWithNobodyRegistered();
+
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Register));
+        (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal(PeerStatus.Enabled, (await w.Replication(a2)).PeerOf(ofB)?.Status);
+        await AssertWritesAgain(w, a2);
+
+        async Task AssertFencedWithNobodyRegistered()
+        {
+            Assert.Null((await w.Replication(a2)).PeerOf(ofB));
+            await AssertFenced(w, a2);
+            (await w.Report(a2)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        }
+    }
+
     /// <summary>
     /// B#2 is restored beside B and is B's current instance; it pulls from A, deregisters A, and refuses A's pull. A holds no row
     /// of B's site, is fenced and shows the alert. Gives B's site and B#2's incarnation.
@@ -478,6 +534,14 @@ public sealed class WithoutThePeersRowTests
     }
 
     // ---- The setup -------------------------------------------------------------------------------------
+
+    /// <summary>The instance registers A again, acknowledging the number of its own changes that it says it has pruned (K-4).</summary>
+    internal static async Task RegistersAgain(SpecWorld w, SiteRef instance)
+    {
+        var asked = (await w.Act(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register))).AssertRefused(RefusalKind.Unacknowledged);
+        AssertSetup(asked.PrunedChanges > 0, $"{instance} to have pruned what A may lack");
+        await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = asked.PrunedChanges });
+    }
 
     internal static async Task<bool> HoldsTheRow(SpecWorld w, SiteRef instance, SiteId site) =>
         (await w.Replication(instance)).Incarnations.Any(i => i.Site == site);
