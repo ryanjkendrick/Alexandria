@@ -197,6 +197,81 @@ public sealed class StoppedRestoreModelTests
         await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "not fenced"));
     }
 
+    /// <summary>A site that is not open isolated when an enabling begins.</summary>
+    public enum NotIsolated
+    {
+        /// <summary>An isolated restore before its completion, which opens it isolated.</summary>
+        IsToOpenIsolated,
+
+        Replays,
+
+        IsOpen,
+
+        HasStoppedAtPrunedHistory,
+    }
+
+    // "Whether the instance is open isolated is asked before the call: an enabling at one that is not is refused there, as invalid or for where its restore has stopped: it asks the peer nothing, so that
+    // it meets no refusal, and records and stores nothing." Were the call made first, a completion beside it could open the site isolated, and the enabling would go ahead.
+    [RuleTheory("K-2", "K-4", "I-7")]
+    [InlineData(NotIsolated.IsToOpenIsolated, RestoreStep.Adopted)]
+    [InlineData(NotIsolated.Replays, RestoreStep.Adopted)]
+    [InlineData(NotIsolated.IsOpen, RestoreStep.Open)]
+    [InlineData(NotIsolated.HasStoppedAtPrunedHistory, RestoreStep.PrunedHistory)]
+    public async Task K2_an_enabling_at_a_site_that_is_not_open_isolated_is_refused_before_its_call(NotIsolated site, RestoreStep step)
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        SiteRef instance;
+        switch (site)
+        {
+            case NotIsolated.IsToOpenIsolated:
+                await w.Settle();
+                instance = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = false, StopBeforeReplay = true })).Instance;
+                break;
+            case NotIsolated.Replays:
+                instance = await MarkPending(w);
+                await w.Heal(instance, w.B);
+                break;
+            case NotIsolated.IsOpen:
+                await w.Settle();
+                instance = w.A;
+                break;
+            default:
+                instance = (await PeerPrunedWhileTheMarkWasPending(w)).Restored;
+                AssertSetup((await w.Act(new CompleteRestore(instance))).Step == RestoreStep.PrunedHistory, "the restore to stop at pruned history");
+                break;
+        }
+
+        await w.Elapse(TimeSpan.FromMinutes(10));
+        var (before, stored) = (await w.Replication(instance), await Spec.P1A_1.StoppedRestoreTests.Stored(w, instance));
+        AssertSetup(before.Mode != SiteMode.OpenIsolated, "the site not to be open isolated");
+        var calls = 0;
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), before.Site, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                calls++;
+                if (site == NotIsolated.IsToOpenIsolated)
+                {
+                    AssertSetup((await w.Act(new CompleteRestore(instance))).Step == RestoreStep.OpenIsolated, "the completion beside the call to open the site isolated");
+                }
+            },
+        };
+
+        var refused = await hosts.HostOf(instance).EnableReplication(new EnableReplication(instance) { StopBeforeReplay = true }, link);
+
+        Assert.Equal(0, calls);
+        Assert.Equal((step, RefusalKind.Invalid), (refused.Step, refused.Refusal?.Kind));
+        Assert.Equal(before, await w.Replication(instance));
+        Assert.Equal(stored, await Spec.P1A_1.StoppedRestoreTests.Stored(w, instance));
+        if (site == NotIsolated.IsToOpenIsolated)
+        {
+            AssertSetup((await w.Act(new CompleteRestore(instance))).Step == RestoreStep.OpenIsolated, "the completion to open the site isolated");
+            var enabled = await w.Act(new EnableReplication(instance) { StopBeforeReplay = true });
+            Assert.Equal((RestoreStep.Adopted, null), (enabled.Step, enabled.Refusal)); // one that begins now goes ahead.
+        }
+    }
+
     // I-7: a restore that stopped at pruned history "does not replay for good"; what completes it later records nothing. Its peer is put back to before it pruned, and could serve
     // it now: the restore asks for no mark and takes none.
     [RuleFact("I-7", "K-2")]

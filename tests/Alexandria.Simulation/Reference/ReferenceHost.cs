@@ -684,12 +684,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
     {
-        if (Observe(l => l.HasGoneBack))
+        // I-10 (decision 97): an instance that has gone back answers for that before any other reason. K-2 (decision 164): "Whether the instance is open isolated is asked before the call: an enabling
+        // at one that is not is refused there, as invalid or for where its restore has stopped: it asks the peer nothing, so that it meets no refusal, and records and stores nothing."
+        if (Observe(l => l.Store.Mode != SiteMode.OpenIsolated))
         {
-            return Observe(l => l.EnableReplication(null)); // I-10 (decision 97): answered for having gone back before any other reason; it asks the peer nothing and stores nothing.
+            return Observe(l => l.EnableReplication(null));
         }
 
-        var wasIsolated = Observe(l => l.Store.Mode == SiteMode.OpenIsolated);
         var (answer, deregistered, unreached) = await CallIncarnations(peer);
         _pointedAt = peer;
 
@@ -703,10 +704,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             {
                 stopped = l.HasGoneBack;
 
-                // K-4 (decision 162): "recorded whichever instance of the peer gives it, at an enabling as at any other call or exchange, also where another enabling has meanwhile taken the site
-                // out of open isolated". The exceptions are those of every refusal: an instance that has gone back, and a peer that this site has deregistered by then.
-                // One that began at a site that was not open isolated is refused as invalid, and records nothing (K-2).
-                recordsTheRefusal = deregistered && wasIsolated && !l.HasDeregistered(PeerSite(peer.Peer));
+                // K-4 (decision 162): "recorded whichever instance of the peer gives it, at an enabling as at any other call or exchange, also where another enabling has taken the site out of
+                // open isolated since the call was made". The exceptions are those of every refusal: an instance that has gone back, and a peer that this site has deregistered by then.
+                recordsTheRefusal = deregistered && !l.HasDeregistered(PeerSite(peer.Peer));
                 if (recordsTheRefusal)
                 {
                     l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));
