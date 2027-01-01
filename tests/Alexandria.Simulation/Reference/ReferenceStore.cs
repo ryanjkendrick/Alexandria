@@ -71,7 +71,7 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
             target.Build = build;
             if (under is { } projected && projected != build.Rules.Current)
             {
-                target.ProjectedUnder = build.Rules.Current;
+                target.Reproject(build.Rules.Current);
             }
         }
 
@@ -825,6 +825,19 @@ internal sealed class ReferenceStore
     /// build the site ran from its start.
     /// </summary>
     public RuleVersion? ProjectedUnder { get; set; }
+
+    /// <summary>
+    /// P-9, X-3 (decision 163): the re-projection step, of which the model stores the rule version alone. "Wherever that step runs", on an earlier version or a later one and on a state put back as
+    /// well, "the last pull from each peer counts no more for retention from then on".
+    /// </summary>
+    public void Reproject(RuleVersion under)
+    {
+        ProjectedUnder = under;
+        foreach (var peer in Peers.Values)
+        {
+            peer.LastPullCountsNoMore();
+        }
+    }
 
     public ReferenceStore Clone() => new()
     {
