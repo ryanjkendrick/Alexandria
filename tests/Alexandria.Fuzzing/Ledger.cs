@@ -254,13 +254,7 @@ public sealed class Ledger
                 return;
             case ExportSeed export when outcome is SeedRef seed:
                 await Look([export.Exporter]);
-                var cursors = (await _world.Observe.Seed(seed)).StartingCursors;
-                var exporter = HoldingOf(export.Exporter);
-                _seeds[seed] = new Holding
-                {
-                    Has = [.. exporter.Has.Where(id => _noted.TryGetValue(id, out var n)
-                        && cursors.TryGetValue(n.Envelope.Coordinates.Stream, out var through) && n.Envelope.Coordinates.Sequence <= through)],
-                };
+                await NoteSeed(export.Exporter, seed);
                 return;
             case ForgeSeed forged when outcome is SeedRef altered && _seeds.TryGetValue(forged.Seed, out var carried):
                 _seeds[altered] = carried.Copy(); // only the texts of a generation's chunks are another's
@@ -303,11 +297,30 @@ public sealed class Ledger
         await LookAll();
     }
 
+    /// <summary>What a seed carries: of what its exporter holds, what lies at or below the seed's own starting cursors, so that it does not matter what the exporter took or wrote since.</summary>
+    private async Task NoteSeed(SiteRef exporter, SeedRef seed)
+    {
+        var cursors = (await _world.Observe.Seed(seed)).StartingCursors;
+        _seeds[seed] = new Holding
+        {
+            Has = [.. HoldingOf(exporter).Has.Where(id => _noted.TryGetValue(id, out var n)
+                && cursors.TryGetValue(n.Envelope.Coordinates.Stream, out var through) && n.Envelope.Coordinates.Sequence <= through)],
+        };
+    }
+
     /// <summary>After a race: both actions may have written and moved changes anywhere.</summary>
     internal async Task AfterRace(IReadOnlyList<(SimulationAction Action, object? Outcome)> raced)
     {
         var before = Before(raced);
         await LookAll();
+        foreach (var (action, outcome) in raced)
+        {
+            if (action is ExportSeed export && outcome is SeedRef seed)
+            {
+                await NoteSeed(export.Exporter, seed);
+            }
+        }
+
         NoteAfter(before, raced);
     }
 

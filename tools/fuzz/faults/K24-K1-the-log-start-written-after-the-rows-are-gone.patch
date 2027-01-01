@@ -1,0 +1,46 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -47,6 +47,11 @@
+             do
+             {
+                 var part = await _transactions.Run(new PruneStream(this, stream), cancellationToken);
++                if (part.Start is { } start)
++                {
++                    await _transactions.Run(new LogStarts(start), cancellationToken);
++                }
++
+                 pruned.AddRange(part.Pruned);
+                 more = part.More;
+             }
+@@ -132,6 +137,19 @@
+     private sealed record PrunedPart(IReadOnlyList<ChangeKey> Pruned, bool More)
+     {
+         public static PrunedPart None { get; } = new([], false);
++
++        public ChangeLogStartRow? Start { get; init; }
++    }
++
++    private sealed class LogStarts(ChangeLogStartRow start) : ISiteTransaction<bool>
++    {
++        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
++
++        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
++        {
++            await writer.Put(start, cancellationToken);
++            return TransactionEnd<bool>.Committed(true, null);
++        }
+     }
+ 
+     /// <summary>
+@@ -238,8 +256,8 @@
+                 return TransactionEnd<PrunedPart>.Committed(PrunedPart.None, null);
+             }
+ 
+-            await writer.PruneChanges(stream, last, start, cancellationToken);
+-            return TransactionEnd<PrunedPart>.Committed(new PrunedPart(pruned, more), null);
++            await writer.PruneChanges(stream, last, null, cancellationToken);
++            return TransactionEnd<PrunedPart>.Committed(new PrunedPart(pruned, more) { Start = start }, null);
+         }
+     }
+ 

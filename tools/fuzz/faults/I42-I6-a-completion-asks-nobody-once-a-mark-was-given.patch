@@ -1,13 +1,12 @@
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index d1a7fc2..e16592f 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -157,7 +157,7 @@ public sealed partial class SiteService
-                 return adopted;
-             }
+@@ -177,7 +177,7 @@
+         {
+             await _transactions.Run(new OwnMarkTransaction(peer.Site), cancellationToken);
          }
--        else if (pending && state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying && peer is not null
-+        else if (state is { MarkPending: true } && state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying && peer is not null
-             && !await LeftWithNoPeer(cancellationToken))
+-        else if (pending && state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying && peer is not null)
++        else if (state is { MarkPending: true } && state?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying && peer is not null)
          {
              var asked = await AskIncarnations(peer, cancellationToken);
+             if (asked.Deregistered)

@@ -24,6 +24,9 @@ public sealed class RegisteredAgain(WorldRun world)
         /// <summary>The incarnation of the peer whose report gave the acknowledgement the peer's row holds.</summary>
         public IncarnationId? AcknowledgedBy { get; init; }
 
+        /// <summary>The incarnation of this site that recorded it: K-1 counts it only while that one is current, and K-4's number whichever it was.</summary>
+        public IncarnationId? AcknowledgedTo { get; init; }
+
         /// <summary>The entities retention purged here since the peer was deregistered (decision 91).</summary>
         public long Purged { get; init; }
 
@@ -88,7 +91,7 @@ public sealed class RegisteredAgain(WorldRun world)
             case ConfigurePeer { Action: PeerAction.Register or PeerAction.Deregister } configure when outcome is WriteOutcome<PeerResult> { Refusal: null }:
                 // A registration again starts the peer with no report, and a deregistration counts the purges from there.
                 var was = Of(configure.Site);
-                _instances[configure.Site] = configure.Action == PeerAction.Register ? was with { AcknowledgedBy = null, Purged = 0 } : was with { Purged = 0 };
+                _instances[configure.Site] = configure.Action == PeerAction.Register ? was with { AcknowledgedBy = null, AcknowledgedTo = null, Purged = 0 } : was with { Purged = 0 };
                 break;
             case RunJob { Job: SiteJob.Retention } run when outcome is JobReport { PurgesIssued.Count: > 0 } job && await DeregisteredPeer(run.Site) is not null:
                 var issued = job.PurgesIssued.Count;
@@ -154,7 +157,7 @@ public sealed class RegisteredAgain(WorldRun world)
             if (state.Peers.FirstOrDefault() is { } peer && (current is null || current == by)
                 && (current != before.Current || (before.Acknowledged is { } acknowledged && !acknowledged.Equals(peer.AcknowledgedWatermarks))))
             {
-                _instances[site] = Of(site) with { AcknowledgedBy = by };
+                _instances[site] = Of(site) with { AcknowledgedBy = by, AcknowledgedTo = state.CurrentIncarnation };
             }
         }
     }
@@ -182,7 +185,55 @@ public sealed class RegisteredAgain(WorldRun world)
         var current = responder.Incarnations.FirstOrDefault(i => i.Site == puller.Site && i.IsCurrent);
         if (responder.Peers.Any(p => p.Peer == puller.Site) && (current is null || current.Incarnation == puller.CurrentIncarnation))
         {
-            _instances[exchange.Responder] = Of(exchange.Responder) with { AcknowledgedBy = puller.CurrentIncarnation };
+            _instances[exchange.Responder] = Of(exchange.Responder) with { AcknowledgedBy = puller.CurrentIncarnation, AcknowledgedTo = responder.CurrentIncarnation };
+        }
+    }
+
+    /// <summary>What a site shows of its peer just before it prunes, and whether what the peer last acknowledged counts for pruning (K-1).</summary>
+    public sealed record BeforePruning(ReplicationState State, PeerView Peer, bool Counts);
+
+    /// <summary>
+    /// K-1, before a pruning run: a site whose peer is registered, disabled or not. Null where it has none, or has deregistered it: then only the age conditions apply (K-4).
+    /// The acknowledgement counts while the instance that gave it is the peer's current one as this site knows it, while the incarnation of this site that recorded it is current, and at a
+    /// site that holds the row of the peer's site.
+    /// </summary>
+    public async Task<BeforePruning?> OfPruning(SiteRef site)
+    {
+        var state = await world.Observe.Replication(site);
+        if (state.Peers.FirstOrDefault(p => p.Status != PeerStatus.Deregistered) is not { } peer)
+        {
+            return null;
+        }
+
+        var kept = Of(site);
+        var counts = kept.AcknowledgedBy is { } by && kept.AcknowledgedTo == state.CurrentIncarnation
+            && state.Incarnations.Any(i => i.Site == peer.Peer && i.IsCurrent && i.Incarnation == by)
+            && (await world.Observe.State(site)).Registers.SiteRows.ContainsKey(peer.Peer);
+        return new BeforePruning(state, peer, counts);
+    }
+
+    /// <summary>
+    /// K-1: "A change row is pruned only when every peer has acknowledged it (its applied watermark, reported on every pull)", which of the changes pruned was not. A change of the incarnation the
+    /// site knows as the peer's current one is acknowledged by that peer; one of a retired incarnation of the peer is kept as well until the peer's cursor for that stream has reached the fence. A
+    /// change forged at coordinates its origin never reached is no part of a stream.
+    /// </summary>
+    public static IEnumerable<ChangeRef> NotAcknowledged(BeforePruning before, JobReport job)
+    {
+        foreach (var change in job.ChangesPruned.Where(c => c.Coordinates.Sequence.Value <= 1_000_000))
+        {
+            var stream = change.Coordinates.Stream;
+            var known = before.State.Incarnations.FirstOrDefault(i => i.Site == stream.Site && i.Incarnation == stream.Incarnation);
+            if (stream.Site == before.Peer.Peer && known is { IsCurrent: true })
+            {
+                continue;
+            }
+
+            var acknowledged = before.Counts ? before.Peer.AcknowledgedWatermarks.GetValueOrDefault(stream).Value : 0;
+            var fence = stream.Site == before.Peer.Peer && known is { Fence: { } at } ? at.Value : 0;
+            if (acknowledged < Math.Max(change.Coordinates.Sequence.Value, fence))
+            {
+                yield return change;
+            }
         }
     }
 

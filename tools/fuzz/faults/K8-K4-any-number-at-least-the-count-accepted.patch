@@ -1,13 +1,12 @@
 diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
-index 62090ef..5a902c5 100644
 --- a/src/Alexandria.Replication/Sites/Writes.Access.cs
 +++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
-@@ -392,7 +392,7 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
-         return existing switch
-         {
-             { IsPeer: true } => WriteRefusal.Invalid,
--            { PurgedSinceDeregistered: > 0 and var purged } when acknowledgedPurges != purged =>
-+            { PurgedSinceDeregistered: > 0 and var purged } when acknowledgedPurges is not { } given || given < purged => // Seeded fault K8: any number at least the count acknowledges.
-                 new WriteRefusal(WriteRefusalKind.Unacknowledged) { PurgedEntities = purged },
-             _ => null,
-         };
+@@ -442,7 +442,7 @@
+ 
+         var purged = deregistered.PurgedSinceDeregistered;
+         var pruned = await PrunedAndNotAcknowledged(reader, Environment.Site, deregistered, cancellationToken);
+-        return (purged == 0 || acknowledgedPurges == purged) && (pruned == 0 || acknowledgedPrunedChanges == pruned)
++        return (purged == 0 || acknowledgedPurges >= purged) && (pruned == 0 || acknowledgedPrunedChanges == pruned)
+             ? null
+             : new WriteRefusal(WriteRefusalKind.Unacknowledged)
+             {

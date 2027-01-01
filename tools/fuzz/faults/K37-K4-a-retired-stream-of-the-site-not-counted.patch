@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -466,8 +466,9 @@
+             && site.CurrentIncarnation == reporter && !site.RetiredIncarnations.ContainsKey(reporter)
+                 ? peer.LastReportedWatermarks
+                 : ValueMap<OriginStream, Sequence>.Empty;
++        var own = (await reader.Counter(cancellationToken))?.Stream;
+         return (await reader.LogStarts(cancellationToken))
+-            .Where(s => s.OriginSite == self)
++            .Where(s => s.OriginSite == self && s.Stream == own)
+             .Sum(s => Math.Max(0, s.Sequence.Value - acknowledged.GetValueOrDefault(s.Stream, Sequence.Zero).Value));
+     }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -505,6 +505,9 @@
+                 IsEnabled = true,
+                 RegisteredAt = writer.Stamp.WallClock,
+                 OlderInstancesServeFrom = deregistered?.OlderInstancesServeFrom ?? ValueMap<IncarnationId, Sequence>.Empty,
++                LastReportedWatermarks = deregistered?.LastReportedWatermarks ?? ValueMap<OriginStream, Sequence>.Empty,
++                WatermarksReportedBy = deregistered?.WatermarksReportedBy,
++                WatermarksRecordedUnder = deregistered?.WatermarksRecordedUnder,
+                 FencedAsDeregistered = state?.FencedAsDeregisteredWithoutPeerRow == true,
+                 LastError = state?.LastAnsweredDeregisteredWithoutPeerRow == true ? PeerError.Deregistered : null,
+             },

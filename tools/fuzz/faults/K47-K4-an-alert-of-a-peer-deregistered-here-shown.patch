@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+@@ -126,7 +126,7 @@
+                     Subjects = [new EntityRef(r.EntityType, r.EntityId)],
+                     Changes = [new ChangeKey(r.ChangeId, r.Coordinates, r.Hlc)],
+                 }));
+-                alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
++                alerts.AddRange(peers.Where(p => p.LastError == PeerError.NotRegistered)
+                     .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
+                 alerts.AddRange(PrunedHistoryAlerts(cursors, await reader.Sites(cancellationToken), counter, state, peers));
+                 var buffer = await BufferOf(reader, cancellationToken);

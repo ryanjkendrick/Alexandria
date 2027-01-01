@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -221,7 +221,7 @@
+                     last = row.Sequence;
+                     if (row.Sequence <= head)
+                     {
+-                        start = new ChangeLogStartRow { OriginSite = stream.Site, OriginIncarnation = stream.Incarnation, Sequence = row.Sequence, ChangeId = row.Id };
++                        start = new ChangeLogStartRow { OriginSite = stream.Site, OriginIncarnation = stream.Incarnation, Sequence = new Sequence(row.Sequence.Value - 1), ChangeId = row.Id };
+                     }
+                 }
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Seed.cs b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+@@ -63,7 +63,7 @@
+                 // faulty peer brought first and for which the genuine one was turned away (D-5, D-7). Elsewhere, and
+                 // where the cursor names none, the row names it, or the log start where that row was pruned.
+                 async Task<ChangeId?> HeldAt(OriginStream stream, Sequence at) =>
+-                    at > Sequence.Zero ? await GoneBackCheck.HeldAt(reader, new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken) : null;
++                    at > Sequence.Zero ? (await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, at), cancellationToken))?.Id : null;
+             },
+             cancellationToken);
+         if (read is null)

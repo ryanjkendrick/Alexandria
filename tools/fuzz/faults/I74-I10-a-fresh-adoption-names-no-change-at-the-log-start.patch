@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -650,9 +650,7 @@
+                     ReceivedSequence = reached,
+ 
+                     // I-10: named from the log start where the isolated instance has pruned its row.
+-                    ReceivedChangeId = reached > Sequence.Zero
+-                        ? await GoneBackCheck.HeldAt(writer, new Coordinates(self, incarnation, reached), cancellationToken)
+-                        : null,
++                    ReceivedChangeId = atReached?.Id,
+                     AppliedWatermark = reached,
+                     AppliedCreatedAt = atReached?.CreatedAt,
+                 },

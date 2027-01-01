@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -65,7 +65,7 @@
+         ArgumentNullException.ThrowIfNull(options);
+         var counter = await _store.Read(r => r.Counter(cancellationToken), cancellationToken)
+             ?? throw new InvalidOperationException("A backup is a site's database: it holds the site's counter.");
+-        if (options.Peer is { } given && peer?.Site is { } led && given != led)
++        if (options.Peer is { } given && peer?.Site is { } led && given != led && given == led)
+         {
+             return Progress(await _store.Read(r => r.State(cancellationToken), cancellationToken), counter) with { Refusal = WriteRefusal.Invalid };
+         }

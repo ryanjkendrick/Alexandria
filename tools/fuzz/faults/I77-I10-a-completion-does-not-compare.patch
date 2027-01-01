@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -1185,7 +1185,7 @@
+             // I-10: the answer is compared with this site's log before anything else it brings is
+             // used; having gone back in its replay, the restore stops where it stands.
+             var verdict = await GoneBackCheck.Judge(writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, call.UnknownStreams, cancellationToken);
+-            if (verdict.GoneBack)
++            if (false && verdict.GoneBack)
+             {
+                 await writer.Put(await GoneBackCheck.Stopped(writer, state, call.Responder, cancellationToken), cancellationToken);
+                 return TransactionEnd<RestoreProgress?>.Committed(null, null);

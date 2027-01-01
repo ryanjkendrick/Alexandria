@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Seed.cs b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+@@ -246,7 +246,7 @@
+ 
+                 // K-1 (decision 122): a seed brings no log, so this site's log of the stream starts where
+                 // the cursor does, above the change it names; one that starts at zero is held whole.
+-                if (cursor.Sequence > Sequence.Zero)
++                if (cursor.Sequence < Sequence.Zero)
+                 {
+                     await writer.Put(
+                         new ChangeLogStartRow

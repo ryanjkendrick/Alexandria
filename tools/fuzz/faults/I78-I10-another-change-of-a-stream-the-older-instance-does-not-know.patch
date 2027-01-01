@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/GoneBackCheck.cs b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+--- a/src/Alexandria.Replication/Sites/GoneBackCheck.cs
++++ b/src/Alexandria.Replication/Sites/GoneBackCheck.cs
+@@ -68,7 +68,7 @@
+             }
+         }
+ 
+-        foreach (var told in unknown.Where(u => fromOlder && u.Stream.Site == self && u.Stream != counter?.Stream))
++        foreach (var told in unknown.Where(u => fromOlder && fromCurrent && u.Stream.Site == self && u.Stream != counter?.Stream))
+         {
+             if (await Differs(reader, counter, told.Stream, told.Head, told.HeadChangeId, cancellationToken))
+             {

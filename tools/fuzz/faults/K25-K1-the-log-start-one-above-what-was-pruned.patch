@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs b/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
+--- a/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
++++ b/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
+@@ -610,7 +610,7 @@
+ 
+             if (await LogStart(stream, cancellationToken) is not { } held || held.Sequence <= start.Sequence)
+             {
+-                await Put(start, cancellationToken);
++                await Put(start with { Sequence = new Sequence(start.Sequence.Value + 1) }, cancellationToken);
+             }
+         }
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -247,7 +247,7 @@
+     {
+         var peers = await reader.Peers(cancellationToken);
+         return (meant ?? state?.PeerToRegister) is { } peer
+-            ? peers.Any(p => p.Site == peer && !p.IsPeer)
++            ? peers.Any(p => !p.IsPeer)
+             : peers.Count != 0 && peers.All(p => !p.IsPeer);
+     }
+ 

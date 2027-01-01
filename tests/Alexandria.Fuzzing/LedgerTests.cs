@@ -657,18 +657,28 @@ public sealed class LedgerTests(ITestOutputHelper output)
     /// <summary>
     /// The same, driven action by action (K-1, K-4, I-10). It is so named only where the writer pruned past the peer's position while it held the peer deregistered: with the
     /// peer shown registered while it prunes, what it prunes would have to be acknowledged. And only where no answered exchange between the two went before
-    /// while they could still be compared: with a pull that found the peer out of reach shown as completed, the writer should have stopped there.
+    /// while they could still be compared: with a pull that found the peer out of reach shown as completed, the writer should have stopped there. And only where the instance judged has received the
+    /// stream past the change's own sequence, where it holds another change: shown to have received less, it may still ask for this one. The change is judged at the writer, which has lost it, and at the newest instance of B: <paramref name="named"/> is at how many of them it is named so.
     /// </summary>
     [Theory]
-    [InlineData("nothing", false)]
-    [InlineData("the peer registered while the writer prunes", true)]
-    [InlineData("an answered exchange before the prune", true)]
-    public async Task A_change_lost_at_a_put_back_below_the_log_start_is_owed_after_a_prune_or_an_exchange_that_was_not_right(string plant, bool owed)
+    [InlineData("nothing", 2)]
+    [InlineData("the peer registered while the writer prunes", 0)]
+    [InlineData("an answered exchange before the prune", 0)]
+    [InlineData("the instance judged below the change", 1)]
+    public async Task A_change_lost_at_a_put_back_below_the_log_start_is_owed_after_a_prune_or_an_exchange_that_was_not_right(string plant, int named)
     {
         var pruning = false;
+        var judging = false;
+
+        // The label is A's 8th change. The older instance of B is shown at 6 and the one judged at 7, so that this condition alone tells them from a parting below the log start.
+        ReplicationState Below(SiteRef site, ReplicationState state) => state with
+        {
+            Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.Select(kv => kv.Key.Site == state.Site ? kv
+                : new KeyValuePair<OriginStream, StreamCursor>(kv.Key, new StreamCursor(new Sequence(site == B ? 6 : 7), new Sequence(site == B ? 6 : 7))))),
+        };
         await using var world = await WorldRun.Create(Implementation.Model, new History(3UL, false, []), (_, inner) => new PlantedWorld(inner)
         {
-            Replication = (site, state) => !pruning || site != A || plant != "the peer registered while the writer prunes" ? state
+            Replication = (site, state) => judging && site.Name == "B" ? Below(site, state) : !pruning || site != A || plant != "the peer registered while the writer prunes" ? state
                 : state with { Peers = new ValueList<PeerView>(state.Peers.Select(p => p with { Status = PeerStatus.Enabled })) },
             Outcome = (_, outcome) => plant == "an answered exchange before the prune" && outcome is DeliveryReport { Result: ExchangeResult.Unreachable } report
                 ? report with { Result = ExchangeResult.Completed } : outcome,
@@ -698,10 +708,11 @@ public sealed class LedgerTests(ITestOutputHelper output)
         await world.Perform(new SeedSite((SeedRef)(await world.Perform(new ExportSeed(A)))!, world.Site("B")!));
         await world.Perform(Pull.Everything(world.Site("B")!, A));
         await world.Perform(new CompleteRestore(world.Site("B")!));
+        judging = plant == "the instance judged below the change";
         await Settle(world);
         var (findings, coverage) = await Judge(world);
-        Assert.Equal(owed, findings.Any(f => f.Signature.StartsWith("Model: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)));
-        Assert.Equal(!owed, coverage[Ledger.PartedBelowTheLogStartReported] > 0);
+        Assert.Equal(2 - named, findings.Count(f => f.Signature.StartsWith("Model: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)));
+        Assert.Equal(named, coverage[Ledger.PartedBelowTheLogStartReported]);
     }
 
     /// <summary>

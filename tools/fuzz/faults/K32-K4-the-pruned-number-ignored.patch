@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -442,7 +442,7 @@
+ 
+         var purged = deregistered.PurgedSinceDeregistered;
+         var pruned = await PrunedAndNotAcknowledged(reader, Environment.Site, deregistered, cancellationToken);
+-        return (purged == 0 || acknowledgedPurges == purged) && (pruned == 0 || acknowledgedPrunedChanges == pruned)
++        return (purged == 0 || acknowledgedPurges == purged) && (pruned == 0 || acknowledgedPrunedChanges == pruned || pruned > 0)
+             ? null
+             : new WriteRefusal(WriteRefusalKind.Unacknowledged)
+             {

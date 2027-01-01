@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -504,7 +504,7 @@
+                 Site = peer,
+                 IsEnabled = true,
+                 RegisteredAt = writer.Stamp.WallClock,
+-                OlderInstancesServeFrom = deregistered?.OlderInstancesServeFrom ?? ValueMap<IncarnationId, Sequence>.Empty,
++                OlderInstancesServeFrom = ValueMap<IncarnationId, Sequence>.Empty,
+                 FencedAsDeregistered = state?.FencedAsDeregisteredWithoutPeerRow == true,
+                 LastError = state?.LastAnsweredDeregisteredWithoutPeerRow == true ? PeerError.Deregistered : null,
+             },

@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -462,8 +462,8 @@
+     private static async Task<long> PrunedAndNotAcknowledged(ISiteReader reader, SiteId self, ReplicationPeerRow peer, CancellationToken cancellationToken)
+     {
+         var acknowledged = peer.WatermarksReportedBy is { } reporter
+-            && await reader.Find<SiteRow>(new EntityId(peer.Site.Value), cancellationToken) is { } site
+-            && site.CurrentIncarnation == reporter && !site.RetiredIncarnations.ContainsKey(reporter)
++            && (await reader.Find<SiteRow>(new EntityId(peer.Site.Value), cancellationToken) is not { } site
++                || (site.CurrentIncarnation == reporter && !site.RetiredIncarnations.ContainsKey(reporter)))
+                 ? peer.LastReportedWatermarks
+                 : ValueMap<OriginStream, Sequence>.Empty;
+         return (await reader.LogStarts(cancellationToken))

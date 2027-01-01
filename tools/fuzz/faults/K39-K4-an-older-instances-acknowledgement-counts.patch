@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Access.cs b/src/Alexandria.Replication/Sites/Writes.Access.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -463,7 +463,7 @@
+     {
+         var acknowledged = peer.WatermarksReportedBy is { } reporter
+             && await reader.Find<SiteRow>(new EntityId(peer.Site.Value), cancellationToken) is { } site
+-            && site.CurrentIncarnation == reporter && !site.RetiredIncarnations.ContainsKey(reporter)
++            && (site.CurrentIncarnation == reporter || site.RetiredIncarnations.ContainsKey(reporter))
+                 ? peer.LastReportedWatermarks
+                 : ValueMap<OriginStream, Sequence>.Empty;
+         return (await reader.LogStarts(cancellationToken))
