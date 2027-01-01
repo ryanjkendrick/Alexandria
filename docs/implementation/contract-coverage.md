@@ -990,6 +990,25 @@ assert  RefusedRuleVersion; Rep(B) PeerBelowMinimumRuleVersion
 Machinery only: one implementation of P-5 cannot compute deleted at one site and
 delete-conflicted at the other. Later (3): the real handshake.
 
+The moment that decision 163 adds, a start on another rule version, and a load onto one:
+```
+setup   w = TwoSites; SetBuild(A, Rules(v, 1)), SetBuild(B, Rules(u, 1)), (v, u) = (1, 2) and (2, 1)
+        p deleted at A, aged past 91 d, acknowledged; settle: A counts B's pull, B's version u heard last
+start   SetBuild(A, Rules(u, 1)): PeerOf(B) the same but not IsCurrent; job A Retention: no purge; the same after
+        pull B<-A, and after B writes and hs A<-B; pull A<-B; job A Retention: p purged; fresh-ok
+back    bk = TakeBackup(A) before the start; PutBack(bk): as at a start
+same    both at version 2; SetBuild(A, Rules(2, 2) and a type unknown): PeerOf(B) the same; p purged
+refused A at Rules(2, 2); B#2 and B#3 from one backup, B#2 unheard by A; B#3 at 2 answers A; pull B#2<-A at 1 ->
+        RefusedRuleVersion, version 1 heard last; SetBuild(A, Rules(1, 1)): as at a start; pull A<-B#3 at 2: no
+        purge; B#3 at 1; pull A<-B#3: p purged
+load    A and B at v; bk = TakeBackup(A), or a seed from B; both at u; A#2 loaded; pulls both ways; B at v; pull
+        B<-A#2; SetBuild(A#2, v): as at a start
+        refused, with A at Rules(2, 2) as Restore(bk), bk taken under version 1
+```
+These stand under subjects, `P1A-1/pull-under-another-rule-version` and `P1A-1/loaded-under-another-rule-version`,
+with what holds today under `P1A-1/rule-version-of-a-pull-held`, until both sides have the moment; a pending line
+for C-075 would skip what the case holds already. Then the first two become tests of C-075.
+
 ### C-076 A set before its space row; a set for a space not served (D-4)
 ```
 before  w = TwoSites; p, r (origin A); g; settle; bk = TakeBackup(A);
@@ -1879,6 +1898,8 @@ The two exceptions of K-1 at a site without the row, an answer that shows that t
 one that the site refuses for the rule version (decision 161, 5), both want a test through the contract and
 have one, with a refusal by the peer for the rule version, which K-4 names. It is a subject and no case,
 `P1A-1/ended-without-the-row-held`: it passes today, and a pending line for C-160 would keep it from running.
+The same subject holds decision 162 (1): a refusal as deregistered, in an exchange, and at the call of an
+enabling after an isolated restore, ends the alert too.
 
 ### C-161 A restore without the row that has kept a report (I-7, K-1, I-5, I-10)
 ```
@@ -1957,8 +1978,60 @@ purge   r2 waits for r1, whose purge waits as unknown: no LostHistory; after 25 
         a purge forged with an ExtraDependency, and what waits for its entity: LostHistory names both
 ```
 
+### Decision 162 (3) and (5), which have no case
+
+The alert for what a site lacks, where the site stops as gone back (I-10), subject `P1A-1/lacked-at-a-stop`:
+```
+setup   C-197, lacks: B#3 = Restore(bk){Rejoin} -> Open, OwnChangesLacked at x
+open    bk3 = TakeBackup(B#3); z = CreateProject(B#3); pull A<-B#3; PutBack(bk3); z' = CreateProject(B#3), or
+        nothing; either asks: GoneBack, and OwnChangesLacked at x as before
+before  bk3; z' = CreateProject(B#3); bk4 = TakeBackup(B#3); PutBack(bk3); z = CreateProject(B#3) at the same sequence
+        B#4 from bk4: A holds z, Restore{Rejoin}; or Restore{Rejoin, StopBeforeReplay}, or isolated and
+        EnableReplication{StopBeforeReplay}, then A receives z, pull B#4<-A: GoneBack, no OwnChangesLacked
+```
+What goes and what stays of a report kept from an older instance (K-1, X-3), subjects
+`P1A-1/kept-of-an-older-instance` and, for what holds today, `P1A-1/kept-of-an-older-instance-held`:
+```
+skew    the skewed world of C-160, each registers the other; B#2 beside, unheard by A, at version 2; pull A<-B#2
+        then pull B#1<-A, or before it; or pull B#2<-A; or neither; AcceptSkew(A, B) applies the row
+        LastSuccessAt, ReportedHeads, ReportedRules the same; AcknowledgedWatermarks stay if B#2's; IsCurrent is
+        false where B#1 had asked, true otherwise
+refused A at Rules(2, 2): pull B#1<-A at 1 -> RefusedRuleVersion; AcceptSkew: version 1 and
+        PeerBelowMinimumRuleVersion stay; hs A<-B#2 ends it
+older   w = TwoSites; B#2 beside, unheard; B#1 at version 2; pull B#2<-A; pull B#1<-A; hs A<-B#1
+        pull A<-B#1 Through(the row's change): LastSuccessAt null, no heads, nothing acknowledged, version 2 stays;
+        Deregister reports 0 not received
+serves  the older instance is a seed of B, as in C-161, brings, and has pruned the start of its own stream; A has
+        B registered, or not. hs A<-B#3; pull A<-B#2 brings the row: PrunedHistory naming B; after hs A<-B#3, and
+        after the registration, the same; pull A<-B#3: ended
+other   B#3, restored from that seed, has pruned the start of the seed's stream; B#4 is current. pull A<-B#3
+        brings the row: no PrunedHistory; pull A<-B#4 brings what was pruned
+```
+A refusal by the peer stays when the row arrives: C-159 and C-160, older, hold that.
+
 ### What of part B the contract does not show
 
+- **Decision 162 (2)**, a refusal recorded, or another exchange answered, between the handshake of a pull and
+  the batch that brings the row, and **(4)**, an older instance's answer to a completion's call that finds a mark
+  standing where another instance has answered meanwhile. Each needs two calls under way in a given order. A
+  `Race` has two actions and no order, and `Interrupted` puts a stop, a failure or a clock step between two
+  transactions, and no action. Each side holds them by tests on its own host.
+- **K-4's sentence on an enabling refused as deregistered** after another enabling has taken the site out of open
+  isolated: two enablings side by side, for the same reason.
+- **The retention run in the history of decision 162 (5).** In it another instance answers, and the older one asks,
+  between the handshake and the batch of one pull. Every pull of the contract begins with a handshake, which
+  makes the pull the responder's own. The row held for skew does not serve: what the current instance writes is
+  stamped after the row that its backup held, so a delete of its own stream that has been applied for 90 days
+  lets the row pass at the next exchange, and the last pull is such an exchange. The row held as unknown would serve only if the
+  site judged its buffer when it is asked, of which T-4 does not speak plainly. Shown instead: the peer is not
+  current once the row has arrived, which is the condition that retention reads.
+- **Of decision 162 (5)**, who gave the acknowledgement and who recorded it, the incarnations beside the last
+  pull and its reading of the running time, the word on incarnations once merged, and where the entry for a stream is stored: no view
+  shows them. Nor does the contract send a request that names no reporting incarnation.
+- **P-9's sentence that an instance exchanges nothing, and opens to nobody, on projections of another rule version.**
+  One implementation computes the same under each version, so nothing read at the site tells. What is shown is
+  what follows at the next start (C-075, load).
+- **That the version and the last pull are set in one transaction** at a start (decision 163).
 - **Row 150 (2)**, an older instance that answers the second of two completions at a restore without the
   row. Both have asked before either is answered, and the contract cannot do a third action between two
   others. Each side holds it by tests on its own host.
@@ -2001,8 +2074,9 @@ cases whose cell lists `0`.
 
 - **C-051 and C-075 show machinery only.** No second rule version exists and none is invented for
   the tests. C-051 shows the exchange of versions, the suspended claim and a re-projection equal to
-  the recomputation; C-075 shows retention suspended while the versions differ and the refusal
-  below the minimum. That one implementation of P-5 computes deleted at one site and
+  the recomputation; C-075 shows retention suspended while the versions differ, the refusal
+  below the minimum and, under its subjects until both sides have it, that no pull answered before a start
+  on another rule version counts after it (decision 163). That one implementation of P-5 computes deleted at one site and
   delete-conflicted at the other cannot be built.
 - **Honest only with real concurrency.** C-001, C-082, C-095, C-098, C-105 and C-117 run on
   SQLite, whose single writer serialises whole transactions; their phase 0 demonstration is the
