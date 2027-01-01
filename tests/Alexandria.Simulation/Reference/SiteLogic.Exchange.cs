@@ -307,7 +307,8 @@ internal sealed partial class SiteLogic
             Store.Retired[entry.Incarnation] = Store.Retired.TryGetValue(entry.Incarnation, out var held) && held.Fence >= merged ? held : (entry.Site, merged);
         }
 
-        foreach (var site in incoming.Where(e => e.IsCurrent).Select(e => e.Site).Distinct().ToList())
+        // Decision 160: a side "that knows no current incarnation of a site sends the retired ones alone", and what it retires is no candidate here either: every site the report speaks of is judged.
+        foreach (var site in incoming.Select(e => e.Site).Distinct().ToList())
         {
             var candidates = new List<(IncarnationId Incarnation, Hlc Hlc)>();
             if (Store.CurrentIncarnations.TryGetValue(site, out var stored))
@@ -319,7 +320,12 @@ internal sealed partial class SiteLogic
             var remaining = candidates.Where(c => !Store.Retired.ContainsKey(c.Incarnation)).Distinct().OrderBy(c => c.Hlc).ThenBy(c => c.Incarnation).ToList();
             if (remaining.Count == 0)
             {
-                Store.CurrentIncarnations.Remove(site);
+                // I-5: "no incarnation of that site is current until an update brings one; the Site row goes on showing the incarnation it showed last, which the retired map holds."
+                if (Store.CurrentIncarnations.Remove(site, out var last))
+                {
+                    Store.LastCurrent[site] = last;
+                }
+
                 continue;
             }
 
@@ -335,6 +341,13 @@ internal sealed partial class SiteLogic
         // I-8: an instance that learns its incarnation is retired is fenced; its fence is what it has written (I-3).
         return !wasFenced && IsFenced;
     }
+
+    /// <summary>
+    /// K-1, X-3: whether what <paramref name="by"/> reports is credited to <paramref name="peer"/>: it is the peer's current incarnation as this site knows it. A site that holds the row of the
+    /// peer's site and knows none as current (I-5) credits nobody, neither one it holds as retired nor one it was not told of; one that holds no row of it (decision 56) turns nobody away.
+    /// </summary>
+    private bool IsCredited(SiteId peer, IncarnationId by) =>
+        Store.CurrentIncarnations.TryGetValue(peer, out var current) ? current.Incarnation == by : !Rows().SiteRows.ContainsKey(peer);
 
     // ---- The handshake ----------------------------------------------------------------------------------------
 
@@ -438,7 +451,7 @@ internal sealed partial class SiteLogic
 
             // K-1: a report is kept only from the incarnation this site knows as the peer's current one, once it has merged what the request says of incarnations.
             var by = request["By"] is { } named ? new IncarnationId(Guid.Parse((string)named!)) : (IncarnationId?)null;
-            if (by is { } reporter && (!Store.CurrentIncarnations.TryGetValue(caller, out var known) || known.Incarnation == reporter))
+            if (by is { } reporter && IsCredited(caller, reporter))
             {
                 peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
                 peer.AcknowledgedBy = reporter;
@@ -702,7 +715,7 @@ internal sealed partial class SiteLogic
         var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
         // K-1, decision 56 (138): a site that holds no row yet for the peer's site knows no incarnation of it; it keeps the report, and counts nothing from it until the
         // row arrives (X-3 reads the peer's current incarnation).
-        var credited = answeredBy is { } incarnation && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var current) || current.Incarnation == incarnation);
+        var credited = answeredBy is { } incarnation && IsCredited(peerSite, incarnation);
         if (credited)
         {
             // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not one, since it
@@ -753,7 +766,7 @@ internal sealed partial class SiteLogic
         }
 
         if (peer is null && peerSite == Store.RestorePeer
-            && (answer["By"] is not { } byPointed || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)byPointed!))))
+            && (answeredBy is not { } byPointed || IsCredited(peerSite, byPointed)))
         {
             // Decision 59 (n101), round thirteen (c49, c101): a mark already taken falls with the answer of the peer as it now is at a site that holds no row for the peer its
             // restore was pointed at, as it does where the site holds a row for it. I-6, K-4 (decision 72, M38): an exchange gives no pending mark, here or at a peer row: what

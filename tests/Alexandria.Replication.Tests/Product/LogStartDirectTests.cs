@@ -260,6 +260,80 @@ public sealed class LogStartDirectTests
         Assert.Equal(start, await w.B.Read(r => r.LogStart(w.Stream, Cancel)));
     }
 
+    // K-1: the log start "never falls while the database runs on". D-7: "a change at or below the received cursor of its stream, whose log
+    // row the site no longer holds (it was seeded, or the row was pruned), cannot be told from a replay and is skipped", the one that was
+    // received there and another alike. So every change of A's stream is brought to B late, by no exchange, once B's log starts above it.
+    // Catches: a late change that lowers the log start to itself; one stored again, beside the last one pruned or below it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_change_that_arrives_late_at_or_below_the_log_start_is_skipped_and_leaves_no_row_and_the_log_start_as_it_was(bool pruned)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        if (pruned)
+        {
+            (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+            await Settle(a, b);
+            Advance(PastTheAge, a, b);
+            await Settle(a, b);
+            await b.Site.PruneChangeLog(Cancel);
+        }
+
+        var stream = (await a.Read(r => r.Counter(Cancel)))!.Stream!.Value;
+        var start = (await b.Read(r => r.LogStart(stream, Cancel)))!;
+        var late = (await a.Read(r => r.Changes(Cancel))).Where(c => c.Coordinates.Stream == stream && c.Sequence <= start.Sequence).ToList();
+        AssertSetup(late.Count > 2 && late.Any(c => c.Id == start.ChangeId), "A to hold what lies at B's log start and more below it");
+        AssertSetup((await b.Read(r => r.Cursor(stream, Cancel)))!.ReceivedSequence >= start.Sequence, "B to have received the stream to its log start");
+        var held = (await b.Read(r => r.Changes(Cancel))).Select(c => c.Id).ToList();
+        AssertSetup(late.All(c => !held.Contains(c.Id)), "B to hold no row of them");
+
+        foreach (var change in late.SelectMany(c => new[] { c, c with { Id = AnotherChange } }))
+        {
+            var received = Assert.Single((await b.Site.ReceiveOutOfStream(change.ToEnvelope(), Cancel)).Received);
+
+            Assert.Equal((change.Id, ChangeDisposition.Replayed, null), (received.Id, received.Disposition, received.Buffered));
+            Assert.Null(await b.Read(r => r.Rejection(change.Id, Cancel)));
+            Assert.Equal(start, await b.Read(r => r.LogStart(stream, Cancel)));
+        }
+
+        Assert.Equal(held, (await b.Read(r => r.Changes(Cancel))).Select(c => c.Id));
+        await b.Site.PruneChangeLog(Cancel);
+        Assert.Equal(start, await b.Read(r => r.LogStart(stream, Cancel)));
+    }
+
+    // K-1: the log start "never falls", whatever is pruned after it was written: a row below it, as no correct site holds one, goes with
+    // the next pass and moves nothing.
+    // Catches: the log start set to the last row that a pass removes, though that lies below it.
+    [Fact]
+    public async Task A_row_below_the_log_start_that_a_later_pass_prunes_does_not_move_it_back()
+    {
+        await using var w = await World.Create(Word.TheOneAtTheLogStart);
+        var start = (await w.A.Read(r => r.LogStart(w.Stream, Cancel)))!;
+        var like = (await w.B.Read(r => r.Changes(Cancel)))[0];
+        await w.A.Store.Transactions.Run(
+            new Rewrite(writer =>
+            {
+                writer.AddChange(like with
+                {
+                    Id = AnotherChange,
+                    OriginSite = w.Stream.Site,
+                    OriginIncarnation = w.Stream.Incarnation,
+                    Sequence = new Sequence(start.Sequence.Value - 1),
+                });
+                return Task.CompletedTask;
+            }),
+            Cancel);
+        w.Elapse(PastTheAge);
+        await Settle(w.A, w.B);
+
+        var pruned = (await w.A.Site.PruneChangeLog(Cancel)).Pruned;
+
+        AssertSetup(pruned.Any(c => c.Id == AnotherChange), "the row below the log start to be pruned");
+        Assert.Equal(start, await w.A.Read(r => r.LogStart(w.Stream, Cancel)));
+    }
+
     // ---- Each place that gives an identifier -----------------------------------------------------------
 
     // Of its own stream, of a retired stream of its own site, and of the peer's, all pruned to where the seed starts them.

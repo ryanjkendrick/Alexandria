@@ -539,6 +539,9 @@ internal sealed class ReferenceStore
     /// <summary>The current incarnation of each site and its adoption HLC (I-4, I-5).</summary>
     public Dictionary<SiteId, (IncarnationId Incarnation, Hlc Hlc)> CurrentIncarnations { get; private set; } = [];
 
+    /// <summary>I-5: what was the current incarnation of a site last, where an update has retired it and named no other: the <c>Site</c> row goes on showing it. Read only while none is current.</summary>
+    public Dictionary<SiteId, (IncarnationId Incarnation, Hlc Hlc)> LastCurrent { get; private set; } = [];
+
     /// <summary>The retired map with its fences (I-3), and the site each retired incarnation belonged to.</summary>
     public Dictionary<IncarnationId, (SiteId Site, Sequence Fence)> Retired { get; private set; } = [];
 
@@ -800,6 +803,7 @@ internal sealed class ReferenceStore
         Cursors = new(Cursors),
         LogStarts = new(LogStarts),
         CurrentIncarnations = new(CurrentIncarnations),
+        LastCurrent = new(LastCurrent),
         Retired = new(Retired),
         Incarnation = Incarnation,
         OwnSequence = OwnSequence,
@@ -903,6 +907,7 @@ internal sealed class ReferenceStore
         Cursors = other.Cursors;
         LogStarts = other.LogStarts;
         CurrentIncarnations = other.CurrentIncarnations;
+        LastCurrent = other.LastCurrent;
         Retired = other.Retired;
         Incarnation = other.Incarnation;
         OwnSequence = other.OwnSequence;
