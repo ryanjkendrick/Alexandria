@@ -301,8 +301,8 @@ Part B:
   or for clock skew (D-10). What waits for skew or as unknown keeps its own alert and is not in the field.
 - The check of a restore, at the adoption, at a completion and at a handshake, knows an older instance by
   the kept reports and the answer. `OlderPeerAnswered` follows the same judgement. An enabling's check stays.
-  But an older instance's answer to a completion's call that finds a mark standing does not set the field; one
-  from an instance not known so clears it as any answer does (row 162 (4)).
+  But an older instance's answer to a completion's call that finds a mark standing does not set the field; at a
+  restore without the row one from an instance not known so clears it, as any other does (row 162 (4)).
 
 **The model**, from the rules and the contract, never reading the product: the same behaviour, and every
 report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile, at a
