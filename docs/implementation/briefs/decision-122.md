@@ -274,8 +274,8 @@ Part B:
   has made of the site meanwhile (I-10, row 164 (2)).
 - A registration again at a site without the peer's `Site` row leaves one entry of `LastReportedIncarnations`:
   the incarnation the last reporter writes under and where it serves that stream from, where the site has not
-  received every change below it. The next report replaces it. It is not moved to `OlderInstancesServeFrom` before the
-  row shows that instance to be an older one, or no report would replace it (K-4, row 165 (2)).
+  received every change below it. The next report replaces it. It is not moved to `OlderInstancesServeFrom`
+  before the row shows that instance to be an older one, or no report would replace it (K-4, row 165 (2)).
   The product's field is a list of incarnations and does not name who gave the report, and it is written at an
   answer and at a request. `WatermarksReportedBy` and `LastSuccessAnsweredBy` do not tell which of the two
   came last. So the field has to hold the giver, as `UnregisteredPeerReport` does, in the one value and with
