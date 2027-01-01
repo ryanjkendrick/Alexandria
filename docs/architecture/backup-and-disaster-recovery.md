@@ -446,10 +446,11 @@ longer than the skew bound, the restored site may defer those changes when it pu
 where the peer has accepted them, and with them what the peer has written since it did. It then
 stays in its replay, closed to users, until its time has come within the bound of them (rules T-4
 and I-7). Where that is too long, run the same command at the site, with the site itself as the
-origin, which is allowed during the replay (rule T-6). It accepts one origin at a time: if the alert
-of skew names the peer after the next exchange, run it again with the peer as the origin. A seed
-waits so only where it was taken before the peer had accepted those changes: one taken afterwards
-carries a clock that is past them (rule T-5).
+origin, which is allowed during the replay (rule T-6). It accepts one origin at a time, and only
+what has arrived by then: if the alert of skew still names an origin after the next exchange, the
+site itself or the peer, run it again for the origin that the alert names. A seed waits so only
+where it was taken before the peer had accepted those changes: one taken afterwards carries a clock
+that is past them (rule T-5).
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so, and whether the peer was out of
@@ -485,14 +486,16 @@ registration of the exporter as an enabled peer that its adoption writes (rule K
 own key ring and configuration (see the replication document). Its adoption is judged by the clock
 guard as a restore's is, the exporter's clock in the incarnation answer being one corroborating
 source (rule T-5). The check of step 3 is not made at its adoption but at the handshakes of its
-replay (rule I-7). A rebuilt site's cursor for an incarnation of its own that it retires starts at
-what the seed holds of that stream, and the fence and the high-water mark take the exporter's head
-where it is higher, so the replay pulls the gap before the site opens (rule I-7). If the exporter is
-out of reach, or refuses the incarnation call as not registered, the seed still opens, and not in
-degraded mode: degraded marks a restore that may lack its own site's later writes, whereas a seed
-adopts a fresh incarnation from the exporter's own state and lacks only what replication brings,
-which arrives once the exporter is reached (rule I-6). Where the exporter answers that call and is
-then lost for good, the site waits, since it has been told of changes that it lacks. The same seed,
+replay (rule I-7). The check that comes before it, whether the peer holds other changes than the
+loaded rows do, is made at both (rule I-10), and a seed that it stops is replaced by one exported
+later. A rebuilt site's cursor for an incarnation of its own that it retires starts at what the seed
+holds of that stream, and the fence and the high-water mark take the exporter's head where it is
+higher, so the replay pulls the gap before the site opens (rule I-7). If the exporter is out of
+reach, or refuses the incarnation call as not registered, the seed still opens, and not in degraded
+mode: degraded marks a restore that may lack its own site's later writes, whereas a seed adopts a
+fresh incarnation from the exporter's own state and lacks only what replication brings, which
+arrives once the exporter is reached (rule I-6). Where the exporter answers that call and is then
+lost for good, the site waits, since it has been told of changes that it lacks. The same seed,
 loaded again, then opens, or, where blobs it references have not arrived, at the operator's request
 (`--open-before-blobs`), since the lost exporter can no longer send them. A backup of the site as it
 stands, restored with `--rejoin` and the acknowledgement, opens degraded and keeps what the replay
