@@ -151,7 +151,7 @@ list ignored, so the tests cannot merge before the model passes them.
 
 | Step | Pull request | Waits for | Pending |
 |---|---|---|---|
-| 0 | the rules. For part A, row 152 with this brief, and rows 153 and 155. For part B, rows 154 and 157; then, in a documents pull request just before step 2, the sentence of the data model on `OlderPeerAnswered`, which changes no field, and the field `SiteState.PeerReportedUnknown` of row 154 (4) | nothing | C-195 and C-196 get no line here: a line without a test fails the meta-test. The field's pull request brings a line for the data model's comparison, which fails on a field that is in the document and not in the product; step 2 takes it off |
+| 0 | the rules. For part A, row 152 with this brief, and rows 153 and 155. For part B, rows 154 and 157; then, in the documents pull request of the field, just before step 2, the sentence of the data model on `OlderPeerAnswered`, which changes no field, and the field `SiteState.PeerReportedUnknown` of row 154 (4) | nothing | C-195 and C-196 get no line here: a line without a test fails the meta-test. The field's pull request brings a line for the data model's comparison, which fails on a field that is in the document and not in the product; step 2 takes it off |
 | 1 | the contract, the simulator, the specification tests and the model together, with what the fuzzer allows while the model is ahead. Nothing under `src` | 0 | a line for each case of which a test fails on the product, which the product takes off |
 | 2 | the product, its simulation host and its own tests; the fuzzer's allowances out, its new histories in | 1, the review, the from-clean run | every line of the part comes off |
 | 3 | the seeded faults | 2 | none |
@@ -202,7 +202,7 @@ brought up to row 148 (1), where it is not already; and the alert of row 154 (4)
   site, so nobody reads one there. It may stay empty where the log is pruned to the head. Nothing is built for
   it and no test asks for it.
 - Registering again counts the number, refuses, and only then clears. The clearing covers the row's
-  reports and the three `PeerReported...` fields of `SiteState`, as the data model lists them. It keeps
+  reports and the `PeerReported...` fields of `SiteState`, as the data model lists them. It keeps
   `OlderInstancesServeFrom`.
 - A deregistered row never holds a fence, so a registration again has none to keep (row 153, which replaces
   row 122 there). The transaction that records a refusal, as deregistered or as not registered, looks whether
@@ -295,6 +295,7 @@ Part B:
   into a new field, `SiteState.PeerReportedUnknown`, written and cleared with the heads, also at the answer to
   a call. The peer's last report of incarnations is not written there and does not serve.
   The stop as gone back does not end that alert, and an instance that never opened shows none (row 162 (3)).
+  Nor does it stand while the peer is deregistered here, since nothing the peer reported is read then (K-4).
 - A mark falls for this site's own retired streams as for the peer's; a stream reported without its
   incarnation, or not at all, leaves the mark at what the site has received (C-199).
 - The open check of a restore, or an enabling, that is left with no peer passes over everything that waits in
@@ -303,8 +304,8 @@ Part B:
   or for clock skew (D-10). What waits for skew or as unknown keeps its own alert and is not in the field.
 - The check of a restore, at the adoption, at a completion and at a handshake, knows an older instance by
   the kept reports and the answer. `OlderPeerAnswered` follows the same judgement. An enabling's check stays.
-  But an older instance's answer to a completion's call that finds a mark standing does not set the field; one
-  from an instance not known so clears it as any answer does (row 162 (4)).
+  But an older instance's answer to a completion's call that finds a mark standing does not set the field; at a
+  restore without the row one from an instance not known so clears it, as any other does (row 162 (4)).
 
 **The model**, from the rules and the contract, never reading the product: the same behaviour, and every
 report kept in its order. By row 153 it stops fencing a site that has deregistered the peer meanwhile, at a
