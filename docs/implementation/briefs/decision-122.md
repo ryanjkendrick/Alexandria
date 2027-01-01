@@ -64,6 +64,7 @@ Later rows and reviews sent these to this package:
 | Row 157 | C-200: a restore left with no peer, or an enabling, opens over whatever waits in the buffer, and reports what waits for a missing dependency as lost history at once. Today it stays closed. A purge that waits for a missing dependency accounts for no change that waits for its entity; the model counts it, and follows | B |
 | Row 162 | what the first step of part B left open at a site without the row: a refusal recorded between a handshake and the row, an answer that finds a mark standing, what is dropped of an older instance's report; and the alert of row 154 (4) at an instance that stops as gone back | B |
 | Row 163 | from a start on another rule version the last pull counts no more for retention, at every site; C-075 is amended | B |
+| Row 167 | the alert of pruned history at a site that holds the `Site` row of its peer and never registered that peer, a clause of C-162. It is judged from the kept answer there as at a site without the row | B |
 | Row 165 | an enabling at a restore stopped at pruned history reports the step and no refusal; without the `Site` row a registration again keeps one word of the last report, and C-163 is amended; going back is asked before the clock at every attempt to adopt | B |
 | The author of the specification tests | a load that rejoins, without the row, replays on both sides where row 148 (1) has it open degraded. A test needed one more answer to get past that. The extra answer goes once part B is in | B |
 | The fuzzer's document | `s105422-two-histories-joined-past-a-pruned-stream`, a known finding that both sides share, is restated in step 1 as the product behind the model, and goes to the fixed set in step 2 | A |
@@ -93,7 +94,7 @@ until it first pulls from it, so most cases without the row need no other world.
 | C-160 | the same of the alert of a refusal as not registered; a row that the override applies decides nothing | contract, in a world whose second site is initialised by itself (below); the last sentence wants the row held for skew | B |
 | C-161, first half | without the row, an older instance lowers no mark; the current one's next report does | contract | B |
 | C-161, the clauses of row 148 (1) | what an older instance has pruned does not stop the restore, and it opens degraded on the acknowledgement | contract where the pull does not bring the row. Where it does, by row 148, the older instance has to be a restore itself, or each side has a direct test | B |
-| C-162 | the peer has pruned its own `Site` row: the alert of pruned history, also at a site that has not registered that peer, and the refusal's alert or fence beside it | first half: the same world as C-160. Second half: contract as it stands; the first site has never pulled, the second deregisters it; needs the number of part A | B |
+| C-162 | the peer has pruned its own `Site` row: the alert of pruned history, also at a site that has not registered that peer, and the refusal's alert or fence beside it | first half: the same world as C-160. Second half: contract as it stands; the first site has never pulled, the second deregisters it; needs the number of part A. Row 167's clause: the same with one answered pull first, and no pull while the site is deregistered | B |
 | C-163 | an alert of pruned history after a registration again: gone until the current incarnation reports, there at once for an older one's word | contract | A |
 | C-164 | after a registration again, an older instance that asks first is not heard of a retired stream until the current one has reported | contract, with an older instance that holds no row of the site, as in C-144. That history prunes and registers again, so it may meet the number as well | A |
 | C-165 | the number: refused until exactly that number is given; both numbers; nothing changed by a refusal; 100 and not 1000 at a restored site; everything pruned at a site without the peer's `Site` row | contract, once it has the second number. The restored site has pulled from its peer before the backup. For the last clause the site has never pulled from its peer, which has pulled from it: it deregisters the peer, ages, prunes and registers it again. The peer's row keeps the acknowledgement meanwhile, so the wrong reading can be told | A |
@@ -278,10 +279,11 @@ Part B:
   what an older instance reported, when the row comes, needs it as well (row 162 (5)).
 - On the answer to the call of a load, a completion, an enabling or a start, the comparison of I-10 comes
   first, then the pruned-history check where one is made there, then the clock and the counter (row 165 (3)).
-- The last answer of a peer that is not registered is kept in the field above, and the alert of pruned
-  history is judged from it. Registering the peer moves it to the peer's row. The same field holds, beside that
-  answer and by incarnation, from where each older instance serves the stream it writes under, which the next
-  answer does not replace and the registration moves to `OlderInstancesServeFrom` (row 162 (5)).
+- The last answer of a peer that is not registered is kept in the field above, and the alert of pruned history
+  is judged from it, whether or not the site holds the peer's `Site` row (row 167). Registering the peer moves
+  it to the peer's row. The same field holds, beside that answer and by incarnation, from where each older
+  instance serves the stream it writes under, which the next answer does not replace and the registration
+  moves to `OlderInstancesServeFrom` (row 162 (5)).
 - The comparison of I-10 reads every stream of this site that a report names, at each place that compares
   (row 154): of the stream the site writes under, whichever instance reports it, one that the site knows as
   neither current nor older included; of a retired one, from the peer's current incarnation too. Such a stream,
