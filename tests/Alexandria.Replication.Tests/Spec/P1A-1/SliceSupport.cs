@@ -219,6 +219,15 @@ internal static class Subjects
     public const string OrderOfAnAdoptionHeld = "P1A-1/order-of-an-adoption-held";
 
     /// <summary>
+    /// Of decision 166, which has no case and is no part of decision 122: a delete record that is no part of its stream, and two
+    /// with one HLC, at the retention run (X-3).
+    /// </summary>
+    public const string ForgedDeleteRecords = "P1A-1/forged-delete-records";
+
+    /// <summary>As <see cref="ForgedDeleteRecords"/>, for what such a record does not keep from being purged.</summary>
+    public const string ForgedDeleteRecordsHeld = "P1A-1/forged-delete-records-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>

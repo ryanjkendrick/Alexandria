@@ -2092,6 +2092,23 @@ counter A applies a copy of its own delete with MaximalCounter, and no time pass
 ```
 After the start, B is cut off and a completion reports where the start has left the instance: a start gives no report.
 
+### Decision 166, which has no case and is no part of decision 122
+The subjects `P1A-1/forged-delete-records`, which is pending under a line of its own, and
+`P1A-1/forged-delete-records-held`. `copy` is `DeliverForged` of the delete with `OtherCoordinates`; `single`, with
+`MaximalCounter`, which makes the copy alone the latest.
+```
+setup   A creates and deletes a page, a document or a project with a page; the holder of the copy is A, or B, which gets it
+        after the original or before it. clock * Elapse(91 d); settle
+copy    Retention(holder) none, also once its log is pruned; Retention(other) purges, and the purge reaches the holder
+single  Retention(holder) none; Retention(other) purges
+alone   B gets the copy and not the original; A is put back to before the delete and edits the page: neither purges
+both    a copy at each: neither purges; an expunge does
+age     a site that has deregistered its peer, with a copy ten days after the original, the original ten days after
+        the copy, or a single ten days after the original: none at 91 and 99 days from the first, the purge at 101
+project the page has a copy, and its project is deleted: Retention(holder) purges the page and the project
+later   the page is restored and deleted again: Retention(holder) purges
+```
+
 ### What of part B the contract does not show
 
 - **Of decision 164 (2)**, that an enabling at a site that is not open isolated asks its peer nothing. The peer
@@ -2107,6 +2124,9 @@ After the start, B is cut off and a completion reports where the start has left 
 - **Of decision 165 (3)**, that nothing is compared where nobody answers: what is shown is that the clock or the counter alone
   then decides. The counter is exhausted at a load and a completion only: the two that have to adopt afresh, and the start,
   have the clock out.
+- **Of decision 166**, two records of one HLC that differ in the heads, or the watermarks, that they claim to have seen: every
+  forgery of a delete carries the original's. And a stream that grows to the coordinates of the copy, which the contract rules
+  out and the decision leaves open.
 - **Decision 162 (2)**, a refusal recorded, or another exchange answered, between the handshake of a pull and
   the batch that brings the row, and **(4)**, an older instance's answer to a completion's call that finds a mark
   standing where another instance has answered meanwhile. Each needs two calls under way in a given order. A
