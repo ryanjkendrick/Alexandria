@@ -1451,18 +1451,19 @@ acknowledgement kept is an older instance's, the last pull counts no more, whoev
 pull counts, too, only if it was answered under the rule version that the site runs now: from a
 start on a build of another one than its stored projections were computed under, later or earlier,
 the last pull counts no more. In both cases when it was and what it reported stay, since T-7, K-4
-and G-7 read them. And a completed pull counts only while the incarnation of the peer that answered
-it is the peer's current one as this site knows it: once this site learns that incarnation is
-retired, the peer is not current until its current incarnation has answered a pull. A site opened
-isolated or in maintenance takes part in no exchange and treats no peer as current, nor does one
-that has gone back (I-10). The rule version is the peer's latest report: the one in the pull this
-site last completed from it, or the one in the peer's own pull request if that came later. While a
-site has one peer, everything in its buffer came through that peer, and any buffered change but the
-set named above stops the purge. Each retention purge is written with an administrative audit event
-that names the entity purged, in the purge's transaction. A run of the retention job issues its
-purges in a fixed order: deleted pages, then deleted documents, then deleted projects, each kind in
-ascending order of identifier, and a project as X-4 says, its pages and documents before itself. The
-job looks again after each purge, so the order is over what is due then.
+and G-7 read them, but for a pull that the row shows an older instance to have answered, which goes
+whole (K-1). And a completed pull counts only while the incarnation of the peer that answered it is
+the peer's current one as this site knows it: once this site learns that incarnation is retired, the
+peer is not current until its current incarnation has answered a pull. A site opened isolated or in
+maintenance takes part in no exchange and treats no peer as current, nor does one that has gone back
+(I-10). The rule version is the peer's latest report: the one in the pull this site last completed
+from it, or the one in the peer's own pull request if that came later. While a site has one peer,
+everything in its buffer came through that peer, and any buffered change but the set named above
+stops the purge. Each retention purge is written with an administrative audit event that names the
+entity purged, in the purge's transaction. A run of the retention job issues its purges in a fixed
+order: deleted pages, then deleted documents, then deleted projects, each kind in ascending order of
+identifier, and a project as X-4 says, its pages and documents before itself. The job looks again
+after each purge, so the order is over what is due then.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one purge
 per page and document it holds, then the project, each applied in its own transaction. Pages are
