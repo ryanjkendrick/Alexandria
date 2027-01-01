@@ -343,11 +343,11 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
-    /// K-1, X-3: whether what <paramref name="by"/> reports is credited to <paramref name="peer"/>: it is the peer's current incarnation as this site knows it. A site that holds no row of the
-    /// peer's site knows none (decision 56) and turns nobody away; where it holds the row and none is current (I-5), an incarnation it holds as retired is not the current one.
+    /// K-1, X-3: whether what <paramref name="by"/> reports is credited to <paramref name="peer"/>: it is the peer's current incarnation as this site knows it. A site that holds the row of the
+    /// peer's site and knows none as current (I-5) credits nobody, neither one it holds as retired nor one it was not told of; one that holds no row of it (decision 56) turns nobody away.
     /// </summary>
     private bool IsCredited(SiteId peer, IncarnationId by) =>
-        Store.CurrentIncarnations.TryGetValue(peer, out var current) ? current.Incarnation == by : !Store.Retired.ContainsKey(by);
+        Store.CurrentIncarnations.TryGetValue(peer, out var current) ? current.Incarnation == by : !Rows().SiteRows.ContainsKey(peer);
 
     // ---- The handshake ----------------------------------------------------------------------------------------
 
