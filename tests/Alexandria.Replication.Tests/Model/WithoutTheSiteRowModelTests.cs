@@ -245,6 +245,9 @@ public sealed class WithoutTheSiteRowModelTests
         /// <summary>Another exchange, which B answers after it has pruned the whole of its stream.</summary>
         AnotherAnswer,
 
+        /// <summary>Another exchange that B answers before the first has asked for the row.</summary>
+        AnotherAnswerBeforeTheRequest,
+
         /// <summary>Another exchange, whose answer A refuses for its rule version.</summary>
         AnAnswerThatThisSiteRefuses,
     }
@@ -256,6 +259,7 @@ public sealed class WithoutTheSiteRowModelTests
     [InlineData(Since.Nothing)]
     [InlineData(Since.AnAnswerToACall)]
     [InlineData(Since.AnotherAnswer)]
+    [InlineData(Since.AnotherAnswerBeforeTheRequest)]
     [InlineData(Since.AnAnswerThatThisSiteRefuses)]
     public async Task K1_the_answer_that_brings_the_row_writes_nothing_of_its_own_where_another_exchange_was_answered_since(Since since)
     {
@@ -307,6 +311,11 @@ public sealed class WithoutTheSiteRowModelTests
             },
         };
         Assert.Equal(ExchangeResult.Completed, (await host.OpenPull(link)).Result);
+        if (since == Since.AnotherAnswerBeforeTheRequest)
+        {
+            (await w.Handshake(a, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+
         opened = true;
 
         Assert.Equal(ExchangeResult.Completed, (await host.PullChanges(link, new StreamFetch(row.Coordinates.Stream, row.Coordinates.Sequence))).Result);
