@@ -5763,6 +5763,16 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             .. NinetyOneDaysOn(7),
             new RunJobStep(9, "A", SiteJob.Retention),
         ])),
+        // One such record alone: with its counter at the largest value the copy is later than the delete it was made from, and is the page's latest. It claims the stream of B, which is current with A and
+        // has acknowledged all of its own stream that A holds (K-1): "nothing that a peer acknowledges of the stream, or has written in it where the stream is its own (K-1), shows that the peer has seen
+        // that record".
+        ("x3-a-forged-delete-alone-the-latest-in-the-stream-of-the-peer", new History(12247UL, false,
+        [
+            .. PageDeletedAtB,
+            new ForgeStep(6, "A", "c4.0", "MaximalCounter"),
+            .. NinetyOneDaysOn(7),
+            new RunJobStep(9, "A", SiteJob.Retention),
+        ])),
         // "The purge can still come from a site that does not hold the record": A's retention purges the page (9), and B, which holds the copy, purges it on A's word (10).
         ("x3-the-purge-comes-from-the-site-without-the-second-copy", new History(12238UL, false,
         [
@@ -8057,6 +8067,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             {
                 Parting = PurgedBesideASecondCopy("siteA", "siteA/#1", 11),
             },
+        },
+        ["x3-a-forged-delete-alone-the-latest-in-the-stream-of-the-peer"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.InPurgeSet("A", "g2")), "current B; job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 not purged")],
         },
         ["x3-the-purge-comes-from-the-site-without-the-second-copy"] = new(11, 0)
         {
