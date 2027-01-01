@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
 using ChunkContent = Alexandria.Core.Storage.ChunkContent;
@@ -309,6 +310,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         if (exchange is not null)
         {
             _exchanges[responder.Peer] = exchange;
+            _exchangesOfLinks.AddOrUpdate(responder, exchange);
         }
 
         return judging.Started ? handshake with { FromBuffer = new ValueList<DeliveredChange>([.. handshake.FromBuffer, .. await GoOnJudging(judging, exchange)]) } : handshake;
@@ -340,6 +342,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// <summary>I-10, K-1: the last handshake that each instance of the peer answered: each request of that exchange is judged by it before it is made, and so is what the exchange brings.</summary>
     private readonly Dictionary<SiteRef, SiteLogic.ExchangeAnswer> _exchanges = [];
 
+    /// <summary>K-1: of two pulls under way from one instance each goes on by its own handshake, which its link tells; one whose requests come over another link goes by the last above.</summary>
+    private readonly ConditionalWeakTable<IPeerChannel, SiteLogic.ExchangeAnswer> _exchangesOfLinks = [];
+
     public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
     {
         if (Observe(l => l.TakesPartInNoExchange))
@@ -348,7 +353,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
-        var exchange = _exchanges.GetValueOrDefault(responder.Peer);
+        var exchange = _exchangesOfLinks.TryGetValue(responder, out var own) ? own : _exchanges.GetValueOrDefault(responder.Peer);
         if (exchange is { } opened && Observe(l => l.TakesNothingFrom(PeerSite(responder.Peer), opened.By, fetch.Stream)))
         {
             // I-10 (decision 98): the handshake selected the stream, and this site has learnt since, in this pull or beside it, that the responder is an older instance of

@@ -754,6 +754,12 @@ internal sealed class ReferenceStore
     /// <summary>K-4, K-1: how many refusals as deregistered, and how many as not registered, were recorded here: an answer judged later than it came undoes none that came after it.</summary>
     public (long Deregistered, long NotRegistered) Refusals { get; set; }
 
+    /// <summary>
+    /// K-1 (decision 162): how many exchanges were answered here, by any instance of any peer, one whose answer this site refused for its rule version among them. The answer to a call, and a
+    /// refusal by the peer, are none.
+    /// </summary>
+    public long ExchangesAnswered { get; set; }
+
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
     public bool IsolatedRestore { get; set; }
 
@@ -884,6 +890,7 @@ internal sealed class ReferenceStore
         KeptReports = [.. KeptReports],
         Unregistered = Unregistered.ToDictionary(p => p.Key, p => p.Value.Copy()),
         Refusals = Refusals,
+        ExchangesAnswered = ExchangesAnswered,
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditDetails = new(AuditDetails),
         MessagesWritten = new(MessagesWritten),
@@ -992,6 +999,7 @@ internal sealed class ReferenceStore
         KeptReports = other.KeptReports;
         Unregistered = other.Unregistered;
         Refusals = other.Refusals;
+        ExchangesAnswered = other.ExchangesAnswered;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditDetails = other.AuditDetails;
         MessagesWritten = other.MessagesWritten;

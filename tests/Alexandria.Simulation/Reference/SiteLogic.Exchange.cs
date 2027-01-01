@@ -321,8 +321,8 @@ internal sealed partial class SiteLogic
         }
     }
 
-    /// <summary>The answer to the handshake of an exchange: who gave it, when it came, and how many refusals this site had recorded by then.</summary>
-    public sealed record ExchangeAnswer(SiteId Peer, IncarnationId? By, JsonObject Content, DateTimeOffset At, RunningTime Run, (long Deregistered, long NotRegistered) Refusals);
+    /// <summary>The answer to the handshake of an exchange: who gave it, when it came, and how many refusals and how many answers this site had recorded by then, this one among them.</summary>
+    public sealed record ExchangeAnswer(SiteId Peer, IncarnationId? By, JsonObject Content, DateTimeOffset At, RunningTime Run, (long Deregistered, long NotRegistered) Refusals, long ExchangesAnswered);
 
     /// <summary>The exchange that the transaction in hand belongs to, if it belongs to one (K-1).</summary>
     public ExchangeAnswer? OfExchange { get; set; }
@@ -348,7 +348,10 @@ internal sealed partial class SiteLogic
         if (Store.DeregisteredByPeer && Store.Refusals.Deregistered == exchange.Refusals.Deregistered)
         {
             Store.DeregisteredByPeer = false;
-            if (RegisterThePeerPointedAt(exchange.Peer))
+
+            // K-1 (decision 162): "Where another exchange has been answered since, whoever answered it, the transaction writes nothing of its own answer: not its pull, its heads or its rule
+            // versions. Where it registers the peer it then moves the answer that was kept", which the registration does, "and the peer is not current until the next exchange".
+            if (RegisterThePeerPointedAt(exchange.Peer) && Store.ExchangesAnswered == exchange.ExchangesAnswered)
             {
                 RecordAnswer(Store.Peers[exchange.Peer], exchange);
             }
@@ -801,6 +804,7 @@ internal sealed partial class SiteLogic
 
         Store.Peers.TryGetValue(peerSite, out var peer);
         Store.LastAnswerDeregistered = false; // decision 58 (n134): any other answer ends the alert of the refusal as deregistered.
+        Store.ExchangesAnswered++; // K-1 (decision 162): also where this site refuses the answer for its rule version: the peer has spoken later.
         if (RulesRefused(ReadRules(answer["Rules"]!)))
         {
             if (peer is not null)
@@ -830,7 +834,7 @@ internal sealed partial class SiteLogic
         // K-1 (decision 122): "Nor does it take the answer for one of the peer's current incarnation: until it holds that row, no answer lifts the fence of a refusal as deregistered; none ends
         // the alert of a refusal as not registered ...; and none lowers a mark". The transaction that applies the row judges the answer of its own exchange (JudgeTheAnswerOf).
         var ofTheCurrent = IsCurrentOnceMerged(peerSite, answeredBy, []);
-        var exchange = OfExchange = new ExchangeAnswer(peerSite, answeredBy, answer, Now, RunTime, Store.Refusals);
+        var exchange = OfExchange = new ExchangeAnswer(peerSite, answeredBy, answer, Now, RunTime, Store.Refusals, Store.ExchangesAnswered);
         if (ofTheCurrent)
         {
             // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not one, since it
