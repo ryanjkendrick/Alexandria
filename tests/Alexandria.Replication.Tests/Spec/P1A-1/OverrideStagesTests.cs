@@ -56,6 +56,9 @@ public sealed class OverrideStagesTests
         Assert.All(deferred.All, c => held.AssertBufferHolds(c, BufferReason.ClockSkew));
         await AssertOneEventAboveAll(w, deferred);
         (await w.Report(w.B)).AssertAlertActive(AlertKind.SkewAccepted);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed); // T-4: a site that is asked judges nothing.
+        held = await w.Replication(w.B);
+        Assert.All(deferred.All, c => held.AssertBufferHolds(c, BufferReason.ClockSkew));
 
         // The next exchange, and in it the purge in a transaction of its own.
         var next = await w.Act(new Interrupted<DeliveryReport>(

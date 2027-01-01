@@ -19,6 +19,8 @@ public sealed class NotImplementedSimulation : ISimulation, ISimulationObserver
 
     public EntityRef Administrator => throw Missing();
 
+    public EntityRef AdministratorOf(SiteRef site) => throw Missing();
+
     public EntityRef Jobs => throw Missing();
 
     public ISimulationObserver Observe => throw Missing();

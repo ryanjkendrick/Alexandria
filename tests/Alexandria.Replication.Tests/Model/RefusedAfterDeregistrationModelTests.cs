@@ -7,12 +7,13 @@ using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+using static Alexandria.Replication.Tests.Spec.P1A_1.RefusedCompletionTests;
 
 namespace Alexandria.Replication.Tests.Model;
 
 // K-4, K-2 (decision 153): a refusal that is recorded after the site has itself deregistered the peer, and not registered it again, records nothing. The answers are held back on the model's own
-// host. Here B is the site and A the peer: A refuses B as deregistered once it has deregistered it, and as not registered in the world in which the first site registers nobody. These tests run on the
-// model alone, whichever implementation the run selects.
+// host. Here B is the site and A the peer: A refuses B as deregistered once it has deregistered it, as not registered in the world in which the first site registers nobody, and for the rule version once
+// it runs a build whose minimum is above B's (decision 161). These tests run on the model alone, whichever implementation the run selects.
 public sealed class RefusedAfterDeregistrationModelTests
 {
     /// <summary>The request that A refuses.</summary>
@@ -28,6 +29,7 @@ public sealed class RefusedAfterDeregistrationModelTests
     [InlineData(ExchangeResult.RefusedDeregistered, Refused.Handshake)]
     [InlineData(ExchangeResult.RefusedDeregistered, Refused.RequestForChanges)]
     [InlineData(ExchangeResult.NotRegistered, Refused.Handshake)]
+    [InlineData(ExchangeResult.RefusedRuleVersion, Refused.Handshake)]
     public async Task K4_a_pull_refused_after_the_site_deregistered_the_peer_records_nothing_but_the_counter(ExchangeResult refusal, Refused request)
     {
         var (w, hosts) = await World(refusal);
@@ -115,6 +117,52 @@ public sealed class RefusedAfterDeregistrationModelTests
         await AssertHeard(w, b2, refusal);
     }
 
+    /// <summary>What another enabling has made of the site by the time the refusal of the first arrives.</summary>
+    public enum Beside
+    {
+        Replays,
+        IsOpen,
+
+        /// <summary>It is open, and has deregistered the peer since.</summary>
+        IsOpenWithoutThePeer,
+    }
+
+    // "A refusal as deregistered is recorded whichever instance of the peer gives it, at an enabling as at any other call or exchange, also where another enabling has meanwhile taken the site out of
+    // open isolated." But for a peer that the site has deregistered by then. An instance that has gone back is the other exception, which OlderInstanceGivesNoMarkModelTests holds.
+    [RuleTheory("K-4", "I-6")]
+    [InlineData(Beside.Replays, true)]
+    [InlineData(Beside.IsOpen, true)]
+    [InlineData(Beside.IsOpenWithoutThePeer, false)]
+    public async Task K4_an_enabling_records_its_refusal_though_another_has_taken_the_site_out_of_open_isolated(Beside beside, bool isRecorded)
+    {
+        var (w, hosts) = await World(ExchangeResult.RefusedDeregistered);
+        await using var _ = w;
+        var b2 = await Isolated(w);
+        await Refuse(w, ExchangeResult.RefusedDeregistered);
+        await w.Heal(b2, w.A);
+        var stored = TimeSpan.Zero;
+        var link = Link(w, hosts, await SiteOfB(w), async () =>
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+            var enabled = await w.Act(new EnableReplication(b2) { StopBeforeReplay = beside == Beside.Replays });
+            AssertSetup(enabled.Step == (beside == Beside.Replays ? RestoreStep.Adopted : RestoreStep.Open), $"the other enabling to go through ({enabled.Step})");
+            if (beside == Beside.IsOpenWithoutThePeer)
+            {
+                await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
+            }
+
+            stored = await StoppedRestoreTests.Stored(w, b2);
+            await w.Elapse(TimeSpan.FromMinutes(10));
+        });
+
+        var refused = await hosts.HostOf(b2).EnableReplication(new EnableReplication(b2), link);
+
+        Assert.Equal(RefusalKind.Invalid, refused.Refusal?.Kind);
+        Assert.Equal(beside == Beside.Replays ? SiteMode.Maintenance : SiteMode.Open, (await w.Replication(b2)).Mode);
+        Assert.Equal((isRecorded, isRecorded), await HeldOfTheLastAnswer(w, b2, w.A));
+        Assert.Equal(isRecorded ? TimeSpan.FromMinutes(10) : TimeSpan.Zero, await StoppedRestoreTests.Stored(w, b2) - stored); // K-2: the counter is stored with what is recorded, and only then.
+    }
+
     // "An alert of a refusal as not registered that stands when the site deregisters the peer ends with it", and is not there again when it registers it.
     [RuleFact("K-4")]
     public async Task K4_the_alert_of_a_refusal_as_not_registered_ends_when_the_site_deregisters_the_peer()
@@ -147,6 +195,10 @@ public sealed class RefusedAfterDeregistrationModelTests
         {
             await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
         }
+        else if (refusal == ExchangeResult.RefusedRuleVersion)
+        {
+            await w.SetBuild(w.A, Builds.Rules(2, 2));
+        }
     }
 
     /// <summary>B restored while A is out of reach, and open isolated: its load has asked nobody, and A stays out of its reach but for the link of a test.</summary>
@@ -170,8 +222,8 @@ public sealed class RefusedAfterDeregistrationModelTests
     {
         var hosts = new JudgingInPartsModelTests.WatchedHosts();
         var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider()).CreateAsync(
-            WorldSpec.TwoSites with { RegisterPeers = refusal == ExchangeResult.RefusedDeregistered }, TestContext.Current.CancellationToken));
-        if (refusal == ExchangeResult.RefusedDeregistered)
+            WorldSpec.TwoSites with { RegisterPeers = refusal != ExchangeResult.NotRegistered }, TestContext.Current.CancellationToken));
+        if (refusal != ExchangeResult.NotRegistered)
         {
             await w.Settle();
         }

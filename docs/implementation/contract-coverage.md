@@ -5,8 +5,10 @@ Every case of the [case table](../architecture/convergence-rules.md#cases) whose
 how it is set up, the action, and the observations that assert what its rules require. Where a
 case also lists a later phase, the last line says what is left to it. The semantics the calls rely
 on (instances, links, delivery, admission and judgement, clocks, refusals, restore steps) are in
-`tests/Alexandria.Simulation/Semantics.cs`. After them come the twelve phase 1A cases of decision
-122, part A, for which the contract gained two additions; no other case of a later phase is here.
+`tests/Alexandria.Simulation/Semantics.cs`. After them come the phase 1A cases of decision 122: the
+twelve of part A, for which the contract gained two additions, and the eight of part B, for which it
+gained a world whose second site is initialised by itself and one kind of alert. No other case of a
+later phase is here.
 
 This file follows the rules as amended after the three reviews of this package (the rulings of
 [the review record](reviews/P0-4.md), D1 to D7 and the third pass among them), and after the first
@@ -29,8 +31,8 @@ PublishGeneration(A, r, v1, v2, cfg, chunks)   new PublishGeneration(A, admin, r
                             v2, cfg, chunks): the root is the source's page or document (N-H1)
 PublishEmbeddings(A, g, s) new PublishEmbeddings(A, admin, source of g, its root, g, s)
 pull B<-A [sel]           Pull(B, A, sel); sel is Everything unless given
-hs B<-A                   Pull(B, A, HandshakeOnly): still an exchange, so it judges the buffer
-                            again (T-4) and may corroborate either side's time (T-5)
+hs B<-A                   Pull(B, A, HandshakeOnly): still an exchange in which B pulls, so B's
+                            buffer is judged again, and not A's (T-4, decision 164); it may corroborate either side's time (T-5)
 settle; cut A|B; heal A|B Settle; SetLink.Partition; SetLink.Heal
 clock A <step>            ChangeClock(A, step); "clock *" moves every instance
 skew A +d                 clock A Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true)
@@ -988,6 +990,27 @@ assert  RefusedRuleVersion; Rep(B) PeerBelowMinimumRuleVersion
 Machinery only: one implementation of P-5 cannot compute deleted at one site and
 delete-conflicted at the other. Later (3): the real handshake.
 
+The moment that decision 163 adds, a start on another rule version, and a load onto one:
+```
+setup   w = TwoSites; SetBuild(A, Rules(v, 1)), SetBuild(B, Rules(u, 1)), (v, u) = (1, 2) and (2, 1)
+        p deleted at A, aged past 91 d, acknowledged; settle: A counts B's pull, B's version u heard last
+start   SetBuild(A, Rules(u, 1)): PeerOf(B) the same but not IsCurrent; job A Retention: no purge; the same after
+        pull B<-A, and after B writes and hs A<-B; pull A<-B; job A Retention: p purged; fresh-ok
+back    bk = TakeBackup(A) before the start; PutBack(bk): as at a start
+same    both at version 2; SetBuild(A, Rules(2, 2) and a type unknown): PeerOf(B) the same; p purged
+refused A at Rules(2, 2); B#2 and B#3 from one backup, B#2 unheard by A; B#3 at 2 answers A; pull B#2<-A at 1 ->
+        RefusedRuleVersion, version 1 heard last; SetBuild(A, Rules(1, 1)): as at a start; pull A<-B#3 at 2: no
+        purge; B#3 at 1; pull A<-B#3: p purged
+load    A and B at v; bk = TakeBackup(A), or a seed from B; both at u; A#2 loaded; pulls both ways; B at v; pull
+        B<-A#2; SetBuild(A#2, v): as at a start
+        refused, with A at Rules(2, 2) as Restore(bk), bk taken under version 1
+no row  the skewed world of C-160: pull A<-B, the row waits; SetBuild(A, Rules(u, 1)): PeerOf(B) the same; AcceptSkew(A, B)
+        applies the row: not IsCurrent; hs A<-B: IsCurrent
+```
+These stand under subjects, `P1A-1/pull-under-another-rule-version` and `P1A-1/loaded-under-another-rule-version`,
+with what holds today under `P1A-1/rule-version-of-a-pull-held`, until both sides have the moment; a pending line
+for C-075 would skip what the case holds already. Then the first two become tests of C-075.
+
 ### C-076 A set before its space row; a set for a space not served (D-4)
 ```
 before  w = TwoSites; p, r (origin A); g; settle; bk = TakeBackup(A);
@@ -1818,6 +1841,261 @@ What the contract does not show of these cases: the words of the refusal (that t
 be seeded, and whether this site was put back); that a log start is written in one transaction with the
 pruning; and a log start that names no change, which no seed written under these rules gives.
 
+## Cases of decision 122, part B
+
+The cases of phase 1A at a site that does not hold the `Site` row of its peer, and those of the rows
+146 to 157 of the decisions log that came to the same package.
+
+### Who acts at the second site of a world whose sites are initialised apart
+
+C-160 and the first half of C-162 want two sites of which neither was seeded from the other, and
+neither has registered the other. The contract said of a world that it has one administrator, created
+at the first site before the second was seeded from it, and one principal that background jobs act as.
+In such a world that principal does not exist at the second site.
+
+**The second site is acted on by its own bootstrap administrator, and its jobs run as its own jobs
+principal.** Nothing new is ruled for it: a first start creates both, in one transaction with the
+site's row (I-1, decision 30; "a first-run wizard creates the bootstrap local administrator" in the
+identity document), and `ISiteHost.Initialise` already answers with both. Each site of this world has
+had a first start, so each has its own. What follows for a test:
+
+- It names the actor by the site it writes at. The administrator of one site is unknown at the other
+  until the two have exchanged, and a write as an unknown principal is no subject of these cases.
+- An instance restored from a backup of a site has that site's administrator, which the backup holds.
+  One that is seeded from the other site has what the other held, and its own former administrator
+  only if the other had received it.
+- `RunJob` names no actor, so nothing is said of one: each site's job acts as its own principal.
+
+In the entries "the row" is the replicated `Site` row of the peer's site, and "registered" is said of the
+site's own row of its peer: two rows, and a case may lack either. `B#2 beside` is Restore(TakeBackup(B))
+{Rejoin, ReplaceInstance = false} with pull B#2<-A, so that B#2 is B's current instance, B runs on as the
+older one, and A has kept B#2's report and holds no row. `prune B` is `clock * Elapse(91 d); job B
+ChangeLogPruning`, and leaves the head of the stream alone. The names of what a pull may bring are those
+of the notation.
+
+### C-159 A fence at a site without the row (K-1, K-4, I-5)
+```
+setup   w = TwoSites; B#2 beside; ConfigurePeer(B#2, A, Deregister); pull A<-B#2 -> RefusedDeregistered
+older   [hs A<-B;] pull A<-B brings the row; pull A<-B: fenced throughout, DeregisteredByPeer ended by
+        the first answer
+current B#2 registers A; [hs A<-B#2: fenced;] pull A<-B#2 brings the row: A writes again
+then    older brings the row; B#2 registers A; hs A<-B#2: A writes again
+none    w = TwoSites { RegisterPeers = false }; bk = TakeBackup(A); B deregisters A; A#2 = Restore(bk)
+        {Rejoin, OpenDegradedIfUnreachable}: fenced; B registers A; hs A#2<-B: fenced, nobody registered
+        pull A#2<-B brings the row: A#2 writes, has B registered with an event, LastSuccessAt not null
+brought RegisterPeers = false; B#2 beside; hs A<-B#2, its report kept; bk; B#2 deregisters A; A#2 = Restore(bk), its call refused
+        by B#2: OpenDegraded, fenced; [hs A#2<-B;] pull A#2<-B brings the row, x2: fenced, nobody registered
+        B#2 registers A; hs A#2<-B#2: A#2 writes, has B registered
+```
+
+### C-160 A refusal as not registered at a site without the row (K-1, K-4, I-5, T-6)
+```
+setup   w = TwoSites { SecondSiteInitialised }; A registers B; bk = TakeBackup(B); B registers A
+        cut A|B; B#2 = Restore(bk){Rejoin, ReplaceInstance = false, OpenDegradedIfUnreachable}
+        clock B#2 JumpWallClock(1 h) -> R(B#2).ReadOnly ClockJumped; heal; pull B#2<-A registers nobody
+        pull A<-B#2 -> NotRegistered, Rep(A) PeerNotRegistered
+older   [hs A<-B;] pull A<-B brings the row; pull A<-B: active throughout
+current clock B#2 JumpWallClock(-1 h); B#2 registers A; [hs A<-B#2: active;] pull A<-B#2: ended
+skew    the world has B's clock 5 min ahead: the row waits at A; AcceptSkew(A, B) applies it: active
+        hs A<-B -> active; or hs A<-B#2, which has registered A -> ended
+```
+The two exceptions of K-1 at a site without the row, an answer that shows that the site has gone back and
+one that the site refuses for the rule version (decision 161, 5), both want a test through the contract and
+have one, with a refusal by the peer for the rule version, which K-4 names. It is a subject and no case,
+`P1A-1/ended-without-the-row-held`: it passes today, and a pending line for C-160 would keep it from running.
+The same subject holds decision 162 (1): a refusal as deregistered, in an exchange, and at the call of an
+enabling after an isolated restore, ends the alert too.
+
+### C-161 A restore without the row that has kept a report (I-7, K-1, I-5, I-10)
+```
+setup   w = TwoSites; B#2 beside; bk = TakeBackup(A); x = CreateProject(A); pull B#2<-A
+        A#2 = Restore(bk){Rejoin, stop}, answered by B#2: HighWaterMark of A's stream == x
+older   [hs A#2<-B;] pull A#2<-B brings the row; pull A#2<-B: the mark the same; CompleteRestore Replaying
+        pull A#2<-B#2; CompleteRestore Open, x held
+less    B#2 put back to before x; the row brought by B, by B#2, or by B#2 after a handshake: the mark the
+        same; pull A#2<-B#2: the mark is what A#2 holds; CompleteRestore Open, no GoneBack
+pruned  B deregisters A; prune B; B registers A with the number, for a completion after the load, whose call B
+        refuses and which so has no mark. B#2 serves the stream still
+        B answers the load, a completion or a pull, which does not bring the row: not PrunedHistory, a mark there
+        CompleteRestore Replaying; with OpenDegradedIfUnreachable OpenDegraded
+last    as pruned, with the acknowledgement: hs A#2<-B#2; CompleteRestore Replaying; hs A#2<-B;
+        CompleteRestore OpenDegraded
+brings  the older instance is a seed of B, B#2, which received the stream with the row three months after
+        its adoption: prune takes its own first changes and leaves the row's. B#3 beside is the current
+        one. pull A#2<-B#2 brings the row: not PrunedHistory, the mark the same; completions as in pruned
+newer   [hs A<-B, so that B is heard last;] bk; B#2 deregisters A; prune B#2; B#2 registers A with the number. B serves the
+        streams still. B#2 answers the load, a completion or a pull: PrunedHistory naming B, Maintenance, no row
+```
+Of decision 148 (1), what an older instance of the peer has pruned, and what the current one has, is asked at a load, at a
+completion and at a pull, where the site has kept reports of both and holds no row; and, for the older one, also where the pull
+brings the row. C-135 has the site that knows one instance alone. Not asked here: an enabling, at a site without the row, that
+either instance answers.
+
+### C-162 A peer that has pruned the creation of its own row (K-1, K-4, I-7)
+```
+apart   w = TwoSites { SecondSiteInitialised }; A registers B; pull A<-B -> NotRegistered
+        prune B; B registers A; pull A<-B x2 brings nothing: PrunedHistory naming B, PeerNotRegistered
+seeded  w = TwoSites, or { RegisterPeers = false }; B deregisters A; pull A<-B -> RefusedDeregistered
+        prune B; B registers A with the number; pull A<-B x2: PrunedHistory naming B, fenced
+both    seed A from B: no alert, A writes
+```
+
+### C-197 A site put back whose peer does not know its incarnation (I-10, I-7)
+```
+setup   w = TwoSites; B deregisters A; prune B; B#2 = Restore(TakeBackup(B)){Rejoin}; B#2 registers A with
+        the number; pull A<-B#2: A holds B#2's stream and no row, PrunedHistory
+        bk = TakeBackup(B#2); x = CreateProject(B#2); pull A<-B#2
+back    PutBack(bk); y = CreateProject(B#2), or nothing; either asks: B#2 stops, GoneBack naming A
+restore PutBack(bk); y; Restore(TakeBackup(B#2)){Rejoin} -> GoneBack, no incarnation
+lacks   the same where A received x2 after x; or Restore(bk) with nothing put back -> Open; then and after
+        either asks: OwnChangesLacked (A, the stream, x2 or x), nothing held there
+        seed A from B#3; settle: no alert; fresh-ok
+later   PutBack(bk); y; cut A|B#2; Restore(TakeBackup(B#2)) reaches nobody: {Rejoin, stop}; isolated; or {Rejoin} on a machine 5 min
+        ahead that nothing corroborates, which adopts nothing. heal; CompleteRestore; EnableReplication; or the clock
+        put right, stop and start: GoneBack
+two     lacks; bk3 = TakeBackup(B#3); z = CreateProject(B#3); pull A<-B#3; B#4 = Restore(bk3){Rejoin} -> Open: two OwnChangesLacked, at
+        x and at z; B#4 deregisters A: none; registers it: none; either asks: both
+seed    B#2 = Restore(TakeBackup(B)){Rejoin}; x = CreateProject(B#2); pull A<-B#2 Through(x), no row; s = ExportSeed(A)
+        x2 = CreateProject(B#2); pull A<-B#2 Through(x2); B#3 = Seed(s){stop}: the mark of the stream is what B#3 holds
+        pull B#3<-A; CompleteRestore Open; OwnChangesLacked at the first that B#3 does not hold
+```
+The seed's mark (decision 154, 2) stands under a subject, `P1A-1/reported-without-its-incarnation-held`: it passes today, and no
+case says it. The alert of that seed is C-197's.
+
+### C-198 An older instance that holds what the current one contradicts (I-10, I-7)
+```
+setup   w = TwoSites; bkA = TakeBackup(A); pull A<-B x2; pull B<-A; prune B, which takes the whole stream
+        B#2 = Restore(TakeBackup(B)){Rejoin}; cut A|B#2
+        A#2 = Restore(bkA){Rejoin, ReplaceInstance = false, OpenDegradedIfUnreachable} -> OpenDegraded
+        bk = TakeBackup(B#2), before A#2 has reported to B#2 or after; x = CreateProject(B#2), A#2 alone
+        receives it; PutBack(bk); y = CreateProject(B#2), A alone receives it
+act     B#3 = Restore(bk){Rejoin}, answered by A#2 -> Open
+assert  after exchanges with A, A#2, A, A#2, either asks: B#3 Open, y not held, OwnChangesLacked at x
+        CreateProject(B#3) reaches A#2
+```
+
+### C-199 The mark of a site's own retired stream (I-7, I-10)
+```
+setup   w = TwoSites; bkA = TakeBackup(A); B#2 = Restore(TakeBackup(B)){Rejoin}; bk = TakeBackup(B#2)
+        x = CreateProject(B#2); pull A<-B#2; B#3 = Restore(bk){Rejoin, stop}: the mark of the stream == x
+act     PutBack(bkA); hs, or pull, B#3<-A
+assert  the mark is what B#3 holds; CompleteRestore Open; no GoneBack; settle; fresh-ok
+named   the same with bkA taken after pull A<-B#2 Through(x), so that A, put back, reports the stream
+        without knowing its incarnation: the mark falls too; OwnChangesLacked at x until A has the row,
+        and x is then pulled
+```
+
+### C-200 A restore left with no peer (K-4, I-7, D-10)
+```
+setup   w = TwoSites; settle; p = CreateProject(A); A#2 = Restore(TakeBackup(A)){Rejoin}
+        q = CreatePage(A#2, p); pull B<-A#2 Through(q): q waits for p; B deregisters A
+        B#2 from TakeBackup(B): Restore{Rejoin}; or {Rejoin, stop} and CompleteRestore; or isolated and
+        EnableReplication
+assert  Open, not degraded; q in the buffer; LostHistory at once, with q and p; A#2 knows no B#2
+        B#2 registers A; pull B#2<-A#2: p and q Applied, buffer empty, no alert; fresh-ok
+other   a label an hour ahead, or Unknown(Label Create) at B: Open, ClockSkewDeferred or BufferedUnknown, no
+        LostHistory; an hour passes, or SetBuild(Current): it waits on; registered: it waits on; hs: Applied
+purge   r2 waits for r1, whose purge waits as unknown: no LostHistory; after 25 h WaitingForUnknownPurge
+        a purge forged with an ExtraDependency, and what waits for its entity: LostHistory names both
+```
+Decision 157 elsewhere than at a restore with no peer, which no case says, subject `P1A-1/waiting-purge-held`:
+```
+runs on the same buffer at B, open: nothing after 23 h; after 25 h LostHistory names both, no WaitingForUnknownPurge
+seed    the seed of C-145, with the page's purge forged with an ExtraDependency: CompleteRestore Open, LostHistory names what waits
+        for the page at once; after 25 h the purge too; no WaitingForUnknownPurge
+```
+
+### Decision 162 (3) and (5), which have no case
+
+The alert for what a site lacks, where the site stops as gone back (I-10), subject `P1A-1/lacked-at-a-stop`:
+```
+setup   C-197, lacks: B#3 = Restore(bk){Rejoin} -> Open, OwnChangesLacked at x
+open    bk3 = TakeBackup(B#3); z = CreateProject(B#3); pull A<-B#3; PutBack(bk3); z' = CreateProject(B#3), or
+        nothing; either asks: GoneBack, and OwnChangesLacked at x as before
+before  bk3; z' = CreateProject(B#3); bk4 = TakeBackup(B#3); PutBack(bk3); z = CreateProject(B#3) at the same sequence
+        B#4 from bk4: A holds z, Restore{Rejoin}; or Restore{Rejoin, StopBeforeReplay}, or isolated and
+        EnableReplication{StopBeforeReplay}, then A receives z, pull B#4<-A: GoneBack, no OwnChangesLacked
+```
+What goes and what stays of a report kept from an older instance (K-1, X-3), subjects
+`P1A-1/kept-of-an-older-instance` and, for what holds today, `P1A-1/kept-of-an-older-instance-held`:
+```
+skew    the skewed world of C-160, each registers the other; B#2 beside, unheard by A, at version 2; pull A<-B#2
+        then pull B#1<-A, or before it; or pull B#2<-A; or neither; AcceptSkew(A, B) applies the row
+        LastSuccessAt, ReportedHeads, ReportedRules the same; AcknowledgedWatermarks stay if B#2's; IsCurrent is
+        false where B#1 had asked, true otherwise
+refused A at Rules(2, 2): pull B#1<-A at 1 -> RefusedRuleVersion; AcceptSkew: version 1 and
+        PeerBelowMinimumRuleVersion stay; hs A<-B#2 ends it
+older   w = TwoSites; B#2 beside, unheard; B#1 at version 2; pull B#2<-A; pull B#1<-A; hs A<-B#1
+        pull A<-B#1 Through(the row's change): LastSuccessAt null, no heads, nothing acknowledged, version 2 stays;
+        Deregister reports 0 not received
+serves  the older instance is a seed of B, as in C-161, brings, and has pruned the start of its own stream; A has
+        B registered, or not. hs A<-B#3; pull A<-B#2 brings the row: PrunedHistory naming B; after hs A<-B#3, and
+        after the registration, the same; pull A<-B#3: ended
+other   B#3, restored from that seed, has pruned the start of the seed's stream; B#4 is current. pull A<-B#3
+        brings the row: no PrunedHistory; pull A<-B#4 brings what was pruned
+```
+A refusal by the peer stays when the row arrives: C-159 and C-160, older, hold that.
+
+### Decision 164, which has no case
+The subjects `P1A-1/judged-at-the-sites-own-pull-held` and `P1A-1/enabling-elsewhere-held`.
+```
+waits   B's label waits at A: an hour ahead, and then clock * Elapse(1 h); or Unknown(Label Create) at A, and then
+        SetBuild(A, current)
+asked   hs B<-A; pull B<-A: the same entry in A's buffer, its alert and A's cursor stand; hs A<-B: Applied
+refused hs, and pull, A<-B refused: A deregistered at B; A not registered by B#2, restored from before B registered
+        it; B at Rules(2, 2); A at Rules(2, 2): the same entry, alert and cursor; A is registered again, the builds
+        are current: still the same; hs A<-B: Applied
+row     the skewed world of C-160: pull A<-B, the row waits; clock * Elapse(1 h); hs B<-A; pull B<-A: the same entry, no row,
+        no incarnation of B known; hs A<-B: Applied. A has B registered from the start, or it would refuse B's request (K-4)
+cases   C-177, C-179, C-184, C-200: "the next exchange", and the first after the registration, are the site's own
+        pull. In one test of each the peer pulls before it, and what waits waits on
+enable  A is open, open degraded, replaying, or stopped at pruned history at its load or after it adopted; B
+        deregisters A; clock * Elapse(1 h); EnableReplication(A) -> Invalid, or PrunedHistory where it has stopped;
+        no PeerCall, no fence, no alert, nothing changed, the stored counter an hour behind
+        A, open, has gone back and nobody has told it: EnableReplication(A) -> Invalid; A goes on writing; hs: GoneBack
+```
+
+### What of part B the contract does not show
+
+- **Of decision 164 (2)**, that an enabling at a site that is not open isolated asks its peer nothing. The peer
+  records nothing of an incarnation call, and `PeerCall` is null where the host does not say, so a call whose
+  answer is dropped looks like no call. Shown instead: nothing is recorded or stored of an answer that an enabling
+  would act on. The model counts the calls on its own host.
+- **Decision 162 (2)**, a refusal recorded, or another exchange answered, between the handshake of a pull and
+  the batch that brings the row, and **(4)**, an older instance's answer to a completion's call that finds a mark
+  standing where another instance has answered meanwhile. Each needs two calls under way in a given order. A
+  `Race` has two actions and no order, and `Interrupted` puts a stop, a failure or a clock step between two
+  transactions, and no action. Each side holds them by tests on its own host.
+- **K-4's sentence on an enabling refused as deregistered** after another enabling has taken the site out of open
+  isolated: two enablings side by side, for the same reason.
+- **The retention run in the history of decision 162 (5).** In it another instance answers, and the older one asks,
+  between the handshake and the batch of one pull. Every pull of the contract begins with a handshake, which
+  makes the pull the responder's own. The row held for skew does not serve: what the current instance writes is
+  stamped after the row that its backup held, so a delete of its own stream that has been applied for 90 days
+  lets the row pass at the next exchange, and the last pull is such an exchange. The row held as unknown would serve only if the
+  site judged its buffer when it is asked, and it does not (T-4, decision 164). Shown instead: the peer is not
+  current once the row has arrived, which is the condition that retention reads.
+- **Of decision 162 (5)**, who gave the acknowledgement and who recorded it, the incarnations beside the last
+  pull and its reading of the running time, the word on incarnations once merged, and where the entry for a stream is stored: no view
+  shows them. Nor does the contract send a request that names no reporting incarnation.
+- **P-9's sentence that an instance exchanges nothing, and opens to nobody, on projections of another rule version.**
+  One implementation computes the same under each version, so nothing read at the site tells. What is shown is
+  what follows at the next start (C-075, load).
+- **That the version and the last pull are set in one transaction** at a start (decision 163).
+- **Row 150 (2)**, an older instance that answers the second of two completions at a restore without the
+  row. Both have asked before either is answered, and the contract cannot do a third action between two
+  others. Each side holds it by tests on its own host.
+- **That one transaction** applies the row, lifts the fence, registers the peer and records the report
+  (K-4), and that a fence or an alert was not lifted and set again within an exchange: the tests read the
+  state after the exchange.
+- **The order in which kept reports are merged** (I-5), beyond which incarnation is current afterwards.
+
+**An answer more than the rules ask for.** `OlderInstanceTests`, *An acknowledgement given with an isolated
+load opens nothing at a mark that stands and is reached either*: the older instance answers once more after
+the pull that brought the row. By decision 148 (1) the load that rejoins opens degraded without that answer.
+When the tests were written it replayed there on both sides, and the answer was given to get past that. It
+goes once part B is in on both sides.
+
 ## Rule questions
 
 The questions of the first pass, and R1 to R3 of the first rework, are ruled and the entries follow
@@ -1846,8 +2124,9 @@ cases whose cell lists `0`.
 
 - **C-051 and C-075 show machinery only.** No second rule version exists and none is invented for
   the tests. C-051 shows the exchange of versions, the suspended claim and a re-projection equal to
-  the recomputation; C-075 shows retention suspended while the versions differ and the refusal
-  below the minimum. That one implementation of P-5 computes deleted at one site and
+  the recomputation; C-075 shows retention suspended while the versions differ, the refusal
+  below the minimum and, under its subjects until both sides have it, that no pull answered before a start
+  on another rule version counts after it (decision 163). That one implementation of P-5 computes deleted at one site and
   delete-conflicted at the other cannot be built.
 - **Honest only with real concurrency.** C-001, C-082, C-095, C-098, C-105 and C-117 run on
   SQLite, whose single writer serialises whole transactions; their phase 0 demonstration is the

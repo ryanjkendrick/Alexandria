@@ -35,6 +35,8 @@ public sealed class PlantedWorld(ISimulation inner) : ISimulation, ISimulationOb
 
     public EntityRef Administrator => Inner.Administrator;
 
+    public EntityRef AdministratorOf(SiteRef site) => Inner.AdministratorOf(site);
+
     public EntityRef Jobs => Inner.Jobs;
 
     public ISimulationObserver Observe => this;

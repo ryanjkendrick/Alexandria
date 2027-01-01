@@ -41,6 +41,9 @@ public sealed class SpecWorld : IAsyncDisposable
     /// <summary>The bootstrap System Administrator, the actor of a write unless the test names another.</summary>
     public EntityRef Admin => Sim.Administrator;
 
+    /// <summary>The administrator that acts at a site; another than <see cref="Admin"/> only at the second site of <see cref="TwoSitesApart"/>.</summary>
+    public EntityRef AdminOf(SiteRef site) => Sim.AdministratorOf(site);
+
     /// <summary>The actor of background jobs.</summary>
     public EntityRef Jobs => Sim.Jobs;
 
@@ -80,6 +83,13 @@ public sealed class SpecWorld : IAsyncDisposable
         var spec = WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([a, b]) };
         return Create(configure is null ? spec : configure(spec));
     }
+
+    /// <summary>
+    /// <c>w = TwoSites { SecondSiteInitialised }</c>: sites A and B, connected, each initialised by itself. Neither
+    /// has registered the other or holds anything of it; B's writes are made by <see cref="AdminOf"/>.
+    /// </summary>
+    public static Task<SpecWorld> TwoSitesApart(Func<WorldSpec, WorldSpec>? configure = null) =>
+        TwoSites(spec => (configure is null ? spec : configure(spec)) with { SecondSiteInitialised = true });
 
     public ValueTask DisposeAsync() => Sim.DisposeAsync();
 

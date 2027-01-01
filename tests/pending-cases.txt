@@ -95,8 +95,8 @@ C-151 1A
 # the model and the product have both followed, and none is listed.
 #
 # Decision 148 (6) (the last clause of C-193, which is under the subject P1A-1/acknowledgement-of-a-load, and new clauses of
-# C-192): the model and the product have both followed, and none is listed. The new clauses of C-161 have no test yet: they
-# come with decision 122's package.
+# C-192): the model and the product have both followed, and none is listed. The new clauses of C-161 came
+# with part B of decision 122, below.
 #
 # Decision 149 (1), a pull whose handshake is refused (the subject P1A-1/refused-handshake): the model, the product and the
 # simulator have all followed, and it is not listed.
@@ -106,6 +106,27 @@ C-151 1A
 #
 # Decision 122, part A (Spec/P1A-1: LogStartTests, RegisteredAgainTests, DeregisteredMeanwhileTests; C-152 to C-158, C-163
 # to C-165, C-195 and C-196): the model and the product have both followed, and none of it is listed.
+#
+# Decision 122, part B, a site that does not hold its peer's `Site` row (Spec/P1A-1: WithoutThePeersRowTests,
+# RestoreWithoutThePeersRowTests, ReportedWithoutItsIncarnationTests and LeftWithNoPeerTests). The product's step of part B
+# takes these out. The subject P1A-1/ended-without-the-row-held passes, and is not listed.
+C-159 1A
+C-160 1A
+C-161 1A
+C-162 1A
+C-197 1A
+C-198 1A
+C-199 1A
+C-200 1A
+#
+# Decision 162 (3) and (5), and decision 163, which amends C-075 (Spec/P1A-1: ReportedWithoutItsIncarnationTests,
+# KeptOfAnOlderInstanceTests, RuleVersionOfAPullTests): the model has followed. The product's step of part B takes these out, and
+# the two subjects of decision 163 then become tests of C-075, which is not listed, since a line for it would skip what it holds.
+# The subjects P1A-1/rule-version-of-a-pull-held and P1A-1/kept-of-an-older-instance-held pass, and are not listed.
+P1A-1/pull-under-another-rule-version 1A
+P1A-1/loaded-under-another-rule-version 1A
+P1A-1/kept-of-an-older-instance 1A
+P1A-1/lacked-at-a-stop 1A
 #
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.

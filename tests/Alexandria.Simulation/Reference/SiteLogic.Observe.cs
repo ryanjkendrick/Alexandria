@@ -182,7 +182,7 @@ internal sealed partial class SiteLogic
     {
         ChangeRef Ref(ChangeRecord r) => new(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc);
         var purged = PurgedNow();
-        var waiting = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
+        var waiting = buffered.Where(AccountsForWhatWaits).ToList(); // as unknown or for skew, and no other (D-10, decision 157).
         var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub }).ToList();
         var accounted = stubs.Where(s => s.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToHashSet();
         // D-10 (decision 73): a change waiting for an entity named by a purge buffered as unknown is reported in a report of its own, beside that purge; one waiting for an
@@ -391,6 +391,13 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.StreamParted, true) { Origin = peer, Position = new Coordinates(stream.Site, stream.Incarnation, sequence) });
         }
 
+        // I-10 (decision 154): one alert for each stream, "once it is open". It "stands for as long as that is the peer's last report and the instance has received less", also where the instance
+        // has since gone back: what ends with that stop is listed there, and this is not in the list.
+        if (Store.Mode != SiteMode.Maintenance && !(HasGoneBack && Store.StoppedUnopened))
+        {
+            alerts.AddRange(OwnChangesLacked().Select(l => new Alert(AlertKind.OwnChangesLacked, true) { Origin = l.Peer, Position = new Coordinates(l.Stream.Site, l.Stream.Incarnation, l.First) }));
+        }
+
         if (Store.LastAnswerDeregistered && Store.Incarnation is not null && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.
         {
             alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));
@@ -412,7 +419,8 @@ internal sealed partial class SiteLogic
         // needs is judged against what it holds now, so the alert ends once it has received those changes, from whichever instance and whether or not credited. The record
         // itself is still written only from a credited report (X-3, M73).
         // K-1 (decision 102): what an older instance of the peer said of the stream it writes under itself raises the same alert, judged the same way.
-        var prunedPeers = Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Concat(p.Value.PrunedByOlder).Any(e => StillNeeded(e.Key, e.Value)))
+        // Decision 122: it "names the peer that answered, also at a site that has not registered it".
+        var prunedPeers = Store.Peers.Concat(Store.Unregistered).Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Concat(p.Value.PrunedByOlder).Any(e => StillNeeded(e.Key, e.Value)))
             .Select(p => (SiteId?)p.Key).ToList();
         if (Store.RestoreStep == RestoreStep.PrunedHistory || Store.EnableRefusedAsPruned)
         {

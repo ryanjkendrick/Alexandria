@@ -188,7 +188,12 @@ internal sealed class FakeSiteHost : ISiteHost
 
     public long Held(OriginStream stream) => _held.GetValueOrDefault(stream);
 
-    public Task Start()
+    /// <summary>Whether a restart asks the peer that the instance was restored against, as a loaded instance that has not adopted does (T-5).</summary>
+    public bool CallsItsPeerAtStart { get; set; }
+
+    private IPeerChannel? _restoredAgainst;
+
+    public async Task Start()
     {
         Check(nameof(Start));
         if (!_everStarted)
@@ -199,7 +204,11 @@ internal sealed class FakeSiteHost : ISiteHost
         IsRunning = true;
         var clock = Context.Sources;
         Note($"{Me} start: wall {clock.WallClock.GetUtcNow():O}, boot {clock.Monotonic.CurrentBoot}, {clock.Monotonic.SinceBootIncludingSuspend.Ticks}/{clock.Monotonic.SinceBootAwake.Ticks}");
-        return Task.CompletedTask;
+        if (CallsItsPeerAtStart && _restoredAgainst is { } peer)
+        {
+            var answered = await peer.Send(Message($"incarnations, from {Me}")) is not null;
+            Note($"{Me} asks at its start, peer {peer.Peer} {(answered ? "answered" : "unreachable")}");
+        }
     }
 
     /// <summary>The start that a procedure bringing the instance into being makes.</summary>
@@ -448,6 +457,7 @@ internal sealed class FakeSiteHost : ISiteHost
     {
         Check(nameof(RestoreBackup));
         StartIn(nameof(RestoreBackup));
+        _restoredAgainst = peer;
         var answered = await peer.Send(Message($"incarnations, from {Me}")) is not null;
         Note($"{Me} restores, peer {peer.Peer} {(answered ? "answered" : "unreachable")}");
         return new RestoreReport(Me, AdoptionStep);

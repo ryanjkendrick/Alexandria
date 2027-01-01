@@ -127,9 +127,18 @@ public static partial class Reducer
         // R8 of the review: the test runs with the options the reduction ran with.
         var comparisons = options.Comparisons == Comparisons.All ? "Comparisons.All"
             : string.Join(" | ", Enum.GetValues<Comparisons>().Where(c => c is not (Comparisons.None or Comparisons.All) && options.Comparisons.HasFlag(c)).Select(c => "Comparisons." + c));
-        var excuses = options.Excuses.Count == 0 ? "[]" : "KnownDisagreements.Named(" + string.Join(", ", options.Excuses.Select(e => Literal(e.Name))) + ")";
+        // The excuses that stand for every place together, and each of the others with the step and the instance it is bound to.
+        string Named(IEnumerable<KnownDisagreement> named) => "KnownDisagreements.Named(" + string.Join(", ", named.Select(e => Literal(e.Name))) + ")";
+        var bound = options.Excuses.Where(e => e.Only is { Site: not null }).ToList();
+        var anywhere = options.Excuses.Except(bound).ToList();
+        var excuses = options.Excuses.Count == 0 ? "[]"
+            : bound.Count == 0 ? Named(anywhere)
+            : "[" + string.Join(", ", new[] { ".. " + Named(anywhere) }.Where(_ => anywhere.Count > 0).Concat(bound.Select(e =>
+                $"{Named([e])}[0].At({Literal(e.Only!.Value.Step)}, {Literal(e.Only.Value.Site!.Name)}, {Literal(e.Only.Value.Site.Instance)})"))) + "]";
+        var parting = options.Parting is not { } at ? string.Empty
+            : $", Parting = new Parting({Literal(at.Name)}, {Literal(at.Step)}, {Literal(at.Product)}, {Literal(at.Model)})";
         text.AppendLine(CultureInfo.InvariantCulture,
-            $"        var report = await Oracle.Run(history, new OracleOptions {{ Comparisons = {(comparisons.Length == 0 ? "Comparisons.None" : comparisons)}, StopAtFirst = {Literal(options.StopAtFirst)}, Excuses = {excuses} }});");
+            $"        var report = await Oracle.Run(history, new OracleOptions {{ Comparisons = {(comparisons.Length == 0 ? "Comparisons.None" : comparisons)}, StopAtFirst = {Literal(options.StopAtFirst)}, Excuses = {excuses}{parting} }});");
         text.AppendLine("        Assert.False(report.Failed, report.Summary());");
         text.AppendLine("    }");
         return text.ToString();

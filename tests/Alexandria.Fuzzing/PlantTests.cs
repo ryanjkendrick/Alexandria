@@ -61,11 +61,11 @@ public sealed class PlantTests(ITestOutputHelper output)
         };
     }
 
-    private async Task<RunReport> Run(History history, Plant? plant)
+    private async Task<RunReport> Run(History history, Plant? plant, IReadOnlyList<KnownDisagreement>? excuses = null)
     {
         // P1A-0: the ledger reads every instance after each action, and a plant that counts the oracle's readings would count its
         // readings too; the ledger has planted tests of its own (LedgerTests), so these run every other comparison.
-        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant is null ? null : plant.Wrap, Comparisons = Comparisons.All & ~Comparisons.Ledger });
+        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant is null ? null : plant.Wrap, Comparisons = Comparisons.All & ~Comparisons.Ledger, Excuses = excuses ?? KnownDisagreements.All });
         output.WriteLine(report.Summary());
         foreach (var finding in report.Findings)
         {
@@ -75,11 +75,11 @@ public sealed class PlantTests(ITestOutputHelper output)
         return report;
     }
 
-    private async Task AssertReported(History history, Plant plant, string comparison, string signature)
+    private async Task AssertReported(History history, Plant plant, string comparison, string signature, IReadOnlyList<KnownDisagreement>? excuses = null)
     {
-        var clean = await Run(history, null);
+        var clean = await Run(history, null, excuses);
         Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
-        var planted = await Run(history, plant);
+        var planted = await Run(history, plant, excuses);
         Assert.Contains(planted.Findings, f => f.Comparison == comparison && f.Signature.StartsWith(signature, StringComparison.Ordinal));
     }
 
@@ -1374,15 +1374,33 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(0, planted.Coverage[Oracle.RestoredAgainIsolatedKey]);
     }
 
+    /// <summary>I-1: a world whose second site is initialised by itself has an administrator of each site, and a planted world names the same ones.</summary>
+    [Theory]
+    [InlineData(Implementation.Product)]
+    [InlineData(Implementation.Model)]
+    public async Task A_planted_world_names_the_administrator_of_each_site(Implementation implementation)
+    {
+        var spec = WorldRun.SpecFor(new History(1UL, false, [])) with { SecondSiteInitialised = true };
+        await using var world = await WorldRun.FactoryFor(implementation).CreateAsync(spec, TestContext.Current.CancellationToken);
+        ISimulation planted = new PlantedWorld(world);
+        var (first, second) = (new SiteRef("A", 1), new SiteRef("B", 1));
+        Assert.Equal(world.Administrator, planted.AdministratorOf(first));
+        Assert.Equal(world.AdministratorOf(second), planted.AdministratorOf(second));
+        Assert.NotEqual(planted.AdministratorOf(first), planted.AdministratorOf(second));
+    }
+
     /// <summary>Decisions 57 and 98: seed 100,091 reduced (the fixed history), two restores waiting on each other beside an older B#1.</summary>
     private static History TwoRestoresBesideAnOlderPeer() =>
         FixedSeedRuns.Histories.Single(h => h.Name == "s100091-two-restores-beside-an-older-peer-instance").History;
+
+    /// <summary>What is excused in that history while the model is ahead of the product. Taken out by: decision 122, part B, step 2.</summary>
+    private static IReadOnlyList<KnownDisagreement> ExcusedBesideAnOlderPeer => FixedSeedRuns.ExcusesOf("s100091-two-restores-beside-an-older-peer-instance");
 
     /// <summary>Decision 98: an older instance of the peer that A#2 knows as older is no way out of decision 57's limit; counted.</summary>
     [Fact]
     public async Task Two_restores_waiting_on_each_other_beside_an_instance_known_as_an_older_one_of_the_peer_are_excused_and_counted()
     {
-        var report = await Run(TwoRestoresBesideAnOlderPeer(), null);
+        var report = await Run(TwoRestoresBesideAnOlderPeer(), null, ExcusedBesideAnOlderPeer);
         Assert.False(report.Failed, "Seed 100091's shape must be excused: " + report.Summary());
         Assert.True(report.Coverage[Oracle.Decision57BesideOlderKey] > 0, "the excuse beside an older instance was not counted");
     }
@@ -1401,7 +1419,7 @@ public sealed class PlantTests(ITestOutputHelper output)
                 Incarnations = new ValueList<KnownIncarnation>([.. state.Incarnations.Where(i => i.Site == state.Site || !i.IsCurrent)]),
             },
         },
-            "invariant", "Model a restore left replaying");
+            "invariant", "Model a restore left replaying", ExcusedBesideAnOlderPeer);
 
     /// <summary>
     /// Round eighteen, part twelve (ruling F-8): seed 1970 reduced. An export of A; a convergence point; B seeded from it

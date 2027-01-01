@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
 using ChunkContent = Alexandria.Core.Storage.ChunkContent;
@@ -60,13 +61,15 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// or not it changed anything (a job that found nothing to do, a refusal recorded site-locally), unless <paramref name="storesWhen"/> says it is one that stores
     /// nothing: a refused write, a refusal of a restore that records nothing, a start's re-projection and clock acceptance. What an instance that has adopted no incarnation
     /// commits stores it as any transaction does (decision 132).
+    /// <paramref name="of"/>: the exchange the transaction belongs to, whose answer is judged where the transaction applies the row of the peer's site (K-1).
     /// Where <paramref name="acceptsNoTimeWhen"/> holds, the transaction is committed but keeps the clock's acceptance as it was before it (T-5, decision 68).
     /// </summary>
-    private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null, Func<T, bool>? acceptsNoTimeWhen = null)
+    private async Task<T> Transact<T>(
+        Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null, Func<T, bool>? acceptsNoTimeWhen = null, SiteLogic.ExchangeAnswer? of = null)
     {
         await context.Interleaving.Yield();
         var copy = _store.Clone();
-        var logic = new SiteLogic(context, copy);
+        var logic = new SiteLogic(context, copy) { OfExchange = of };
         var counterBefore = (copy.RunTimeBase, copy.AwakeAtStart);
         var stubRows = logic.HeldStubRows();
         logic.Checkpoint();
@@ -81,7 +84,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.RecordStubRowRemovals(stubRows);
         logic.SyncDerived(); // G-6: what the site holds follows its rows.
         logic.NoteWaiting();
-        logic.LearnPending();
+        logic.MergeWhatWasKept();
         logic.SyncCursorTimes();
         logic.AssertNoFenceBelowItsCursor(); // I-3 (decision 92): no transaction commits a fence below the received sequence it commits beside it.
         if (!(storesWhen?.Invoke(result) ?? true))
@@ -294,17 +297,30 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
 
         var json = Wire.Read(answer);
-        _handshakeBy = (responder.Peer, SiteLogic.ReadBy(json));
         var judging = new SiteLogic.JudgingProgress();
-        var handshake = await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, judging), rollsBackWhen: h => h.Result == ExchangeResult.Unreachable);
-        return judging.Started ? handshake with { FromBuffer = new ValueList<DeliveredChange>([.. handshake.FromBuffer, .. await GoOnJudging(judging)]) } : handshake;
+        SiteLogic.ExchangeAnswer? exchange = null;
+        var handshake = await Transact(
+            l =>
+            {
+                var evaluated = l.EvaluateHandshake(PeerSite(responder.Peer), json, judging);
+                exchange = l.OfExchange;
+                return evaluated;
+            },
+            rollsBackWhen: h => h.Result == ExchangeResult.Unreachable);
+        if (exchange is not null)
+        {
+            _exchanges[responder.Peer] = exchange;
+            _exchangesOfLinks.AddOrUpdate(responder, exchange);
+        }
+
+        return judging.Started ? handshake with { FromBuffer = new ValueList<DeliveredChange>([.. handshake.FromBuffer, .. await GoOnJudging(judging, exchange)]) } : handshake;
     }
 
     /// <summary>
     /// X-4 (decision 139): the parts of a judging of the buffer that are still to run, each a transaction, one after another: a purge that the judging releases has one of its
     /// own. What stops the site between two of them leaves the parts before committed, and the rest of the buffer as it was.
     /// </summary>
-    private async Task<List<DeliveredChange>> GoOnJudging(SiteLogic.JudgingProgress judging)
+    private async Task<List<DeliveredChange>> GoOnJudging(SiteLogic.JudgingProgress judging, SiteLogic.ExchangeAnswer? of = null)
     {
         var fromBuffer = new List<DeliveredChange>();
         while (!judging.Done)
@@ -316,15 +332,18 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
                     l.GoOnJudging(judging, part);
                     return judging.Stopped;
                 },
-                rollsBackWhen: stopped => stopped); // I-9, I-10: an instance that has stopped records nothing more of the exchange, the counter included.
+                rollsBackWhen: stopped => stopped, of: of); // I-9, I-10: an instance that has stopped records nothing more of the exchange, the counter included.
             fromBuffer.AddRange(part);
         }
 
         return fromBuffer;
     }
 
-    /// <summary>I-10: the instance that answered the last handshake and the incarnation it named, by which each request of that exchange is judged before it is made.</summary>
-    private (SiteRef Peer, IncarnationId? By)? _handshakeBy;
+    /// <summary>I-10, K-1: the last handshake that each instance of the peer answered: each request of that exchange is judged by it before it is made, and so is what the exchange brings.</summary>
+    private readonly Dictionary<SiteRef, SiteLogic.ExchangeAnswer> _exchanges = [];
+
+    /// <summary>K-1: of two pulls under way from one instance each goes on by its own handshake, which its link tells; one whose requests come over another link goes by the last above.</summary>
+    private readonly ConditionalWeakTable<IPeerChannel, SiteLogic.ExchangeAnswer> _exchangesOfLinks = [];
 
     public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
     {
@@ -334,7 +353,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
-        if (_handshakeBy is { } opened && opened.Peer == responder.Peer && Observe(l => l.TakesNothingFrom(PeerSite(responder.Peer), opened.By, fetch.Stream)))
+        var exchange = _exchangesOfLinks.TryGetValue(responder, out var own) ? own : _exchanges.GetValueOrDefault(responder.Peer);
+        if (exchange is { } opened && Observe(l => l.TakesNothingFrom(PeerSite(responder.Peer), opened.By, fetch.Stream)))
         {
             // I-10 (decision 98): the handshake selected the stream, and this site has learnt since, in this pull or beside it, that the responder is an older instance of
             // the peer: it asks it for nothing of the stream.
@@ -425,7 +445,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var fromBuffer = new List<DeliveredChange>();
         while (true)
         {
-            var outcome = await Transact(l => l.ApplyBatch(PeerSite(responder.Peer), json, fetch, progress), rollsBackWhen: o => progress.Stopped || o.Result != ExchangeResult.Completed);
+            var outcome = await Transact(l => l.ApplyBatch(PeerSite(responder.Peer), json, fetch, progress), rollsBackWhen: o => progress.Stopped || o.Result != ExchangeResult.Completed, of: exchange);
             if (progress.Stopped || outcome.Result != ExchangeResult.Completed)
             {
                 return outcome;
@@ -643,7 +663,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
 
         return (new PeerAnswer(
-            SiteLogic.Known(((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))), // decision 104: a restore reads the answer as before (the alert is raised only in an exchange).
+            [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
             new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero),
             PeerSite(peer.Peer))
         { By = SiteLogic.ReadBy(json) }, false, null);
@@ -664,9 +684,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
     {
-        if (Observe(l => l.HasGoneBack))
+        // I-10 (decision 97): an instance that has gone back answers for that before any other reason. K-2 (decision 164): "Whether the instance is open isolated is asked before the call: an enabling
+        // at one that is not is refused there, as invalid or for where its restore has stopped: it asks the peer nothing, so that it meets no refusal, and records and stores nothing."
+        if (Observe(l => l.Store.Mode != SiteMode.OpenIsolated))
         {
-            return Observe(l => l.EnableReplication(null)); // I-10 (decision 97): answered for having gone back before any other reason; it asks the peer nothing and stores nothing.
+            return Observe(l => l.EnableReplication(null));
         }
 
         var (answer, deregistered, unreached) = await CallIncarnations(peer);
@@ -681,7 +703,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             l =>
             {
                 stopped = l.HasGoneBack;
-                recordsTheRefusal = deregistered && l.Store.Mode == SiteMode.OpenIsolated;
+
+                // K-4 (decision 162): "recorded whichever instance of the peer gives it, at an enabling as at any other call or exchange, also where another enabling has taken the site out of
+                // open isolated since the call was made". The exceptions are those of every refusal: an instance that has gone back, and a peer that this site has deregistered by then.
+                recordsTheRefusal = deregistered && !l.HasDeregistered(PeerSite(peer.Peer));
                 if (recordsTheRefusal)
                 {
                     l.RefusedAsDeregisteredBy(PeerSite(peer.Peer));

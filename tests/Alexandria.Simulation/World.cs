@@ -37,11 +37,27 @@ public interface ISimulation : IAsyncDisposable
 
     /// <summary>
     /// The bootstrap System Administrator: a local principal, with a local credential that is not
-    /// break-glass, created at the first site before the second was seeded from it.
+    /// break-glass, created at the first site before the second was seeded from it. In a world with
+    /// <see cref="WorldSpec.SecondSiteInitialised"/> it is the first site's: see <see cref="AdministratorOf"/>.
     /// </summary>
     EntityRef Administrator { get; }
 
-    /// <summary>The principal background jobs act as (retention, publications, the reconciler).</summary>
+    /// <summary>
+    /// The bootstrap System Administrator that acts at a site, whichever instance is named:
+    /// <see cref="Administrator"/>, but at the second site of a world with
+    /// <see cref="WorldSpec.SecondSiteInitialised"/> the one that the first start of that site created (I-1).
+    /// Neither site of such a world knows the other's before an exchange brings it, and an instance seeded
+    /// from the other site holds its own site's only if the other had received it.
+    /// </summary>
+    EntityRef AdministratorOf(SiteRef site) => Spec.SecondSiteInitialised
+        ? throw new NotSupportedException("This simulation does not say who administers each site of a world whose sites are initialised apart.")
+        : Administrator;
+
+    /// <summary>
+    /// The principal background jobs act as (retention, publications, the reconciler); in a world with
+    /// <see cref="WorldSpec.SecondSiteInitialised"/>, the first site's. The jobs of the second then act as that
+    /// site's own, which no action names.
+    /// </summary>
     EntityRef Jobs { get; }
 
     ISimulationObserver Observe { get; }
@@ -70,7 +86,9 @@ public interface ISimulation : IAsyncDisposable
 /// registered, the read-only incarnation call included (K-4), and the second site's load treats
 /// that refusal as a peer it cannot reach and opens, not degraded (I-6). The second answers the
 /// first's requests, since it has the first registered, and only the first is a site with no peer.
-/// With <see cref="Connected"/> the link is up.
+/// With <see cref="Connected"/> the link is up. With <see cref="SecondSiteInitialised"/> the second
+/// site is not seeded: both are initialised, each with an administrator of its own, and neither
+/// registers the other.
 /// </summary>
 public sealed record WorldSpec(ValueList<SiteSpec> Sites)
 {
@@ -80,6 +98,15 @@ public sealed record WorldSpec(ValueList<SiteSpec> Sites)
     public DateTimeOffset Start { get; init; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     public bool RegisterPeers { get; init; } = true;
+
+    /// <summary>
+    /// Off by default. On, the second site is initialised by itself, empty and with its own bootstrap
+    /// administrator (<see cref="ISimulation.AdministratorOf"/>), as the first is; neither site holds a
+    /// change or a row of the other's, neither has registered the other, and
+    /// <see cref="RegisterPeers"/> is not read. Each refuses the other as not registered until its own
+    /// administrator registers it (K-4). It is the world of cases C-160 and C-162 (decision 122).
+    /// </summary>
+    public bool SecondSiteInitialised { get; init; }
 
     public bool Connected { get; init; } = true;
 

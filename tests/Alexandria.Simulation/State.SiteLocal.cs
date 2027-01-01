@@ -69,7 +69,11 @@ public sealed record ReplicationState(
     /// they are what it said, whether or not the same answer retires the instance's
     /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).
     /// A captured mark names every stream the site then keeps a cursor for; a stream of which nothing
-    /// was received is named at zero.
+    /// was received is named at zero. A mark falls with the report of the peer's current incarnation where that
+    /// reports less of a stream than the mark asks for, no longer reports it, or reports it without knowing its
+    /// incarnation: to what it reports, or to nothing, and never below what the site has received (I-7, decision 154).
+    /// It does not fall while the site holds no <c>Site</c> row of the peer, nor in the transaction that applies that
+    /// row, but with the next such report (K-1).
     /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }
@@ -175,24 +179,41 @@ public sealed record PeerView(SiteId Peer, PeerStatus Status)
 {
     /// <summary>
     /// X-3: when this site last had an exchange that the peer's current incarnation answered; an
-    /// answer from any other instance records nothing. <see cref="ReportedHeads"/> and
-    /// <see cref="ReportedRules"/> are those of that exchange. Whether that pull has completed is
-    /// judged when a decision reads it: the peer is current only if this site has applied up to
+    /// answer from any other instance records nothing. <see cref="ReportedHeads"/> are those of that
+    /// exchange; <see cref="ReportedRules"/> may have come later and from elsewhere. Whether that pull has
+    /// completed is judged when a decision reads it: the peer is current only if this site has applied up to
     /// those heads, so a later answer whose heads are not yet applied makes the peer not current,
     /// though an earlier pull completed inside the window (ruling of P0-17, findings 11 and 22).
+    /// At a site that holds no <c>Site</c> row of the peer it is the last exchange that any instance of the peer
+    /// answered. When the row arrives, a pull that it shows an older instance to have answered goes whole, with its
+    /// time and its heads (K-1, decision 162).
+    /// A pull can stay recorded, with its time and its heads, and count no more for retention until the next has
+    /// completed; <see cref="IsCurrent"/> is then false. So it is from a start on a build of another rule version
+    /// (<see cref="SetBuild"/>, decision 163), and where the row shows the acknowledgement kept to be an older
+    /// instance's, whoever answered the pull (K-1, decision 162).
     /// </summary>
     public DateTimeOffset? LastSuccessAt { get; init; }
 
-    /// <summary>What the peer last acknowledged as applied (<c>LastReportedWatermarks</c>).</summary>
+    /// <summary>
+    /// What the peer last acknowledged as applied (<c>LastReportedWatermarks</c>). One kept at a site without the peer's
+    /// <c>Site</c> row goes when that row shows an older instance to have given it (K-1, decision 162).
+    /// </summary>
     public ValueMap<OriginStream, Sequence> AcknowledgedWatermarks { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
-    /// <summary>The head sequences the peer reported in its last answered exchange, <see cref="LastSuccessAt"/> (ruling M15).</summary>
+    /// <summary>The head sequences the peer reported in its last answered exchange, <see cref="LastSuccessAt"/>, with which they stay or go (ruling M15).</summary>
     public ValueMap<OriginStream, Sequence> ReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
-    /// <summary>The rule versions the peer reported in its last answered exchange, <see cref="LastSuccessAt"/> (rulings N9, M15).</summary>
+    /// <summary>
+    /// The rule versions this site heard last of the peer (rulings N9, M15): in the answer of an exchange
+    /// (<see cref="LastSuccessAt"/>), in the peer's own pull request if that came later, or in a request or an answer that
+    /// this site refused for them (P-9), which may come from an instance it has not heard of. Nothing says which gave them.
+    /// An instance that the site knows to be an older one of the peer gives none, and neither does a request that names no
+    /// incarnation, unless it is refused for its versions. Those that one gave before the peer's
+    /// <c>Site</c> row arrived stay when the row shows it to be older, until a message that records others (K-1, decision 162).
+    /// </summary>
     public RuleVersions? ReportedRules { get; init; }
 
-    /// <summary>X-3's "current" condition as this site evaluates it now. A stopped instance takes part in no exchange and counts no peer as current (ruling of P0-17, finding 9).</summary>
+    /// <summary>X-3's "current" condition as this site evaluates it now. A stopped instance takes part in no exchange and counts no peer as current (ruling of P0-17, finding 9). Where a recorded pull counts no more it is said at <see cref="LastSuccessAt"/>.</summary>
     public bool IsCurrent { get; init; }
 }
 

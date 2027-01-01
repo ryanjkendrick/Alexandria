@@ -110,10 +110,10 @@ internal sealed partial class SiteLogic
     private bool HasPeer() => Store.Peers.Values.Any(p => p.Status != PeerStatus.Deregistered) || Store.PeerToRegister is not null;
 
     /// <summary>
-    /// K-4, decision 48, decision 58 (c146): a restore is left with no peer only when the site holds peer rows and all are deregistered. A site that holds no peer
-    /// row asks the link its restore was given, and with the link down that is a peer out of reach (I-6).
+    /// K-4, decision 48, decision 58 (c146): a restore, or an enabling, is left with no peer where the site holds a row of the peer it was pointed at and that row says deregistered
+    /// (decision 157). A site that holds no row for it asks the link its restore was given, and with the link down that is a peer out of reach (I-6).
     /// </summary>
-    private bool LeftWithNoPeer() => Store.Peers.Count != 0 && Store.Peers.Values.All(p => p.Status == PeerStatus.Deregistered);
+    private bool LeftWithNoPeer() => Store.RestorePeer is { } pointed && HasDeregistered(pointed);
 
     /// <summary>
     /// T-5: after a reboot the elapsed-time evidence is gone. A wall clock no further ahead of the last HLC
@@ -431,7 +431,7 @@ internal sealed partial class SiteLogic
     /// sequence.
     /// </summary>
     private List<ChangeRecord> PurgesWaitingInOrder(IEnumerable<ChangeRecord> buffered) =>
-        [.. buffered.Where(r => r.Envelope.Operation == OperationKind.Purge && (r.Deferred || Recomputation.IsUnknown(r, Build))).OrderBy(r => r, BufferOrder)];
+        [.. buffered.Where(AccountsForWhatWaits).OrderBy(r => r, BufferOrder)];
 
     /// <summary>D-10 (decision 75): of <paramref name="ordered"/>, the first that names one of <paramref name="entities"/>: the one purge a stub or a message is reported with.</summary>
     private static ChangeRecord? FirstNaming(IEnumerable<ChangeRecord> ordered, IEnumerable<EntityRef> entities)
@@ -464,7 +464,7 @@ internal sealed partial class SiteLogic
         var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
         return named.Count == 0
             ? []
-            : buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
+            : buffered.Where(r => !r.Deferred && !Recomputation.IsUnknown(r, Build)
                 && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound
                 && WaitsFor(r).Any(named.Contains));
     }
@@ -507,7 +507,7 @@ internal sealed partial class SiteLogic
 
         // D-10 (decision 75): a change that waits for a dependency named by purges of both kinds goes to the report beside the unknown ones (PurgeAlerts); one named
         // by purges deferred for skew only joins the report of one, the first in the order in which the buffer is taken (D-5).
-        var namedByUnknown = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge && !r.Deferred).Select(r => r.Envelope.Entity).ToHashSet();
+        var namedByUnknown = buffered.Where(r => AccountsForWhatWaits(r) && !r.Deferred).Select(r => r.Envelope.Entity).ToHashSet();
         var deferredPurges = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge && r.Deferred).OrderBy(r => r, BufferOrder).ToList();
         foreach (var origin in deferred.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key))
         {

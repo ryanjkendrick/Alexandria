@@ -71,7 +71,7 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
             target.Build = build;
             if (under is { } projected && projected != build.Rules.Current)
             {
-                target.ProjectedUnder = build.Rules.Current;
+                target.Reproject(build.Rules.Current);
             }
         }
 
@@ -355,6 +355,9 @@ internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? St
 /// </summary>
 internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
 
+/// <summary>I-5: what one report said of the incarnations of <paramref name="Of"/>, a site whose row was not held when it came.</summary>
+internal sealed record KeptReport(SiteId Of, IReadOnlyList<IncarnationEntry> Entries);
+
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
 internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);
 
@@ -406,6 +409,7 @@ internal sealed class PeerRecord
 
     public Dictionary<OriginStream, Sequence> ReportedHeads { get; set; } = [];
 
+    /// <summary>P-9, K-1 (decision 162): the rule versions last heard, in a report or in a message refused for them. Nothing names who gave them, and they stand until a message that records others.</summary>
     public RuleVersions? ReportedRules { get; set; }
 
     public bool RefusedAsNotRegistered { get; set; }
@@ -432,6 +436,9 @@ internal sealed class PeerRecord
     /// </summary>
     public Dictionary<OriginStream, PrunedStream> Pruned { get; set; } = [];
 
+    /// <summary>K-1: the instance of the peer that gave <see cref="Pruned"/>, which counts as no older one until the peer's <c>Site</c> row shows it (I-7 for what a restore makes of it).</summary>
+    public IncarnationId? PrunedBy { get; set; }
+
     /// <summary>
     /// K-1 (decision 102): the one thing an older instance of the peer says that is kept beside the report of the peer's current incarnation, on either side of an
     /// exchange: from where it serves the stream it writes under itself, where that is above what this site then needed of the stream. The current incarnation's
@@ -450,6 +457,9 @@ internal sealed class PeerRecord
     /// </summary>
     public long PurgedSinceDeregistered { get; set; }
 
+    /// <summary>X-3 (decisions 162 and 163): the last pull counts no more for retention. When it was and the heads it reported stay, for T-7, K-4 and G-7.</summary>
+    public void LastPullCountsNoMore() => LastSuccessUnder = null;
+
     public PeerRecord Copy() => new()
     {
         PurgedSinceDeregistered = PurgedSinceDeregistered,
@@ -467,6 +477,7 @@ internal sealed class PeerRecord
         LastSuccessBy = LastSuccessBy,
         LastRules = LastRules,
         Pruned = new(Pruned),
+        PrunedBy = PrunedBy,
         PrunedByOlder = new(PrunedByOlder),
         BelowMinimum = BelowMinimum,
     };
@@ -582,6 +593,12 @@ internal sealed class ReferenceStore
     /// dependency, of whatever stream. A seed may open over them.
     /// </summary>
     public HashSet<(OriginStream Stream, Sequence Sequence, ChangeId Id)> CurrentPeerWaiting { get; set; } = [];
+
+    /// <summary>I-10 (decision 154): the streams of this site that the same report named without knowing their incarnation.</summary>
+    public HashSet<OriginStream> CurrentPeerUnknown { get; set; } = [];
+
+    /// <summary>I-10: the instance that has gone back had not opened when it stopped.</summary>
+    public bool StoppedUnopened { get; set; }
 
     /// <summary>I-7 (decision 106): the exporter, where this instance was loaded from a seed; null at a restore from a backup, a backup of a seeded instance included.</summary>
     public SiteId? SeededFrom { get; set; }
@@ -719,14 +736,29 @@ internal sealed class ReferenceStore
     /// </summary>
     public Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> MessagesWritten { get; private set; } = [];
 
-    /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
-    public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
+    /// <summary>I-5 (decision 148): what was said of the incarnations of sites whose row this site does not hold, every report in the order it came, merged in that order when the row arrives.</summary>
+    public List<KeptReport> KeptReports { get; private set; } = [];
 
     /// <summary>
     /// Decision 49: forgeries delivered here, so that each is given coordinates of its own: its sequence is drawn from this count. A backup carries it, so a restored
     /// instance never gives a new forgery the coordinates of one it holds.
     /// </summary>
     public long Forgeries { get; set; }
+
+    /// <summary>
+    /// K-1 (decision 122): what the sites that this one has not registered last said of where they serve their streams from, which the alert of pruned history reads as it reads a
+    /// registered peer's. Only <see cref="PeerRecord.Pruned"/>, who gave it, and <see cref="PeerRecord.PrunedByOlder"/> are kept here; a registration moves them to the peer's row.
+    /// </summary>
+    public Dictionary<SiteId, PeerRecord> Unregistered { get; private set; } = [];
+
+    /// <summary>K-4, K-1: how many refusals as deregistered, and how many as not registered, were recorded here: an answer judged later than it came undoes none that came after it.</summary>
+    public (long Deregistered, long NotRegistered) Refusals { get; set; }
+
+    /// <summary>
+    /// K-1 (decision 162): how many exchanges were answered here, by any instance of any peer, one whose answer this site refused for its rule version among them. The answer to a call, and a
+    /// refusal by the peer, are none.
+    /// </summary>
+    public long ExchangesAnswered { get; set; }
 
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
     public bool IsolatedRestore { get; set; }
@@ -794,6 +826,19 @@ internal sealed class ReferenceStore
     /// </summary>
     public RuleVersion? ProjectedUnder { get; set; }
 
+    /// <summary>
+    /// P-9, X-3 (decision 163): the re-projection step, of which the model stores the rule version alone. "Wherever that step runs", on an earlier version or a later one and on a state put back as
+    /// well, "the last pull from each peer counts no more for retention from then on".
+    /// </summary>
+    public void Reproject(RuleVersion under)
+    {
+        ProjectedUnder = under;
+        foreach (var peer in Peers.Values)
+        {
+            peer.LastPullCountsNoMore();
+        }
+    }
+
     public ReferenceStore Clone() => new()
     {
         Records = [.. Records.Select(r => r.Copy())],
@@ -813,6 +858,8 @@ internal sealed class ReferenceStore
         CurrentPeerReport = CurrentPeerReport is null ? null : new(CurrentPeerReport),
         CurrentPeerReportBy = CurrentPeerReportBy,
         CurrentPeerWaiting = [.. CurrentPeerWaiting],
+        CurrentPeerUnknown = [.. CurrentPeerUnknown],
+        StoppedUnopened = StoppedUnopened,
         SeededFrom = SeededFrom,
         Rejoins = Rejoins,
         LastReportByOlder = LastReportByOlder,
@@ -853,7 +900,10 @@ internal sealed class ReferenceStore
         NotAdopted = NotAdopted,
         ContestedGenerations = new(ContestedGenerations),
         AcknowledgedDegraded = AcknowledgedDegraded,
-        PendingIncarnations = [.. PendingIncarnations],
+        KeptReports = [.. KeptReports],
+        Unregistered = Unregistered.ToDictionary(p => p.Key, p => p.Value.Copy()),
+        Refusals = Refusals,
+        ExchangesAnswered = ExchangesAnswered,
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditDetails = new(AuditDetails),
         MessagesWritten = new(MessagesWritten),
@@ -917,6 +967,8 @@ internal sealed class ReferenceStore
         CurrentPeerReport = other.CurrentPeerReport;
         CurrentPeerReportBy = other.CurrentPeerReportBy;
         CurrentPeerWaiting = other.CurrentPeerWaiting;
+        CurrentPeerUnknown = other.CurrentPeerUnknown;
+        StoppedUnopened = other.StoppedUnopened;
         SeededFrom = other.SeededFrom;
         Rejoins = other.Rejoins;
         LastReportByOlder = other.LastReportByOlder;
@@ -957,7 +1009,10 @@ internal sealed class ReferenceStore
         NotAdopted = other.NotAdopted;
         ContestedGenerations = other.ContestedGenerations;
         AcknowledgedDegraded = other.AcknowledgedDegraded;
-        PendingIncarnations = other.PendingIncarnations;
+        KeptReports = other.KeptReports;
+        Unregistered = other.Unregistered;
+        Refusals = other.Refusals;
+        ExchangesAnswered = other.ExchangesAnswered;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditDetails = other.AuditDetails;
         MessagesWritten = other.MessagesWritten;

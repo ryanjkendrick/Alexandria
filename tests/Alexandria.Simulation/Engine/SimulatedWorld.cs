@@ -34,6 +34,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private SiteDirectory _directory = new([]);
     private DateTimeOffset _worldTime; // under _gate: a clock step of one action of a race and a restore of the other may meet
     private EntityRef? _administrator;
+    private EntityRef? _administratorOfSecond; // where the second site is initialised by itself
     private EntityRef? _jobs;
     private int _acting;
     private bool _verifying;
@@ -63,6 +64,9 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     }
 
     public EntityRef Administrator => _administrator ?? throw new InvalidOperationException("The world is not built.");
+
+    public EntityRef AdministratorOf(SiteRef site) =>
+        site.Name == Spec.Sites[1].Name && _administratorOfSecond is { } ofSecond ? ofSecond : Administrator;
 
     public EntityRef Jobs => _jobs ?? throw new InvalidOperationException("The world is not built.");
 
@@ -183,7 +187,8 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     /// there, and with RegisterPeers = false only the first site has no peer. The link is up while
     /// this happens and is then set as the spec says. The second site must end open. It then holds
     /// changes the first has not pulled (its adoption, its registration): the build does not settle,
-    /// so that a world needs no exchange to exist.
+    /// so that a world needs no exchange to exist. With SecondSiteInitialised the second site is
+    /// initialised as the first is, and the engine registers nobody.
     /// </summary>
     internal async Task Build(CancellationToken cancellationToken)
     {
@@ -205,6 +210,20 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         _administrator = bootstrap.Administrator;
         _jobs = bootstrap.Jobs;
         Record($"initialised {first}: {Describe(bootstrap)}");
+        if (Spec.SecondSiteInitialised)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var apart = await CreateInstance(
+                secondSpec.Name, Spec.Start + secondSpec.WallClockOffset, secondSpec.Build ?? SiteBuild.Current,
+                await _databases.Create(), linksFrom: null);
+            var ofSecond = await Bring(apart, nameof(ISiteHost.Initialise), h => h.Initialise());
+            _administratorOfSecond = ofSecond.Administrator;
+            Record($"initialised {apart}: {Describe(ofSecond)}");
+            SetLinkState(first.Ref, apart.Ref, Spec.Connected);
+            Record($"world built: sites {_directory}, each initialised by itself, connected {Spec.Connected}");
+            return;
+        }
+
         if (Spec.RegisterPeers)
         {
             await Register(first, secondRef);
@@ -479,8 +498,17 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     {
         if (!instance.IsRunning)
         {
-            await instance.RequireHost.Start();
-            instance.IsRunning = true;
+            instance.IsStarting = true;
+            try
+            {
+                await instance.RequireHost.Start();
+                instance.IsRunning = true;
+            }
+            finally
+            {
+                instance.IsStarting = false;
+            }
+
             Record($"started {instance}: {instance.Clock}");
         }
     }

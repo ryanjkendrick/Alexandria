@@ -7,8 +7,14 @@ namespace Alexandria.Simulation.Reference;
 // enabling of replication, with the high-water mark of the replay, and the open check.
 
 /// <summary>What the read-only incarnation call answered: the peer's incarnations and its wall clock (T-5, I-6).</summary>
-internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall, SiteId Peer)
+internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Report, DateTimeOffset Wall, SiteId Peer)
 {
+    /// <summary>
+    /// What it says of the incarnations it knows, which is all that the merge, a mark and a fence are taken from (decisions 104 and 154). <see cref="Report"/> gives every stream it has
+    /// received of as well, which the comparison of I-10 reads, and what is kept of the last report.
+    /// </summary>
+    public IReadOnlyList<IncarnationEntry> Entries { get; } = SiteLogic.Known(Report);
+
     /// <summary>I-10 (decision 97): the incarnation of the instance that answered, which a load hears of a stream it does not write under only where it is current.</summary>
     public IncarnationId? By { get; init; }
 }
@@ -175,7 +181,7 @@ internal sealed partial class SiteLogic
         Store.NotAdopted = false;
         if (exporter is { } seededFrom)
         {
-            Store.Peers[seededFrom] = new PeerRecord(); // K-4: the exporter is registered in the adoption, with its audit event below; an adoption refused above registers nothing.
+            Store.Peers[seededFrom] = RowOfANewPeer(seededFrom); // K-4: the exporter is registered in the adoption, with its audit event below; an adoption refused above registers nothing.
         }
 
         SiteId? registered = null;
@@ -185,7 +191,7 @@ internal sealed partial class SiteLogic
             // pointed at from its load on, while it is open isolated too, and registers it only when its replication is enabled.
             if (rejoins && peer is not null)
             {
-                Store.Peers[pointed] = new PeerRecord();
+                Store.Peers[pointed] = RowOfANewPeer(pointed);
                 Store.PeerToRegister = null;
                 registered = pointed;
             }
@@ -437,7 +443,7 @@ internal sealed partial class SiteLogic
     {
         // I-10: "An instance compares what it is told of every stream of its own site", the answer to the incarnation call too. A seed brings no log, but the log start of each starting cursor
         // (K-1, decision 122) holds the change there. As at a restore: one that finds another there stops before its adoption, and the answer is merged by nothing before it.
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer);
         }
@@ -485,7 +491,7 @@ internal sealed partial class SiteLogic
         // I-10, decision 94: a restore whose loaded rows the answer to the incarnation call shows have gone back stops before its adoption, adopting nothing. The loaded
         // rows are compared by identifier alone: a peer that holds more of a stream than a backup is no evidence. The check comes first: the answer is merged by nothing
         // before it.
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer);
         }
@@ -532,10 +538,7 @@ internal sealed partial class SiteLogic
 
         if (peer is null && LeftWithNoPeer())
         {
-            WriteOwnRowIfStale();
-            Store.Mode = SiteMode.Open;
-            Store.RestoreStep = RestoreStep.Open;
-            return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = incarnation };
+            return OpenOver(WaitingWithNobodyToAsk());
         }
 
         if (peer is null)
@@ -567,9 +570,10 @@ internal sealed partial class SiteLogic
     {
         // I-7 (decision 146): what an older instance of the peer has pruned stops no restore, whatever the stream: the peer's current one may serve it, and shows it itself where it
         // cannot. Only restores ask here: a seed holds its exporter's own state.
-        return !KnownAsOlder(peer.Peer, peer.By, peer.Entries)
-            && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
+        return !IsOlderToARestore(peer.Peer, peer.By, peer.Entries) && ServesFromAbove(peer);
     }
+
+    private bool ServesFromAbove(PeerAnswer peer) => peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
 
     /// <summary>
     /// I-7 (decision 149): whether the answer to a completion's call that finds a mark standing stops the restore, as a handshake would: the peer no longer serves "a stream of which it has
@@ -581,7 +585,7 @@ internal sealed partial class SiteLogic
     private bool PrunedBelowTheStandingMark(PeerAnswer peer) =>
         Store.Mode == SiteMode.Maintenance
         && Store.SeededFrom is null
-        && !KnownAsOlder(peer.Peer, peer.By, peer.Entries)
+        && !IsOlderToARestore(peer.Peer, peer.By, peer.Entries)
         && peer.Entries.Any(e => Store.HighWaterMark.TryGetValue(e.Stream, out var mark) && Received(e.Stream) < mark
             && e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
 
@@ -589,9 +593,13 @@ internal sealed partial class SiteLogic
     /// I-7: what a credited report shows the peer serves only from above what this site holds, kept with the head it gave: whether this site needs it is judged when it is
     /// asked, against what it then holds and the fence it then knows (<see cref="PrunedStream.StillNeeded"/>).
     /// </summary>
-    private void NotePruned(PeerRecord peer, IncarnationEntry entry)
+    private void NotePruned(PeerRecord peer, IncarnationId? by, IEnumerable<IncarnationEntry> entries)
     {
-        if (Received(entry.Stream) < entry.Head && Received(entry.Stream).Value + 1 < entry.Low.Value)
+        // K-1, I-7, X-3 (M73): this is the peer's own report, taken from its current incarnation, or from any where the site holds no row of the peer's site: an answer from any other instance
+        // neither clears what the last such report noted nor notes anything itself.
+        peer.Pruned.Clear();
+        peer.PrunedBy = by;
+        foreach (var entry in entries.Where(e => e.Stream != CurrentStream && Received(e.Stream) < e.Head && Received(e.Stream).Value + 1 < e.Low.Value))
         {
             peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
         }
@@ -645,7 +653,7 @@ internal sealed partial class SiteLogic
 
         Hear(peer, refusedAsDeregistered, Store.RestorePeer ?? pending.Exporter);
 
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
         {
             return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, on what the peer answers now, before the adoption.
         }
@@ -689,6 +697,19 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };
         }
 
+        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back. Decision 164: also where
+        // another enabling has taken the site out of open isolated since the call: the answer "stops it before that, as it does any enabling"; one that has opened stops as any site does.
+        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report))
+        {
+            if (Store.Mode is SiteMode.OpenIsolated or SiteMode.Maintenance)
+            {
+                return StopGoneBackAfterAdoption(peer.Peer);
+            }
+
+            StopGoneBack(peer.Peer);
+            return new RestoreReport(Context.Instance, RestoreStep.GoneBack) { Incarnation = Store.Incarnation, Refusal = ReadOnlyRefusal(lookAgain: false) };
+        }
+
         if (Store.Mode != SiteMode.OpenIsolated)
         {
             // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid. The contract on RestoreReport.Incarnation
@@ -697,13 +718,7 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
         }
 
-        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
-        if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries))
-        {
-            return StopGoneBackAfterAdoption(peer.Peer);
-        }
-
-        if (Store.RestorePeer is { } called && HasDeregistered(called))
+        if (LeftWithNoPeer())
         {
             // K-4, decision 48: the enabling asks nothing of a peer its loaded rows hold deregistered, and a site so left with no peer restores as a site with no peer does:
             // no mark is asked for or pending, what the loaded rows hold of each stream is its mark, reached at once, and the replay and the opening follow as at a restore.
@@ -734,8 +749,9 @@ internal sealed partial class SiteLogic
 
         Hear(peer, false, null); // K-4: also where the enabling then finds pruned history. An instance that has gone back ends its alerts as it stops.
 
-        // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
-        if (PrunedBeyond(peer))
+        // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated. Decision 148: where the site holds no row of the peer's site, "an
+        // enabling knows none so"; an instance that a site with the row knows to be an older one was answered above.
+        if (ServesFromAbove(peer))
         {
             Store.EnableRefusedAsPruned = true;
             Store.PrunedFrom = peer.Peer;
@@ -860,7 +876,7 @@ internal sealed partial class SiteLogic
             }
 
             var peer = asked ? answer : pending.Peer;
-            if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Entries, loaded: true))
+            if (peer is not null && ShowsGoneBack(peer.Peer, peer.By, peer.Report, loaded: true))
             {
                 return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, of a backup or of a seed, before the adoption attempted again.
             }
@@ -943,30 +959,32 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.OpenDegraded);
         }
 
+        if (LeftWithNoPeer())
+        {
+            return OpenOver(WaitingWithNobodyToAsk()); // K-4, I-7 (decision 157): it has nobody to ask, and nothing in its buffer is judged before it has registered the peer again.
+        }
+
         var buffered = Buffered();
+        var opensOver = new List<ChangeRecord>();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
             // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
             // holds when it is asked", and it holds what waits in its buffer: what is asked here is what was received. Whether the mark is reached (D-5) is the question above.
             if (Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value
-                && Store.Peers.Any(p => PrunesForThis(p) && p.Value.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
+                && Store.Peers.Concat(Store.Unregistered).Any(p => PrunesForThis(p) && p.Value.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= Store.Peers.Where(p => PrunesForThis(p) && p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
+                Store.PrunedFrom ??= Store.Peers.Concat(Store.Unregistered).Where(p => PrunesForThis(p) && p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
                 return Report(RestoreStep.PrunedHistory);
             }
 
-            if (WaitingAtTheExporterToo(buffered) is not { } opensOver)
+            if (WaitingAtTheExporterToo(buffered) is not { } waiting)
             {
                 Store.RestoreStep = RestoreStep.Replaying;
                 return Report(RestoreStep.Replaying);
             }
 
-            // I-7, D-10 (decision 106): the seed opens at once, not degraded: its marks and watermarks stay, the changes stay in the buffer, and it reports them from now.
-            foreach (var record in opensOver)
-            {
-                record.ReportedAtOpening = true;
-            }
+            opensOver = waiting;
         }
 
         if (AwaitsThePeersCurrentIncarnation)
@@ -975,17 +993,41 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
+        return OpenOver(opensOver);
+    }
+
+    /// <summary>
+    /// I-7, D-10 (decisions 106 and 157): opens the site, not degraded, over changes that keep it short of a mark: its marks and watermarks stay, the changes stay in the buffer, and it reports
+    /// <paramref name="lost"/> as lost history from now.
+    /// </summary>
+    private RestoreReport OpenOver(List<ChangeRecord> lost)
+    {
+        foreach (var record in lost)
+        {
+            record.ReportedAtOpening = true;
+        }
+
         WriteOwnRowIfStale();
         Store.Mode = SiteMode.Open;
         Store.RestoreStep = RestoreStep.Open;
-        return Report(RestoreStep.Open);
+        return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = Store.Incarnation };
+    }
+
+    /// <summary>
+    /// K-4, D-10 (decision 157): what a restore left with no peer, which opens over whatever waits, reports at its opening: the changes that wait for a missing dependency, but for those that
+    /// are reported with a purge.
+    /// </summary>
+    private List<ChangeRecord> WaitingWithNobodyToAsk()
+    {
+        var buffered = Buffered();
+        return [.. buffered.Where(r => WaitsForADependency(r) && !WaitsForAPurgedInTheBuffer(r, buffered))];
     }
 
     /// <summary>
     /// I-7 (decision 146): whether what a peer's kept report shows pruned can stop this load. At a restore not where the instance that gave the report is known by now to be an
-    /// older one of the peer; the peer's current incarnation shows it itself.
+    /// older one of the peer, by what it has kept too (decision 148); the peer's current incarnation shows it itself.
     /// </summary>
-    private bool PrunesForThis(KeyValuePair<SiteId, PeerRecord> peer) => Store.SeededFrom is not null || !KnownAsOlder(peer.Key, peer.Value.LastSuccessBy, []);
+    private bool PrunesForThis(KeyValuePair<SiteId, PeerRecord> peer) => Store.SeededFrom is not null || !IsOlderToARestore(peer.Key, peer.Value.PrunedBy, []);
 
     /// <summary>
     /// What the answer to the call of a completion does at a load that has adopted, or that has stopped, by the time it arrives; a start whose attempt at adoption finds the restore
@@ -1002,7 +1044,7 @@ internal sealed partial class SiteLogic
         }
 
         // I-10, decision 94: the answer is compared first; a restore that finds it has gone back stops in its replay, having adopted, and one that has opened stops as any site does.
-        if (ShowsGoneBack(answer.Peer, answer.By, answer.Entries, loaded: AdoptedNone))
+        if (ShowsGoneBack(answer.Peer, answer.By, answer.Report, loaded: AdoptedNone))
         {
             if (AdoptedNone)
             {
@@ -1029,6 +1071,12 @@ internal sealed partial class SiteLogic
         if (givesAMark)
         {
             NoteReport(answer);
+        }
+        else if (Store.Mode == SiteMode.Maintenance && !KnowsIncarnationsOf(answer.Peer) && !IsOlderToARestore(answer.Peer, answer.By, answer.Entries))
+        {
+            // I-6 (decision 162): such an answer "never puts a restore's peer out of reach, whoever gave it". At a restore without the row of the peer's site, one "from an instance not known so
+            // is the last answer as any other is, and the peer is in reach".
+            Store.LastReportByOlder = false;
         }
 
         // K-4 (decision 145): an answer that "names an incarnation of the site adopted above the restore's own registers the peer only in the fresh adoption made on it". A restore
@@ -1124,9 +1172,15 @@ internal sealed partial class SiteLogic
             : null;
     }
 
-    /// <summary>D-10: a change that waits for an entity named by a purge that itself waits in the buffer: the purge settles it once it applies (D-2).</summary>
+    /// <summary>D-10: a change that waits for an entity named by a purge that itself waits in the buffer, as unknown or for clock skew: the purge settles it once it applies (D-2).</summary>
     private bool WaitsForAPurgedInTheBuffer(ChangeRecord record, List<ChangeRecord> buffered) =>
-        WaitsFor(record).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m));
+        WaitsFor(record).Any(m => buffered.Any(p => AccountsForWhatWaits(p) && p.Envelope.Entity == m));
+
+    /// <summary>
+    /// D-10 (decision 157): a purge in the buffer accounts for what waits for its entity while it waits as unknown or for clock skew. One that waits for a missing dependency "is one that no
+    /// origin writes (D-5). It accounts for nothing, and is itself reported as lost history, and so is what waits for its entity".
+    /// </summary>
+    private bool AccountsForWhatWaits(ChangeRecord buffered) => buffered.Envelope.Operation == OperationKind.Purge && !WaitsForADependency(buffered);
 
     /// <summary>
     /// I-6, I-10 (decision 98): a restore that rejoins, or an enabling, opens only after the peer's current incarnation has reported to it since its load, unless it

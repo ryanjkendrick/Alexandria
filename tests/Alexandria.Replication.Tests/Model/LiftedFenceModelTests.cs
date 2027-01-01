@@ -13,18 +13,34 @@ namespace Alexandria.Replication.Tests.Model;
 // site's writes, and what the answer reports is recorded after that." A#2 is a restore whose loaded rows hold no row for B, which refused it as deregistered. On the model alone.
 public sealed class LiftedFenceModelTests
 {
-    // One exchange is enough: it ends the refusal, registers B, and records what B reports. The control was never refused. The restore replays, or has opened degraded.
-    [RuleTheory("K-4")]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task K4_the_exchange_that_lifts_the_fence_of_a_refusal_registers_the_peer(bool refused, bool openedDegraded)
+    // One exchange is enough: it ends the refusal, registers B, and records what B reports. The control was never refused. The restore replays, or has opened degraded. Where it holds no `Site`
+    // row of B either, a handshake lifts nothing and registers nobody while the fence stands (K-1, decision 122): the transaction that applies that row does.
+    [RuleTheory("K-4", "K-1")]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    public async Task K4_the_exchange_that_lifts_the_fence_of_a_refusal_registers_the_peer(bool refused, bool openedDegraded, bool holdsTheSiteRow)
     {
         await using var w = await World();
         var siteB = (await w.Replication(w.B)).Site;
+        if (holdsTheSiteRow)
+        {
+            (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+
         var a2 = await RestoredWithoutARowForB(w, refused, openedDegraded);
 
         (await w.Handshake(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        if (refused && !holdsTheSiteRow)
+        {
+            Assert.Null((await w.Replication(a2)).PeerOf(siteB));
+            Assert.True((await RefusedCompletionTests.HeldOfTheLastAnswer(w, a2, w.B)).Fence);
+            (await w.Report(a2)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+            (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
 
         var after = await w.Replication(a2);
         Assert.NotEqual(ReadOnlyReason.DeregisteredByPeer, after.ReadOnly);
@@ -43,10 +59,10 @@ public sealed class LiftedFenceModelTests
     {
         await using var w = await World();
         var siteB = (await w.Replication(w.B)).Site;
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed); // A holds the `Site` row of B from here on, and has not registered B.
         var backup = await w.TakeBackup(w.A);
         if (how != "retired")
         {
-            await w.Pull(w.A, w.B); // A learns of B#1, and then of B#2, and still holds no row for B.
             await w.Cut(w.A, w.B);
             var newer = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
             await w.Heal(w.A, newer);

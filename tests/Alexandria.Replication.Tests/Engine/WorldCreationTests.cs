@@ -36,6 +36,34 @@ public class WorldCreationTests
         Assert.Equal(ExchangeResult.Unreachable, (await world.Act(Pull.Everything(B, A))).Result);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task With_the_second_site_initialised_both_are_initialised_nothing_is_seeded_or_registered_and_each_has_its_own_administrator(bool connected)
+    {
+        var (world, site) = await Create(WorldSpec.TwoSites with { SecondSiteInitialised = true, Connected = connected });
+        await using var _ = world;
+
+        Assert.Equal(
+            ["A starts in Initialise", "A initialise", "B starts in Initialise", "B initialise"],
+            site.Journal.Where(e => !e.Contains("answers", StringComparison.Ordinal)).Select(e => e.Split([':', ','])[0]));
+        Assert.Equal([A, B], world.Sites);
+        Assert.Equal(world.Administrator, world.AdministratorOf(A));
+        Assert.NotEqual(world.Administrator, world.AdministratorOf(B));
+        Assert.Equal(world.AdministratorOf(B), world.AdministratorOf(new SiteRef("B", 2)));
+        Assert.Equal(connected, (await world.Act(Pull.Everything(B, A))).Result != ExchangeResult.Unreachable);
+    }
+
+    [Fact]
+    public async Task With_the_second_site_seeded_one_administrator_acts_at_both()
+    {
+        var (world, _) = await Create();
+        await using var _1 = world;
+
+        Assert.Equal(world.Administrator, world.AdministratorOf(A));
+        Assert.Equal(world.Administrator, world.AdministratorOf(B));
+    }
+
     [Fact]
     public async Task Site_identifiers_come_from_the_spec_or_from_the_seed()
     {
