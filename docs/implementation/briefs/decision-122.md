@@ -273,8 +273,8 @@ Part B:
   its call is compared first: one that shows that the instance has gone back stops it, whatever another enabling
   has made of the site meanwhile (I-10, row 164 (2)).
 - A registration again at a site without the peer's `Site` row leaves one entry of `LastReportedIncarnations`:
-  the incarnation the last reporter writes under and where it serves that stream from, while the site needs
-  any change below it. The next report replaces it. It is not moved to `OlderInstancesServeFrom` before the
+  the incarnation the last reporter writes under and where it serves that stream from, where the site has not
+  received every change below it. The next report replaces it. It is not moved to `OlderInstancesServeFrom` before the
   row shows that instance to be an older one, or no report would replace it (K-4, row 165 (2)).
   The product's field is a list of incarnations and does not name who gave the report, and it is written at an
   answer and at a request. `WatermarksReportedBy` and `LastSuccessAnsweredBy` do not tell which of the two
@@ -283,8 +283,10 @@ Part B:
   what an older instance reported, when the row comes, needs it as well (row 162 (5)).
 - At a site that holds the `Site` row, the report of another instance replaces the kept one but for one entry:
   from where the old giver serves the stream it writes under, which goes to `OlderInstancesServeFrom`. It goes
-  there only where the site still needs any change below it, once the new report is merged, and where that
-  instance has not said it again since as an older one: its later word stands. A registration again there keeps
+  there only where the site has not received every change below it, asked once the new report is merged, and
+  where that instance has not said it again since as an older one: its later word stands. Received is what
+  counts, and not the fence, which may rise later: the need is judged when the alert is read, as it is for
+  what an older instance says as one (K-1). A registration again there keeps
   the same entry where the giver is known as an older instance by then. Until the next report the kept one
   raises the alert whole. At a peer never registered the entry stays in the field of `SiteState` (row 168 (2)).
 - An enabling that the pruned-history check refuses reports that step, the incarnation that the site goes on
