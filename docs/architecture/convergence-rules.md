@@ -1949,16 +1949,16 @@ up. A site keeps in the same way the last answer in an exchange of a peer that i
 registered, and judges the alert of pruned history from it as from a registered peer's report (I-7).
 One thing that an older instance of the peer says is kept beside that report or answer, on either
 side of an exchange: from where it serves the stream it writes under itself, where this site has not
-received every change below that. Whether the site needs any of them is asked when the alert is
-judged, and not when the word is kept: the need may begin later, as a fence rises (I-7). What the
-instance says later of that stream takes the place of what it said before, wherever that is kept:
-here, or in the last report or answer that the site still keeps of it from when it was the peer's
-current one. Its writer has pruned those changes, and the report of the peer's current incarnation
-may never show it. The peer serves nothing of a stream across a gap, so what that instance wrote
-afterwards does not come either. The site raises the alert of pruned history, which names the peer
-and stands for as long as the site needs any of those changes: what that instance wrote from there
-on is carried over by hand. This acknowledges nothing, holds no retention, and stops nothing that
-I-7 does not stop. A site that holds no row yet for the peer's site knows no incarnation of it to be
+received every change below that. Its writer has pruned those changes, and the report of the peer's
+current incarnation may never show it. The peer serves nothing of a stream across a gap, so what
+that instance wrote afterwards does not come either. The site raises the alert of pruned history,
+which names the peer and stands for as long as the site needs any of those changes: what that
+instance wrote from there on is carried over by hand. Whether the site needs any of them is asked
+when the alert is judged, and not when the word is kept: the need may begin later, as a fence rises
+(I-7). What the instance says later of that stream takes the place of what it said before, wherever
+that is kept: here, or in the last report or answer that the site still keeps of it from when it was
+the peer's current one. This acknowledges nothing, holds no retention, and stops nothing that I-7
+does not stop. A site that holds no row yet for the peer's site knows no incarnation of it to be
 retired, but for the pruned-history check of a restore and for whether its peer is out of reach
 (I-7): it keeps the report, and counts no acknowledgement from it until the row arrives. Nor does it
 take the answer for one of the peer's current incarnation: until it holds that row, no answer lifts
