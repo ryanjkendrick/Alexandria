@@ -13,6 +13,7 @@ internal sealed class Instance(
 {
     private volatile SiteBuild _build = build;
     private volatile bool _isRunning;
+    private volatile bool _isStarting;
 
     public SiteRef Ref { get; } = reference;
 
@@ -40,6 +41,16 @@ internal sealed class Instance(
     {
         get => _isRunning;
         set => _isRunning = value;
+    }
+
+    /// <summary>
+    /// The host is in its start. It may ask its peer then, as a loaded instance that attempts its adoption again does (T-5),
+    /// and nothing reaches it before it runs.
+    /// </summary>
+    public bool IsStarting
+    {
+        get => _isStarting;
+        set => _isStarting = value;
     }
 
     /// <summary>Held while the engine stops or starts the instance, when two actions can do it at once.</summary>

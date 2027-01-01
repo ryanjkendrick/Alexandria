@@ -126,12 +126,16 @@ public sealed class RestoreWithoutThePeersRowTests
     public enum Asked
     {
         ByTheLoad,
+
+        /// <summary>Whose load was refused as deregistered, or reached nobody, so that its mark is pending.</summary>
         ByACompletion,
         ByAPull,
     }
 
     // B has pruned the whole of its stream, its `Site` row's creation with it, so that no pull from it brings the row; B#2 serves it
-    // still. The restore lacks all of it, and knows by the report it has kept that B is the older one.
+    // still. The restore lacks all of it, and knows by the report it has kept that B is the older one. A completion asks whom the
+    // load was pointed at, and only where the load has left the mark pending: B, which has not yet registered A again at the load.
+    // That the mark is there shows that an instance has answered (K-1: that of an older one too gives it here).
     // Catches: a restore stopped for good, and to be seeded, by what the older instance has pruned, since without the row nobody is
     // known to be older; one that waits for good, with the operator's acknowledgement given, because the mark stands or because the
     // last to answer is taken for the peer.
@@ -147,28 +151,92 @@ public sealed class RestoreWithoutThePeersRowTests
         await using var w = await SpecWorld.TwoSites();
         var (ofB, current) = await CurrentInstanceWhoseReportIsKept(w);
         var backup = await w.TakeBackup(w.A);
-        await PrunedToItsHeadAndRegisteredAgain(w, w.B);
-        var loadedFrom = asked switch { Asked.ByTheLoad => w.B, Asked.ByAPull => current, _ => null };
-        foreach (var instance in new[] { w.B, current }.Where(i => i != loadedFrom))
+        await PrunedToItsHead(w, w.B);
+        if (asked != Asked.ByACompletion)
         {
-            await w.Cut(w.A, instance);
+            await RegistersAgain(w, w.B);
         }
 
+        await w.Cut(w.A, asked == Asked.ByAPull ? w.B : current);
         var a2 = await RestoredAssertAdopted(w, backup, acknowledged);
         AssertSetup(!await HoldsTheRow(w, a2, ofB), "the restore to hold no row of B's site");
-        await w.Heal(a2, w.B);
-        if (asked == Asked.ByAPull)
+        Assert.Equal(asked == Asked.ByACompletion, (await w.Replication(a2)).HighWaterMark.Count == 0);
+        if (asked == Asked.ByACompletion)
         {
-            Assert.NotEmpty((await w.Replication(a2)).HighWaterMark);
+            await RegistersAgain(w, w.B);
+        }
+        else if (asked == Asked.ByAPull)
+        {
+            await w.Heal(a2, w.B);
             (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
             await AssertNotStopped(w, a2);
         }
 
         Assert.Equal((acknowledged ? RestoreStep.OpenDegraded : RestoreStep.Replaying, null), await Completed(w, a2));
 
+        Assert.NotEmpty((await w.Replication(a2)).HighWaterMark);
         Assert.False(await HoldsTheRow(w, a2, ofB));
         Assert.Equal(acknowledged ? SiteMode.OpenDegraded : SiteMode.Maintenance, (await w.Replication(a2)).Mode);
         await CaughtUpFromTheCurrentInstance(w, a2, current, acknowledged);
+    }
+
+    // Here it is the other way round: B#2, the current instance, has pruned both streams of its site, the row's creation with them, and B
+    // serves them still. A has heard both, B#2 alone or B after it. I-7: "An instance that the site knows to be an older one" is spared,
+    // and by decision 148 (1) "what the peer's current instance has pruned stops it at that one's own handshake".
+    // Catches: the check left out for every instance of the peer where the row is not held; the last that was heard taken for the
+    // current one, so that the restore waits for good for changes that it will not be served.
+    [CaseTheory("C-161", "I-7", "K-1", "I-5", Phase = "1A")]
+    [InlineData(Asked.ByTheLoad, false)]
+    [InlineData(Asked.ByTheLoad, true)]
+    [InlineData(Asked.ByACompletion, false)]
+    [InlineData(Asked.ByACompletion, true)]
+    [InlineData(Asked.ByAPull, false)]
+    [InlineData(Asked.ByAPull, true)]
+    public async Task C161_what_the_current_instance_has_pruned_stops_a_restore_without_the_row_that_knows_an_older_one_too(Asked asked, bool olderHeardLast)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (ofB, current) = await CurrentInstanceWhoseReportIsKept(w);
+        if (olderHeardLast)
+        {
+            (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+            AssertSetup(!await HoldsTheRow(w, w.A, ofB), "A to hold no row of B's site");
+        }
+
+        var backup = await w.TakeBackup(w.A);
+        await PrunedToItsHead(w, current);
+        await RegistersAgain(w, current);
+        await w.Cut(w.A, w.B);
+        if (asked != Asked.ByTheLoad)
+        {
+            await w.Cut(w.A, current);
+        }
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        var a2 = restored.Instance;
+        if (asked == Asked.ByTheLoad)
+        {
+            Assert.Equal((RestoreStep.PrunedHistory, null), (restored.Step, restored.Incarnation));
+        }
+        else
+        {
+            AssertSetup(restored.Step == RestoreStep.Adopted, $"the restore to adopt with B's site out of reach ({restored.Step})");
+            await w.Heal(a2, current);
+            if (asked == Asked.ByAPull)
+            {
+                (await w.Pull(a2, current)).AssertExchange(ExchangeResult.Completed); // I-9: a pull that the check has stopped answers so.
+            }
+        }
+
+        if (asked != Asked.ByACompletion)
+        {
+            Assert.Equal(RestoreStep.PrunedHistory, (await w.Replication(a2)).RestoreStep);
+        }
+
+        Assert.Equal(RestoreStep.PrunedHistory, (await Completed(w, a2)).Step);
+        var stopped = await w.Replication(a2);
+        Assert.Equal((RestoreStep.PrunedHistory, SiteMode.Maintenance), (stopped.RestoreStep, stopped.Mode));
+        Assert.False(await HoldsTheRow(w, a2, ofB));
+        Assert.Equal(ofB, Assert.Single((await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
     }
 
     // The older instance is itself a seed here, of B's second incarnation, which received what B's first one wrote, the creation of
@@ -225,7 +293,8 @@ public sealed class RestoreWithoutThePeersRowTests
         await using var w = await SpecWorld.TwoSites();
         var (ofB, current) = await CurrentInstanceWhoseReportIsKept(w);
         var backup = await w.TakeBackup(w.A);
-        await PrunedToItsHeadAndRegisteredAgain(w, w.B);
+        await PrunedToItsHead(w, w.B);
+        await RegistersAgain(w, w.B);
         var a2 = await RestoredAssertAdopted(w, backup, acknowledged: true);
         (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
 
@@ -252,15 +321,14 @@ public sealed class RestoreWithoutThePeersRowTests
         return (ofB, restored.Instance);
     }
 
-    /// <summary>The instance deregisters A, prunes by age every change of the stream it writes under, and registers A again, acknowledging them.</summary>
-    private static async Task PrunedToItsHeadAndRegisteredAgain(SpecWorld w, SiteRef instance)
+    /// <summary>The instance deregisters A, and prunes by age every change of the stream it writes under.</summary>
+    private static async Task PrunedToItsHead(SpecWorld w, SiteRef instance)
     {
         var stream = await w.CurrentStream(instance);
         var deregistered = (await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Deregister))).Last().Coordinates;
         await w.Elapse(PastTheAge);
         await w.RunJob(instance, SiteJob.ChangeLogPruning);
         AssertSetup((await LogStartTests.LogStartOf(w, instance, stream))?.Sequence == deregistered.Sequence, $"{instance} to prune its stream to its head");
-        await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Register) { AcknowledgedPrunedChanges = deregistered.Sequence.Value });
     }
 
     private static async Task<SiteRef> RestoredAssertAdopted(SpecWorld w, BackupRef backup, bool acknowledged)

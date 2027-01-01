@@ -42,6 +42,27 @@ public class LinkTests
         Assert.Equal(1, PullsOpened(site));
     }
 
+    [Fact]
+    public async Task An_instance_reaches_its_peer_from_its_start_where_the_link_is_up()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        var restored = (await world.Act(new RestoreBackup(await world.Act(new TakeBackup(A))) { Rejoin = true, StopBeforeReplay = true })).Instance;
+        site[restored].CallsItsPeerAtStart = true;
+
+        await world.Act(SetLink.Partition(restored, B));
+        await world.Act(new StopInstance(restored));
+        await world.Act(new StartInstance(restored));
+        await world.Act(SetLink.Heal(restored, B));
+        await world.Act(new StopInstance(restored));
+        await world.Act(new StartInstance(restored));
+
+        var calls = site.Entries("asks at its start");
+        Assert.Equal(2, calls.Count);
+        Assert.EndsWith("unreachable", calls[0], StringComparison.Ordinal);
+        Assert.EndsWith("answered", calls[1], StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(SiteMode.Maintenance, ExchangeResult.Unreachable, ExchangeResult.Completed)]
     [InlineData(SiteMode.OpenIsolated, ExchangeResult.Unreachable, ExchangeResult.Unreachable)]

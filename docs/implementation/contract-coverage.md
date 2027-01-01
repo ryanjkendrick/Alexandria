@@ -1004,6 +1004,8 @@ refused A at Rules(2, 2); B#2 and B#3 from one backup, B#2 unheard by A; B#3 at 
 load    A and B at v; bk = TakeBackup(A), or a seed from B; both at u; A#2 loaded; pulls both ways; B at v; pull
         B<-A#2; SetBuild(A#2, v): as at a start
         refused, with A at Rules(2, 2) as Restore(bk), bk taken under version 1
+no row  the skewed world of C-160: pull A<-B, the row waits; SetBuild(A, Rules(u, 1)): PeerOf(B) the same; AcceptSkew(A, B)
+        applies the row: not IsCurrent; hs A<-B: IsCurrent
 ```
 These stand under subjects, `P1A-1/pull-under-another-rule-version` and `P1A-1/loaded-under-another-rule-version`,
 with what holds today under `P1A-1/rule-version-of-a-pull-held`, until both sides have the moment; a pending line
@@ -1881,6 +1883,9 @@ then    older brings the row; B#2 registers A; hs A<-B#2: A writes again
 none    w = TwoSites { RegisterPeers = false }; bk = TakeBackup(A); B deregisters A; A#2 = Restore(bk)
         {Rejoin, OpenDegradedIfUnreachable}: fenced; B registers A; hs A#2<-B: fenced, nobody registered
         pull A#2<-B brings the row: A#2 writes, has B registered with an event, LastSuccessAt not null
+brought RegisterPeers = false; B#2 beside; hs A<-B#2, its report kept; bk; B#2 deregisters A; A#2 = Restore(bk), its call refused
+        by B#2: OpenDegraded, fenced; [hs A#2<-B;] pull A#2<-B brings the row, x2: fenced, nobody registered
+        B#2 registers A; hs A#2<-B#2: A#2 writes, has B registered
 ```
 
 ### C-160 A refusal as not registered at a site without the row (K-1, K-4, I-5, T-6)
@@ -1909,16 +1914,22 @@ older   [hs A#2<-B;] pull A#2<-B brings the row; pull A#2<-B: the mark the same;
         pull A#2<-B#2; CompleteRestore Open, x held
 less    B#2 put back to before x; the row brought by B, by B#2, or by B#2 after a handshake: the mark the
         same; pull A#2<-B#2: the mark is what A#2 holds; CompleteRestore Open, no GoneBack
-pruned  B deregisters A; prune B; B registers A with the number. B#2 serves the stream still
-        B answers the load, a completion or a pull, which does not bring the row: not PrunedHistory
+pruned  B deregisters A; prune B; B registers A with the number, for a completion after the load, whose call B
+        refuses and which so has no mark. B#2 serves the stream still
+        B answers the load, a completion or a pull, which does not bring the row: not PrunedHistory, a mark there
         CompleteRestore Replaying; with OpenDegradedIfUnreachable OpenDegraded
 last    as pruned, with the acknowledgement: hs A#2<-B#2; CompleteRestore Replaying; hs A#2<-B;
         CompleteRestore OpenDegraded
 brings  the older instance is a seed of B, B#2, which received the stream with the row three months after
         its adoption: prune takes its own first changes and leaves the row's. B#3 beside is the current
         one. pull A#2<-B#2 brings the row: not PrunedHistory, the mark the same; completions as in pruned
+newer   [hs A<-B, so that B is heard last;] bk; B#2 deregisters A; prune B#2; B#2 registers A with the number. B serves the
+        streams still. B#2 answers the load, a completion or a pull: PrunedHistory naming B, Maintenance, no row
 ```
-The clauses of decision 148 (1) are therefore driven whole, also where the pull brings the row.
+Of decision 148 (1), what an older instance of the peer has pruned, and what the current one has, is asked at a load, at a
+completion and at a pull, where the site has kept reports of both and holds no row; and, for the older one, also where the pull
+brings the row. C-135 has the site that knows one instance alone. Not asked here: an enabling, at a site without the row, that
+either instance answers.
 
 ### C-162 A peer that has pruned the creation of its own row (K-1, K-4, I-7)
 ```
@@ -1939,7 +1950,17 @@ restore PutBack(bk); y; Restore(TakeBackup(B#2)){Rejoin} -> GoneBack, no incarna
 lacks   the same where A received x2 after x; or Restore(bk) with nothing put back -> Open; then and after
         either asks: OwnChangesLacked (A, the stream, x2 or x), nothing held there
         seed A from B#3; settle: no alert; fresh-ok
+later   PutBack(bk); y; cut A|B#2; Restore(TakeBackup(B#2)) reaches nobody: {Rejoin, stop}; isolated; or {Rejoin} on a machine 5 min
+        ahead that nothing corroborates, which adopts nothing. heal; CompleteRestore; EnableReplication; or the clock
+        put right, stop and start: GoneBack
+two     lacks; bk3 = TakeBackup(B#3); z = CreateProject(B#3); pull A<-B#3; B#4 = Restore(bk3){Rejoin} -> Open: two OwnChangesLacked, at
+        x and at z; B#4 deregisters A: none; registers it: none; either asks: both
+seed    B#2 = Restore(TakeBackup(B)){Rejoin}; x = CreateProject(B#2); pull A<-B#2 Through(x), no row; s = ExportSeed(A)
+        x2 = CreateProject(B#2); pull A<-B#2 Through(x2); B#3 = Seed(s){stop}: the mark of the stream is what B#3 holds
+        pull B#3<-A; CompleteRestore Open; OwnChangesLacked at the first that B#3 does not hold
 ```
+The seed's mark (decision 154, 2) stands under a subject, `P1A-1/reported-without-its-incarnation-held`: it passes today, and no
+case says it. The alert of that seed is C-197's.
 
 ### C-198 An older instance that holds what the current one contradicts (I-10, I-7)
 ```
@@ -1971,11 +1992,17 @@ setup   w = TwoSites; settle; p = CreateProject(A); A#2 = Restore(TakeBackup(A))
         B#2 from TakeBackup(B): Restore{Rejoin}; or {Rejoin, stop} and CompleteRestore; or isolated and
         EnableReplication
 assert  Open, not degraded; q in the buffer; LostHistory at once, with q and p; A#2 knows no B#2
-        B#2 registers A; pull B#2<-A#2; hs: p and q Applied, buffer empty, no alert; fresh-ok
+        B#2 registers A; pull B#2<-A#2: p and q Applied, buffer empty, no alert; fresh-ok
 other   a label an hour ahead, or Unknown(Label Create) at B: Open, ClockSkewDeferred or BufferedUnknown, no
         LostHistory; an hour passes, or SetBuild(Current): it waits on; registered: it waits on; hs: Applied
 purge   r2 waits for r1, whose purge waits as unknown: no LostHistory; after 25 h WaitingForUnknownPurge
         a purge forged with an ExtraDependency, and what waits for its entity: LostHistory names both
+```
+Decision 157 elsewhere than at a restore with no peer, which no case says, subject `P1A-1/waiting-purge-held`:
+```
+runs on the same buffer at B, open: nothing after 23 h; after 25 h LostHistory names both, no WaitingForUnknownPurge
+seed    the seed of C-145, with the page's purge forged with an ExtraDependency: CompleteRestore Open, LostHistory names what waits
+        for the page at once; after 25 h the purge too; no WaitingForUnknownPurge
 ```
 
 ### Decision 162 (3) and (5), which have no case
@@ -2018,6 +2045,8 @@ asked   hs B<-A; pull B<-A: the same entry in A's buffer, its alert and A's curs
 refused hs, and pull, A<-B refused: A deregistered at B; A not registered by B#2, restored from before B registered
         it; B at Rules(2, 2); A at Rules(2, 2): the same entry, alert and cursor; A is registered again, the builds
         are current: still the same; hs A<-B: Applied
+row     the skewed world of C-160: pull A<-B, the row waits; clock * Elapse(1 h); hs B<-A; pull B<-A: the same entry, no row,
+        no incarnation of B known; hs A<-B: Applied. A has B registered from the start, or it would refuse B's request (K-4)
 cases   C-177, C-179, C-184, C-200: "the next exchange", and the first after the registration, are the site's own
         pull. In one test of each the peer pulls before it, and what waits waits on
 enable  A is open, open degraded, replaying, or stopped at pruned history at its load or after it adopted; B

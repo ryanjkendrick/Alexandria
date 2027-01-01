@@ -8,7 +8,7 @@ namespace Alexandria.Replication.Tests.Spec.P1A_1;
 
 // T-4: "The buffer is judged again in every exchange in which the site pulls, one that is only a handshake included ... A site that
 // is asked judges nothing in its buffer ... Nor does one whose pull is refused, by the peer or by the site itself for the rule
-// version (P-9)" (decision 164, point 1). In every test a label of B's waits at A, for clock skew or as unknown, until nothing
+// version (P-9)" (decision 164, point 1). In every test a label of B's, or B's row, waits at A, for clock skew or as unknown, until nothing
 // but a judging is missing for it to be applied: time has passed, or A runs a build that knows it.
 public sealed class JudgedAtTheSitesOwnPullTests
 {
@@ -33,6 +33,30 @@ public sealed class JudgedAtTheSitesOwnPullTests
         await AssertWaitsOn(w, waiting, reason, before);
 
         await AssertAppliedAtTheSitesHandshake(w, waiting);
+    }
+
+    // The same of a row: B's clock is five minutes ahead from its first start, so that the creation of its `Site` row waits at A with all
+    // that B has written. B then asks A, which has it registered, and says what it knows of B's incarnations.
+    // Catches: the row applied at the peer's request, in an exchange that brings the site nothing and credits nobody to it, and what the
+    // request says of incarnations merged into it.
+    [SubjectFact(Subjects.JudgedAtTheSitesOwnPullHeld, "T-4", "K-1", "I-5", "164")]
+    public async Task The_row_of_the_peers_site_waits_on_while_only_the_peer_pulls()
+    {
+        await using var w = await KeptOfAnOlderInstanceTests.RowWaitsForSkew();
+        var ofB = (await w.Replication(w.B)).Site;
+        var row = (await w.Log(w.B)).Changes.Single(c => c.Envelope.Type == new ChangeType(EntityKind.Site, OperationKind.Create) && c.Ref.Coordinates.Stream.Site == ofB).Ref;
+        (await w.Pull(w.A, w.B)).Got(row).AssertBuffered(BufferReason.ClockSkew);
+        await w.Elapse(Hour);
+        var before = await w.Replication(w.A);
+
+        (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await AssertWaitsOn(w, row, BufferReason.ClockSkew, before);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await AssertWaitsOn(w, row, BufferReason.ClockSkew, before);
+        Assert.False(await WithoutThePeersRowTests.HoldsTheRow(w, w.A, ofB));
+
+        await AssertAppliedAtTheSitesHandshake(w, row);
+        Assert.True((await w.Replication(w.A)).IncarnationOf((await w.Replication(w.B)).CurrentIncarnation)?.IsCurrent);
     }
 
     /// <summary>Who refuses A's pull, and for what.</summary>
@@ -148,7 +172,7 @@ public sealed class JudgedAtTheSitesOwnPullTests
     {
         var own = (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
 
-        own.FromBufferOf(waiting).AssertDisposition(ChangeDisposition.Applied, "the label, at the site's own answered pull");
+        own.FromBufferOf(waiting).AssertDisposition(ChangeDisposition.Applied, "what waited, at the site's own answered pull");
         (await w.Replication(w.A)).AssertBufferEmpty();
     }
 }
