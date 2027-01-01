@@ -261,7 +261,9 @@ Part B:
   open isolated before its call makes none, and records nothing (K-2, row 164 (2)).
 - An enabling at a restore or a seed load that has stopped at pruned history, and is not open isolated, reports
   that step, with the incarnation where one was adopted, and no refusal. So does one that called while the
-  site was open isolated and finds it so stopped after another enabling (K-2, row 165 (1)).
+  site was open isolated and finds it so stopped after another enabling (K-2, row 165 (1)). But the answer to
+  its call is compared first: one that shows that the instance has gone back stops it, whatever another enabling
+  has made of the site meanwhile (I-10, row 164 (2)).
 - A registration again at a site without the peer's `Site` row leaves one entry of `LastReportedIncarnations`:
   the incarnation the last reporter writes under and where it serves that stream from, while the site needs
   any change below it. The next report replaces it. It is not moved to `OlderInstancesServeFrom` before the
