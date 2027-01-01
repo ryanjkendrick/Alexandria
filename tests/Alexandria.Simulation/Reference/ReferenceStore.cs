@@ -355,6 +355,9 @@ internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? St
 /// </summary>
 internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
 
+/// <summary>I-5: what one report said of the incarnations of <paramref name="Of"/>, a site whose row was not held when it came.</summary>
+internal sealed record KeptReport(SiteId Of, IReadOnlyList<IncarnationEntry> Entries);
+
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
 internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);
 
@@ -408,6 +411,9 @@ internal sealed class PeerRecord
 
     public RuleVersions? ReportedRules { get; set; }
 
+    /// <summary>K-1: the instance whose kept report gave <see cref="ReportedRules"/>; null where a refused message did (P-9), which is no such report.</summary>
+    public IncarnationId? ReportedRulesBy { get; set; }
+
     public bool RefusedAsNotRegistered { get; set; }
 
     /// <summary>K-1: the incarnation of the peer that reported the acknowledgement above (credited to the one the reporting instance writes under), and the incarnation of this site that recorded it.</summary>
@@ -431,6 +437,9 @@ internal sealed class PeerRecord
     /// (<see cref="PrunedStream.StillNeeded"/>), not when the report arrived.
     /// </summary>
     public Dictionary<OriginStream, PrunedStream> Pruned { get; set; } = [];
+
+    /// <summary>K-1: the instance of the peer that gave <see cref="Pruned"/>, which counts as no older one until the peer's <c>Site</c> row shows it (I-7 for what a restore makes of it).</summary>
+    public IncarnationId? PrunedBy { get; set; }
 
     /// <summary>
     /// K-1 (decision 102): the one thing an older instance of the peer says that is kept beside the report of the peer's current incarnation, on either side of an
@@ -459,6 +468,7 @@ internal sealed class PeerRecord
         Acknowledged = new(Acknowledged),
         ReportedHeads = new(ReportedHeads),
         ReportedRules = ReportedRules,
+        ReportedRulesBy = ReportedRulesBy,
         RefusedAsNotRegistered = RefusedAsNotRegistered,
         AcknowledgedBy = AcknowledgedBy,
         AcknowledgedUnder = AcknowledgedUnder,
@@ -467,6 +477,7 @@ internal sealed class PeerRecord
         LastSuccessBy = LastSuccessBy,
         LastRules = LastRules,
         Pruned = new(Pruned),
+        PrunedBy = PrunedBy,
         PrunedByOlder = new(PrunedByOlder),
         BelowMinimum = BelowMinimum,
     };
@@ -719,14 +730,23 @@ internal sealed class ReferenceStore
     /// </summary>
     public Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> MessagesWritten { get; private set; } = [];
 
-    /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
-    public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
+    /// <summary>I-5 (decision 148): what was said of the incarnations of sites whose row this site does not hold, every report in the order it came, merged in that order when the row arrives.</summary>
+    public List<KeptReport> KeptReports { get; private set; } = [];
 
     /// <summary>
     /// Decision 49: forgeries delivered here, so that each is given coordinates of its own: its sequence is drawn from this count. A backup carries it, so a restored
     /// instance never gives a new forgery the coordinates of one it holds.
     /// </summary>
     public long Forgeries { get; set; }
+
+    /// <summary>
+    /// K-1 (decision 122): what the sites that this one has not registered last said of where they serve their streams from, which the alert of pruned history reads as it reads a
+    /// registered peer's. Only <see cref="PeerRecord.Pruned"/>, who gave it, and <see cref="PeerRecord.PrunedByOlder"/> are kept here; a registration moves them to the peer's row.
+    /// </summary>
+    public Dictionary<SiteId, PeerRecord> Unregistered { get; private set; } = [];
+
+    /// <summary>K-4, K-1: how many refusals as deregistered, and how many as not registered, were recorded here: an answer judged later than it came undoes none that came after it.</summary>
+    public (long Deregistered, long NotRegistered) Refusals { get; set; }
 
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
     public bool IsolatedRestore { get; set; }
@@ -853,7 +873,9 @@ internal sealed class ReferenceStore
         NotAdopted = NotAdopted,
         ContestedGenerations = new(ContestedGenerations),
         AcknowledgedDegraded = AcknowledgedDegraded,
-        PendingIncarnations = [.. PendingIncarnations],
+        KeptReports = [.. KeptReports],
+        Unregistered = Unregistered.ToDictionary(p => p.Key, p => p.Value.Copy()),
+        Refusals = Refusals,
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditDetails = new(AuditDetails),
         MessagesWritten = new(MessagesWritten),
@@ -957,7 +979,9 @@ internal sealed class ReferenceStore
         NotAdopted = other.NotAdopted;
         ContestedGenerations = other.ContestedGenerations;
         AcknowledgedDegraded = other.AcknowledgedDegraded;
-        PendingIncarnations = other.PendingIncarnations;
+        KeptReports = other.KeptReports;
+        Unregistered = other.Unregistered;
+        Refusals = other.Refusals;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditDetails = other.AuditDetails;
         MessagesWritten = other.MessagesWritten;

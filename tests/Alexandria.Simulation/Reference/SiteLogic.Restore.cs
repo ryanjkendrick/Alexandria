@@ -175,7 +175,7 @@ internal sealed partial class SiteLogic
         Store.NotAdopted = false;
         if (exporter is { } seededFrom)
         {
-            Store.Peers[seededFrom] = new PeerRecord(); // K-4: the exporter is registered in the adoption, with its audit event below; an adoption refused above registers nothing.
+            Store.Peers[seededFrom] = RowOfANewPeer(seededFrom); // K-4: the exporter is registered in the adoption, with its audit event below; an adoption refused above registers nothing.
         }
 
         SiteId? registered = null;
@@ -185,7 +185,7 @@ internal sealed partial class SiteLogic
             // pointed at from its load on, while it is open isolated too, and registers it only when its replication is enabled.
             if (rejoins && peer is not null)
             {
-                Store.Peers[pointed] = new PeerRecord();
+                Store.Peers[pointed] = RowOfANewPeer(pointed);
                 Store.PeerToRegister = null;
                 registered = pointed;
             }
@@ -589,9 +589,13 @@ internal sealed partial class SiteLogic
     /// I-7: what a credited report shows the peer serves only from above what this site holds, kept with the head it gave: whether this site needs it is judged when it is
     /// asked, against what it then holds and the fence it then knows (<see cref="PrunedStream.StillNeeded"/>).
     /// </summary>
-    private void NotePruned(PeerRecord peer, IncarnationEntry entry)
+    private void NotePruned(PeerRecord peer, IncarnationId? by, IEnumerable<IncarnationEntry> entries)
     {
-        if (Received(entry.Stream) < entry.Head && Received(entry.Stream).Value + 1 < entry.Low.Value)
+        // K-1, I-7, X-3 (M73): this is the peer's own report, taken from its current incarnation, or from any where the site holds no row of the peer's site: an answer from any other instance
+        // neither clears what the last such report noted nor notes anything itself.
+        peer.Pruned.Clear();
+        peer.PrunedBy = by;
+        foreach (var entry in entries.Where(e => e.Stream != CurrentStream && Received(e.Stream) < e.Head && Received(e.Stream).Value + 1 < e.Low.Value))
         {
             peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
         }

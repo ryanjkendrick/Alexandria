@@ -253,22 +253,131 @@ internal sealed partial class SiteLogic
         return rows.Count == 0 ? new Sequence(Received(stream).Value + 1) : new Sequence(rows.Min());
     }
 
-    /// <summary>I-9: merges what was said of the incarnations of a site whose row has arrived since.</summary>
-    public void LearnPending()
+    /// <summary>
+    /// I-5, I-9: what was said of the incarnations of a site is "kept, every report in the order it came, and merged in that order by whichever transaction applies the row ... at its
+    /// end, after every change it brings". The host calls this as each transaction ends.
+    /// </summary>
+    public void MergeWhatWasKept()
     {
-        if (Store.PendingIncarnations.Count == 0)
+        if (Store.KeptReports.Count == 0)
         {
             return;
         }
 
-        var held = Rows().SiteRows.Keys.ToHashSet();
-        var ready = Store.PendingIncarnations.Where(p => held.Contains(p.Site)).ToList();
-        if (ready.Count != 0)
+        var held = Rows().SiteRows;
+        foreach (var site in Store.KeptReports.Select(r => r.Of).Distinct().Where(held.ContainsKey).ToList())
         {
-            Store.PendingIncarnations.RemoveAll(ready.Contains);
-            Learn(ready);
+            var reports = Store.KeptReports.Where(r => r.Of == site).ToList();
+            Store.KeptReports.RemoveAll(r => r.Of == site);
+            foreach (var report in reports)
+            {
+                Learn(report.Entries);
+            }
+
+            DropWhatAnOlderInstanceReported(site);
+            if (OfExchange is { } exchange && exchange.Peer == site)
+            {
+                JudgeTheAnswerOf(exchange);
+            }
         }
     }
+
+    /// <summary>
+    /// K-1: "A report kept from an instance that the row shows to be an older one is dropped, but for what is kept of an older instance": from where it serves the stream it writes under
+    /// itself. Each part of a kept report is the last that came, and names the instance that gave it.
+    /// </summary>
+    private void DropWhatAnOlderInstanceReported(SiteId peer)
+    {
+        if (!Store.Peers.TryGetValue(peer, out var record) && !Store.Unregistered.TryGetValue(peer, out record))
+        {
+            return;
+        }
+
+        bool IsOlder(IncarnationId? by) => by is not null && !IsCurrentOnceMerged(peer, by, []);
+        if (IsOlder(record.PrunedBy))
+        {
+            var own = new OriginStream(peer, record.PrunedBy!.Value);
+            if (record.Pruned.TryGetValue(own, out var pruned))
+            {
+                record.PrunedByOlder[own] = pruned;
+            }
+
+            (record.Pruned, record.PrunedBy) = ([], null);
+        }
+
+        if (IsOlder(record.AcknowledgedBy))
+        {
+            (record.Acknowledged, record.AcknowledgedBy, record.AcknowledgedUnder) = ([], null, null);
+        }
+
+        if (IsOlder(record.LastSuccessBy))
+        {
+            (record.ReportedHeads, record.LastSuccessAt, record.LastSuccessRun, record.LastSuccessUnder, record.LastSuccessBy) = ([], null, null, null, null);
+        }
+
+        if (IsOlder(record.ReportedRulesBy))
+        {
+            (record.ReportedRules, record.ReportedRulesBy) = (null, null);
+        }
+    }
+
+    /// <summary>The answer to the handshake of an exchange: who gave it, when it came, and how many refusals this site had recorded by then.</summary>
+    public sealed record ExchangeAnswer(SiteId Peer, IncarnationId? By, JsonObject Content, DateTimeOffset At, RunningTime Run, (long Deregistered, long NotRegistered) Refusals);
+
+    /// <summary>The exchange that the transaction in hand belongs to, if it belongs to one (K-1).</summary>
+    public ExchangeAnswer? OfExchange { get; set; }
+
+    /// <summary>
+    /// K-1: the transaction that applies the peer's <c>Site</c> row has merged what was kept; "from then on the answer of the exchange it belongs to is judged as K-4 judges one at a site that
+    /// held the row when the exchange began". Where the peer's current incarnation gave it, it lifts the fence of a refusal as deregistered and ends the alert of a refusal as not registered,
+    /// but not of one that came after it. "The transaction that lifts it registers the peer once it has done so, where nothing else refuses the site's writes, and what the answer reports is
+    /// recorded after that" (K-4); at a peer that was registered its report is kept since it came. A mark falls with the next report, and not here.
+    /// </summary>
+    private void JudgeTheAnswerOf(ExchangeAnswer exchange)
+    {
+        if (HasDeregistered(exchange.Peer) || !IsCurrentOnceMerged(exchange.Peer, exchange.By, []))
+        {
+            return;
+        }
+
+        if (Store.Refusals.NotRegistered == exchange.Refusals.NotRegistered)
+        {
+            EndNotRegisteredFor(exchange.Peer);
+        }
+
+        if (Store.DeregisteredByPeer && Store.Refusals.Deregistered == exchange.Refusals.Deregistered)
+        {
+            Store.DeregisteredByPeer = false;
+            if (RegisterThePeerPointedAt(exchange.Peer))
+            {
+                RecordAnswer(Store.Peers[exchange.Peer], exchange);
+            }
+        }
+    }
+
+    /// <summary>X-3, K-1, P-9: what the answer to a handshake, credited to the peer, records on the peer's row: the exchange it answered, the heads and the versions it reports, and from where it serves its streams.</summary>
+    private void RecordAnswer(PeerRecord peer, ExchangeAnswer exchange)
+    {
+        var entries = Known(((JsonArray)exchange.Content["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)));
+        peer.BelowMinimum = false;
+        peer.LastReachedRun = exchange.Run;
+        peer.LastRules = ReadRules(exchange.Content["Rules"]!);
+
+        // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then; whether that pull has completed is judged when a decision reads it.
+        peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+        (peer.ReportedRules, peer.ReportedRulesBy) = (peer.LastRules, exchange.By);
+        peer.LastSuccessAt = exchange.At;
+        peer.LastSuccessRun = exchange.Run;
+        peer.LastSuccessUnder = Store.Incarnation;
+        peer.LastSuccessBy = exchange.By;
+        NotePruned(peer, exchange.By, entries);
+    }
+
+    /// <summary>
+    /// K-1, I-5: whether this site knows the incarnations of <paramref name="site"/>: it holds the site's row, and has merged what it had kept until the row came. A transaction that has
+    /// applied the row and not ended knows none yet, since it merges at its end.
+    /// </summary>
+    private bool KnowsIncarnationsOf(SiteId site) => Rows().SiteRows.ContainsKey(site) && !Store.KeptReports.Any(r => r.Of == site);
 
     /// <summary>
     /// I-5 (decision 145): what the answer to a read-only incarnation call says of another site's incarnations "is merged as from an exchange, or kept where the site holds no row
@@ -292,11 +401,7 @@ internal sealed partial class SiteLogic
         // exchange says of a site whose row is not held waits, and is merged when the row arrives.
         var withRows = Rows().SiteRows.Keys.ToHashSet();
         var all = Known(entries); // decision 104: a head with no word of its incarnation is merged into nothing.
-        foreach (var waiting in all.Where(e => e.Site != Site && !withRows.Contains(e.Site)))
-        {
-            Store.PendingIncarnations.RemoveAll(p => p.Incarnation == waiting.Incarnation);
-            Store.PendingIncarnations.Add(waiting);
-        }
+        Store.KeptReports.AddRange(all.Where(e => e.Site != Site && !withRows.Contains(e.Site)).GroupBy(e => e.Site).Select(g => new KeptReport(g.Key, [.. g])));
 
         var incoming = all.Where(e => e.Site == Site || withRows.Contains(e.Site)).ToList();
         foreach (var entry in incoming.Where(e => e.Fence is not null))
@@ -456,16 +561,12 @@ internal sealed partial class SiteLogic
                 peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
                 peer.AcknowledgedBy = reporter;
                 peer.AcknowledgedUnder = Store.Incarnation;
-                peer.ReportedRules = theirs; // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
+                (peer.ReportedRules, peer.ReportedRulesBy) = (theirs, reporter); // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
 
                 // K-1, I-7, decision 51 (96), decision 56 (139): a report counts wherever it arrived. A request carries, as an answer does, where its sender serves each
                 // stream from: a responder learns from its puller's request that the puller serves a stream only from above this site's cursor, and the alert of pruned
                 // history stands from then; it need not wait until its own pull is answered.
-                peer.Pruned.Clear();
-                foreach (var entry in reported.Where(e => Store.Incarnation is not { } mine || e.Stream != new OriginStream(Site, mine)))
-                {
-                    NotePruned(peer, entry);
-                }
+                NotePruned(peer, reporter, reported);
             }
             else if (fromOlder && by is { } olderInstance)
             {
@@ -553,7 +654,7 @@ internal sealed partial class SiteLogic
     {
         if (by is not { } sender || !Store.Retired.ContainsKey(sender))
         {
-            peer.ReportedRules = theirs;
+            (peer.ReportedRules, peer.ReportedRulesBy) = (theirs, null);
         }
     }
 
@@ -573,6 +674,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.DeregisteredByPeer = true;
+        Store.Refusals = Store.Refusals with { Deregistered = Store.Refusals.Deregistered + 1 };
         Store.LastAnswerDeregistered = true;
         EndNotRegisteredFor(site);
     }
@@ -620,6 +722,7 @@ internal sealed partial class SiteLogic
                 if (Store.Mode != SiteMode.Maintenance && !HasDeregistered(peerSite))
                 {
                     Store.LastAnswerDeregistered = false;
+                    Store.Refusals = Store.Refusals with { NotRegistered = Store.Refusals.NotRegistered + 1 };
                     if (peer is not null)
                     {
                         peer.RefusedAsNotRegistered = true;
@@ -718,14 +821,19 @@ internal sealed partial class SiteLogic
 
         // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
         // an answer from any other instance delivers its changes and records nothing of the peer.
-        var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
+        var answeredBy = ReadBy(answer);
         // K-1, decision 56 (138): a site that holds no row yet for the peer's site knows no incarnation of it; it keeps the report, and counts nothing from it until the
         // row arrives (X-3 reads the peer's current incarnation).
-        var credited = answeredBy is { } incarnation && IsCredited(peerSite, incarnation);
-        if (credited)
+        var kept = answeredBy is { } incarnation && IsCredited(peerSite, incarnation);
+
+        // K-1 (decision 122): "Nor does it take the answer for one of the peer's current incarnation: until it holds that row, no answer lifts the fence of a refusal as deregistered; none ends
+        // the alert of a refusal as not registered ...; and none lowers a mark". The transaction that applies the row judges the answer of its own exchange (JudgeTheAnswerOf).
+        var ofTheCurrent = IsCurrentOnceMerged(peerSite, answeredBy, []);
+        var exchange = OfExchange = new ExchangeAnswer(peerSite, answeredBy, answer, Now, RunTime, Store.Refusals);
+        if (ofTheCurrent)
         {
             // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not one, since it
-            // says nothing of whether the current one has registered this site again. (Round fourteen, M7: l59, c101): so it does at a site that holds no row for the peer that
+            // says nothing of whether the current one has registered this site again. (Round fourteen, M7: l59, c101): so it does at a site that has not registered the peer that
             // refused it, by the same sentence.
             Store.DeregisteredByPeer = false;
         }
@@ -744,24 +852,19 @@ internal sealed partial class SiteLogic
             peer.BelowMinimum = false;
             peer.LastReachedRun = RunTime;
 
-            if (credited)
+            if (kept)
             {
-                // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then;
-                // whether that pull has completed is judged when a decision reads it.
-                peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
-                peer.ReportedRules = ReadRules(answer["Rules"]!);
-                peer.LastSuccessAt = Now;
-                peer.LastSuccessRun = RunTime;
-                peer.LastSuccessUnder = Store.Incarnation;
-                peer.LastSuccessBy = answeredBy!.Value;
+                RecordAnswer(peer, exchange);
+            }
 
+            if (ofTheCurrent)
+            {
                 // K-1, decision 58 (c42): only an answer credited to the peer's current incarnation clears the alert of a refusal as not registered; an old instance's
                 // answer says nothing of whether the current one has registered this site.
                 EndNotRegistered(peer);
-                LowerMarkTo(peerSite, entries);
             }
 
-            else if (fromOlder && answeredBy is { } olderInstance)
+            if (fromOlder && answeredBy is { } olderInstance)
             {
                 // K-1 (decision 102): an older instance's answer records nothing of the peer but this: from where it serves the stream it writes under itself, kept beside
                 // the report of the peer's current incarnation, which neither clears nor replaces it.
@@ -771,12 +874,28 @@ internal sealed partial class SiteLogic
             peer.LastRules = ReadRules(answer["Rules"]!);
         }
 
-        if (peer is null && peerSite == Store.RestorePeer
-            && (answeredBy is not { } byPointed || IsCredited(peerSite, byPointed)))
+        else if (kept || fromOlder)
         {
-            // Decision 59 (n101), round thirteen (c49, c101): a mark already taken falls with the answer of the peer as it now is at a site that holds no row for the peer its
-            // restore was pointed at, as it does where the site holds a row for it. I-6, K-4 (decision 72, M38): an exchange gives no pending mark, here or at a peer row: what
-            // it brings is applied, and the next completion still asks.
+            // K-1 (decision 122): the alert of pruned history "names the peer that answered, also at a site that has not registered it".
+            if (!Store.Unregistered.TryGetValue(peerSite, out var unregistered))
+            {
+                Store.Unregistered[peerSite] = unregistered = new PeerRecord();
+            }
+
+            if (kept)
+            {
+                NotePruned(unregistered, answeredBy, entries);
+            }
+            else
+            {
+                NotePrunedByOlder(unregistered, peerSite, answeredBy!.Value, entries);
+            }
+        }
+
+        if (ofTheCurrent && (peer is not null || peerSite == Store.RestorePeer))
+        {
+            // Decision 59 (n101), round thirteen (c49, c101): a mark already taken falls with the answer of the peer as it now is, also at a site that has not registered the peer its
+            // restore was pointed at. I-6, K-4 (decision 72, M38): an exchange gives no pending mark: what it brings is applied, and the next completion still asks.
             LowerMarkTo(peerSite, entries);
         }
 
@@ -792,15 +911,6 @@ internal sealed partial class SiteLogic
         JudgeWhatWaited(fromBuffer, released);
 
         var streams = new List<StreamExtent>();
-        // K-1, I-7, X-3 (M73): what this site holds of its peer's pruned history is the peer's own report, taken from its current incarnation: an answer from any other
-        // instance records nothing of the peer, so it neither clears what the last credited report noted nor notes anything itself. The gap check for its own fetch
-        // below stands whoever answers: no fetch is made across a gap.
-        var notesPruned = peer is not null && credited;
-        if (notesPruned)
-        {
-            peer!.Pruned.Clear();
-        }
-
         // I-7, I-6, decision 80 (M77): the check of a restore is of the handshake in front of it: what this handshake shows pruned is read for it, not the record of the peer
         // above.
         var shownPruned = new List<OriginStream>();
@@ -820,11 +930,6 @@ internal sealed partial class SiteLogic
 
             var through = Store.Retired.TryGetValue(entry.Incarnation, out var fence) ? new Sequence(Math.Min(entry.Head.Value, fence.Fence.Value)) : entry.Head;
             var after = Received(entry.Stream);
-            if (notesPruned)
-            {
-                NotePruned(peer!, entry);
-            }
-
             if (after < through)
             {
                 if (after.Value + 1 < entry.Low.Value)

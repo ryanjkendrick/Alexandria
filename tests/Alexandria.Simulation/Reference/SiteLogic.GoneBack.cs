@@ -61,7 +61,7 @@ internal sealed partial class SiteLogic
     /// </summary>
     public bool IsCurrentOnceMerged(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> reported)
     {
-        if (by is not { } reporter || peer == Site || !Rows().SiteRows.ContainsKey(peer))
+        if (by is not { } reporter || peer == Site || !KnowsIncarnationsOf(peer))
         {
             return false;
         }
@@ -173,7 +173,7 @@ internal sealed partial class SiteLogic
     /// either.
     /// </summary>
     public bool KnownAsOlder(SiteId peer, IncarnationId? by, IReadOnlyCollection<IncarnationEntry> reported) =>
-        by is not null && peer != Site && Rows().SiteRows.ContainsKey(peer) && !IsCurrentOnceMerged(peer, by, reported);
+        by is not null && peer != Site && KnowsIncarnationsOf(peer) && !IsCurrentOnceMerged(peer, by, reported);
 
     /// <summary>I-10 (decision 98): the answer to an incarnation call, which counts as a report of the peer's current incarnation as one in an exchange does.</summary>
     public void NoteReport(PeerAnswer? answer)
@@ -310,6 +310,13 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>K-4, K-1: the row of a peer registered for the first time here, which takes over what the site kept of where that peer serves its streams from.</summary>
+    private PeerRecord RowOfANewPeer(SiteId peer)
+    {
+        Store.Unregistered.Remove(peer, out var kept);
+        return new PeerRecord { Pruned = kept?.Pruned ?? [], PrunedBy = kept?.PrunedBy, PrunedByOlder = kept?.PrunedByOlder ?? [] };
+    }
+
     /// <summary>
     /// K-4 (decisions 91 and 95): a restore that rejoined, an enabling after an isolated restore included, and could not register the peer it was pointed at in its
     /// adoption, its loaded rows holding no row for it, registers that peer at the peer's first answer (an exchange's or a completion's call's, from any instance of the
@@ -336,7 +343,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.PeerToRegister = null;
-        Store.Peers[pointed] = new PeerRecord();
+        Store.Peers[pointed] = RowOfANewPeer(pointed);
         var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true, PaysAcceptance = true }; // the site registers, not a principal.
         AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(pointed.Value)));
         return true;

@@ -412,7 +412,8 @@ internal sealed partial class SiteLogic
         // needs is judged against what it holds now, so the alert ends once it has received those changes, from whichever instance and whether or not credited. The record
         // itself is still written only from a credited report (X-3, M73).
         // K-1 (decision 102): what an older instance of the peer said of the stream it writes under itself raises the same alert, judged the same way.
-        var prunedPeers = Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Concat(p.Value.PrunedByOlder).Any(e => StillNeeded(e.Key, e.Value)))
+        // Decision 122: it "names the peer that answered, also at a site that has not registered it".
+        var prunedPeers = Store.Peers.Concat(Store.Unregistered).Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Concat(p.Value.PrunedByOlder).Any(e => StillNeeded(e.Key, e.Value)))
             .Select(p => (SiteId?)p.Key).ToList();
         if (Store.RestoreStep == RestoreStep.PrunedHistory || Store.EnableRefusedAsPruned)
         {
