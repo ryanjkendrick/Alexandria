@@ -222,11 +222,12 @@ completion, so that it goes on once the wall clock has passed the counter's mill
 the service attempts it too. A loaded instance that has not adopted, its adoption refused as a write
 is or as uncorroborated, or not finished, attempts the adoption when it starts, as the load did: it
 asks its peer where it has one and makes every check an adoption makes, in their order: whether the
-instance has gone back, the pruned-history check, and then the clock and the counter (I-10). Where
-it is refused again it goes on having adopted nothing, and records why (K-2) and what its peer
-answered (K-4). Where it is stopped, the stop is what the instance reports from then on, and no
-longer why an earlier attempt was refused. One that the pruned-history check has stopped is not
-attempted again (I-9), nor is one that has gone back (I-10).
+instance has gone back, the pruned-history check at a restore that rejoins (a seed is checked for
+that at its handshakes alone, I-7), and then the clock and the counter (I-10). Where it is refused
+again it goes on having adopted nothing, and records why (K-2) and what its peer answered (K-4).
+Where it is stopped, the stop is what the instance reports from then on, and no longer why an
+earlier attempt was refused. One that the pruned-history check has stopped is not attempted again
+(I-9), nor is one that has gone back (I-10).
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
 passes the changes deferred for skew through the skew check as they are, and does nothing else:
