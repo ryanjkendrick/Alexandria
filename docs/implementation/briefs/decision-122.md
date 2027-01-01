@@ -201,7 +201,7 @@ brought up to row 148 (1), where it is not already; and the alert of row 154 (4)
   site, so nobody reads one there. It may stay empty where the log is pruned to the head. Nothing is built for
   it and no test asks for it.
 - Registering again counts the number, refuses, and only then clears. The clearing covers the row's
-  reports and the three `PeerReported...` fields of `SiteState`, as the data model lists them. It keeps
+  reports and the `PeerReported...` fields of `SiteState`, as the data model lists them. It keeps
   `OlderInstancesServeFrom`.
 - A deregistered row never holds a fence, so a registration again has none to keep (row 153, which replaces
   row 122 there). The transaction that records a refusal, as deregistered or as not registered, looks whether
