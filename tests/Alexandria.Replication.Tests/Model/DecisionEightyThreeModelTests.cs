@@ -55,8 +55,8 @@ public sealed class DecisionEightyThreeModelTests
     // The uncorroborated refusal, which the sentence also covers, and "where it is refused again it stays as it was". B's operating system reports its clock
     // unsynchronised; two hours pass and the link goes down; B is backed up and restored in place: the adoption is refused as uncorroborated. A restart with the flag
     // still off attempts the adoption and is refused again: the instance stays as it was. A reboot after which the flag reports the clock synchronised attempts it
-    // again, and the instance adopts on the flag. (A start cannot reach its peer in this harness: the engine counts an instance as running only once its start has
-    // returned, so the call a start makes is answered as unreachable.)
+    // again, and the instance adopts on the flag. (A start asks its peer as the load did, and a peer whose clock agreed would corroborate the time. The link
+    // is down throughout, so that nobody answers.)
     [RuleFact("T-5", "I-9", "I-6")]
     public async Task M85_a_start_attempts_an_adoption_refused_as_uncorroborated_and_a_refusal_again_leaves_it_as_it_was()
     {
