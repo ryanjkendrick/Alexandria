@@ -8222,6 +8222,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (11, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
                 (12, Fuzzing.Facts.AlertsNaming("A"), "no alert"),
                 (13, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-4, decision 168 (2)): B#1's word on its own stream, kept beside B#2's report in the model, stands from the registration again on; the product dropped it when B#2's report replaced B#1's",
+                (13, "no alert"))
+            {
+                Excuses = [KnownDisagreements.WordOfAnInstanceLearnedToBeOlder.At(13, "A", 1)],
+            },
         },
         ["c163-a-peer-seeded-from-the-site-that-holds-an-older-word"] = new(14, 0)
         {
@@ -8229,6 +8235,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
                 (13, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 2 retired, the latest current; alerts PrunedHistory naming B"),
                 (14, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-1, decision 168 (2)): B#1's word on its own stream, kept beside B#2's report in the model, outlasts the report of the seeded B#3 too; the product dropped it when B#2's report replaced B#1's",
+                (13, "incarnations of B 1 current, 2 retired, the latest current; no alert"), (14, "no alert"))
+            {
+                Excuses = [.. new[] { 13, 14 }.Select(step => KnownDisagreements.WordOfAnInstanceLearnedToBeOlder.At(step, "A", 1))],
+            },
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
         {
