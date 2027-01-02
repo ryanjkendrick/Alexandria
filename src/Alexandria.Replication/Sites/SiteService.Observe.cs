@@ -312,11 +312,9 @@ public sealed partial class SiteService
     /// peer whose last report shows a stream it cannot serve from where this site holds it. Such a
     /// stream is never selected from that peer, so it cannot advance from it; the rest of the
     /// exchange goes on. What the site needs is judged now, against what it holds and the fences it
-    /// knows: of a retired incarnation's stream it needs nothing above the fence its rows hold,
-    /// whatever head the report gives, since a change above it is rejected (I-2, I-7; decision 84),
-    /// and the need begins when that fence rises. The same is judged of where an older instance of
-    /// the peer serves the stream it writes under from, kept on the peer's row beside that report
-    /// (K-1, decision 102).
+    /// knows (<see cref="PeerWord.ShowsPrunedHistory"/>). A peer that this site never registered is no
+    /// exception, whether or not its <c>Site</c> row is held: its word is kept on the state (K-1; decisions 122
+    /// and 167). Nothing is read of a peer while it is deregistered (K-4).
     /// </summary>
     private static List<SiteAlert> PrunedHistoryAlerts(
         IReadOnlyList<ReplicationCursorRow> cursors,
@@ -348,27 +346,15 @@ public sealed partial class SiteService
         var fences = sites
             .SelectMany(s => s.RetiredIncarnations.Select(r => KeyValuePair.Create(new OriginStream(s.Id, r.Key), r.Value)))
             .ToDictionary();
-        Sequence Needed(OriginStream stream, Sequence head) =>
-            fences.TryGetValue(stream, out var fence) && fence < head ? fence : head;
-        foreach (var peer in peers.Where(p => p.IsPeer && !named.Contains(p.Site)))
+        var words = peers.Where(p => p.IsPeer).Select(p => (p.Site, Word: PeerWord.Of(p))).ToList();
+        if (state?.LastReportedIncarnationsWithoutPeerRow is { } kept && peers.All(p => p.Site != kept.Peer))
         {
-            var unservable = peer.LastReportedIncarnations.Any(i =>
-                i.Stream != counter?.Stream
-                && PrunedHistoryCheck.CannotServe(Needed(i.Stream, i.Head), i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
-
-            // K-1 (decision 102): where an older instance of the peer serves the stream it writes
-            // under from, kept beside that report; the site needs that stream no further than the
-            // fence it knows now, and knows no fence of an incarnation it does not know as retired.
-            unservable = unservable || peer.OlderInstancesServeFrom.Any(e =>
-                new OriginStream(peer.Site, e.Key) is var stream
-                && fences.TryGetValue(stream, out var fence)
-                && PrunedHistoryCheck.CannotServe(fence, e.Value, held.GetValueOrDefault(stream, Sequence.Zero)));
-            if (unservable)
-            {
-                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });
-            }
+            words.Add((kept.Peer, PeerWord.Of(kept)));
         }
 
+        alerts.AddRange(words
+            .Where(w => !named.Contains(w.Site) && w.Word.ShowsPrunedHistory(w.Site, counter?.Stream, held, fences))
+            .Select(w => new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = w.Site }));
         return alerts;
     }
 

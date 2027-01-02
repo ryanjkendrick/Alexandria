@@ -814,15 +814,25 @@ check, at the adoption, at an enabling and in the replay (`GoneBackCheck.Asked`,
 **As built in P1A-0 (decision 102, case C-142).** One thing of a report from an older instance of
 the peer is kept, on either side of an exchange, once the message's incarnations are merged: from
 where that instance serves the stream it writes under, which the message names (a fenced instance's
-own, not the current incarnation it names), where that is above what the site then holds of it. It
+own, not the current incarnation it names), where the site has not received all that lies below. It
 is kept on the peer's row (`OlderInstancesServeFrom`, by incarnation), which the report of the
 peer's current incarnation does not touch; each older instance's next report replaces its own entry
-alone, an entry the site no longer needs is dropped at any exchange with the peer, a message that
-names no reporting incarnation keeps nothing, and a registration again carries the entries over. The
-pruned-history alert of an open site reads it as it reads the current report, judged when asked
+alone, an entry below which the site has received everything is dropped at any exchange with the peer, a message that
+names no reporting incarnation keeps nothing, one that does not say from where its giver serves the stream
+replaces nothing, and a registration again carries the entries over. The
+pruned-history alert reads it as it reads the current report, judged when asked
 against the received cursor and the fence the site knows, so a fence merged in the same exchange
-counts; it stops no restore and makes no peer current. A backup and its restore keep the row; a seed
-starts with none. The answer that shows a site that it has gone back now ends the alert of a refusal
+counts, and one that rises later too; it stops no restore and makes no peer current. A backup and its restore keep it; a seed
+starts with none.
+
+Since decisions 165, 167 and 168 the two, the last report with who gave it (`PeerReport`) and the entries of older
+instances, are read and changed in one place, `PeerWord`. Where the site holds no row of the peer, as at one never
+registered, both lie on its state (`SiteState.LastReportedIncarnationsWithoutPeerRow`), raise the same alert, and
+move to the row with the registration. What the giver of the last report said there of its own stream goes to the
+entries when that giver is learned to be an older instance: as the next report replaces it, as the peer's `Site` row
+comes, or at a registration again. A registration again keeps nothing else of the last report; without the `Site` row
+it leaves that one entry in the report, where the next one replaces it. The direct tests are in
+`PeerWordDirectTests`. The answer that shows a site that it has gone back now ends the alert of a refusal
 as deregistered, in the handshake and in a batch, as any other answer does (K-4). The direct tests
 are in `OlderInstancePrunedDirectTests`.
 

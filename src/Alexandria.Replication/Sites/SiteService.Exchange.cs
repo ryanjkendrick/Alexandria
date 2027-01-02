@@ -710,52 +710,6 @@ public sealed partial class SiteService
         row with { LastReportedRuleVersion = rules.Current, LastReportedMinimumRuleVersion = rules.MinimumCompatible };
 
     /// <summary>
-    /// K-1 (decision 102, case C-142): the one thing kept of a report from an older instance of the
-    /// peer, on either side of an exchange, once what the message says of incarnations is merged:
-    /// from where that instance serves the stream it writes under itself, which the message names,
-    /// a fenced instance's own included (I-8), where that is above what this site then needs of the
-    /// stream. Of any other stream it says nothing kept: the peer's current incarnation may serve it.
-    /// Its entry replaces that instance's earlier one alone, and is dropped where the instance now
-    /// serves all this site needs, or says nothing of where it serves from, as a build before the
-    /// report does; the report of the peer's current incarnation replaces none of it. Entries this
-    /// site no longer needs are dropped at any exchange with the peer. It acknowledges nothing,
-    /// holds no retention and makes no peer current; the alert is judged when it is asked
-    /// (<see cref="PrunedHistoryAlerts"/>). A message that names no reporting incarnation is credited
-    /// to none and keeps nothing; a site that holds no row for the peer keeps nothing.
-    /// </summary>
-    private static async Task KeepWhereOlderInstanceServesFrom(
-        ISiteWriter writer, SiteId peer, IncarnationId? reporter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
-    {
-        // The report just put on the row is read back with it, so that this write keeps it.
-        await writer.Flush(cancellationToken);
-        if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is not { } row)
-        {
-            return;
-        }
-
-        var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
-        bool Needed(IncarnationId incarnation, Sequence from) =>
-            from.Value > held.GetValueOrDefault(new OriginStream(peer, incarnation), Sequence.Zero).Value + 1;
-        var kept = row.OlderInstancesServeFrom.Where(e => Needed(e.Key, e.Value)).ToDictionary();
-        if (reporter is { } incarnation && !await CreditedToCurrent(writer, peer, incarnation, cancellationToken))
-        {
-            kept.Remove(incarnation);
-            var own = new OriginStream(peer, incarnation);
-            if (reported.FirstOrDefault(i => i.Stream == own)?.Lowest is { } from && Needed(incarnation, from))
-            {
-                kept[incarnation] = from;
-            }
-        }
-
-        var next = new ValueMap<IncarnationId, Sequence>(kept);
-        if (!next.Equals(row.OlderInstancesServeFrom))
-        {
-            await writer.Put(row with { OlderInstancesServeFrom = next }, cancellationToken);
-            await writer.Flush(cancellationToken);
-        }
-    }
-
-    /// <summary>
     /// The handshake's answer evaluated by the puller, all under the exclusion, and the first part of the
     /// judging of its buffer, up to the first purge that is released: the turns after it come in transactions of
     /// their own (<see cref="JudgeOn"/>). A handshake that releases no purge has this one transaction.
@@ -868,7 +822,6 @@ public sealed partial class SiteService
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,
                         LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible,
-                        LastReportedIncarnations = new ValueList<PeerIncarnation>(answer.Incarnations.Select(i => i.ToKept())),
                     },
                     cancellationToken);
             }
@@ -885,9 +838,9 @@ public sealed partial class SiteService
                 await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
             }
 
-            // K-1 (decision 102): where an older instance of the peer serves the stream it writes
-            // under from, judged after the merge, beside the current incarnation's report.
-            await KeepWhereOlderInstanceServesFrom(writer, peer, answer.Reporter, answer.Incarnations, cancellationToken);
+            // K-1 (decisions 102, 167 and 168): what the answer says of pruning, judged after the merge, on
+            // the peer's row or, where this site never registered the peer, on the state.
+            await PeerWord.Keep(writer, peer, answer.Reporter, answer.Incarnations, cancellationToken);
 
             var streams = await Select(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
             await StopReplayAtPrunedHistory(writer, counter, environment.Site, peer, answer.Reporter, answer.Incarnations, cancellationToken);
@@ -1424,8 +1377,8 @@ public sealed partial class SiteService
                 await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);
             }
 
-            // K-1 (decision 102): the same of the caller's request, whichever side asked.
-            await KeepWhereOlderInstanceServesFrom(writer, caller, request.Reporter, request.Incarnations, cancellationToken);
+            // K-1 (decisions 102 and 168): the same of the caller's request, whichever side asked.
+            await PeerWord.Keep(writer, caller, request.Reporter, request.Incarnations, cancellationToken);
 
             var received = await ReceivedHere(writer, cancellationToken);
             var answer = new PullAnswer(
@@ -1455,8 +1408,8 @@ public sealed partial class SiteService
         /// <summary>
         /// The peer row with the caller's report: its acknowledgement, the incarnation of the caller it
         /// is credited to and the incarnation of this site that took it (K-1, X-3), the rule versions
-        /// it states (P-9, X-3), and the incarnations it knows, kept for the dashboard. They are one
-        /// report, kept or not together.
+        /// it states (P-9, X-3). What it says of the incarnations it knows, which is kept with them, is
+        /// put with what was kept of the peer before (<see cref="PeerWord.Keep"/>).
         /// </summary>
         private static ReplicationPeerRow WithReport(ReplicationPeerRow row, PullRequest request, IncarnationId? recordedUnder) => row with
         {
@@ -1465,7 +1418,6 @@ public sealed partial class SiteService
             WatermarksRecordedUnder = recordedUnder,
             LastReportedRuleVersion = request.Rules.Current,
             LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible,
-            LastReportedIncarnations = new ValueList<PeerIncarnation>(request.Incarnations.Select(i => i.ToKept())),
         };
     }
 }

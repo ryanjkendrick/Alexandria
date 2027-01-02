@@ -709,6 +709,7 @@ public sealed partial class SiteService
             {
                 FencedAsDeregisteredWithoutPeerRow = registeredState.FencedAsDeregisteredWithoutPeerRow,
                 LastAnsweredDeregisteredWithoutPeerRow = registeredState.LastAnsweredDeregisteredWithoutPeerRow,
+                LastReportedIncarnationsWithoutPeerRow = registeredState.LastReportedIncarnationsWithoutPeerRow,
             };
         }
 
@@ -921,6 +922,10 @@ public sealed partial class SiteService
                     // fence and the alert, is kept as a backup's peer rows keep theirs.
                     FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
                     LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,
+
+                    // K-1 (decision 122): and so is the word on pruning of a peer never registered. It raises
+                    // the alert and stops no restore (I-7; decision 168).
+                    LastReportedIncarnationsWithoutPeerRow = loaded?.LastReportedIncarnationsWithoutPeerRow,
                     PeerToRegister = toRegister,
 
                     // I-10 (decision 98): the alert of a stream that has parted stands for good, through
@@ -1571,6 +1576,12 @@ public sealed partial class SiteService
         var runTime = site.CurrentRunTime();
         var stamped = await StampedWriter.Open(environment, writer, stamp, runTime, cancellationToken);
         await RegisterPeerWrite.WriteRegistration(stamped, null, pending, cancellationToken);
-        return (stamp.Complete(runTime), state with { PeerToRegister = null });
+        return (stamp.Complete(runTime), state with
+        {
+            PeerToRegister = null,
+
+            // What was kept of the peer while it was not registered went to its row (K-1).
+            LastReportedIncarnationsWithoutPeerRow = (await writer.State(cancellationToken))?.LastReportedIncarnationsWithoutPeerRow,
+        });
     }
 }
