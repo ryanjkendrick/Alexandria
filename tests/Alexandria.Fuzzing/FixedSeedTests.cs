@@ -2700,6 +2700,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // Decision 98, seed 101,234 reduced (55 steps): at the convergence point A's restore needs B's mark, and B's newest instance
         // by number is an older incarnation, retired by a later adoption at an instance with a lower number. The replay is taken
         // from the instance A's restore does not know as older, so A opens (counted).
+        // Step 18 was an enabling, which K-2 refuses at a restore that has adopted and waits; the simulator replayed it all the same. A completion stands there now.
         ("s101234-replay-from-the-current-instance-not-the-newest-numbered", new History(101234UL, true,
         [
             new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
@@ -2709,7 +2710,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreatePageStep(15, "B", "g15", "r15", "p2", null, "after the backup 15"),
             new SettleStep(16, 20),
             new RestoreBackupStep(17, "b13", false, true, false, false, null),
-            new EnableReplicationStep(18, "B", false),
+            new CompleteRestoreStep(18, "B"),
             new PullStep(19, "B", "A", "Everything", [], 0, 0L, null, false, null),
             new RunJobStep(39, "A", SiteJob.Retention),
             new RunJobStep(40, "B", SiteJob.ChangeLogPruning),
@@ -3438,12 +3439,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // B#2's stream. A#1 cannot learn the incarnation retired (I-5), so its fence never rises; once A's current incarnation
         // has reported, B#3 raises StreamParted naming A, B#2's stream and the first sequence above the fence, and admits
         // nothing above it. The two changes are named reported, not owed. Seeded fault D104c.
+        // Steps 63 and 64 were one enabling, which K-2 refuses at a restore that has adopted and waits; the simulator replayed it all the same. The replay is a pull and a completion now.
         ("s102547-parted-above-the-fence-at-an-older-instance", new History(102547UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
             new TakeBackupStep(29, "A", "b29"),
             new RestoreBackupStep(36, "b29", true, true, true, true, null),
-            new EnableReplicationStep(64, "A", false),
+            new PullStep(63, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(64, "A"),
             new PullStep(65, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ClockChangeStep(67, null, "Elapse", 7862400L, false, 0L),
             new RunJobStep(71, "B", SiteJob.ChangeLogPruning),
@@ -5274,12 +5277,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ])),
         // C-164, K-4, I-10 (decision 104): s102547's history up to the restore of B#3 beside a page that A#1 alone received and that lies above B#3's fence; A#1 holds no row of B. B#3 hears A#2
         // (147), deregisters A and registers it again. A#1 asks first: no stream is shown to have parted (150). A#2 reports (151), and A#1 shows the same once more (152): the alert is raised.
+        // Steps 63 and 64 as in s102547.
         ("c164-a-change-above-the-fence-waits-for-the-current-again", new History(12216UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
             new TakeBackupStep(29, "A", "b29"),
             new RestoreBackupStep(36, "b29", true, true, true, true, null),
-            new EnableReplicationStep(64, "A", false),
+            new PullStep(63, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(64, "A"),
             Pull(65, "A", "B"),
             new ClockChangeStep(67, null, "Elapse", 7862400L, false, 0L),
             new RunJobStep(71, "B", SiteJob.ChangeLogPruning),
@@ -6942,7 +6947,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             PastPruned = [(65, 4), (65, 4), (65, 4), (65, 4)],
             Counters = [Oracle.PrunedAtTheCurrentNotTheNewestKey],
         },
-        ["s102547-parted-above-the-fence-at-an-older-instance"] = new(18, 0)
+        ["s102547-parted-above-the-fence-at-an-older-instance"] = new(19, 0)
         {
             Counters = [Ledger.AboveTheFenceAtAnOlderInstanceReported],
             Facts = [(145, Fuzzing.Facts.Parted("B"), "no stream parted"),
@@ -7891,7 +7896,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A#1"), Fuzzing.Facts.AlertsNaming("A#1")),
                     "pull Completed: Site.Update Applied, AuditEvent.Create Applied; alerts SelfFenced naming none")],
         },
-        ["c164-a-change-above-the-fence-waits-for-the-current-again"] = new(25, 0)
+        ["c164-a-change-above-the-fence-waits-for-the-current-again"] = new(26, 0)
         {
             Facts = [(147, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Parted("B")),
                     "pull Completed: ; A Open, read-only IncarnationRetired, A#2 Open, B Stopped, B#2 Stopped, B#3 OpenDegraded; no stream parted"),
