@@ -644,11 +644,13 @@ sites.
 
 ## Compatibility between versions
 
-Replication is compatible across one minor version so sites can be upgraded one at a time. The
-rules that make this true: a change whose payload carries a field the build does not know, or
-whose `EntityType` or `Operation` it does not know, is **buffered, never dropped** (D-9), without stalling the received
-cursor, and applied once the site is upgraded; the protocol version is exchanged on every pull and
-a mismatch beyond one minor version pauses replication with an alert rather than guessing.
+Replication is compatible across one minor version so sites can be upgraded one at a time. The rules
+that make this true: a change whose payload carries a field the build does not know, or whose
+`EntityType` or `Operation` it does not know, is **buffered, never dropped** (D-9), without stalling
+the received cursor, and applied once the site is upgraded; the protocol version is exchanged on
+every pull and a mismatch beyond one minor version pauses replication with an alert rather than
+guessing. So does a message that names a stream and does not say from where its sender serves it:
+every version has that, and nothing is concluded from its absence (K-1).
 
 The **rule version** of [convergence-rules.md](convergence-rules.md) is exchanged with it (P-9).
 Projections are materialised on apply, so a release that changes a projection rule ships a
