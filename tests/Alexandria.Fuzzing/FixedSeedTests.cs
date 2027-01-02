@@ -5965,6 +5965,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Pull(8, "A", "B"),
         ])
         { Unregistered = true }),
+        // K-1, K-4: the same row at a site that the peer has refused since (5). "Until it holds that row, no answer lifts the fence of a refusal as deregistered"; the transaction that applies the row (7) lifts
+        // it, and "the answer of the exchange it belongs to is judged as K-4 judges one at a site that held the row when the exchange began": a completed pull of the peer's current incarnation, which counts.
+        ("k1-the-row-that-lifts-the-fence-comes-beside-rule-versions-and-no-acknowledgement", new History(12254UL, true,
+        [
+            new RegisterPeerStep(1, "A", "B", "None"),
+            new RegisterPeerStep(2, "B", "A", "None"),
+            new PullStep(3, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Deregister),
+            Pull(5, "A", "B"),
+            new RegisterPeerStep(6, "B", "A", "None"),
+            Pull(7, "A", "B"),
+            new CreateLabelStep(8, "B", "l8", "after"),
+            Pull(9, "A", "B"),
+        ])
+        { Unregistered = true }),
     ];
 
     /// <summary>A project and a page at A, settled; the page deleted at B, settled. Steps 1 to 5, the delete being c4.0.</summary>
@@ -8142,6 +8157,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(4, Fuzzing.Facts.Outcome("B"), "pull RefusedRuleVersion: "),
                 (6, Fuzzing.Facts.PeersCurrent("A"), "current B"),
                 (8, Fuzzing.Facts.PeersCurrent("A"), "current B")],
+        },
+        ["k1-the-row-that-lifts-the-fence-comes-beside-rule-versions-and-no-acknowledgement"] = new(9, 0)
+        {
+            Facts = [(5, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull RefusedDeregistered: ; A Open, read-only DeregisteredByPeer, B Open"),
+                (7, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Instances()), "current B; A Open, B Open"),
+                (9, Fuzzing.Facts.PeersCurrent("A"), "current B")],
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
         {
