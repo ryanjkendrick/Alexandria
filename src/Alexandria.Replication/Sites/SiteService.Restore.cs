@@ -1387,15 +1387,19 @@ public sealed partial class SiteService
                 // mark says; while only an instance it knows to be older has answered, the peer is out
                 // of reach, and it opens degraded on the operator's acknowledgement, or waits. A seed,
                 // and a restore that asks nothing of its peer (K-4), are not held back.
+                // One left with no peer opens over whatever waits in its buffer: nothing would come of waiting
+                // (K-4, I-7; decision 157).
+                var leftAlone = state.Loaded != LoadKind.Seed && await WasLeftWithNoPeer(writer, state, cancellationToken);
                 var heard = state.Loaded == LoadKind.Seed
-                    || await WasLeftWithNoPeer(writer, state, cancellationToken)
+                    || leftAlone
                     || await GoneBackCheck.ReportCounts(writer, state, site._environment.Site, cancellationToken);
                 var cursors = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream);
                 var reached = state.HighWaterMark.All(m => (cursors.GetValueOrDefault(m.Key)?.AppliedWatermark ?? Sequence.Zero) >= m.Value);
-                var over = reached ? [] : await WaitingAtTheExporterToo(writer, state, cursors, cancellationToken);
-                next = reached && heard
+                var over = leftAlone ? await WaitingForNobody(writer, cancellationToken)
+                    : reached ? [] : await WaitingAtTheExporterToo(writer, state, cursors, cancellationToken);
+                next = reached && heard && over.Count == 0
                     ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open }
-                    : over.Count != 0
+                    : leftAlone || over.Count != 0
                     ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open, OpenedOver = new ValueList<ChangeId>(over) }
                     : !heard && state.OlderPeerAnswered && state.OpenDegradedIfUnreachable
                     ? state with { Mode = ServiceMode.OpenDegraded, RestorePhase = RestorePhase.Open }
@@ -1409,6 +1413,22 @@ public sealed partial class SiteService
                 : null;
             return TransactionEnd<RestoreProgress>.Committed(
                 Progress(next, counter) with { WaitsForCurrentInstance = waitsForCurrent && next.RestorePhase == RestorePhase.Replaying }, stored);
+        }
+
+        /// <summary>
+        /// K-4, D-10 (decision 157): the changes that a restore or an enabling left with no peer opens over and reports as
+        /// lost history at once: those that wait in the buffer for a missing dependency. One that waits for an entity of
+        /// a purge buffered as unknown or for skew is reported with that purge; one that waits for skew or as unknown has
+        /// an alert of its own.
+        /// </summary>
+        private static async Task<IReadOnlyList<ChangeId>> WaitingForNobody(ISiteReader reader, CancellationToken cancellationToken)
+        {
+            var buffer = await BufferOf(reader, cancellationToken);
+            var purges = (await LostHistory.WaitingPurges(reader, buffer, cancellationToken)).Select(p => p.Entity).ToHashSet();
+            return [.. buffer
+                .Select(b => b.Entry)
+                .Where(b => b.Reason == BufferReason.MissingDependencies && !b.MissingDependencies.Any(m => purges.Contains(m.Id)))
+                .Select(b => b.ChangeId)];
         }
 
         /// <summary>

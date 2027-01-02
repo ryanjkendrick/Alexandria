@@ -203,7 +203,8 @@ current incarnation (I-7; `OpenCheckTransaction.WaitingAtTheExporterToo`). An em
 its generation is no part of this. The changes a seed opens over are kept as `OpenedOver`, since the
 buffer does not show which they are: `Report` gives them as lost history at once, and other waiting
 changes at the bound (D-10). A change that comes to wait for anything else is taken out, so that a later
-wait for a dependency is a new one, and a restore of a backup starts with none, since it is no seed. The
+wait for a dependency is a new one, and a restore of a backup starts with none, since it is no seed. A
+restore left with no peer records there what it opens over too (decision 157). The
 direct tests are in `SeedOverWaitingDirectTests`.
 
 The high-water mark of a stream is the highest sequence some holder in reach has received: what the
