@@ -6011,6 +6011,24 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(21, "B"),
         ])
         { Unregistered = true }),
+        // N-2, N-3, D-7, R-1 (decision 170 (1); beside seed 109,077): B holds the creation of a label for skew (T-4) when a forged copy of it, at other coordinates, reaches it and is applied.
+        // Of two creations of one row with one site and one HLC "the one with the lowest coordinates wins, by incarnation and then by sequence, whichever came first": the creation
+        // moves the coordinates that B's row records, and is applied. The same of a setting is a known finding of the model's (KnownFindingTests).
+        ("n3-a-forged-copy-of-a-label-before-its-creation", new History(12258UL, true,
+        [
+            new SettleStep(1, 20),
+            new ClockChangeStep(2, "A", "Elapse", 7200L, false, 0L),
+            new CreateLabelStep(3, "A", "l3", "first"),
+            new PullStep(4, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, "B", "Elapse", 7200L, false, 0L),
+            new ForgeStep(6, "B", "c3.0", "Other"),
+            new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ConvergeStep(8),
+        ])),
+        // I-10, K-1 (beside seed 109,412): A has B's first label. B is put back and gives its sequence to another. A is restored beside itself and takes that, and B is seeded from it before
+        // the older instance of A has met B again. The seed brings a log start at the very sequence that the older instance has received, where "an instance holds a change", with another
+        // identifier: B is told of a stream that parted, goes on, and raises the alert that names the peer, the stream and the sequence (decision 98).
+        ("i10-parted-at-the-log-start-a-seed-brought", new History(12260UL, false, [.. PutBackAndSeeded(third: false)])),
     ];
 
     /// <summary>I-10 (decision 154): B, whose stream A has received nothing of, prunes its Site row (4), is restored as B#2 (8), and is backed up (13) before the last change that A receives of B#2's stream (15).</summary>
@@ -6032,6 +6050,25 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new TakeBackupStep(13, "B", "b13"),
         new CreateLabelStep(14, "B", "l14", "after the backup"),
         Pull(15, "A", "B"),
+    ];
+
+    /// <summary>I-10, K-1: B writes a label that A receives, is put back, writes one or two others, and is seeded from a restore of A that took those, beside the first instance of A.</summary>
+    internal static IEnumerable<Step> PutBackAndSeeded(bool third) =>
+    [
+        new SettleStep(1, 20),
+        new TakeBackupStep(2, "A", "b2"),
+        new TakeBackupStep(3, "B", "b3"),
+        new CreateLabelStep(4, "B", "l4", "first"),
+        new PullStep(5, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new PutBackStep(6, "b3"),
+        new CreateLabelStep(7, "B", "l7", "second"),
+        .. third ? [new CreateLabelStep(8, "B", "l8", "third")] : Array.Empty<Step>(),
+        new RestoreBackupStep(9, "b2", true, false, false, false, null),
+        new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(11, "A"),
+        new ExportSeedStep(12, "A", "e12"),
+        new SeedSiteStep(13, "e12", "B", false, null),
+        new ConvergeStep(14),
     ];
 
     /// <summary>A project and a page at A, settled; the page deleted at B, settled. Steps 1 to 5, the delete being c4.0.</summary>
@@ -8273,6 +8310,16 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                     "committed: PeerChanged"),
                 (13, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")),
                     "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 Open; no alert")],
+        },
+        ["n3-a-forged-copy-of-a-label-before-its-creation"] = new(8, 0)
+        {
+            Facts = [(4, Fuzzing.Facts.Buffer("B"), "buffer Label.Create ClockSkew"),
+                (6, Fuzzing.Facts.Outcome("B"), "pull Completed: Label.Create Applied"),
+                (7, Fuzzing.Facts.Outcome("B"), "pull Completed: ; from the buffer Label.Create Applied")],
+        },
+        ["i10-parted-at-the-log-start-a-seed-brought"] = new(13, 0)
+        {
+            Facts = [(14, Fuzzing.Facts.AlertsNaming("B"), "alerts StreamParted naming A")],
         },
     };
 
