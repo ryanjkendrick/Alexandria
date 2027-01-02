@@ -132,7 +132,10 @@ Since decision 98 a restore that rejoins, and an enabling, opens only once the p
 incarnation has reported to it since its load (I-10, I-6): `SiteState` keeps the last such report,
 with the incarnation that gave it (`PeerReportedBy`, `PeerReportedHeads`), heard wherever this site
 knew the sender as the peer's current incarnation as it compared (`GoneBackCheck.Judge`): in a
-handshake on either side, or in the answer to the incarnation call. The report counts only while
+handshake on either side, or in the answer to the incarnation call. The heads include those of this site's
+streams whose incarnation the peer does not know, which `PeerReportedUnknown` marks (decision 154): they are
+compared and counted as any other, and a stream so marked, other than the one the site writes under, of which the
+peer has received more than this site is the alert `OwnChangesLacked`. The report counts only while
 that incarnation is still current here. An answer of an instance known to be older sets
 `OlderPeerAnswered`, and the open check then opens degraded on the operator's acknowledgement, or
 waits; a seed, and a restore whose rows hold the peer deregistered, are not held back. A backup that

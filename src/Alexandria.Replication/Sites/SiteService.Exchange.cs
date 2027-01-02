@@ -961,7 +961,9 @@ public sealed partial class SiteService
         /// since, now reports less of any stream than the mark asks for, its own current one included,
         /// the changes above that existed only in what the peer lost and no exchange can bring them, so
         /// the peer's part becomes what the peer now reports; a stream of the peer's own that it no
-        /// longer reports at all counts as reported at nothing. The fall is of the peer's part alone: the restoring site is itself a holder, and a
+        /// longer reports at all counts as reported at nothing, and so does a retired stream of this
+        /// site's own, of which a peer put back to before it held this site's <c>Site</c> row gives no
+        /// incarnation (decision 154). The fall is of the peer's part alone: the restoring site is itself a holder, and a
         /// mark is never below what it holds of the stream (its received cursor, which is what its
         /// loaded rows hold and what it has received since), which is reached already. The mark never
         /// rises here: it is captured once. Called only with an answer of the peer's current
@@ -990,7 +992,7 @@ public sealed partial class SiteService
             foreach (var (stream, asked) in state.HighWaterMark)
             {
                 Sequence? reportedNow = heads.TryGetValue(stream, out var head) ? head
-                    : stream.Site == peer ? Sequence.Zero
+                    : stream.Site == peer || stream.Site == state.Site ? Sequence.Zero
                     : null;
                 Sequence? now = reportedNow is { } report ? Max(report, held.GetValueOrDefault(stream, Sequence.Zero)) : null;
                 fell |= now < asked;

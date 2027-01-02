@@ -709,6 +709,7 @@ internal sealed class PostgreSqlBaseline : Migration
             "PeerReportedBy" uuid,
             "PeerReportedHeads" text NOT NULL,
             "PeerReportedWaiting" text NOT NULL,
+            "PeerReportedUnknown" text NOT NULL,
             "OpenedOver" text NOT NULL,
             "OlderPeerAnswered" boolean NOT NULL,
             "PartedStreams" text NOT NULL,

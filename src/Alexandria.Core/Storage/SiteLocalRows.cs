@@ -389,9 +389,18 @@ public sealed record SiteStateRow
     public ValueList<WaitingChange> PeerReportedWaiting { get; init; } = ValueList<WaitingChange>.Empty;
 
     /// <summary>
-    /// I-7, D-10 (decision 106): the changes this seed opened over, held in the buffer for a missing
-    /// dependency at or below a mark, which it reports as lost history without waiting for the bound,
-    /// while no buffered purge names what they wait for.
+    /// I-10 (decision 154): of the streams in <see cref="PeerReportedHeads"/>, those whose incarnation the
+    /// peer did not know as it reported them; empty where it knew each. Written and replaced with the heads,
+    /// and cleared with them. Of a retired stream of this site the alert for the changes it lacks is raised
+    /// from this, since no exchange with that peer can bring them.
+    /// </summary>
+    public ValueSet<OriginStream> PeerReportedUnknown { get; init; } = ValueSet<OriginStream>.Empty;
+
+    /// <summary>
+    /// I-7, D-10 (decisions 106 and 157): the changes this site opened over, held in the buffer for a missing
+    /// dependency, which it reports as lost history without waiting for the bound, while no buffered purge
+    /// names what they wait for: those of a seed at or below a mark, and those of a restore or an enabling
+    /// that was left with no peer.
     /// One that comes to wait for anything else is taken out, so that a wait it begins afterwards is
     /// a new one. A restore of a backup starts without.
     /// </summary>

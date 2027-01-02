@@ -664,6 +664,7 @@ internal sealed class SqliteBaseline : Migration
             "PeerReportedBy" TEXT NULL,
             "PeerReportedHeads" TEXT NOT NULL,
             "PeerReportedWaiting" TEXT NOT NULL,
+            "PeerReportedUnknown" TEXT NOT NULL,
             "OpenedOver" TEXT NOT NULL,
             "OlderPeerAnswered" INTEGER NOT NULL,
             "PartedStreams" TEXT NOT NULL,

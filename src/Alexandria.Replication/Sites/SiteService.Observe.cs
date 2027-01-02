@@ -128,7 +128,9 @@ public sealed partial class SiteService
                 }));
                 alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
                     .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
-                alerts.AddRange(PrunedHistoryAlerts(cursors, await reader.Sites(cancellationToken), counter, state, peers));
+                var sites = await reader.Sites(cancellationToken);
+                alerts.AddRange(PrunedHistoryAlerts(cursors, sites, counter, state, peers));
+                alerts.AddRange(OwnChangesLackedAlerts(cursors, sites, counter, state, peers));
                 var buffer = await BufferOf(reader, cancellationToken);
                 var unknown = buffer.Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
                 if (unknown.Count != 0)
@@ -368,6 +370,42 @@ public sealed partial class SiteService
         }
 
         return alerts;
+    }
+
+    /// <summary>
+    /// I-10 (decision 154): the changes of its own site that this site lacks and that no exchange with its peer can bring:
+    /// one alert for each retired stream of this site of which the peer's current incarnation has received more than
+    /// this site, and whose incarnation it does not know, so that it sets no fence and serves nothing of the stream. Each names the
+    /// peer, the stream and the first sequence lacked. They stand while that report counts, and none is read of a peer
+    /// that is deregistered (K-4). They are raised once the site is open: an instance that stops as gone back keeps
+    /// those it had raised, and one that stops before it has opened shows none (decision 162).
+    /// </summary>
+    private static IEnumerable<SiteAlert> OwnChangesLackedAlerts(
+        IReadOnlyList<ReplicationCursorRow> cursors,
+        IReadOnlyList<SiteRow> sites,
+        SiteCounter? counter,
+        SiteStateRow? state,
+        IReadOnlyList<ReplicationPeerRow> peers)
+    {
+        if (state is null or { Mode: ServiceMode.Maintenance }
+            || GoneBackCheck.ReportsPeer(sites, state, state.Site) is not { } peer
+            || peers.Any(p => p.Site == peer && !p.IsPeer))
+        {
+            yield break;
+        }
+
+        foreach (var stream in state.PeerReportedUnknown.Where(s => s != counter?.Stream))
+        {
+            var received = cursors.FirstOrDefault(c => c.Stream == stream)?.ReceivedSequence ?? Sequence.Zero;
+            if (received < state.PeerReportedHeads.GetValueOrDefault(stream, Sequence.Zero))
+            {
+                yield return new SiteAlert(SiteAlertKind.OwnChangesLacked)
+                {
+                    Origin = peer,
+                    Position = new Coordinates(stream.Site, stream.Incarnation, new Sequence(received.Value + 1)),
+                };
+            }
+        }
     }
 
     /// <summary>

@@ -430,6 +430,7 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.LogicalCounterExhausted => AlertKind.LogicalCounterExhausted,
         SiteAlertKind.ChangeRejected => AlertKind.ChangeRejected,
         SiteAlertKind.PeerNotRegistered => AlertKind.PeerNotRegistered,
+        SiteAlertKind.OwnChangesLacked => AlertKind.OwnChangesLacked,
         SiteAlertKind.BufferedUnknown => AlertKind.BufferedUnknown,
         SiteAlertKind.ClockSkewDeferred => AlertKind.ClockSkewDeferred,
         SiteAlertKind.SkewAccepted => AlertKind.SkewAccepted,

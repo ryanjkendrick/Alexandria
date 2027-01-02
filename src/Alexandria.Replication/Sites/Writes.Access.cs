@@ -524,6 +524,7 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
                     PeerReportedBy = null,
                     PeerReportedHeads = ValueMap<OriginStream, Sequence>.Empty,
                     PeerReportedWaiting = ValueList<WaitingChange>.Empty,
+                    PeerReportedUnknown = ValueSet<OriginStream>.Empty,
                 };
             }
 
