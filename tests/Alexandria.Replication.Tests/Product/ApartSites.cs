@@ -101,6 +101,15 @@ internal sealed class ApartSites : IAsyncDisposable
 
     public Task<HandshakeResult> Handshake(DirectSite at, IPeerLink link) => at.Site.OpenPull(DirectSite.SiteB, link, Cancel);
 
+    /// <summary>The batch of B's own stream that brings B's <c>Site</c> row, as a request of the pull whose handshake gave <paramref name="answer"/>.</summary>
+    public async Task BringsTheRow(DirectSite at, PulledAnswer? answer)
+    {
+        Assert.DoesNotContain(await at.Read(r => r.Sites(Cancel)), s => s.Id == DirectSite.SiteB);
+        var head = (await B.Read(r => r.Counter(Cancel)))!.Head;
+        Assert.Equal(ExchangeOutcome.Completed, (await at.Site.PullChanges(DirectSite.SiteB, ToB, OlderStream, head, null, null, answer, Cancel)).Outcome);
+        Assert.Contains(await at.Read(r => r.Sites(Cancel)), s => s.Id == DirectSite.SiteB);
+    }
+
     /// <summary>What A keeps of B's word on pruning, where it keeps it: on the row of its registration, or on its state.</summary>
     public static async Task<(PeerReport Last, ValueMap<IncarnationId, Sequence> Older)> WordAt(DirectSite site)
     {

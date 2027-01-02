@@ -97,7 +97,9 @@ internal static class IncarnationMerge
     /// report in the order they came, and then forgotten (I-5; decisions 58 and 86). It runs after
     /// every change the transaction brings, the received cursors moved over them, so that a fence the
     /// merge sets counts all of them (I-3) and turns none of them away. A merge that retires this
-    /// instance's own incarnation fences it from the transaction's commit (I-8).
+    /// instance's own incarnation fences it from the transaction's commit (I-8). Whatever applied the row, what was
+    /// kept of the peer's reports is then looked at again (<see cref="PeerWord.RowArrived"/>; K-1), and the sites are
+    /// named to the transaction, which may have an answer to judge by them.
     /// </summary>
     public static async Task MergeKept(ApplyContext context)
     {
@@ -123,6 +125,10 @@ internal static class IncarnationMerge
                 {
                     context.Replace(merged);
                 }
+
+                // K-1: what was kept of the peer while nobody's was known to be an older instance's.
+                await PeerWord.RowArrived(context.Data, merged, context.CancellationToken);
+                context.SiteRowsMerged.Add(site);
             }
 
             await context.Data.RemovePendingIncarnations(site, context.CancellationToken);

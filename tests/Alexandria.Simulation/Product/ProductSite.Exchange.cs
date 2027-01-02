@@ -32,10 +32,14 @@ public sealed partial class ProductSiteHost
     /// <summary>The chunk sets this instance serves falsely from now on (<see cref="ForgeServedChunks"/>), by generation.</summary>
     private readonly Dictionary<EntityId, ValueList<ChunkContent>> _servedFalsely = [];
 
+    /// <summary>What the last handshake with each peer was answered, which the batches of its pull are given (K-1), as the product's own pull loop gives it.</summary>
+    private readonly Dictionary<SiteId, PulledAnswer?> _answers = [];
+
     public async Task<PullHandshake> OpenPull(IPeerChannel responder)
     {
         ArgumentNullException.ThrowIfNull(responder);
         var handshake = await _site.OpenPull(PeerOf(responder), LinkTo(responder));
+        _answers[PeerOf(responder)] = handshake.Answer;
         if (handshake.Outcome != ExchangeOutcome.Unreachable)
         {
             Reached(responder);
@@ -63,7 +67,7 @@ public sealed partial class ProductSiteHost
         var crash = fetch.StopAfterApplying is { } count ? new Crash(count) : null;
         try
         {
-            var batch = await _site.PullChanges(PeerOf(responder), LinkTo(responder), fetch.Stream, fetch.Through, fetch.Limit, crash);
+            var batch = await _site.PullChanges(PeerOf(responder), LinkTo(responder), fetch.Stream, fetch.Through, fetch.Limit, crash, _answers.GetValueOrDefault(PeerOf(responder)));
             if (crash is not null && batch.Outcome == ExchangeOutcome.Completed)
             {
                 // A batch that brought nothing to apply ends with the stop all the same.

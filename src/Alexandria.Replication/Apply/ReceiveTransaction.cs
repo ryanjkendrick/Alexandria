@@ -60,6 +60,9 @@ internal sealed class ReceiveTransaction(
     /// <summary>What the transaction before this one of the same batch left to do; null in the first, which finds it.</summary>
     public BufferTurns? Turns { get; init; }
 
+    /// <summary>What the exchange this is part of has to judge at the transaction's end, once what it brought of incarnations is merged (K-1, I-5); null for nothing.</summary>
+    public Func<ApplyContext, Task>? AtEnd { get; init; }
+
     public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task<TransactionEnd<BatchResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
@@ -125,6 +128,7 @@ internal sealed class ReceiveTransaction(
         {
             var fromBuffer = await receiver.JudgeWaitingAgain();
             await receiver.UpdateWatermarks();
+            await (AtEnd?.Invoke(context) ?? Task.CompletedTask);
             await receiver.RefreshActivity();
             var result = new BatchResult(judged, [.. left, .. fromBuffer]) { EndedBeforeBatch = before, Turns = receiver.After(next) };
             return TransactionEnd<BatchResult>.Committed(result, context.Counter);

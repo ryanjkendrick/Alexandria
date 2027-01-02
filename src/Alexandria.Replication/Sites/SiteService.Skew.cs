@@ -43,7 +43,7 @@ public sealed partial class SiteService
         {
             while (!turns.AreOver)
             {
-                var part = await JudgePart(turns, cancellationToken);
+                var part = await JudgePart(turns, null, cancellationToken);
                 if (part.TookNoPart)
                 {
                     break;
