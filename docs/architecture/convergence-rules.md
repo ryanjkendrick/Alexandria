@@ -79,17 +79,18 @@ the coordinates of that change. Rows published as a set, the chunks of a generat
 of an embedding set, share the coordinates recorded for the set. The `ProjectId` register of a page
 or document also records the coordinates of the write it holds (`ProjectIdOrigin`), not of the write
 last applied, because only that converges. Of two writes to that register with one HLC, one of them
-forged (T-3), it records the lower coordinates. A row with a derived identifier that two sites, or
-two incarnations of one site, created records the coordinates of the creation that wins under its
-rule: for a generation or a vector the origin site of the source first (G-3, G-4), then for every
-such row the lowest site id, then the lowest HLC, and then the lowest coordinates (N-2). The HLC of
-that creation is recorded with its coordinates (a chunk's on its generation's row). Both are part of
-the row and not of the log: a seed and a backup carry them, and pruning the change leaves them, so
-that another creation is judged against the one recorded however the row came to the site, and no
-row counts as the earliest because its change is not held. Both sites therefore record the same
-coordinates, whichever creation each saw first. A setting's row is such a row: a creation that comes
-before every creation of it already held moves the recorded coordinates, and so has changed the row,
-though the value written under the higher HLC stands.
+forged (T-3), it records the lower coordinates. So does what an attachment records of its delete
+(`DeletedOrigin`, P-7). A row with a derived identifier that two sites, or two incarnations of one
+site, created records the coordinates of the creation that wins under its rule: for a generation or
+a vector the origin site of the source first (G-3, G-4), then for every such row the lowest site id,
+then the lowest HLC, and then the lowest coordinates (N-2). The HLC of that creation is recorded
+with its coordinates (a chunk's on its generation's row). Both are part of the row and not of the
+log: a seed and a backup carry them, and pruning the change leaves them, so that another creation is
+judged against the one recorded however the row came to the site, and no row counts as the earliest
+because its change is not held. Both sites therefore record the same coordinates, whichever creation
+each saw first. A setting's row is such a row: a creation that comes before every creation of it
+already held moves the recorded coordinates, and so has changed the row, though the value written
+under the higher HLC stands.
 
 **N-4. Nothing refers to a change identifier.** No dependency, projection or rule names a change
 or needs the change log to be evaluated. Seeds carry no log and the log is pruned, so a rule over
@@ -945,10 +946,12 @@ applied (D-8) and raises unseen content.
 
 **P-7. Liveness of an attachment.** An attachment has no revision graph, so `DeletedHlc` and
 `RestoreHlc` are two registers that each keep their maximum, and the attachment is deleted when
-`DeletedHlc > RestoreHlc`. It also takes its page's project, as a membership, and its page's
-liveness. A purged attachment has no row and so no projection. A project's deletion is the project's
-own projection (P-6) and changes no liveness below it: deleting a project makes none of its pages,
-documents or attachments deleted.
+`DeletedHlc > RestoreHlc`. The row records the coordinates and the origin's wall-clock time of the
+delete that `DeletedHlc` holds, and of two with one HLC those of the one with the lower coordinates
+(N-3). It also takes its page's project, as a membership, and its page's liveness. A purged
+attachment has no row and so no projection. A project's deletion is the project's own projection
+(P-6) and changes no liveness below it: deleting a project makes none of its pages, documents or
+attachments deleted.
 
 **P-8. Lexically active generation.** For a source, the published generation ranking highest by
 `(ConfigId == active configuration, ExtractorVersion, ChunkerVersion, ConfigId)`. The two versions
@@ -1244,9 +1247,9 @@ the losing creation of a relation row whose write still wins the register is app
 whose HLC equals the one a field it writes already holds is recorded as replayed (R-1). The
 coordinates a row records as its origin (N-3) are part of the row: a received creation that changes
 them and nothing else has altered the row, and is recorded as applied, also where its HLC is the one
-that the row holds. So is a received update that changes `ProjectIdOrigin` and nothing else. A
-creation that loses and alters nothing is recorded as R-1 has it: as replayed where a field that it
-writes holds its HLC, and otherwise as superseded.
+that the row holds. So is a received update that changes `ProjectIdOrigin` or `DeletedOrigin` and
+nothing else. A creation that loses and alters nothing is recorded as R-1 has it: as replayed where
+a field that it writes holds its HLC, and otherwise as superseded.
 
 A change that writes a row with a derived identifier says whether it created the row at its
 origin. Only a creation contests the row's coordinates: a later write to a row the receiver
@@ -1388,14 +1391,15 @@ grow-only `PurgedEntity` set, which is never pruned and travels in seeds. Whethe
 purged is decided by membership alone: no HLC is compared, and once an entity is in the set it is
 purged at every site that has the row, for good.
 
-The set is keyed by entity, and the other fields of a row merge the same way in every arrival
-order. `PurgedHlc` is the lowest among the purges of the entity that the site has seen, with that
-purge's reason and actor. `Expunged` is true once any of them was an expunge (X-7) and then stays
-true, with the reason and actor of the lowest-HLC expunge. Two sites that purge the same entity,
-for the same reason or for different ones, therefore end with the same row. The row's origin
-coordinates and, for a revision or version, its stub fields are those of the lowest-HLC purge;
-the stub fields of two purges of one revision are equal, being taken from the revision. A `Purge`
-is never a no-op (X-2): each one is merged.
+The set is keyed by entity, and the other fields of a row merge the same way in every arrival order.
+`PurgedHlc` is the lowest among the purges of the entity that the site has seen, with that purge's
+reason and actor. `Expunged` is true once any of them was an expunge (X-7) and then stays true, with
+the reason and actor of the lowest-HLC expunge. Two sites that purge the same entity, for the same
+reason or for different ones, therefore end with the same row. The row's origin coordinates and, for
+a revision or version, its stub fields are those of the lowest-HLC purge; the stub fields of two
+purges of one revision are equal, being taken from the revision. No origin writes two purges of one
+entity with one HLC. Where a forged copy gives the site two, the one with the lowest coordinates
+counts as the lowest, for every field here. A `Purge` is never a no-op (X-2): each one is merged.
 
 **X-2. What happens to later changes.** A change is a recorded no-op when any entity in its
 **purge scope** (X-9) is in the purge set, `Restore` included. The purge check is the first
