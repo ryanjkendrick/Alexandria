@@ -409,7 +409,9 @@ public sealed record SiteStateRow
     /// <summary>
     /// I-6, I-10 (decision 98): since the load, an instance answered that this site knew to be an older
     /// one of its peer, and the peer's current incarnation has not reported: the peer is out of reach,
-    /// and a restore that rejoins opens degraded on the operator's acknowledgement, or waits.
+    /// and a restore that rejoins opens degraded on the operator's acknowledgement, or waits. Where the peer's
+    /// <c>Site</c> row is not held, an older one is told by the reports kept until it arrives, and the last answer decides
+    /// (decisions 148 and 162).
     /// </summary>
     public bool OlderPeerAnswered { get; init; }
 
@@ -506,6 +508,9 @@ public sealed record ReplicationPeerRow
     /// The incarnation of this site that completed that pull. X-3 counts a pull towards the
     /// freshness window only if the incarnation now current here completed it: a restored site counts
     /// no pull its loaded rows record, and a seeded site, whose site-local rows start empty, none.
+    /// Null beside a pull that is recorded says that it counts no more for X-3, which alone reads this: it is emptied for every
+    /// peer where a start re-projects under another rule version (P-9; decision 163), and where the peer's
+    /// <c>Site</c> row arrives and shows the acknowledgement kept to be an older instance's (K-1; decision 162).
     /// </summary>
     public IncarnationId? LastSuccessIncarnation { get; init; }
 
@@ -557,8 +562,10 @@ public sealed record ReplicationPeerRow
     public ValueMap<OriginStream, Sequence> LastReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>
-    /// The rule version the peer's current incarnation reported in its latest exchange with this
-    /// site, read by X-3 only behind the check of the completed pull (P-9, X-3).
+    /// The rule version last heard from the peer, read by X-3 only behind the check of the completed
+    /// pull (P-9, X-3): its current incarnation's, or, from while this site held no <c>Site</c> row of it, that of whichever
+    /// instance spoke last, which stands when the row arrives, until a message records another
+    /// (K-1; decision 162).
     /// </summary>
     public int? LastReportedRuleVersion { get; init; }
 
