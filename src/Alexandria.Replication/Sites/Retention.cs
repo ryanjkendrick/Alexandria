@@ -20,10 +20,14 @@ internal sealed class RetentionFacts
     private readonly IReadOnlyDictionary<SiteId, SiteRow> _sites;
     private readonly IReadOnlyDictionary<OriginStream, Sequence> _applied;
 
+    /// <summary>How far this site holds each stream: its own head for the one it writes under, the received cursor for any other.</summary>
+    private readonly IReadOnlyDictionary<OriginStream, Sequence> _held;
+
     private RetentionFacts(
         IReadOnlyList<ReplicationPeerRow> peers,
         IReadOnlyDictionary<SiteId, SiteRow> sites,
         IReadOnlyDictionary<OriginStream, Sequence> applied,
+        IReadOnlyDictionary<OriginStream, Sequence> held,
         bool holdingBuffered,
         ServiceMode? mode,
         bool goneBack,
@@ -34,6 +38,7 @@ internal sealed class RetentionFacts
         Peers = peers;
         _sites = sites;
         _applied = applied;
+        _held = held;
         HoldingBuffered = holdingBuffered;
         Mode = mode;
         GoneBack = goneBack;
@@ -66,9 +71,16 @@ internal sealed class RetentionFacts
         var state = await reader.State(cancellationToken);
         var peers = (await reader.Peers(cancellationToken)).Where(p => p.IsPeer).ToList();
         var sites = (await reader.Sites(cancellationToken)).ToDictionary(s => s.Id);
-        var applied = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
+        var cursors = await reader.Cursors(cancellationToken);
+        var applied = cursors.ToDictionary(c => c.Stream, c => c.AppliedWatermark);
+        var held = cursors.ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        if (counter?.Stream is { } written)
+        {
+            held[written] = counter.Head;
+        }
+
         var holding = (await reader.Buffer(cancellationToken)).Any(b => Watermarks.HoldingTheWatermark.Contains(b.Reason));
-        return new RetentionFacts(peers, sites, applied, holding, state?.Mode, state?.GoneBack == true, counter?.Stream, wallClock, runningTime);
+        return new RetentionFacts(peers, sites, applied, held, holding, state?.Mode, state?.GoneBack == true, counter?.Stream, wallClock, runningTime);
     }
 
     /// <summary>
@@ -116,6 +128,17 @@ internal sealed class RetentionFacts
 
     /// <summary>Every registered peer has acknowledged the change at <paramref name="coordinates"/>; true at a site with no peer (K-4).</summary>
     public bool AcknowledgedByEveryPeer(Coordinates coordinates) => Peers.All(p => Acknowledged(p, coordinates));
+
+    /// <summary>
+    /// X-3 (decision 166), for a purge alone: every registered peer has acknowledged the record at
+    /// <paramref name="coordinates"/>, which no peer has where the record is no part of its stream as this site holds
+    /// it: above the last sequence this site has written of its own, or above the received cursor of any other, as a
+    /// forged change lies (D-5), one of a peer's own current stream included. True at a site with no peer, where the
+    /// age alone decides (K-4). What is pruned is asked of <see cref="AcknowledgedByEveryPeer"/> (K-1).
+    /// </summary>
+    public bool AcknowledgedForAPurge(Coordinates coordinates) =>
+        Peers.Count == 0
+        || (coordinates.Sequence <= _held.GetValueOrDefault(coordinates.Stream, Sequence.Zero) && AcknowledgedByEveryPeer(coordinates));
 
     /// <summary>
     /// K-1: the fence of a retired incarnation of a registered peer, for a stream of it, which this

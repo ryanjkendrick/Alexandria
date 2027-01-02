@@ -446,7 +446,8 @@ internal static class RetentionTargets
     /// X-3 on an entity's delete records: its latest record, by HLC, has been acknowledged by every
     /// registered peer (K-4), and the minimum age has passed since it on both clocks of K-2, from the
     /// latest of the record's origin creation time, its HLC and this site's receipt of it, and from
-    /// the running time of that receipt. A record of which this site keeps no receipt is not judged
+    /// the running time of that receipt. Where several share the highest HLC, each of them is asked both,
+    /// by its own times (decision 166). A record of which this site keeps no receipt is not judged
     /// old.
     /// </summary>
     private static async Task<bool> Allows(
@@ -463,15 +464,23 @@ internal static class RetentionTargets
             return false;
         }
 
-        var latest = records.MaxBy(d => d.DeletedHlc);
-        if (!facts.AcknowledgedByEveryPeer(latest.Origin)
-            || await reader.Receipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(entity, latest.Origin), cancellationToken) is not { } receipt)
+        var highest = records.Max(d => d.DeletedHlc);
+        foreach (var latest in records.Where(d => d.DeletedHlc == highest))
         {
-            return false;
+            if (!facts.AcknowledgedForAPurge(latest.Origin)
+                || await reader.Receipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(entity, latest.Origin), cancellationToken) is not { } receipt)
+            {
+                return false;
+            }
+
+            var times = new RecordTimes(receipt.StoredAt, receipt.StoredRunTime) { CreatedAt = latest.CreatedAt, Hlc = latest.DeletedHlc };
+            if (!RemovalAge.HasPassed(minimumAge, times, facts.WallClock, facts.RunningTime))
+            {
+                return false;
+            }
         }
 
-        var times = new RecordTimes(receipt.StoredAt, receipt.StoredRunTime) { CreatedAt = latest.CreatedAt, Hlc = latest.DeletedHlc };
-        return RemovalAge.HasPassed(minimumAge, times, facts.WallClock, facts.RunningTime);
+        return true;
     }
 }
 

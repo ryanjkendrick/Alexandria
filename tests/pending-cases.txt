@@ -107,11 +107,6 @@ C-151 1A
 # Decision 122, part A (Spec/P1A-1: LogStartTests, RegisteredAgainTests, DeregisteredMeanwhileTests; C-152 to C-158, C-163
 # to C-165, C-195 and C-196): the model and the product have both followed, and none of it is listed.
 #
-# Decision 166 (Spec/P1A-1: ForgedDeleteRecordTests), which is no part of decision 122: a delete record that is no part of its stream
-# keeps retention from purging. The model has followed. The product's change for X-3 takes it out, whenever it comes. The subject
-# P1A-1/forged-delete-records-held, which holds what the product passes of it today, is not listed.
-P1A-1/forged-delete-records 1A
-#
 # What C-168 and C-170 say of a text that R-9 refuses. Rule R-9 is not in the follow-up: the package that builds it
 # takes the line out, and writes the tests of its own case, C-166, which has none here.
 P1A-1/refused-text 1A

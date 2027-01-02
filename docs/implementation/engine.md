@@ -553,7 +553,9 @@ site's applied watermarks; nothing buffered that holds a watermark) and reportin
 this site runs; then the first entity
 `RetentionTargets.Next` allows: a deleted page, then document, neither delete-conflicted nor orphaned,
 then a deleted project without unseen content, whose latest delete record every peer has acknowledged
-and whose minimum age has passed on both clocks from its receipt; of a project, its pages and documents
+and whose minimum age has passed on both clocks from its receipt. Where several records share the highest HLC each
+is asked both, and no peer has acknowledged one that lies above what this site holds of its stream, a stream of the
+peer's own included (decision 166; `RetentionFacts.AcknowledgedForAPurge`, which pruning does not ask). Of a project, its pages and documents
 one per transaction, then the project. The purge goes through `RecordPurge` with reason `Retention`,
 no expunge, by the principal background jobs act as (the one the first site's initialisation event
 names), with an administrative `RetentionPurge` audit event in the same transaction. A pass the site
