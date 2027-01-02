@@ -748,9 +748,9 @@ it, and then the peer raises the alert of pruned history.
 **R-1. A mutable row is a last-writer-wins register.** It stores `UpdatedHlc`. A write, local or
 replicated, is applied only when its HLC is higher than the stored one. A write whose HLC equals the
 one a field it writes holds is that same write arriving again, since no two transactions share an
-HLC (T-3), and is recorded as replayed, but where it changes the coordinates that the row records
-(N-3, D-7). Otherwise it is recorded as superseded. A write that arrives again after a higher one
-has overwritten it cannot be told from a losing write, and is recorded as superseded too, so
+HLC (T-3), and is recorded as replayed, or as applied where it changes the coordinates that the row
+records (N-3, D-7). Any other is recorded as superseded. A write that arrives again after a higher
+one has overwritten it cannot be told from a losing write, and is recorded as superseded too, so
 "replayed" is not a complete record of replays. The register therefore holds the requested value
 with the highest HLC whatever the arrival order. A local update that sets no field changes nothing
 and writes no change: it succeeds, as creating a directory principal again under the name it has
