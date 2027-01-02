@@ -9,7 +9,7 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 321 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and nothing excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 321 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison. Since step 1 of part B of decision 122, and until its step 2b, they run with the allowances that are given by name (see "Decision 122, part B, steps 1 and 2a"); nothing else is excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
 | `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 321 fixed histories first without any fault (they must find nothing), then each of the 217 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
@@ -1528,7 +1528,7 @@ first: `Ledger above the fence at an older instance that does not know its incar
 - the alert names exactly the first sequence above that fence;
 - the older instance that holds the change does not know its incarnation.
 
-It has a floor of 1. `s102547-parted-above-the-fence-at-an-older-instance` (18 steps, the reduction) counts it. It has facts at
+It has a floor of 1. `s102547-parted-above-the-fence-at-an-older-instance` (19 steps: the reduction, whose one step 64 became a pull and a completion when the simulator was mended; see "The simulator replays no refused enabling") counts it. It has facts at
 step 145 (`no stream parted`) and step 165 (`parted stream of B fence+1 naming A`), from a new fact, `Parted`.
 
 **Seeded faults.** Each is applied to a scratch copy, built there, and run with `ProductAgainstModel`:
@@ -2600,8 +2600,8 @@ history by its name, each at one step and one instance (one of them in the answe
 - `c163-the-later-word-of-an-instance-learned-later-to-be-an-older-one` (12246, 20 steps), step 18: B#1, put back to before it pruned, says in a handshake that it serves everything it holds. The alert ends there in the model, and in the product with B#2's report (19). Without the put-back it stands on both sides at 18, which shows that it is that word that ends it.
 - `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence`, step 9, a handshake alone: the product lifts the fence and registers B there; the model does both at step 10, with the row.
 
-**Compared how far.** Every fixed history is compared to its end but four. The last of these is **not compared from step 9 on**: a registration at another step is another change, with another HLC, and the two worlds stay apart. The three of decision 166 part at their last step, the ninth.
-Its facts at steps 9 and 10 are still asked of each side, and the invariants of each world to the end.
+**Compared how far.** Every fixed history is compared to its end but four. `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence` is **not compared from step 9 on**: a registration at another step is another change, with another HLC, and the two worlds stay apart.
+Its facts at steps 9 and 10 are still asked of each side, and the invariants of each world to the end. The three of decision 166 (12236, 12237 and 12247) part at step 9 too, which is their last, so that nothing of them goes uncompared but what the parting names; their facts are asked of each side there.
 
 **Histories of step 2a that need no allowance.** Four, whose facts hold both sides to the rules already:
 
@@ -2612,7 +2612,7 @@ Its facts at steps 9 and 10 are still asked of each side, and the invariants of 
 | `x3-a-start-on-another-rule-version-and-a-change-that-waits` (12240, 17) | X-3, decision 163 | the same where a change of the peer waits for skew over the two starts (12, 13), until it is applied (16) |
 | `k2-an-enabling-at-a-site-open-isolated-that-the-check-refuses` (12243, 12) | K-2, decision 168 (3) | the step of pruned history, the incarnation that the site goes on writing under, no refusal, and a site still open isolated that writes and may be enabled again |
 
-Two kinds of fact are new with the histories of this step: `Facts.PeersCurrent`, which peers a site shows as current, and `Facts.Answer`, what a load, a completion or an enabling reports, with the instance whose incarnation it names. All thirteen histories of this step were written from the rules, the decisions and the model, and run with the model on both sides, before the product was run with them or read. The thirteenth (12247) came after the product had run the other twelve. Two more (12248 and 12249) came from the surveys after it: they were written from K-1 and K-4 and committed before the product was run with them, but after the three drawn seeds that have their shape had been run and traced.
+Two kinds of fact are new with the histories of this step: `Facts.PeersCurrent`, which peers a site shows as current, and `Facts.Answer`, what a load, a completion or an enabling reports, with the instance whose incarnation it names. The first twelve histories of this step were written from the rules, the decisions and the model, and run with the model on both sides, before the product was run or read for it. The thirteenth (12247) was written and run so too, before the product was run with it, but after the product had run the other twelve and two of them had shown that it purges beside such a record. Two more (12248 and 12249) came from the surveys after it: they were written from K-1 and K-4 and committed before the product was run with them, but after the three drawn seeds that have their shape had been run and traced.
 No counter was added and no floor moved: the 1,200 drawn seeds below met decision 167's situation twice, decision 166's once and that of decision 168 (2) three times, and the other shapes are held by facts.
 
 **The facts that part B changes.** Two. At step 94 of `f147` the enabling "refused Invalid" is now one without a refusal, restated from K-2 (decision 165 (1)) once the set was run and the history stopped there; fault I5-I7 is found by the step of the same answer, which is compared as before. The other is of `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence`, and was restated from the rules and the model before `src` was opened. At step 9 that history stated "A#2 OpenDegraded, B Open; peers B Enabled": decision 146 (5) registered the peer in the handshake "now", and
@@ -2651,18 +2651,38 @@ aside, and where a cursor differs beside it; without the second copy both sides 
 - the refusal of an enabling: a product that refuses as invalid for another cause than that the instance is not open isolated. Nothing in the answer tells the causes apart.
 - the parting of decision 166: a product that asks for no acknowledgement at all, or takes any delete record of the set, purges there by the same lines. That it waits for the acknowledgement and the age of a single record is held by other histories.
 
+**In the faults script these allowances hide more than in the ordinary suite.** The script runs the fixed set with the allowances and without the facts, which are watched only for a history given by its name (`history:` in `ALEXANDRIA_FUZZ_SEEDS`). A seeded fault whose only sign is a line that an allowance covers, at its step and its instance, is told by the fact in `dotnet test` and passes the script as clean.
+
 **A start that reaches its peer.** The simulator counted an instance as not running until its start had returned, so a call it made in its start reached nobody. It reaches the peer now, and of the fixed histories one fact changed: `m85`, step 96, where the start attempts again an adoption that was refused. I-6 says that "a start of the
 service attempts an adoption as a completion does", and that a restore takes its mark from the answer: the mark names 2 streams, A's and the one of B's earlier instance, where the history had stated none. Both sides show it. No floor moved, and T4-T5 is found there as before.
 
 **The contract's new members.** `PlantedWorld` passes `AdministratorOf` on to the world beneath, so a world whose second site is initialised by itself (`WorldSpec.SecondSiteInitialised`) can be planted in. The generator draws no such world; the histories of part B come in step 2b.
 
+**The simulator replays no refused enabling.** An enabling at a restore that has adopted and waits is refused as invalid and names the step it stands at (K-2). The simulated world followed that answer with a pull and a completion, as it does after a restore that has just adopted, and gave the completion's report for the enabling's. Both sides went through it alike, so no comparison said anything. A report with a refusal is now left as it is.
+
+The mend can reach only a step that reports a refusal at "adopted" and does not stop before the replay. Every trace of the fixed set on the mended simulator was searched for such an answer, and the surveys' counter `Restore Adopted refused Invalid` beside them. Five runs have one:
+
+- seeds 22 (step 102) and 136 (step 55) ask for the stop before the replay, so the simulator never replayed there, and nothing changed;
+- `s102547-parted-above-the-fence-at-an-older-instance` and `c164-a-change-above-the-fence-waits-for-the-current-again`, step 64: "replaying" before, refused now. B's row no longer came a pull earlier, so B pruned nothing at step 71, the older instance of A held B's row, and the alert of a parted stream was raised on neither side: the facts at step 165 of the first and at steps 150 and 152 of the second failed;
+- `s101234-replay-from-the-current-instance-not-the-newest-numbered`, step 18: "open isolated" before, refused now. 44 steps were performed and 11 skipped for 43 and 12, and the replay that passes over an older instance with a higher number no longer came.
+
+The three were not given other facts, since what they hold follows from I-10 and K-4 and has not changed. What was wrong is how they carried the restore on. They do it now as K-2 has it: a pull and a completion (steps 63 and 64) in the first two, and in the third, which is isolated and can pull nothing, a completion. With that each fact is met as it was written, first with the model on both sides and then by the product.
+
+The shape of seed 2718 in `PlantTests`, which is not in the fixed set, had the same enabling at step 17. Refused, it left A's second instance waiting and not open isolated, so that nothing was pruned at step 24, and the 10 pruned changes that step 25 states were counted as none on both sides: a finding of the harness's own count, and right. It has a completion there now, and the 10 stands. Every other enabling written in this project stands at a restore that did not stop before its replay, or after a completion, or asks for the stop itself.
+
+`f147`, whose step 94 is an enabling, is unchanged, with the same six lines under its allowance: its restore has stopped at pruned history, so the answer does not name "adopted". The four histories that race an enabling against a deregistration have the same traces to the byte on both simulators. No floor, no allowance and no place where a comparison ends has moved, and the sides differ nowhere that they did not before. No fixed history holds the refusal itself with a fact; the specification does.
+
+**The drawn seeds are another matter.** The generator puts an enabling after every isolated restore of its restore shape, whether or not the restore stops before its replay (half of them do), and draws enablings at any instance besides. So the surveys made before the mend carried many a history on past a refusal that the product and the model had both given, and their seeds can run otherwise now: none has been drawn again on the mended simulator but those that are in the fixed set. The generator was left as it is, since a change there makes another history of every seed.
+
 **What step 2a leaves.** No survey over fresh seeds was run in it, and no fault was seeded for decisions 165 to 168: their faults come with the product's code. Step 2b takes out every allowance above with its class, gives `Expected` one text for both sides, compares the four parted histories to their end, and runs again the drawn seeds that stopped or showed an excuse. The oracle's own check of a
-retention run (not before the minimum age, nothing that was not due, no peer that is not current) does not ask for the acknowledgement: where both sides purge beside a record that no peer can have seen, only the facts of 12236, 12237 and 12247 say so.
+retention run (not before the minimum age, nothing that was not due, no peer that is not current) does not ask for the acknowledgement: where both sides purge beside a record that no peer can have seen, only the facts of 12236, 12237 and 12247 say so in this harness, as the tests of decision 166 do in the specification.
 
-**Of decisions 165 to 168 no history here holds**, since the contract has no way to it:
+**Of decisions 165 to 168 no history here holds**, each for the reason given:
 
-- 165 (1), the second of two enablings side by side that finds the restore stopped at pruned history by the first: the first has to adopt and meet the gap in its own replay while the other's call is under way, and a race gives no such order by name;
-- 165 (2), the row of the peer's site arriving between a registration again and the next report: an exchange brings both;
+- 165 (1), two enablings side by side. The specification tests race them, and in each race one enables the site and the other is refused as invalid. The generator draws no such race: what it races is a write or a pull against an expunge. A `RaceStep` can carry two enablings, and no fixed history has one, since those tests hold what such a race can show.
+  What the contract has no way to is the second of the two that finds the restore stopped at pruned history by the first: the first has to adopt and meet the gap in its own replay while the other's call is under way, and a race gives no such order by name;
+- 165 (2), the row of the peer's site arriving between a registration again and the next report. The contract can drive it: the row waits for clock skew, and `AcceptSkew` lets it pass in no exchange. The harness has that step and not the world for it: the row has to lie ahead of the other site from its initialisation on, and every world here begins with both clocks together (`WorldRun.SpecFor`); a clock moved later does
+  not help, since the site's own HLC stands where the row does. It was left so, since the specification tests hold it in the skewed world of C-160, with the instance that reported last as the current one and as an older one;
 - 166, a stream that grows to the coordinates of a forgery, which the contract never lets it;
 - 168 (2), a message that does not say from where its sender serves a stream: no build sends one;
 - 168 (3), that a refused enabling keeps nothing of the peer's report: nothing shows it before the product has the alert of decision 154 (4).
@@ -2681,6 +2701,18 @@ the backup of a stopped restore (168 (5)).
 | The three seeds of the surveys that stopped, 107,933, 108,489 and 108,949 | stopped at steps 42, 142 and 152, by the differences they showed before | 128 | 800, its budget 600 |
 
 The whole set was not run again in one piece after `f147` and 12247 were given their allowances; the whole project runs every fixed history with its own. All 217 listed patches still apply; none but the three named was run.
+
+**Runs on the simulator that replays no refused enabling**, on SQLite alone, on a machine shared with another engineer's work:
+
+| Run | Result | Seconds | Limit (s) |
+|---|---|---|---|
+| The set of the faults script with every comparison and no fault, before the histories were corrected (15 core seeds, 2 extended, 321 fixed histories) | 338 clean, 334 compared to the end; seeds 8160, 12236, 12237 and 12247 stop at step 9, as before. No fact is asked there but of a named history, so the two histories that had lost their alert passed it | 3,223 | 4,200, its budget 3,900 |
+| The three histories and `f147`, and the four races of an enabling, each group on the simulator before the mend and after it, with traces | the three differ as said above; the other five are the same | 59 and 60; 24 and 24 | 400 and 300 |
+| The three corrected, with the model on both sides, then with the product | 3 clean and every fact met, both times | 9 and 59 | 390 and 170 |
+| The whole fuzzing project, with the three corrected | stopped by hand after the shape of seed 2718 in `PlantTests` failed | | 7,200 |
+| The whole fuzzing project, with that shape corrected too | 939 passed, none failed, none skipped | 1,763 | 7,200 |
+| K22-K4, I5-I7 and X12-X3, each alone against its history, `ProductAgainstModel` | all found: at step 9 (`Replication.ReadOnly`), at step 94 (`outcome.Step`) and at step 8 (`Replication.Peers`) | 80 for the five | 240 each, the budget 60 |
+| D104c and I80, which the two corrected histories catch, the same way | both found: at step 165 and at step 145 (`Report.Alerts`) | | the same |
 
 **Runs after the surveys of step 2a**, with 12248 and 12249, on SQLite alone, on a machine shared with another engineer's work:
 
@@ -3026,7 +3058,7 @@ site; and a report of a new instance whose watermarks are the ones of the instan
 | `c163-an-alert-of-pruned-history-ends-with-the-registration` (12213, 11) | C-163 | the registration keeps what the row had | 9: the alert stands |
 | `c163-an-older-instances-word-stands-from-the-registration-on` (12214, 14) | C-163 | the registration clears the older instance's word too | 13: no alert |
 | `s108408-nothing-of-another-stream-before-the-current-reports` (108408, 12), `c164-nothing-of-another-stream-before-the-current-reports` (12215, 13) | C-164 | the registration keeps what the peer's current instance had reported | 166: A#1 has taken the purges; 10 |
-| `c164-a-change-above-the-fence-waits-for-the-current-again` (12216, 25) | C-164 | the same | 150: the alert before the current one has reported |
+| `c164-a-change-above-the-fence-waits-for-the-current-again` (12216, 26) | C-164 | the same | 150: the alert before the current one has reported |
 | `c164-another-change-at-one-sequence-does-not-wait` (12217, 15) | C-164 | another change at one sequence waits for that report too | 14: no alert |
 
 The three of C-164 and the reductions of 104,362 and 108,408 were written after the places of `src` for the readings above had been opened; their facts are from C-152, C-164 and I-10 and were read off neither. All the others were committed before. 104,362 and 108,408 were reduced against a model with the
