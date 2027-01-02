@@ -292,9 +292,10 @@ Part B:
   Received is what counts, and not the fence, which may rise later: the need is judged when the alert is
   read, as it is for what an older instance says as one (K-1). While the old report is kept, what its giver
   says later of that stream, as an older instance, is written into it, also where nothing of it is then
-  kept beside the report: so its last word is the one that moves. A message that does not say from where a
-  stream that it names is served is refused as for a protocol mismatch, whoever gives it, and replaces nothing,
-  here or in `OlderInstancesServeFrom` (row 170 (3)). A registration again there keeps
+  kept beside the report: so its last word is the one that moves. A message that does not say
+  from where the stream of an incarnation that it reports is served is refused as malformed, or is an answer
+  that cannot be read, whoever gives it, and replaces nothing, here or in `OlderInstancesServeFrom` (row
+  170 (3)). A registration again there keeps
   the same entry where the giver is known as an older instance by then. Until the next report the kept one
   raises the alert whole. At a peer never registered the entry stays in the field of `SiteState` (row 168 (2)).
 - An enabling that the pruned-history check refuses reports that step, the incarnation that the site goes on
