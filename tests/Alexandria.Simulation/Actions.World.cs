@@ -519,9 +519,11 @@ public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
 /// Restores a backup into a new instance of the backed-up site (see Semantics.cs for the steps that
 /// exist in phase 0). It loads the backup, adopts a fresh incarnation through the product's
 /// adoption procedure (merging the peer's HLCs first if it is reachable, I-6; a peer that refuses
-/// the call as not registered is one it cannot reach, K-4), and then, unless
-/// <see cref="StopBeforeReplay"/>: isolated, opens isolated; with <see cref="Rejoin"/>, runs the
-/// pruned-history check, replays by pulling from the peer to the high-water mark captured then,
+/// the call as not registered is one it cannot reach, K-4). On the peer's answer it asks first whether its loaded rows have
+/// gone back (I-10), then with <see cref="Rejoin"/> makes the pruned-history check (I-7), and only then judges the clock and the
+/// counter for the adoption (T-5, decision 165). Then, unless
+/// <see cref="StopBeforeReplay"/>: isolated, opens isolated; with <see cref="Rejoin"/>,
+/// replays by pulling from the peer to the high-water mark captured then,
 /// and opens, or opens degraded if the peer is unreachable and <see cref="OpenDegradedIfUnreachable"/>.
 /// The new instance is judged by T-5 at its adoption, as after a reboot, against the last HLC the
 /// backup holds: a time beyond the skew bound is accepted on the operating system's flag or on the
@@ -592,9 +594,10 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 }
 
 /// <summary>
-/// <c>replication enable</c> after an isolated restore: the read-only incarnation call, a fresh
-/// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
-/// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
+/// <c>replication enable</c> after an isolated restore: the read-only incarnation call; on its answer the
+/// comparison that shows whether the instance has gone back (I-10), then the pruned-history check (I-7), then a fresh
+/// adoption if the peer holds a higher incarnation of this site (I-6), which alone judges the clock and the counter (decision
+/// 165); then the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
 /// enable changes nothing but for the record of a stop: refused for pruned history, the instance stays opened
 /// isolated and the alert says why (dispute 3; ruling of P0-17, finding 69), its report gives
 /// <see cref="RestoreStep.PrunedHistory"/> with the incarnation that the site goes on writing under and no refusal, and nothing of what
@@ -742,7 +745,8 @@ public sealed record ForgeSeed(SeedRef Seed, EntityRef Generation, ValueList<Chu
 /// above zero is the log start of its stream there (K-1), adopts a fresh incarnation, then catches up and opens, or stops before catching up with the high-water
 /// mark captured. The adoption is judged by T-5 against the seed's HLC: a time beyond the skew
 /// bound is accepted on the operating system's flag or on the exporter's clock in the incarnation
-/// answer, and otherwise the adoption is refused as uncorroborated. The cursor of the rebuilt
+/// answer, and otherwise the adoption is refused as uncorroborated, once the answer has not shown that the rows have gone
+/// back (I-10, decision 165). The cursor of the rebuilt
 /// site's own retired incarnation starts at what the seed holds, and its fence and the high-water
 /// mark at the highest sequence known (I-7). If the exporter had deregistered the rebuilt site, an
 /// operator registers it again there first (a test does so with <c>ConfigurePeer</c>; this action
