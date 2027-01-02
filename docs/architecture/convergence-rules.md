@@ -1974,11 +1974,11 @@ replaces nothing that the site has recorded since. A refusal that another exchan
 meanwhile stands, as it would at that site, until a later answer ends it, and while its fence stands
 the transaction registers no peer. Where another exchange has been answered since, whoever answered
 it, the transaction writes nothing of its own answer: not its pull, its heads or its rule versions.
-Where it registers the peer it then moves the answer that was kept, and the peer is not current
-until the next exchange (X-3). An answer that this site itself refuses for its rule version (P-9) is
-an exchange's and counts here as one. The answer to a call is none: it leaves no word on pruning
-(I-5), and holds back nothing of the transaction's own answer. Where the peer was registered since
-that handshake, for the first time or again, by an operator or at the answer to a call, the
+Where it registers the peer in that case, it moves the answer that was kept, and the peer is not
+current until the next exchange (X-3). An answer that this site itself refuses for its rule version
+(P-9) is an exchange's and counts here as one. The answer to a call is none: it leaves no word on
+pruning (I-5), and holds back nothing of the transaction's own answer. Where the peer was registered
+since that handshake, for the first time or again, by an operator or at the answer to a call, the
 transaction writes nothing of its own answer to the peer's row, no pull, no heads and no rule
 versions: at a site that held the row when the exchange began, the handshake would have found no
 registered peer to record them for, or the registration would have cleared them (K-4). What the
