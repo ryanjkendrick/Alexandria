@@ -213,7 +213,7 @@ public sealed class GoneBackDirectTests
         var through = new Sequence(long.MaxValue);
 
         // A pull of a stream alone, with no handshake: it names the change received, and nothing stops.
-        var single = await b.Site.PullChanges(DirectSite.SiteA, new DirectLink(a.Site, DirectSite.SiteB), stream, through, null, null, Cancel);
+        var single = await b.Site.PullChanges(DirectSite.SiteA, new DirectLink(a.Site, DirectSite.SiteB), stream, through, null, null, null, Cancel);
         Assert.Equal(ExchangeOutcome.Completed, single.Outcome);
         Assert.NotEmpty(single.Delivered);
         Assert.False(await GoneBack(a));
@@ -221,7 +221,7 @@ public sealed class GoneBackDirectTests
         // The instance put back is asked by B, with no handshake, from beyond what it has written.
         await backup.Site.Start(Cancel);
         var counted = new BeforeAnswerLink(new DirectLink(backup.Site, DirectSite.SiteB), () => Task.CompletedTask);
-        var asked = await b.Site.PullChanges(DirectSite.SiteA, counted, stream, through, null, null, Cancel);
+        var asked = await b.Site.PullChanges(DirectSite.SiteA, counted, stream, through, null, null, null, Cancel);
         Assert.NotEqual(ExchangeOutcome.Completed, asked.Outcome);
         Assert.Empty(asked.Delivered);
         Assert.True(await GoneBack(backup));
@@ -230,7 +230,7 @@ public sealed class GoneBackDirectTests
         // Having gone back, it asks nothing, with no handshake either.
         var bStream = (await b.Read(r => r.Counter(default)))!.Stream!.Value;
         var none = new BeforeAnswerLink(new DirectLink(b.Site, DirectSite.SiteA), () => Task.CompletedTask);
-        var refused = await backup.Site.PullChanges(DirectSite.SiteB, none, bStream, through, null, null, Cancel);
+        var refused = await backup.Site.PullChanges(DirectSite.SiteB, none, bStream, through, null, null, null, Cancel);
         Assert.Equal(ExchangeOutcome.Unreachable, refused.Outcome);
         Assert.Equal(0, none.Asked);
     }
@@ -409,7 +409,7 @@ public sealed class GoneBackDirectTests
             : new OriginStream(DirectSite.SiteA, new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b1")));
         var link = new HoldsAnotherLink(await SenderOf(b, sender));
 
-        var pulled = await a.Site.PullChanges(DirectSite.SiteB, link, stream, new Sequence(long.MaxValue), null, null, Cancel);
+        var pulled = await a.Site.PullChanges(DirectSite.SiteB, link, stream, new Sequence(long.MaxValue), null, null, null, Cancel);
 
         Assert.Equal(stops ? ExchangeOutcome.GoneBack : ExchangeOutcome.Completed, pulled.Outcome);
         Assert.Empty(pulled.Delivered);
@@ -517,7 +517,7 @@ public sealed class GoneBackDirectTests
         var before = (await putBack.Read(r => r.Cursor(streamB, default)))?.ReceivedSequence;
         var link = new BeforeAnswerLink(new DirectLink(b.Site, DirectSite.SiteA), async () => await b.PullFrom(putBack));
 
-        var pulled = await putBack.Site.PullChanges(DirectSite.SiteB, link, streamB, new Sequence(long.MaxValue), null, null, Cancel);
+        var pulled = await putBack.Site.PullChanges(DirectSite.SiteB, link, streamB, new Sequence(long.MaxValue), null, null, null, Cancel);
 
         AssertSetup(await GoneBack(putBack), "the instance put back to have stopped while its request was with B");
         Assert.Equal(ExchangeOutcome.Unreachable, pulled.Outcome);
@@ -745,7 +745,7 @@ public sealed class GoneBackDirectTests
         AssertSetup((await b.Read(r => r.Cursor(oldA, default)))!.ReceivedSequence > loaded, "the older B to hold more of A's old stream than the restore");
 
         var handshake = await restored.Site.OpenPull(DirectSite.SiteB, older, Cancel);
-        var batch = await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, Cancel);
+        var batch = await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, null, Cancel);
 
         Assert.Equal(ExchangeOutcome.Completed, handshake.Outcome);
         Assert.DoesNotContain(handshake.Streams, s => s.Stream == oldA);
@@ -755,7 +755,7 @@ public sealed class GoneBackDirectTests
 
         Assert.Equal(ExchangeOutcome.Completed, (await restored.PullFrom(b2)).Outcome);
         Assert.Contains((await restored.Site.OpenPull(DirectSite.SiteB, older, Cancel)).Streams, s => s.Stream == oldA);
-        Assert.NotEmpty((await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, Cancel)).Delivered);
+        Assert.NotEmpty((await restored.Site.PullChanges(DirectSite.SiteB, older, oldA, new Sequence(long.MaxValue), null, null, null, Cancel)).Delivered);
     }
 
     // I-10 (decision 98): the alert of a parted stream is site-local, stands for good, and is kept
@@ -770,7 +770,7 @@ public sealed class GoneBackDirectTests
         await using var siteB = b;
         await Settle(a, b);
         var stream = new OriginStream(DirectSite.SiteA, new IncarnationId(Guid.Parse("01900000-0000-7000-8000-0000000f00b7")));
-        await a.Site.PullChanges(DirectSite.SiteB, new HoldsAnotherLink(await SenderOf(b, Sender.Older)), stream, new Sequence(long.MaxValue), null, null, Cancel);
+        await a.Site.PullChanges(DirectSite.SiteB, new HoldsAnotherLink(await SenderOf(b, Sender.Older)), stream, new Sequence(long.MaxValue), null, null, null, Cancel);
         var told = new Coordinates(stream.Site, stream.Incarnation, Sequence.Zero);
         await AssertParted(a, told);
         await using var restored = await a.Backup();

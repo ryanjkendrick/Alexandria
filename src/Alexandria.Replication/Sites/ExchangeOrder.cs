@@ -113,7 +113,4 @@ internal sealed record AnswerOfAPull
     public required ValueMap<OriginStream, Sequence> Heads { get; init; }
 
     public required Protocol.RulesStated Rules { get; init; }
-
-    /// <summary>The handshake recorded the pull on the peer's row, so nothing of it is left to record.</summary>
-    public required bool Recorded { get; init; }
 }

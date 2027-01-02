@@ -116,7 +116,7 @@ public sealed class ConcludesNothingDirectTests
             _ => null,
         };
 
-        var pulled = await b2.Site.PullChanges(DirectSite.SiteA, new HoldsAnotherLink(reporter), streamA, new Sequence(long.MaxValue), null, null, Cancel);
+        var pulled = await b2.Site.PullChanges(DirectSite.SiteA, new HoldsAnotherLink(reporter), streamA, new Sequence(long.MaxValue), null, null, null, Cancel);
 
         Assert.Equal(ExchangeOutcome.Completed, pulled.Outcome);
         Assert.Empty(pulled.Delivered);

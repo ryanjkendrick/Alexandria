@@ -214,7 +214,7 @@ public sealed class RetentionDirectTests
         var streamA = m.Coordinates.Stream;
         var link = new DirectLink(a.Site, DirectSite.SiteB);
         await b.Site.OpenPull(DirectSite.SiteA, link, Cancel);
-        await b.Site.PullChanges(DirectSite.SiteA, link, streamA, x.Coordinates.Sequence, null, null, Cancel);
+        await b.Site.PullChanges(DirectSite.SiteA, link, streamA, x.Coordinates.Sequence, null, null, null, Cancel);
         AssertSetup((await b.Read(r => r.Find<MessageRow>(message.Id, default)))?.IsRedacted == true, "m to be held redacted at B");
         AssertSetup(await b.Read(r => r.Find<PurgedEntityRow>(page.Id, default)) is null, "B not to hold p's purge");
 
@@ -258,7 +258,7 @@ public sealed class RetentionDirectTests
         (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
         var link = new DirectLink(a.Site, DirectSite.SiteB);
         await b.Site.OpenPull(DirectSite.SiteA, link, Cancel);
-        await b.Site.PullChanges(DirectSite.SiteA, link, x.Coordinates.Stream, x.Coordinates.Sequence, null, null, Cancel);
+        await b.Site.PullChanges(DirectSite.SiteA, link, x.Coordinates.Stream, x.Coordinates.Sequence, null, null, null, Cancel);
         AssertSetup((await b.Read(r => r.Find<MessageRow>(message.Id, default)))?.IsRedacted == true, "m to be held redacted at B");
         AssertSetup(await b.Read(r => r.Find<PurgedEntityRow>(page.Id, default)) is null, "B not to hold p's purge");
 
@@ -322,7 +322,7 @@ public sealed class RetentionDirectTests
         var expunge = (await a.Read(r => r.Changes(default))).Single(c => c.Operation == OperationKind.Purge && c.EntityId == page.Id);
         var link = new DirectLink(a.Site, DirectSite.SiteB);
         await b.Site.OpenPull(DirectSite.SiteA, link, Cancel);
-        await b.Site.PullChanges(DirectSite.SiteA, link, x.Coordinates.Stream, x.Coordinates.Sequence, null, null, Cancel);
+        await b.Site.PullChanges(DirectSite.SiteA, link, x.Coordinates.Stream, x.Coordinates.Sequence, null, null, null, Cancel);
         AssertSetup((await b.Read(r => r.Find<MessageRow>(message.Id, default)))?.IsRedacted == true, "m to be held redacted at B");
 
         await using var seeded = await a.NewInstance();

@@ -254,8 +254,9 @@ public sealed partial class SiteService
     /// what came from an older instance is gone (<see cref="PeerWord.RowArrived"/>). The answer of this pull, which its
     /// handshake could not credit, is judged now, as of that handshake. Where the peer's current incarnation gave it, the
     /// fence of a refusal as deregistered lifts and the alert of a refusal ends, but for what was recorded since; then
-    /// the peer that a restore has yet to register is registered, which a fence that stands refuses; and then the pull is
-    /// recorded on the peer's row, where the handshake had no row to record it on and no exchange has been answered since.
+    /// the peer that a restore has yet to register is registered, which a fence that stands refuses; and where this
+    /// transaction registered it, the pull is recorded on the new row, unless another exchange has been answered since. A peer that an
+    /// operator has registered since the handshake has no pull recorded, as at a site that held the <c>Site</c> row all along.
     /// No mark falls: that is for the next report. Nothing is done for a peer that this site has deregistered meanwhile. A
     /// row that the override applies, or a change from no stream, is no part of a pull and decides nothing.
     /// </summary>
@@ -299,31 +300,28 @@ public sealed partial class SiteService
         }
 
         await writer.Flush(cancellationToken);
-        if (state.PeerToRegister == peer)
+        if (state.PeerToRegister != peer)
         {
-            var (registered, next) = await RegisterPendingPeer(this, writer, context.Counter, state, null, cancellationToken);
-            if (next != state)
-            {
-                await writer.Put(next, cancellationToken);
-                await writer.Flush(cancellationToken);
-            }
-
-            context.Counter = registered ?? context.Counter;
+            return;
         }
 
-        if (!answer.Recorded && _order.IsLastAnswered(peer, answer.Number)
-            && (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { LastSuccessAt: null } noPull)
+        var (registered, next) = await RegisterPendingPeer(this, writer, context.Counter, state, null, cancellationToken);
+        if (next != state)
         {
-            // X-3: the versions of a later request stand. Where they stand with no acknowledgement beside
-            // them, an older instance's may have gone with the row, and the versions are then that one's: the
-            // pull counts for no purge, as one recorded before would not.
-            var stated = noPull.LastReportedRuleVersion is not null;
+            await writer.Put(next, cancellationToken);
+            await writer.Flush(cancellationToken);
+        }
+
+        if (registered is null)
+        {
+            return;
+        }
+
+        context.Counter = registered;
+        if (_order.IsLastAnswered(peer, answer.Number) && (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } added)
+        {
             await writer.Put(
-                WithPull(stated ? noPull : WithVersions(noPull, answer.Rules), answer.WallClock, answer.RunTime, answer.Own, answer.Reporter, answer.Heads) with
-                {
-                    LastSuccessIncarnation = stated && noPull.WatermarksReportedBy is null ? null : answer.Own,
-                },
-                cancellationToken);
+                WithPull(WithVersions(added, answer.Rules), answer.WallClock, answer.RunTime, answer.Own, answer.Reporter, answer.Heads), cancellationToken);
             await writer.Flush(cancellationToken);
         }
     }
@@ -356,7 +354,8 @@ public sealed partial class SiteService
     /// the peer's current incarnation, a restore's mark of that stream falls to what the restore has
     /// received (I-7, decision 104). <paramref name="answer"/> is what the handshake of this pull gave
     /// (<see cref="HandshakeResult.Answer"/>): where the batch brings the peer's <c>Site</c> row, that answer is judged
-    /// with it (<see cref="JudgeWhereTheRowArrived"/>); without it the row decides nothing until the next exchange.
+    /// with it (<see cref="JudgeWhereTheRowArrived"/>). It has no default: without it, where a request belongs to no pull, the
+    /// fence of a refusal as deregistered, its alert and a peer yet to be registered wait for the next exchange.
     /// </summary>
     public async Task<PullResult> PullChanges(
         SiteId peer,
@@ -417,17 +416,6 @@ public sealed partial class SiteService
                 return PullResult.Of(ExchangeOutcome.Unreachable);
         }
     }
-
-    /// <summary><see cref="PullChanges(SiteId, IPeerLink, OriginStream, Sequence, int?, IBatchObserver?, PulledAnswer?, CancellationToken)"/> with no answer of a handshake.</summary>
-    public Task<PullResult> PullChanges(
-        SiteId peer,
-        IPeerLink link,
-        OriginStream stream,
-        Sequence through,
-        int? limit,
-        IBatchObserver? observer,
-        CancellationToken cancellationToken = default) =>
-        PullChanges(peer, link, stream, through, limit, observer, null, cancellationToken);
 
     /// <summary>
     /// Applies the changes of one batch, in order: a purge in a transaction of its own, the applier
@@ -943,14 +931,13 @@ public sealed partial class SiteService
             // refusal only the alert of one as deregistered ends, at any answer.
             var heads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head)));
             var runTime = site.CurrentRunTime();
-            var recorded = row is not null && use != ReportUse.None;
-            if (recorded)
+            if (row is not null && use != ReportUse.None)
             {
                 await writer.Put(
-                    WithPull(WithVersions(row!, answer.Rules), now.WallClock, runTime, writesUnder, answer.Reporter!.Value, heads) with
+                    WithPull(WithVersions(row, answer.Rules), now.WallClock, runTime, writesUnder, answer.Reporter!.Value, heads) with
                     {
-                        LastError = completes ? null : row!.LastError,
-                        FencedAsDeregistered = row!.FencedAsDeregistered && !completes,
+                        LastError = completes ? null : row.LastError,
+                        FencedAsDeregistered = row.FencedAsDeregistered && !completes,
                     },
                     cancellationToken);
                 await writer.Flush(cancellationToken);
@@ -990,7 +977,6 @@ public sealed partial class SiteService
                 Own = writesUnder,
                 Heads = heads,
                 Rules = answer.Rules,
-                Recorded = recorded,
             };
             if (pulled is not null)
             {
@@ -1034,8 +1020,9 @@ public sealed partial class SiteService
 
         /// <summary>
         /// K-4 for a site that holds no row for the peer (decision 61, the fuzzer's l59): an answer of
-        /// the peer's current incarnation other than the deregistered refusal ends the alert of that
-        /// refusal, and a completed exchange also lifts its fence, as they do on a peer row.
+        /// any instance of the peer other than the deregistered refusal ends the alert of that refusal
+        /// (decision 58), and a completed exchange, which the peer's current incarnation answers, also lifts its
+        /// fence, as they do on a peer row.
         /// </summary>
         private static async Task RecordAnswerWithoutPeerRow(ISiteWriter writer, bool completed, CancellationToken cancellationToken)
         {

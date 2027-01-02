@@ -151,6 +151,241 @@ public sealed class PeersRowArrivesDirectTests
         Assert.Equal((true, false), Assert.Single(await restored.Read(r => r.Peers(Cancel))) is var row ? (row.IsPeer, row.FencedAsDeregistered) : default);
     }
 
+    /// <summary>How the registration of the peer stands to the row that the batch brings.</summary>
+    public enum Registered
+    {
+        /// <summary>By an operator after the handshake, at a site that held the row all along.</summary>
+        ByAnOperatorWithTheRowHeld,
+
+        /// <summary>By an operator after the handshake, before the batch brings the row.</summary>
+        ByAnOperator,
+
+        /// <summary>By the transaction that applies the row, at a restore that the fence of a refusal kept from registering the peer before.</summary>
+        WithTheRow,
+    }
+
+    // K-1: the answer "is judged as K-4 judges one at a site that held the row when the exchange began". There an operator's registration
+    // after the handshake finds no pull to record; the registration by the exchange itself is followed by its pull.
+    // Catches: a pull recorded, counting or not, on a row that an operator made since, where the site beside it has none.
+    [Theory]
+    [InlineData(Registered.ByAnOperatorWithTheRowHeld)]
+    [InlineData(Registered.ByAnOperator)]
+    [InlineData(Registered.WithTheRow)]
+    public async Task The_pull_is_recorded_only_where_the_transaction_that_applies_the_row_registers_the_peer(Registered registered)
+    {
+        await using var s = await ApartSites.Create(registered: false, holdsTheRow: registered == Registered.ByAnOperatorWithTheRowHeld);
+        await using var restored = await s.A.Backup();
+        var at = registered == Registered.WithTheRow ? restored : s.A;
+        if (registered == Registered.WithTheRow)
+        {
+            await restored.Site.RestoreBackup(new RestoreOptions(true, false, false) { Peer = DirectSite.SiteB }, null, Cancel);
+            await s.Handshake(restored, s.Refuses(RefusalReason.Deregistered));
+        }
+
+        var handshake = await s.Handshake(at, s.ToB);
+        Assert.Equal(ExchangeOutcome.Completed, handshake.Outcome);
+        Assert.Empty(await at.Read(r => r.Peers(Cancel)));
+        if (registered != Registered.WithTheRow)
+        {
+            (await at.Site.RegisterPeer(s.AdministratorOfA, DirectSite.SiteB, Cancel)).AssertCommitted();
+        }
+
+        if (registered == Registered.ByAnOperatorWithTheRowHeld)
+        {
+            var head = (await s.B.Read(r => r.Counter(Cancel)))!.Head;
+            Assert.Equal(
+                ExchangeOutcome.Completed,
+                (await at.Site.PullChanges(DirectSite.SiteB, s.ToB, s.OlderStream, head, null, null, handshake.Answer, Cancel)).Outcome);
+        }
+        else
+        {
+            await s.BringsTheRow(at, handshake.Answer);
+        }
+
+        var row = Assert.Single(await at.Read(r => r.Peers(Cancel)));
+        Assert.True(row.IsPeer);
+        Assert.Equal(s.Older, row.LastReportedIncarnations.GivenBy);
+        var recorded = registered == Registered.WithTheRow;
+        Assert.Equal(
+            (recorded, recorded, recorded, recorded, recorded, recorded),
+            (row.LastSuccessAt is not null, row.LastSuccessRunTime is not null, row.LastSuccessIncarnation is not null, row.LastSuccessAnsweredBy is not null,
+                row.LastReportedRuleVersion is not null, row.LastReportedHeads.Count != 0));
+    }
+
+    // K-1: the answer "counts as of its handshake", on both clocks (G-7 reads the running time). The next handshake, which comes forty
+    // seconds after the batch and so sixty after the first, gives the running time to measure by.
+    // Catches: either time taken as the batch is applied.
+    [Fact]
+    public async Task The_pull_is_recorded_with_the_times_of_its_handshake()
+    {
+        await using var s = await ApartSites.Create(registered: false, holdsTheRow: false);
+        await using var restored = await s.A.Backup();
+        await restored.Site.RestoreBackup(new RestoreOptions(true, false, false) { Peer = DirectSite.SiteB }, null, Cancel);
+        await s.Handshake(restored, s.Refuses(RefusalReason.Deregistered));
+        var at = restored.Clock.GetUtcNow();
+        var handshake = await s.Handshake(restored, s.ToB);
+        Assert.Empty(await restored.Read(r => r.Peers(Cancel)));
+        restored.Clock.Advance(TimeSpan.FromSeconds(20));
+
+        await s.BringsTheRow(restored, handshake.Answer);
+
+        var first = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
+        restored.Clock.Advance(TimeSpan.FromSeconds(40));
+        await s.Handshake(restored, s.ToB);
+        var second = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
+        Assert.Equal((at, at.AddSeconds(60)), (first.LastSuccessAt, second.LastSuccessAt));
+        Assert.Equal(TimeSpan.FromSeconds(60), second.LastSuccessRunTime!.Value - first.LastSuccessRunTime!.Value);
+    }
+
+    // Decision 162 (2): with a later request of the peer, what that request gave stands. An operator has registered the peer since the
+    // handshake, and it asks, on a build of another rule version than the one it answered under. An older instance's acknowledgement goes with
+    // the row, and "so do the rule versions last heard, whoever gave them" stay.
+    // Catches: the versions of the handshake written over those of the request, which X-3 would then compare.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_a_later_request_of_the_peer_gave_stands_when_the_row_comes(bool byAnOlderInstance)
+    {
+        await using var s = await ApartSites.Create(registered: false, holdsTheRow: false);
+        var handshake = await s.Handshake(s.A, byAnOlderInstance ? s.Answers(Current, s.TheCurrent(3), s.OlderAsRetired(0, 1)) : s.ToB);
+        Assert.Equal(ExchangeOutcome.Completed, handshake.Outcome);
+        (await s.A.Site.RegisterPeer(s.AdministratorOfA, DirectSite.SiteB, Cancel)).AssertCommitted();
+        s.B.Site.SetBuild(new BuildProfile(new RuleVersions(new RuleVersion(2), RuleVersion.One)));
+        await s.B.PullFrom(s.A);
+        await s.B.PullFrom(s.A);
+        var before = Assert.Single(await s.A.Read(r => r.Peers(Cancel)));
+        Assert.Equal((2, 1, s.Older), (before.LastReportedRuleVersion, before.LastReportedMinimumRuleVersion, before.WatermarksReportedBy));
+        Assert.NotEmpty(before.LastReportedWatermarks);
+
+        await s.BringsTheRow(s.A, handshake.Answer);
+
+        var after = Assert.Single(await s.A.Read(r => r.Peers(Cancel)));
+        Assert.Equal((2, 1), (after.LastReportedRuleVersion, after.LastReportedMinimumRuleVersion));
+        Assert.Equal(byAnOlderInstance ? null : s.Older, after.WatermarksReportedBy);
+        Assert.Equal(byAnOlderInstance ? ValueMap<OriginStream, Sequence>.Empty : before.LastReportedWatermarks, after.LastReportedWatermarks);
+        Assert.Equal((null, null), (after.LastSuccessAt, after.LastSuccessIncarnation));
+    }
+
+    // "Where another exchange has been answered since, whoever answered it, the transaction writes nothing of its own answer": here an instance
+    // that the kept reports show to be an older one.
+    // Catches: that instance's answer not counted as one answered since.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_older_instances_answer_since_the_handshake_keeps_the_pull_off_the_new_row(bool answeredSince)
+    {
+        await using var s = await ApartSites.Create(registered: false, holdsTheRow: false);
+        await using var restored = await s.A.Backup();
+        await restored.Site.RestoreBackup(new RestoreOptions(true, false, false) { Peer = DirectSite.SiteB }, null, Cancel);
+        await s.Handshake(restored, s.Refuses(RefusalReason.Deregistered));
+        var handshake = await s.Handshake(restored, s.Answers(Current, s.TheCurrent(3), s.OlderAsRetired(0, 1)));
+        if (answeredSince)
+        {
+            Assert.Equal(ExchangeOutcome.Completed, (await s.Handshake(restored, s.Answers(s.Older, s.OlderAsCurrent(5, 1)))).Outcome);
+        }
+
+        Assert.Equal((true, false), await FencedAndAlertedOnTheState(restored));
+        Assert.Empty(await restored.Read(r => r.Peers(Cancel)));
+
+        await s.BringsTheRow(restored, handshake.Answer);
+
+        Assert.Equal((false, false), await FencedAndAlertedOnTheState(restored));
+        var row = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
+        Assert.True(row.IsPeer);
+        Assert.Equal(
+            answeredSince ? (false, null, null) : (true, Current, 1),
+            (row.LastSuccessAt is not null, row.LastSuccessAnsweredBy, row.LastReportedRuleVersion));
+    }
+
+    // "A refusal that another exchange or call has met meanwhile stands [...] until a later answer ends it, and while its fence stands the
+    // transaction registers no peer." Here a completion's call meets it.
+    // Catches: the refusal of a call left out of what the answer is compared with.
+    [Fact]
+    public async Task A_refusal_that_a_completions_call_met_since_the_handshake_stands_and_no_peer_is_registered()
+    {
+        await using var s = await ApartSites.Create(registered: false, holdsTheRow: false);
+        await using var restored = await s.A.Backup();
+        await restored.Site.RestoreBackup(new RestoreOptions(true, false, false) { Peer = DirectSite.SiteB }, null, Cancel);
+        await s.Handshake(restored, s.Refuses(RefusalReason.Deregistered));
+        var handshake = await s.Handshake(restored, s.ToB);
+        Assert.Equal(ExchangeOutcome.Completed, handshake.Outcome);
+        Assert.Equal((true, false), await FencedAndAlertedOnTheState(restored));
+        await restored.Site.CompleteRestore(s.RefusesTheCall(RefusalReason.Deregistered), Cancel);
+        Assert.Equal((true, true), await FencedAndAlertedOnTheState(restored));
+
+        await s.BringsTheRow(restored, handshake.Answer);
+
+        Assert.Equal((true, true), await FencedAndAlertedOnTheState(restored));
+        Assert.Empty(await restored.Read(r => r.Peers(Cancel)));
+    }
+
+    // K-1, T-4 (decisions 146 (5) and 164 (1)): the row may leave the buffer in the transaction of a handshake, whose answer is judged
+    // with it there. The peer's clock was an hour ahead when it wrote its row, which waits for that hour.
+    // Catches: the answer of that handshake judged as without the row, so that the refusal stands until yet another exchange.
+    [Theory]
+    [InlineData(RefusalReason.Deregistered)]
+    [InlineData(RefusalReason.NotRegistered)]
+    public async Task The_handshake_in_whose_transaction_the_row_leaves_the_buffer_ends_the_refusal(RefusalReason reason)
+    {
+        await using var s = await ApartSites.Create(registered: true, holdsTheRow: false, ahead: TimeSpan.FromHours(1));
+        await s.A.PullFrom(s.B);
+        Assert.DoesNotContain(await s.A.Read(r => r.Sites(Cancel)), x => x.Id == DirectSite.SiteB);
+        Assert.NotEmpty(await s.A.Read(r => r.Buffer(Cancel)));
+        await s.Handshake(s.A, s.Refuses(reason));
+        s.A.Clock.Advance(TimeSpan.FromHours(1));
+        s.B.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.DoesNotContain(await s.A.Read(r => r.Sites(Cancel)), x => x.Id == DirectSite.SiteB);
+        Assert.Equal(
+            reason == RefusalReason.Deregistered ? (true, PeerError.Deregistered) : (false, PeerError.NotRegistered), await FenceAndError(s.A));
+
+        Assert.Equal(ExchangeOutcome.Completed, (await s.Handshake(s.A, s.ToB)).Outcome);
+
+        Assert.Contains(await s.A.Read(r => r.Sites(Cancel)), x => x.Id == DirectSite.SiteB);
+        Assert.Equal((false, null), await FenceAndError(s.A));
+    }
+
+    // K-1: until the site holds the row, no answer "ends the alert of a refusal as not registered", and the answer to a call is none the less
+    // one. Both calls of a restore are answered: the load's and a completion's.
+    // Catches: the answer to a call credited to whoever gives it, where no row says which instance is current.
+    [Fact]
+    public async Task An_answer_to_a_call_without_the_row_ends_no_alert_of_a_refusal_as_not_registered()
+    {
+        await using var s = await ApartSites.Create(registered: true, holdsTheRow: false);
+        await s.Handshake(s.A, s.Refuses(RefusalReason.NotRegistered));
+        await using var restored = await s.A.Backup();
+        var asked = 0;
+        var link = new Beforehand<IncarnationsRequest>(s.AnswersTheCall(s.Older, s.OlderAsCurrent(5, 1)), () => Task.FromResult(asked++));
+
+        await restored.Site.RestoreBackup(new RestoreOptions(true, false, false), link, Cancel);
+        Assert.True(asked > 0);
+        Assert.Equal((false, PeerError.NotRegistered), await FenceAndError(restored));
+
+        asked = 0;
+        await using var unanswered = await s.A.Backup();
+        await unanswered.Site.RestoreBackup(new RestoreOptions(true, false, false), null, Cancel);
+        await unanswered.Site.CompleteRestore(link, Cancel);
+        Assert.True(asked > 0);
+        Assert.Equal((false, PeerError.NotRegistered), await FenceAndError(unanswered));
+    }
+
+    // I-7: "an enabling knows none" to be an older one without the row, and where the check refuses it the site stays open isolated. The
+    // site has heard from the current instance that the older one is retired, by which a restore would know it.
+    // Catches: the enabling let through, as a restore is, on an answer of an instance that has pruned what the site needs.
+    [Fact]
+    public async Task An_enabling_without_the_row_is_refused_for_what_an_instance_known_to_a_restore_as_older_has_pruned()
+    {
+        await using var s = await ApartSites.Create(registered: true, holdsTheRow: false);
+        await s.Handshake(s.A, s.Answers(Current, s.TheCurrent(), s.OlderAsRetired(5, 1, fence: 5)));
+        await using var restored = await s.A.Backup();
+        Assert.Equal(ServiceMode.OpenIsolated, (await restored.Site.RestoreBackup(new RestoreOptions(false, false, false), null, Cancel)).Mode);
+
+        var progress = await restored.Site.EnableReplication(s.AnswersTheCall(s.Older, s.OlderAsCurrent(5, 4)), Cancel);
+
+        Assert.Equal((true, null, ServiceMode.OpenIsolated), (progress.PrunedHistory, progress.Refusal, progress.Mode));
+        var state = (await restored.Read(r => r.State(Cancel)))!;
+        Assert.Equal((ServiceMode.OpenIsolated, RestorePhase.Open, true, DirectSite.SiteB), (state.Mode, state.RestorePhase, state.PrunedHistory, state.PrunedHistoryPeer));
+    }
+
     // Decision 162 (5), item by item: the acknowledgement with who reported and who recorded it, and the pull with its time on both clocks,
     // both incarnations and the heads go; the rule versions and a refusal stay; of the word on pruning what the older instance said of
     // the stream it writes under, and no more.

@@ -50,10 +50,12 @@ internal sealed class ApartSites : IAsyncDisposable
 
     /// <param name="registered">Whether A has registered B.</param>
     /// <param name="holdsTheRow">Whether A holds B's <c>Site</c> row.</param>
-    public static async Task<ApartSites> Create(bool registered, bool holdsTheRow)
+    /// <param name="ahead">How far B's wall clock is ahead of A's.</param>
+    public static async Task<ApartSites> Create(bool registered, bool holdsTheRow, TimeSpan ahead = default)
     {
         var a = await DirectSite.Create(DirectSite.SiteA, "A", 1);
         var b = await DirectSite.Create(DirectSite.SiteB, "B", 2);
+        b.Clock.JumpWall(ahead);
         var ofA = (await a.Site.Initialise(Cancel)).Administrator;
         var ofB = (await b.Site.Initialise(Cancel)).Administrator;
         (await b.Site.RegisterPeer(ofB, DirectSite.SiteA, Cancel)).AssertCommitted();
@@ -98,6 +100,9 @@ internal sealed class ApartSites : IAsyncDisposable
 
     /// <summary>A link on which B refuses every handshake.</summary>
     public IPeerLink Refuses(RefusalReason reason) => new Scripted<PullRequest>(ToB, () => new RefusedAnswer(B.Clock.GetUtcNow(), reason));
+
+    /// <summary>A link on which B refuses the read-only incarnation call.</summary>
+    public IPeerLink RefusesTheCall(RefusalReason reason) => new Scripted<IncarnationsRequest>(ToB, () => new RefusedAnswer(B.Clock.GetUtcNow(), reason));
 
     public Task<HandshakeResult> Handshake(DirectSite at, IPeerLink link) => at.Site.OpenPull(DirectSite.SiteB, link, Cancel);
 

@@ -174,9 +174,10 @@ and end nothing but the alert of a refusal as deregistered. When a batch brings 
 what the handshake could not decide, in this order: the kept incarnations are merged (`IncarnationMerge.MergeKept`);
 what an older instance gave goes, item by item (`PeerWord.RowArrived`); and, where the peer's current incarnation
 answered the handshake of that pull, the fence lifts and the alert ends, but for a refusal recorded since, the peer a
-restore has yet to register is registered, and the pull is recorded, unless another exchange was answered since
-(`SiteService.JudgeWhereTheRowArrived`). "Since" is read from `ExchangeOrder`, which is kept in memory, and the
-caller hands the handshake's answer on (`HandshakeResult.Answer`, an argument of `PullChanges`): a batch without it
+restore has yet to register is registered, and its new row records the pull, unless another exchange was answered
+since (`SiteService.JudgeWhereTheRowArrived`). Where an operator has registered the peer since the handshake, no pull
+is recorded, as at a site that held the `Site` row all along. "Since" is read from `ExchangeOrder`, which is kept in
+memory, and the caller hands the handshake's answer on (`HandshakeResult.Answer`, an argument of `PullChanges`): a batch without it
 belongs to no pull and decides nothing. A restore whose own rows hold its peer deregistered opens as a site with no peer does, over anything
 that waits in its buffer (decision 157). The direct tests are in `PeersRowArrivesDirectTests`.
 
@@ -186,6 +187,13 @@ enabling that finds the restore stopped at pruned history, before its call or af
 incarnation where one was adopted, and no refusal, and stores nothing; one that the check itself refuses reports the
 same and keeps nothing of the answer but the end of a refusal's alert (decision 168). The direct tests are in
 `EnablingsSideBySideDirectTests` and `RefusedEnableReportTests`.
+
+Of two attempts at one adoption, a start's and a completion's or two completions', the second may find that the first
+has adopted, or that it has stopped the load at pruned history. It adopts nothing in either case, and what its own
+call was told is recorded all the same (decisions 142 and 147): a refusal as deregistered with its fence and its
+alert; an answer that shows that the site has gone back by stopping it as that; and any other answer by ending the
+alert of an earlier refusal (`AdoptTransaction`, and its `FindsTheLoadStopped`). The direct tests are in
+`AnswerThatFindsTheLoadAdoptedTests`.
 
 Since decision 148 the operator's acknowledgement of a degraded opening counts only with a load that
 rejoins (I-6). The load records `SiteState.OpenDegradedIfUnreachable` as not given where it does not
