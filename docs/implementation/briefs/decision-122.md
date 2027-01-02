@@ -245,6 +245,10 @@ Part B:
   field always holds the latest and can simply be moved. An answer that this site refused for its rule version
   counts as one answered since. The answer to a call does not, and leaves no word on pruning in that field or
   on the peer's row (I-5).
+- Where the peer was registered between that handshake and the transaction, for the first time or again, by an
+  operator or at the answer to a restore's own call, the transaction writes nothing of its own answer to the
+  peer's row: no pull, no heads, no versions (row 169). It records them only where it registers the peer itself
+  and no other exchange was answered since. What a handshake recorded on a peer's row that stood then stays.
 - A refusal by the peer is not such an answer: as deregistered or for a rule version, it ends the alert of a
   refusal as not registered without the row too (row 162 (1)).
 - What is dropped of a kept report when the row shows its sender to be an older instance is listed in K-1, item
