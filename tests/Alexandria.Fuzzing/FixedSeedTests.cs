@@ -6025,7 +6025,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(8),
         ])),
-        // I-10, K-1 (beside seed 109,412): A has B's first label. B is put back and gives its sequence to another. A is restored beside itself and takes that, and B is seeded from it before
+        // Seed 109,412 (a reading of I-10, I-7 and K-1). A has B's first label. B is put back and gives its sequence to another, then writes a third. A is restored beside itself and takes those two, and B is
+        // seeded from it before the older instance of A has met B again. The seed brings B's former stream as a log start at the third label, one above what the older instance has received: "a
+        // side that has received a stream only to below the other's log start lacks changes that were pruned, and the alert of pruned history shows that. It does not show whether the two
+        // histories had parted as well, which nothing left can show". What the older instance alone holds "is looked for, and carried over by hand".
+        ("i10-parted-below-the-log-start-a-seed-brought", new History(12259UL, false, [.. PutBackAndSeeded(third: true)])),
+        // I-10, K-1 (the same without the third label): A has B's first label. B is put back and gives its sequence to another. A is restored beside itself and takes that, and B is seeded from it before
         // the older instance of A has met B again. The seed brings a log start at the very sequence that the older instance has received, where "an instance holds a change", with another
         // identifier: B is told of a stream that parted, goes on, and raises the alert that names the peer, the stream and the sequence (decision 98).
         ("i10-parted-at-the-log-start-a-seed-brought", new History(12260UL, false, [.. PutBackAndSeeded(third: false)])),
@@ -8316,6 +8321,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(4, Fuzzing.Facts.Buffer("B"), "buffer Label.Create ClockSkew"),
                 (6, Fuzzing.Facts.Outcome("B"), "pull Completed: Label.Create Applied"),
                 (7, Fuzzing.Facts.Outcome("B"), "pull Completed: ; from the buffer Label.Create Applied")],
+        },
+        ["i10-parted-below-the-log-start-a-seed-brought"] = new(14, 0)
+        {
+            Counters = [Ledger.PartedBelowASeededLogStartReported],
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A#1")),
+                "A Open, read-only IncarnationRetired, A#2 Open, B Stopped, B#2 Open; alerts PrunedHistory naming B, SelfFenced naming none")],
         },
         ["i10-parted-at-the-log-start-a-seed-brought"] = new(13, 0)
         {

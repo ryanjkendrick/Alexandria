@@ -655,6 +655,72 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Seed 109,412 (a reading of I-10 and K-1): the same below a log start that a seed brought. With the alert of pruned history hidden, or naming another site, the change is owed. So it is where the
+    /// older instance of B, which takes what was written since and then meets the holder, does not show that the stream parted; and where a pull that found the writer out
+    /// of reach is shown as answered, since the writer should have stopped there.
+    /// </summary>
+    [Theory]
+    [InlineData("nothing", true)]
+    [InlineData("PrunedHistory hidden", false)]
+    [InlineData("PrunedHistory naming another site", false)]
+    [InlineData("StreamParted hidden", false)]
+    [InlineData("an answered exchange with the writer", false)]
+    public async Task A_change_lost_at_a_put_back_below_a_log_start_that_a_seed_brought_is_named_so_only_where_nothing_should_have_shown_it(string plant, bool named)
+    {
+        var history = new History(109412UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "B", "b2"),
+            new RestoreBackupStep(3, "b2", true, false, false, false, null),
+            new PullStep(4, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(5, "B"),
+            new SettleStep(6, 20),
+            new TakeBackupStep(7, "A", "b7"),
+            new TakeBackupStep(8, "B", "b8"),
+            new CreateLabelStep(9, "B", "l9", "first"),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(11, "b8"),
+            new CreateLabelStep(12, "B", "l12", "second"),
+            new CreateLabelStep(13, "B", "l13", "third"),
+            new LinkStep(14, "A", "B", false),
+            new PullStep(15, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new LinkStep(16, "A", "B", true),
+            new RestoreBackupStep(17, "b7", true, false, false, false, null),
+            new PullStep(18, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(19, "A"),
+            new ExportSeedStep(20, "A", "e20"),
+            new SeedSiteStep(21, "e20", "B", false, null),
+            new ConvergeStep(22),
+        ]);
+        ValueList<Alert> Shown(ValueList<Alert> alerts) => plant switch
+        {
+            "PrunedHistory hidden" => new([.. alerts.Where(a => a.Kind != AlertKind.PrunedHistory)]),
+            "PrunedHistory naming another site" => new([.. alerts.Select(a => a.Kind == AlertKind.PrunedHistory ? a with { Origin = new SiteId(Guid.CreateVersion7()) } : a)]),
+            "StreamParted hidden" => new([.. alerts.Where(a => a.Kind != AlertKind.StreamParted)]),
+            _ => alerts,
+        };
+        var report = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (_, shown) => shown with { Alerts = Shown(shown.Alerts) },
+                Outcome = (_, outcome) => plant == "an answered exchange with the writer" && outcome is DeliveryReport { Result: ExchangeResult.Unreachable } pull
+                    ? pull with { Result = ExchangeResult.Completed } : outcome,
+            },
+        });
+        output.WriteLine($"{plant}: {report.Summary()}");
+        Assert.Equal(named, !report.Failed);
+        Assert.Equal(named, report.Coverage[Ledger.PartedBelowASeededLogStartReported] > 0);
+        if (!named)
+        {
+            Assert.Contains(report.Findings, f => f.Comparison == "ledger" && f.Signature.StartsWith("Product: a committed change not received while an instance that answers holds it", StringComparison.Ordinal)
+                && f.Detail.Contains("held by A", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
     /// The same, driven action by action (K-1, K-4, I-10). It is so named only where the writer pruned past the peer's position while it held the peer deregistered: with the
     /// peer shown registered while it prunes, what it prunes would have to be acknowledged. And only where no answered exchange between the two went before
     /// while they could still be compared: with a pull that found the peer out of reach shown as completed, the writer should have stopped there. And only where the instance judged has received the
