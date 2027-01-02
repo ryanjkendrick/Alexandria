@@ -8,7 +8,8 @@ namespace Alexandria.Replication.Tests.Product;
 // I-7 (decision 149): "A seed is checked at its handshakes alone", and a restore at every handshake "and on the answer to a
 // completion's call, also where that finds a mark standing (I-6)". Two attempts at one load run beside each other here, and the
 // peer prunes a change that the load lacks before the second of them is answered, which a race of two actions does not reach. The
-// adoption was refused for the clock at the load (T-5), and the clock is vouched for since.
+// adoption was refused for the clock at the load (T-5), and the clock is vouched for since. The last of the tests has the first of the
+// two stopped at pruned history before it adopted.
 public sealed class AnswerThatFindsTheLoadAdoptedTests
 {
     private static readonly ChangeId AnotherChange = new(Guid.Parse("01900000-0000-7000-8000-0000000f0149"));
@@ -111,6 +112,131 @@ public sealed class AnswerThatFindsTheLoadAdoptedTests
         Assert.Equal((goneBack, false), (state.GoneBack, state.PrunedHistory));
         var ofB = (await seeded.Read(r => r.Sites(Cancel))).Single(s => s.Id == DirectSite.SiteB);
         Assert.Equal(!goneBack, ofB.RetiredIncarnations.ContainsKey(retired));
+    }
+
+    /// <summary>What the peer tells the attempt that finds the load stopped.</summary>
+    public enum Told
+    {
+        /// <summary>Its incarnations as they were, before it pruned: an answer on which the load would have adopted.</summary>
+        NothingAgainstTheLoad,
+
+        /// <summary>The same, after a third attempt was refused as deregistered since the stop.</summary>
+        AnAnswerAfterARefusal,
+
+        /// <summary>That it has deregistered this site.</summary>
+        ThatItIsDeregistered,
+
+        /// <summary>Another change where the load holds its site's own.</summary>
+        ThatItHasGoneBack,
+    }
+
+    // I-7, I-9 (decision 140): "once found, it stands" and nothing is adopted. K-4 (decision 147 (1)), I-10: what the peer told the
+    // attempt is recorded all the same: its refusal with the fence and the alert, "whatever became of the attempt"; an answer that shows
+    // that the site has gone back stops it as that; and any other answer to a call ends the alert of an earlier refusal as deregistered,
+    // and not its fence.
+    // Catches: the attempt that returns at the stop before it looks at what it was told; and one that adopts over the stop.
+    [Theory]
+    [InlineData(Attempts.CompletionAfterAStart, Told.NothingAgainstTheLoad)]
+    [InlineData(Attempts.CompletionAfterAStart, Told.AnAnswerAfterARefusal)]
+    [InlineData(Attempts.CompletionAfterAStart, Told.ThatItIsDeregistered)]
+    [InlineData(Attempts.CompletionAfterAStart, Told.ThatItHasGoneBack)]
+    [InlineData(Attempts.StartAfterACompletion, Told.NothingAgainstTheLoad)]
+    [InlineData(Attempts.StartAfterACompletion, Told.AnAnswerAfterARefusal)]
+    [InlineData(Attempts.StartAfterACompletion, Told.ThatItIsDeregistered)]
+    [InlineData(Attempts.StartAfterACompletion, Told.ThatItHasGoneBack)]
+    [InlineData(Attempts.CompletionAfterACompletion, Told.NothingAgainstTheLoad)]
+    [InlineData(Attempts.CompletionAfterACompletion, Told.AnAnswerAfterARefusal)]
+    [InlineData(Attempts.CompletionAfterACompletion, Told.ThatItIsDeregistered)]
+    [InlineData(Attempts.CompletionAfterACompletion, Told.ThatItHasGoneBack)]
+    public async Task The_attempt_that_finds_a_restore_stopped_at_pruned_history_records_what_it_was_told_and_adopts_nothing(Attempts attempts, Told told)
+    {
+        await using var w = await World.Create();
+        await using var restored = await w.Restored();
+        restored.Clock.IsSynchronised = true;
+        var own = await w.StreamOfA();
+        var link = new Meanwhile<IncarnationsRequest>(w.ToB, async answer =>
+        {
+            await w.Prune();
+            if (told == Told.AnAnswerAfterARefusal)
+            {
+                await restored.Site.CompleteRestore(
+                    new Meanwhile<IncarnationsRequest>(w.ToB, async _ =>
+                    {
+                        await TheOtherStops();
+                        return Deregistered();
+                    }),
+                    Cancel);
+                Assert.Equal((true, PeerError.Deregistered), await FenceAndError());
+            }
+            else
+            {
+                await TheOtherStops();
+                Assert.Equal((false, null), await FenceAndError());
+            }
+
+            var said = Assert.IsType<IncarnationsAnswer>(ReplicationMessage.FromBytes(answer!));
+            return told switch
+            {
+                Told.ThatItIsDeregistered => Deregistered(),
+                Told.ThatItHasGoneBack => (said with
+                {
+                    Incarnations = [.. said.Incarnations.Select(i => i.Stream == own.Stream ? i with { Head = own.Head, HeadChangeId = AnotherChange } : i)],
+                }).ToBytes(),
+                _ => answer,
+            };
+        });
+
+        RestoreProgress progress;
+        if (attempts == Attempts.StartAfterACompletion)
+        {
+            await restored.Site.Stop(Cancel);
+            await restored.Site.Start(link, Cancel);
+            progress = await restored.Site.CompleteRestore(null, Cancel);
+        }
+        else
+        {
+            progress = await restored.Site.CompleteRestore(link, Cancel);
+        }
+
+        Assert.Equal(1, link.Met);
+        var goneBack = told == Told.ThatItHasGoneBack;
+        Assert.Equal((RestorePhase.Loaded, goneBack), (progress.Phase, progress.GoneBack));
+        Assert.True(goneBack || progress.PrunedHistory);
+        var state = (await restored.Read(r => r.State(Cancel)))!;
+        Assert.Equal((RestorePhase.Loaded, true, DirectSite.SiteB), (state.RestorePhase, state.PrunedHistory, state.PrunedHistoryPeer));
+        Assert.Equal((goneBack, goneBack ? DirectSite.SiteB : (SiteId?)null), (state.GoneBack, state.GoneBackPeer));
+        Assert.Null((await restored.Read(r => r.Counter(Cancel)))!.Incarnation);
+        Assert.Equal(
+            told switch
+            {
+                Told.ThatItIsDeregistered => (true, PeerError.Deregistered),
+                Told.AnAnswerAfterARefusal => (true, null),
+                _ => (false, (PeerError?)null),
+            },
+            await FenceAndError());
+
+        async Task TheOtherStops()
+        {
+            if (attempts == Attempts.CompletionAfterAStart)
+            {
+                await restored.Site.Stop(Cancel);
+                await restored.Site.Start(w.ToB, Cancel);
+            }
+            else
+            {
+                Assert.True((await restored.Site.CompleteRestore(w.ToB, Cancel)).PrunedHistory);
+            }
+
+            Assert.Equal((RestorePhase.Loaded, true, DirectSite.SiteB), await StandsAt(restored));
+        }
+
+        byte[] Deregistered() => new RefusedAnswer(restored.Clock.GetUtcNow(), RefusalReason.Deregistered).ToBytes();
+
+        async Task<(bool Fenced, PeerError? Error)> FenceAndError()
+        {
+            var row = Assert.Single(await restored.Read(r => r.Peers(Cancel)));
+            return (row.FencedAsDeregistered, row.LastError);
+        }
     }
 
     /// <summary>
@@ -230,6 +356,13 @@ public sealed class AnswerThatFindsTheLoadAdoptedTests
             _backup.Clock.IsSynchronised = false;
             AssertRefusedForTheClock(await _backup.Site.RestoreBackup(new RestoreOptions(true, false, false), new OutOfReach(), Cancel));
             return _backup;
+        }
+
+        /// <summary>The stream that A writes, and its head, which stood there when the backup was taken.</summary>
+        public async Task<(OriginStream Stream, Sequence Head)> StreamOfA()
+        {
+            var counter = (await _a.Read(r => r.Counter(Cancel)))!;
+            return (new OriginStream(DirectSite.SiteA, counter.Incarnation!.Value), counter.Head);
         }
 
         public async Task Prune() =>

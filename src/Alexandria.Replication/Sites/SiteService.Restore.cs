@@ -968,7 +968,8 @@ public sealed partial class SiteService
     /// Step 2 after a load, under the exclusion: once, and only after a load. An attempt that finds the site
     /// adopted by another adopts nothing, and what the peer answered its call is recorded all the same (K-4):
     /// an answer as the answer to a completion's call is (<see cref="CaptureMarkTransaction"/>), whether or not a
-    /// mark is pending; and a refusal as deregistered with its fence and its alert.
+    /// mark is pending; and a refusal as deregistered with its fence and its alert. So does one that finds the load
+    /// stopped at pruned history by another, before it adopted (<see cref="FindsTheLoadStopped"/>).
     /// </summary>
     private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered, SiteId? pointedAt) : ISiteTransaction<RestoreProgress>
     {
@@ -1013,12 +1014,50 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(GoneBackProgress(state, counter));
             }
 
-            if (StoppedAtPrunedHistory(state))
+            return StoppedAtPrunedHistory(state)
+                ? await FindsTheLoadStopped(writer, counter, state, cancellationToken)
+                : await AdoptUnderExclusion(site, writer, counter, state, call, fresh: false, cancellationToken, deregistered, pointedAt);
+        }
+
+        /// <summary>
+        /// The load was stopped at pruned history while this attempt's call was with the peer. It adopts nothing and
+        /// the stop stands (I-7, I-9; decision 140), and what the peer answered is recorded as at a restore stopped after its
+        /// adoption: a refusal as deregistered with its fence and its alert (K-4; decision 147); an answer by what it shows of
+        /// the site's own log, which stops the site as one that has gone back (I-10), and otherwise by ending the
+        /// alert of an earlier refusal. It is not heard as a report, and nothing else of it is taken in. Of a peer that
+        /// this site has deregistered by now only the comparison counts, as at an adoption.
+        /// </summary>
+        private async Task<TransactionEnd<RestoreProgress>> FindsTheLoadStopped(
+            ISiteWriter writer, SiteCounter counter, SiteStateRow state, CancellationToken cancellationToken)
+        {
+            var stands = new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true };
+            if (deregistered)
             {
-                return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true });
+                var recorded = await new DeregisteredRefusal(site, pointedAt).UnderExclusion(writer, counter, cancellationToken);
+                return new TransactionEnd<RestoreProgress>(stands, recorded.Commit, recorded.Counter);
             }
 
-            return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: false, cancellationToken, deregistered, pointedAt);
+            if (call is null)
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(stands);
+            }
+
+            var verdict = await GoneBackCheck.Judge(
+                writer, counter, site._environment.Site, call.Responder, call.Reporter, call.Incarnations, call.UnknownStreams, cancellationToken);
+            if (verdict.GoneBack)
+            {
+                var stopped = await GoneBackCheck.Stopped(writer, state, call.Responder, cancellationToken);
+                await writer.Put(stopped, cancellationToken);
+                return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stopped, counter), null);
+            }
+
+            if (await NoPeerLeft(writer, state, call.Responder ?? pointedAt, cancellationToken))
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(stands);
+            }
+
+            await writer.Put(await EndAlertOfRefusal(writer, call, state, cancellationToken), cancellationToken);
+            return TransactionEnd<RestoreProgress>.Committed(stands, null);
         }
     }
 
