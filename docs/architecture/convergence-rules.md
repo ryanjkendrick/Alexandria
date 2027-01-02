@@ -69,10 +69,10 @@ the creation from the lowest site id, where the row's own rule does not say othe
 generation, G-4 for a vector). A space's probe vectors, which each creator computes independently,
 are such a field. One site can also create a row twice, under two of its incarnations, as when a
 restored site creates again what its earlier incarnation created after the backup: between two
-creations from one site, the one with the lowest HLC wins. No origin gives two creations one HLC
-(T-3). Where a forged copy does, the one with the lowest coordinates wins, by incarnation and then
-by sequence, whichever came first: a copy forged above everything that its origin has written in the
-stream loses to the original.
+creations from one site, the one with the lowest HLC wins. No origin gives two creations of one row
+the same HLC (T-3). Where a forged copy does, the one with the lowest coordinates wins, by
+incarnation and then by sequence, whichever came first: a copy forged above everything that its
+origin has written in the stream loses to the original.
 
 **N-3. Rows record origin coordinates.** Every replicated row created by a change of its own records
 the coordinates of that change. Rows published as a set, the chunks of a generation and the vectors
