@@ -1403,7 +1403,10 @@ reason or for different ones, therefore end with the same row. The row's origin 
 a revision or version, its stub fields are those of the lowest-HLC purge; the stub fields of two
 purges of one revision are equal, being taken from the revision. No origin writes two purges of one
 entity with one HLC. Where a forged copy gives the site two, the one with the lowest coordinates
-counts as the lowest, for every field here. A `Purge` is never a no-op (X-2): each one is merged.
+counts as the lowest. One case is left out. Where a lower purge that is no expunge holds the row,
+the row keeps the HLC of its lowest expunge and not its coordinates: of two expunges with one HLC
+the reason and the actor then stay as they came first, and nothing is promised for them. A `Purge`
+is never a no-op (X-2): each one is merged.
 
 **X-2. What happens to later changes.** A change is a recorded no-op when any entity in its
 **purge scope** (X-9) is in the purge set, `Restore` included. The purge check is the first
