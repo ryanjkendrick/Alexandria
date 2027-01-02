@@ -245,6 +245,11 @@ Part B:
   field always holds the latest and can simply be moved. An answer that this site refused for its rule version
   counts as one answered since. The answer to a call does not, and leaves no word on pruning in that field or
   on the peer's row (I-5).
+- Where the peer was registered between that handshake and the transaction, for the first time or again, by an
+  operator or at the answer to a restore's own call, the transaction writes nothing of its own answer to the
+  peer's row: no pull, no heads, no versions (row 169). It records them only where it registers the peer itself
+  and no other exchange was answered since. What the answer lifts and ends, it lifts and ends all the same. What
+  a handshake recorded on a peer's row that stood then stays, unless the peer was registered again since.
 - A refusal by the peer is not such an answer: as deregistered or for a rule version, it ends the alert of a
   refusal as not registered without the row too (row 162 (1)).
 - What is dropped of a kept report when the row shows its sender to be an older instance is listed in K-1, item
@@ -287,8 +292,10 @@ Part B:
   Received is what counts, and not the fence, which may rise later: the need is judged when the alert is
   read, as it is for what an older instance says as one (K-1). While the old report is kept, what its giver
   says later of that stream, as an older instance, is written into it, also where nothing of it is then
-  kept beside the report: so its last word is the one that moves. A message that does not say from where the
-  stream is served replaces nothing, here or in `OlderInstancesServeFrom`. A registration again there keeps
+  kept beside the report: so its last word is the one that moves. A message that does not say
+  from where the stream of an incarnation that it reports is served is refused as malformed, or is an answer
+  that cannot be read, whoever gives it, and replaces nothing, here or in `OlderInstancesServeFrom` (row
+  170 (3)). A registration again there keeps
   the same entry where the giver is known as an older instance by then. Until the next report the kept one
   raises the alert whole. At a peer never registered the entry stays in the field of `SiteState` (row 168 (2)).
 - An enabling that the pruned-history check refuses reports that step, the incarnation that the site goes on
