@@ -5908,6 +5908,63 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SeedSiteStep(13, "e12", "B", false, null),
             Pull(14, "A", "B"),
         ])),
+
+        // X-3, P-9 (decision 163), the start alone: A deletes a page, B acknowledges that and is current. A starts on another rule version and on its own again, and its last pull "counts no more": its
+        // retention purges nothing (13) until a pull has completed (14, 15).
+        ("x3-a-start-on-another-rule-version-alone", new History(12250UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text"),
+            new SettleStep(3, 20),
+            new DeleteStep(4, "A", "g2"),
+            new SettleStep(5, 20),
+            .. NinetyOneDaysOn(6),
+            new SetBuildStep(11, "A", "Rules:2:1"),
+            new SetBuildStep(12, "A", "Current"),
+            new RunJobStep(13, "A", SiteJob.Retention),
+            Pull(14, "A", "B"),
+            new RunJobStep(15, "A", SiteJob.Retention),
+        ])),
+        // X-3: "A pull counts only if ... the peer's current incarnation answered it". A knows B#2 as B's current instance (5) and starts on rule version 2 (6). The pull that B#1 answers then (7) completes
+        // and is none from the peer; the next from B#2 (9) counts.
+        ("x3-a-start-on-another-rule-version-and-a-pull-that-an-older-instance-answers", new History(12251UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, false, null),
+            Pull(5, "A", "B#2"),
+            new LinkStep(10, "A", "B#1", true),
+            new SetBuildStep(6, "A", "Rules:2:1"),
+            Pull(7, "A", "B#1"),
+            new CreateLabelStep(8, "A", "l8", "after"),
+            Pull(9, "A", "B#2"),
+        ])),
+        // K-1, X-3: the peer's row comes to a site whose row of the peer already has rule versions and no acknowledgement, here from a handshake (3). "The rule versions stand, and where the acknowledgement
+        // kept is an older instance's, the last pull counts no more"; "where no acknowledgement is kept, such a pull goes on counting". So the pull that brings the row (4) counts as one at a site that held it.
+        ("k1-the-row-comes-beside-rule-versions-and-no-acknowledgement", new History(12252UL, true,
+        [
+            new RegisterPeerStep(1, "A", "B", "None"),
+            new RegisterPeerStep(2, "B", "A", "None"),
+            new PullStep(3, "A", "B", "Handshake", [], 0, 0L, null, false, null),
+            Pull(4, "A", "B"),
+            new CreateLabelStep(5, "B", "l5", "after"),
+            Pull(6, "A", "B"),
+        ])
+        { Unregistered = true }),
+        // The same where B's own request left them: A refuses it for its rule version (4), which records the versions "and nothing else of what it reports" (P-9).
+        ("k1-the-row-comes-beside-rule-versions-that-a-refused-request-left", new History(12253UL, true,
+        [
+            new RegisterPeerStep(1, "A", "B", "None"),
+            new RegisterPeerStep(2, "B", "A", "None"),
+            new SetBuildStep(3, "A", "Rules:2:2"),
+            Pull(4, "B", "A"),
+            new SetBuildStep(5, "A", "Current"),
+            Pull(6, "A", "B"),
+            new CreateLabelStep(7, "B", "l7", "after"),
+            Pull(8, "A", "B"),
+        ])
+        { Unregistered = true }),
     ];
 
     /// <summary>A project and a page at A, settled; the page deleted at B, settled. Steps 1 to 5, the delete being c4.0.</summary>
@@ -8057,6 +8114,34 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
                 (13, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 2 retired, the latest current; alerts PrunedHistory naming B"),
                 (14, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+        },
+        ["x3-a-start-on-another-rule-version-alone"] = new(12, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (11, Fuzzing.Facts.PeersCurrent("A"), "no peer current"),
+                (12, Fuzzing.Facts.PeersCurrent("A"), "no peer current"),
+                (13, Fuzzing.Facts.Outcome("A"), "job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (14, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (15, Fuzzing.Facts.Outcome("A"), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")],
+        },
+        ["x3-a-start-on-another-rule-version-and-a-pull-that-an-older-instance-answers"] = new(10, 0)
+        {
+            Facts = [(5, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (6, Fuzzing.Facts.PeersCurrent("A"), "no peer current"),
+                (7, Fuzzing.Facts.PeersCurrent("A"), "no peer current"),
+                (9, Fuzzing.Facts.PeersCurrent("A"), "current B")],
+        },
+        ["k1-the-row-comes-beside-rule-versions-and-no-acknowledgement"] = new(6, 0)
+        {
+            Facts = [(3, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.KnownOf("A", "B")), "no peer current; incarnations of B 0 current, 0 retired, the latest not current"),
+                (4, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (6, Fuzzing.Facts.PeersCurrent("A"), "current B")],
+        },
+        ["k1-the-row-comes-beside-rule-versions-that-a-refused-request-left"] = new(8, 0)
+        {
+            Facts = [(4, Fuzzing.Facts.Outcome("B"), "pull RefusedRuleVersion: "),
+                (6, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (8, Fuzzing.Facts.PeersCurrent("A"), "current B")],
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
         {
