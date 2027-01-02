@@ -114,7 +114,8 @@ public sealed partial class SiteService
     /// <summary>
     /// The re-projection step, under the exclusion: every projection recomputed and stored, and the
     /// rule version they were computed under recorded. It writes no change: projections do not
-    /// replicate.
+    /// replicate. In the same transaction the last pull from every peer stops counting for retention,
+    /// which purges nothing until the next has completed (X-3, P-9; decision 163).
     /// </summary>
     private sealed class ReprojectTransaction(RuleVersion version) : ISiteTransaction<bool>
     {
@@ -129,6 +130,14 @@ public sealed partial class SiteService
 
             await Reprojection.Store(writer, cancellationToken);
             await writer.Put(state with { ProjectionRuleVersion = version.Value }, cancellationToken);
+
+            // X-3 (decision 163): a pull counts only under the rule version it was answered under. When it
+            // was and the heads it reported stay, which other rules read.
+            foreach (var peer in (await writer.Peers(cancellationToken)).Where(p => p.LastSuccessIncarnation is not null))
+            {
+                await writer.Put(peer with { LastSuccessIncarnation = null }, cancellationToken);
+            }
+
             return TransactionEnd<bool>.Committed(true, null);
         }
     }

@@ -156,6 +156,8 @@ public class SiteDbContext : DbContext
         configurationBuilder.Properties<ChunkLocation>().HaveConversion<JsonConverter<ChunkLocation>>();
         configurationBuilder.Properties<UnregisteredPeerReport>().HaveConversion<JsonConverter<UnregisteredPeerReport>>();
         configurationBuilder.Properties<ValueList<PeerIncarnation>>().HaveConversion<JsonConverter<ValueList<PeerIncarnation>>>();
+        configurationBuilder.Properties<PeerReport>().HaveConversion<JsonConverter<PeerReport>>();
+        configurationBuilder.Properties<ValueSet<OriginStream>>().HaveConversion<JsonConverter<ValueSet<OriginStream>>>();
         configurationBuilder.Properties<ValueList<PartedStream>>().HaveConversion<JsonConverter<ValueList<PartedStream>>>();
         configurationBuilder.Properties<ValueList<WaitingChange>>().HaveConversion<JsonConverter<ValueList<WaitingChange>>>();
         configurationBuilder.Properties<ValueList<ChangeId>>().HaveConversion<JsonConverter<ValueList<ChangeId>>>();

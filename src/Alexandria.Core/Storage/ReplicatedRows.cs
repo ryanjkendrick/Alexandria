@@ -86,6 +86,9 @@ public sealed record SiteRow : ReplicatedRow, IContestedRow
     public required Hlc UpdatedHlc { get; init; }
 
     public override EntityRef Entity => new(EntityKind.Site, new EntityId(Id.Value));
+
+    /// <summary>Whether this row shows <paramref name="incarnation"/> as the site's current one: a row that holds none current shows one it holds retired (I-5).</summary>
+    public bool IsCurrent(IncarnationId incarnation) => CurrentIncarnation == incarnation && !RetiredIncarnations.ContainsKey(incarnation);
 }
 
 /// <summary>A principal's kind. The values are stable codes: a derived identifier is formed from them.</summary>

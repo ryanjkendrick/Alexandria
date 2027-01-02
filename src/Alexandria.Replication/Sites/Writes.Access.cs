@@ -487,11 +487,15 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
     /// </summary>
     internal static async Task WriteRegistration(StampedWriter writer, EntityId? actor, SiteId peer, CancellationToken cancellationToken)
     {
-        // K-1 (decision 102): where an older instance of the peer serves its own stream from is kept
-        // through a deregistration and a registration again; the alert stands while the site needs
-        // those changes, and that instance, fenced, may never report again.
         var deregistered = (await writer.Data.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
         var state = await writer.Data.State(cancellationToken);
+
+        // K-1: the peer's word on pruning. A first registration moves what was kept of it on the state,
+        // whole. A registration again keeps what an older instance of the peer, known as one by now or not
+        // yet, said of the stream it writes under (decisions 102, 165 and 168): the alert stands while the
+        // site needs those changes, and that instance, fenced, may never report again.
+        var unregistered = state?.LastReportedIncarnationsWithoutPeerRow is { } kept && kept.Peer == peer ? kept : null;
+        var word = deregistered is null ? PeerWord.Of(unregistered) : await PeerWord.RegisteredAgain(writer.Data, deregistered, cancellationToken);
 
         // K-4: a refusal as deregistered that the site kept on its state, holding no row for the peer
         // that refused it, moves to the row registered for that peer, the fence and the alert alike
@@ -504,7 +508,8 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
                 Site = peer,
                 IsEnabled = true,
                 RegisteredAt = writer.Stamp.WallClock,
-                OlderInstancesServeFrom = deregistered?.OlderInstancesServeFrom ?? ValueMap<IncarnationId, Sequence>.Empty,
+                LastReportedIncarnations = word.Last,
+                OlderInstancesServeFrom = word.OlderInstancesServeFrom,
                 FencedAsDeregistered = state?.FencedAsDeregisteredWithoutPeerRow == true,
                 LastError = state?.LastAnsweredDeregisteredWithoutPeerRow == true ? PeerError.Deregistered : null,
             },
@@ -516,6 +521,7 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
                 PeerToRegister = state.PeerToRegister == peer ? null : state.PeerToRegister,
                 FencedAsDeregisteredWithoutPeerRow = false,
                 LastAnsweredDeregisteredWithoutPeerRow = false,
+                LastReportedIncarnationsWithoutPeerRow = unregistered is null ? state.LastReportedIncarnationsWithoutPeerRow : null,
             };
             if (deregistered is not null)
             {
@@ -524,6 +530,7 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
                     PeerReportedBy = null,
                     PeerReportedHeads = ValueMap<OriginStream, Sequence>.Empty,
                     PeerReportedWaiting = ValueList<WaitingChange>.Empty,
+                    PeerReportedUnknown = ValueSet<OriginStream>.Empty,
                 };
             }
 

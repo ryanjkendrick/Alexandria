@@ -5,7 +5,7 @@ namespace Alexandria.Infrastructure.Persistence.Migrations;
 
 /// <summary>The schema of a site's database on PostgreSQL, as the model gives it.</summary>
 [DbContext(typeof(PostgreSqlMigrationContext))]
-[Migration("00000000000001_Baseline_17be6cf9f597")]
+[Migration("00000000000001_Baseline_db5e49c76f2e")]
 internal sealed class PostgreSqlBaseline : Migration
 {
     /// <summary>The model's create script. The specification test of the migrations fails, and writes the new one, when the model gives another.</summary>
@@ -709,6 +709,7 @@ internal sealed class PostgreSqlBaseline : Migration
             "PeerReportedBy" uuid,
             "PeerReportedHeads" text NOT NULL,
             "PeerReportedWaiting" text NOT NULL,
+            "PeerReportedUnknown" text NOT NULL,
             "OpenedOver" text NOT NULL,
             "OlderPeerAnswered" boolean NOT NULL,
             "PartedStreams" text NOT NULL,

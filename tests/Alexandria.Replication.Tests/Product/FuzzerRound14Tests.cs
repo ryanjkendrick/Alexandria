@@ -69,20 +69,20 @@ public sealed class FuzzerRound14Tests
         var link = new DirectLink(a.Site, DirectSite.SiteB);
         var span = Assert.Single((await b.Site.OpenPull(DirectSite.SiteA, link, Cancel)).Streams, s => s.Stream.Site == DirectSite.SiteA);
         var throughR23 = (int)(r23.Coordinates.Sequence.Value - span.After.Value);
-        var first = await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, throughR23, null, Cancel);
+        var first = await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, throughR23, null, null, Cancel);
         AssertSetup(first.Delivered.Single(d => d.Id == r23.Id) is { Buffered: BufferReason.ClockSkew, MovedClock: false }, "r23 to be deferred for skew at B");
 
         IReadOnlyList<ReceivedChange> left;
         if (route == "accept-skew")
         {
-            var rest = await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, null, null, Cancel);
+            var rest = await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, null, null, null, Cancel);
             AssertSetup(rest.Delivered.Count != 0 && rest.Delivered.All(d => d.Buffered == BufferReason.ClockSkew), "the purge to be deferred for skew at B too");
             left = (await b.Site.AcceptSkew(admin, DirectSite.SiteA, Cancel)).AssertCommitted().FromBuffer;
         }
         else
         {
             b.Clock.Advance(PastTheBound);
-            left = (await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, null, null, Cancel)).FromBuffer;
+            left = (await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, null, null, null, Cancel)).FromBuffer;
         }
 
         var released = Assert.Single(left, r => r.Id == r23.Id);

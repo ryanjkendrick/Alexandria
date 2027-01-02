@@ -389,9 +389,18 @@ public sealed record SiteStateRow
     public ValueList<WaitingChange> PeerReportedWaiting { get; init; } = ValueList<WaitingChange>.Empty;
 
     /// <summary>
-    /// I-7, D-10 (decision 106): the changes this seed opened over, held in the buffer for a missing
-    /// dependency at or below a mark, which it reports as lost history without waiting for the bound,
-    /// while no buffered purge names what they wait for.
+    /// I-10 (decision 154): of the streams in <see cref="PeerReportedHeads"/>, those whose incarnation the
+    /// peer did not know as it reported them; empty where it knew each. Written and replaced with the heads,
+    /// and cleared with them. Of a retired stream of this site the alert for the changes it lacks is raised
+    /// from this, since no exchange with that peer can bring them.
+    /// </summary>
+    public ValueSet<OriginStream> PeerReportedUnknown { get; init; } = ValueSet<OriginStream>.Empty;
+
+    /// <summary>
+    /// I-7, D-10 (decisions 106 and 157): the changes this site opened over, held in the buffer for a missing
+    /// dependency, which it reports as lost history without waiting for the bound, while no buffered purge
+    /// names what they wait for: those of a seed at or below a mark, and those of a restore or an enabling
+    /// that was left with no peer.
     /// One that comes to wait for anything else is taken out, so that a wait it begins afterwards is
     /// a new one. A restore of a backup starts without.
     /// </summary>
@@ -400,7 +409,9 @@ public sealed record SiteStateRow
     /// <summary>
     /// I-6, I-10 (decision 98): since the load, an instance answered that this site knew to be an older
     /// one of its peer, and the peer's current incarnation has not reported: the peer is out of reach,
-    /// and a restore that rejoins opens degraded on the operator's acknowledgement, or waits.
+    /// and a restore that rejoins opens degraded on the operator's acknowledgement, or waits. Where the peer's
+    /// <c>Site</c> row is not held, an older one is told by the reports kept until it arrives, and the last answer decides
+    /// (decisions 148 and 162).
     /// </summary>
     public bool OlderPeerAnswered { get; init; }
 
@@ -431,10 +442,10 @@ public sealed record SiteStateRow
     public bool LastAnsweredDeregisteredWithoutPeerRow { get; init; }
 
     /// <summary>
-    /// K-1 for a site that holds no row for the peer that answered it (decision 122): the last answer of
-    /// that peer, with the peer and the instance that gave it, from which the alert of pruned history is
-    /// judged as it is from <see cref="ReplicationPeerRow.LastReportedIncarnations"/>. Null until one is
-    /// kept. Nothing writes it yet.
+    /// K-1 for a peer that this site has never registered (decisions 122, 162 and 167): what the peer's row
+    /// would hold of its word on pruning, from which the alert of pruned history is judged in the same way,
+    /// whether or not this site holds the peer's <c>Site</c> row. Registering the peer moves it to that row.
+    /// A load of a backup keeps it, and a seed starts with none. Null until something is kept.
     /// </summary>
     public UnregisteredPeerReport? LastReportedIncarnationsWithoutPeerRow { get; init; }
 
@@ -497,6 +508,9 @@ public sealed record ReplicationPeerRow
     /// The incarnation of this site that completed that pull. X-3 counts a pull towards the
     /// freshness window only if the incarnation now current here completed it: a restored site counts
     /// no pull its loaded rows record, and a seeded site, whose site-local rows start empty, none.
+    /// Null beside a pull that is recorded says that it counts no more for X-3, which alone reads this: it is emptied for every
+    /// peer where a start re-projects under another rule version (P-9; decision 163), and where the peer's
+    /// <c>Site</c> row arrives and shows the acknowledgement kept to be an older instance's (K-1; decision 162).
     /// </summary>
     public IncarnationId? LastSuccessIncarnation { get; init; }
 
@@ -548,8 +562,10 @@ public sealed record ReplicationPeerRow
     public ValueMap<OriginStream, Sequence> LastReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>
-    /// The rule version the peer's current incarnation reported in its latest exchange with this
-    /// site, read by X-3 only behind the check of the completed pull (P-9, X-3).
+    /// The rule version last heard from the peer, read by X-3 only behind the check of the completed
+    /// pull (P-9, X-3): its current incarnation's, or, from while this site held no <c>Site</c> row of it, that of whichever
+    /// instance spoke last, which stands when the row arrives, until a message records another
+    /// (K-1; decision 162).
     /// </summary>
     public int? LastReportedRuleVersion { get; init; }
 
@@ -559,16 +575,19 @@ public sealed record ReplicationPeerRow
     /// <summary>
     /// The incarnations the peer last reported in an exchange, as it knows them for every site: each
     /// current one with its adoption HLC, each retired one with its fence, and how far it holds each
-    /// stream. What a report brings is merged into the site rows in the exchange that carried it
-    /// (I-3, I-5); this keeps the last report for the dashboard and for diagnosis.
+    /// stream; with the instance that reported them, the two one value, written and replaced together
+    /// (K-1; decision 165). What a report brings is merged into the site rows in the exchange that carried
+    /// it (I-3, I-5); this keeps the last report for the dashboard, and the alert of pruned history is
+    /// judged from it. A registration again of a peer whose <c>Site</c> row is not held leaves one entry,
+    /// of the stream that instance writes under (K-4).
     /// </summary>
-    public ValueList<PeerIncarnation> LastReportedIncarnations { get; init; } = ValueList<PeerIncarnation>.Empty;
+    public PeerReport LastReportedIncarnations { get; init; } = PeerReport.None;
 
     /// <summary>
-    /// K-1 (decision 102): the one thing kept of a report from an older instance of the peer, beside
+    /// K-1 (decisions 102 and 168): the one thing kept of the word of an older instance of the peer, beside
     /// the report of its current incarnation and replaced by none of it: for each such instance, by
     /// the incarnation it writes under, the lowest sequence from which it serves that stream, where
-    /// that was above what this site then needed of it. An instance's later report replaces its own
+    /// this site has not received every change below it. An instance's later word replaces its own
     /// entry and no other. The site raises the alert of pruned history naming the peer while it needs
     /// any change below that sequence, judged when it is asked against what it holds and the fence it
     /// knows. It acknowledges nothing, holds no retention and makes no peer current.
@@ -591,10 +610,25 @@ public sealed record ReplicationPeerRow
 public sealed record PartedStream(SiteId Peer, OriginStream Stream, Sequence Sequence);
 
 /// <summary>
-/// K-1 (decision 122): what a peer that this site has not registered last reported of the incarnations it
-/// knows, and the incarnation its instance writes under, as its answer named it.
+/// K-1 (decision 165): what a peer last reported of the incarnations it knows, and the incarnation that the
+/// reporting instance writes under, as its message named it; none of either where no report is kept. Another
+/// incarnation than that may be the one the report calls current: an instance learns that it is retired.
 /// </summary>
-public sealed record UnregisteredPeerReport(SiteId Peer, IncarnationId AnsweredBy, ValueList<PeerIncarnation> Incarnations);
+public sealed record PeerReport(IncarnationId? GivenBy, ValueList<PeerIncarnation> Incarnations)
+{
+    public static PeerReport None { get; } = new(null, ValueList<PeerIncarnation>.Empty);
+
+    /// <summary>What the instance that gave the report said of the stream it writes under.</summary>
+    public PeerIncarnation? OfItsOwnStream(SiteId peer) =>
+        GivenBy is { } giver ? Incarnations.FirstOrDefault(i => i.Site == peer && i.Incarnation == giver) : null;
+}
+
+/// <summary>
+/// K-1 (decisions 122 and 162): the word on pruning of a peer that this site has not registered: its last
+/// answer, as <see cref="ReplicationPeerRow.LastReportedIncarnations"/> keeps one, and beside it what
+/// <see cref="ReplicationPeerRow.OlderInstancesServeFrom"/> keeps of older instances.
+/// </summary>
+public sealed record UnregisteredPeerReport(SiteId Peer, PeerReport Last, ValueMap<IncarnationId, Sequence> OlderInstancesServeFrom);
 
 /// <summary>A change a peer named as held in its buffer for a missing dependency (I-10, decision 106).</summary>
 public sealed record WaitingChange(Coordinates Coordinates, ChangeId Change);

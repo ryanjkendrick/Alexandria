@@ -229,14 +229,7 @@ public sealed class RegisteredAgainTests(ITestOutputHelper output)
     public async Task The_count_is_the_number_the_rules_give(string name)
     {
         var (step, history) = s_counted[name];
-        // K-1: "A report kept from an instance that the row shows to be an older one is dropped": the product keeps the acknowledgement until then. Taken out by: decision 122, part B, step 2b.
-        var ahead = name == "an acknowledgement the row shows to be an older instance's";
-        var run = await Oracle.Run(history, new OracleOptions
-        {
-            MaxFindings = 50,
-            Excuses = ahead ? [.. KnownDisagreements.All, .. new[] { 4, 5, 6, 7 }.Select(s => KnownDisagreements.AcknowledgementOfAnOlderInstanceKept.At(s, "A", 1))] : KnownDisagreements.All,
-        });
-        Assert.Equal(ahead, run.Excused.ContainsKey(KnownDisagreements.AcknowledgementOfAnOlderInstanceKept.Name));
+        var run = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Excuses = KnownDisagreements.All });
         output.WriteLine(run.Summary());
         foreach (var asked in run.RegisteredPastPruned)
         {

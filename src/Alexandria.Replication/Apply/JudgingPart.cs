@@ -22,6 +22,9 @@ internal sealed class JudgingPart(BufferTurns turns, BuildProfile build, TimeSpa
         public bool AtPrunedHistory { get; init; }
     }
 
+    /// <summary>What the exchange this is part of has to judge at the transaction's end, once what it brought of incarnations is merged (K-1, I-5); null for nothing.</summary>
+    public Func<ApplyContext, Task>? AtEnd { get; init; }
+
     public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task<TransactionEnd<Result>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
@@ -38,6 +41,7 @@ internal sealed class JudgingPart(BufferTurns turns, BuildProfile build, TimeSpa
         var (next, left) = await receiver.Take(turns, alone: true);
         var fromBuffer = await receiver.JudgeWaitingAgain();
         await receiver.UpdateWatermarks();
+        await (AtEnd?.Invoke(context) ?? Task.CompletedTask);
         await receiver.RefreshActivity();
         return TransactionEnd<Result>.Committed(new Result(next, [.. left, .. fromBuffer], TookNoPart: false), context.Counter);
     }

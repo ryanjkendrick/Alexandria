@@ -132,11 +132,15 @@ Since decision 98 a restore that rejoins, and an enabling, opens only once the p
 incarnation has reported to it since its load (I-10, I-6): `SiteState` keeps the last such report,
 with the incarnation that gave it (`PeerReportedBy`, `PeerReportedHeads`), heard wherever this site
 knew the sender as the peer's current incarnation as it compared (`GoneBackCheck.Judge`): in a
-handshake on either side, or in the answer to the incarnation call. The report counts only while
+handshake on either side, or in the answer to the incarnation call. The heads include those of this site's
+streams whose incarnation the peer does not know, which `PeerReportedUnknown` marks (decision 154): they are
+compared and counted as any other, and a stream so marked, other than the one the site writes under, of which the
+peer has received more than this site is the alert `OwnChangesLacked`. The report counts only while
 that incarnation is still current here. An answer of an instance known to be older sets
 `OlderPeerAnswered`, and the open check then opens degraded on the operator's acknowledgement, or
 waits; a seed, and a restore whose rows hold the peer deregistered, are not held back. A backup that
-holds no row of the peer therefore opens one exchange after the one that brought that row. The same
+holds no `Site` row of the peer therefore opens one exchange after the one that brought that row, and until then
+knows an older instance, for the two things said below, by what is kept until the row comes. The same
 report bounds what an older instance is asked for and admitted, of a stream of this site the
 instance does not write under (`GoneBackCheck.Withheld`, in the handshake's selection and in each
 batch's transaction). An older instance that shows such a stream has parted, in a handshake's
@@ -158,6 +162,38 @@ stopped, gone back or at pruned history, applies nothing of an exchange that was
 (`StoppedInstance`, asked in every transaction of one), and a pull answers by how the instance stands when
 it ends (`SiteService.AsItStands`; decision 147). The direct tests are in `OlderInstanceMarkTests` and
 `StoppedInstanceTests`.
+
+A site that does not hold its peer's `Site` row knows no instance of the peer to be older or the current one, but
+for two things a restore asks (decisions 148, 150 and 162): what an older instance has pruned stops no restore, and
+its answer leaves the peer out of reach. For these `GoneBackCheck.OlderWithoutRow` merges the reports kept until
+the row comes (`PendingIncarnations`), in their order, with the one in hand as the last. There the last answer
+decides whether the peer is out of reach, but for an answer to a completion's call that finds a mark standing,
+which can put the peer in reach and never out of it (`CaptureMarkTransaction.WithoutMark`). Of an exchange at such a
+site the last answer and the last request are kept on the peer's row, whoever gave them (`ReportUse.Kept`), and lift
+and end nothing but the alert of a refusal as deregistered. When a batch brings the row, its transaction ends with
+what the handshake could not decide, in this order: the kept incarnations are merged (`IncarnationMerge.MergeKept`);
+what an older instance gave goes, item by item (`PeerWord.RowArrived`); and, where the peer's current incarnation
+answered the handshake of that pull, the fence lifts and the alert ends, but for a refusal recorded since, the peer a
+restore has yet to register is registered, and its new row records the pull, unless another exchange was answered
+since (`SiteService.JudgeWhereTheRowArrived`). Where an operator has registered the peer since the handshake, no pull
+is recorded, as at a site that held the `Site` row all along. "Since" is read from `ExchangeOrder`, which is kept in
+memory, and the caller hands the handshake's answer on (`HandshakeResult.Answer`, an argument of `PullChanges`): a batch without it
+belongs to no pull and decides nothing. A restore whose own rows hold its peer deregistered opens as a site with no peer does, over anything
+that waits in its buffer (decision 157). The direct tests are in `PeersRowArrivesDirectTests`.
+
+Since decision 165 an attempt asks in one order, at a load, a completion, an enabling, a start and a seed: whether
+the site has gone back, then whether the peer has pruned what is needed, then the clock and the counter. An
+enabling that finds the restore stopped at pruned history, before its call or after it, reports that step, with the
+incarnation where one was adopted, and no refusal, and stores nothing; one that the check itself refuses reports the
+same and keeps nothing of the answer but the end of a refusal's alert (decision 168). The direct tests are in
+`EnablingsSideBySideDirectTests` and `RefusedEnableReportTests`.
+
+Of two attempts at one adoption, a start's and a completion's or two completions', the second may find that the first
+has adopted, or that it has stopped the load at pruned history. It adopts nothing in either case, and what its own
+call was told is recorded all the same (decisions 142 and 147): a refusal as deregistered with its fence and its
+alert; an answer that shows that the site has gone back by stopping it as that; and any other answer by ending the
+alert of an earlier refusal (`AdoptTransaction`, and its `FindsTheLoadStopped`). The direct tests are in
+`AnswerThatFindsTheLoadAdoptedTests`.
 
 Since decision 148 the operator's acknowledgement of a degraded opening counts only with a load that
 rejoins (I-6). The load records `SiteState.OpenDegradedIfUnreachable` as not given where it does not
@@ -192,7 +228,8 @@ current incarnation (I-7; `OpenCheckTransaction.WaitingAtTheExporterToo`). An em
 its generation is no part of this. The changes a seed opens over are kept as `OpenedOver`, since the
 buffer does not show which they are: `Report` gives them as lost history at once, and other waiting
 changes at the bound (D-10). A change that comes to wait for anything else is taken out, so that a later
-wait for a dependency is a new one, and a restore of a backup starts with none, since it is no seed. The
+wait for a dependency is a new one, and a restore of a backup starts with none, since it is no seed. A
+restore left with no peer records there what it opens over too (decision 157). The
 direct tests are in `SeedOverWaitingDirectTests`.
 
 The high-water mark of a stream is the highest sequence some holder in reach has received: what the
@@ -251,7 +288,10 @@ what the rows the change wrote could have changed, reading the stored projection
 else; `Reprojection` recomputes everything from rows alone, and is what `RecomputedProjections`
 observes, what a seed load stores and what `SetBuild` stores when the rule version the stored
 projections were computed under (kept in `SiteState`) is not the build's (`SiteService.Upgrade`;
-a start does the same). The two share the functions and the reading of rows as their inputs, and
+a start does the same). In the same transaction `LastSuccessIncarnation` is emptied for every peer, so that no
+pull answered under the earlier rules counts for X-3, and the rest of the last pull stays; and the load of a
+backup stores them where its version is not the build's, before the instance asks its peer anything or opens
+(P-9, decision 163; `RuleVersionDirectTests`). The two share the functions and the reading of rows as their inputs, and
 nothing else. `State` maps the stored projections, and the projections per source (P0-15) and
 orphaning (P0-13) stay empty until those packages. `Write(Delete)` and `Write(Restore)` call the
 handlers of `Writes.Liveness.cs`; `AddRevision` passes `ThroughEditor`. `Report` maps
@@ -480,11 +520,11 @@ incarnation the reporting instance writes under, which the pull request names (`
 its counter's incarnation), so that an instance that has fenced itself acknowledges nothing for its
 site's current incarnation; and the responder keeps a report, with the rule versions and the
 incarnations it states, only once it has merged the request's incarnations and only if that
-incarnation is then the caller's current one (`CreditedToCurrent`): a stale instance's report, fenced
+incarnation is then the caller's current one (`SiteService.UseOf`): a stale instance's report, fenced
 or not, replaces nothing, and a request that names no incarnation is neither kept nor counted (the
 recheck of P0-16, R1). Of a peer whose site row it does not hold yet, which the merge has nothing to
 merge into, it knows no incarnation retired and keeps the report, whose acknowledgement counts for
-nothing until the row arrives. The puller treats an answer alike (`PullAnswer.Reporter`): a pull answered by
+nothing until the row arrives, and goes then if an older instance gave it. The puller treats an answer alike (`PullAnswer.Reporter`): a pull answered by
 anything but the peer's current incarnation records no completed pull, no heads, no versions and
 lifts no refusal. The completed pull keeps the incarnation of the peer that answered it
 (`ReplicationPeer.LastSuccessAnsweredBy`), and X-3 counts it only while that incarnation is the
@@ -521,7 +561,9 @@ site's applied watermarks; nothing buffered that holds a watermark) and reportin
 this site runs; then the first entity
 `RetentionTargets.Next` allows: a deleted page, then document, neither delete-conflicted nor orphaned,
 then a deleted project without unseen content, whose latest delete record every peer has acknowledged
-and whose minimum age has passed on both clocks from its receipt; of a project, its pages and documents
+and whose minimum age has passed on both clocks from its receipt. Where several records share the highest HLC each
+is asked both, and no peer has acknowledged one that lies above what this site holds of its stream, a stream of the
+peer's own included (decision 166; `RetentionFacts.AcknowledgedForAPurge`, which pruning does not ask). Of a project, its pages and documents
 one per transaction, then the project. The purge goes through `RecordPurge` with reason `Retention`,
 no expunge, by the principal background jobs act as (the one the first site's initialisation event
 names), with an administrative `RetentionPurge` audit event in the same transaction. A pass the site
@@ -779,7 +821,8 @@ waited in the buffer for skew or as unknown was not held meanwhile (finding 154)
 **As built in P0-17 (the fuzzer's eleventh round, decision 58).** What an exchange says of the
 incarnations of a site whose `Site` row is not held is kept, every report in the order it came (the
 site-local `PendingIncarnations`), and merged into the row in that order in whichever transaction
-applies it (a batch, a handshake, or a write that releases the row from the buffer). The rule that
+applies it (a batch, a handshake, or a write that releases the row from the buffer), and the reports a registered
+peer's row and the state keep are brought up to the row there too (`PeerWord.RowArrived`, decision 162). The rule that
 creates the row only notes the site; the merge runs at the transaction's end, after every change it
 brings and the received cursors moved over them, in the step every such transaction ends with
 (`Receiver.UpdateWatermarks`, `IncarnationMerge.MergeKept`), so that a fence it sets counts the
@@ -799,15 +842,25 @@ check, at the adoption, at an enabling and in the replay (`GoneBackCheck.Asked`,
 **As built in P1A-0 (decision 102, case C-142).** One thing of a report from an older instance of
 the peer is kept, on either side of an exchange, once the message's incarnations are merged: from
 where that instance serves the stream it writes under, which the message names (a fenced instance's
-own, not the current incarnation it names), where that is above what the site then holds of it. It
+own, not the current incarnation it names), where the site has not received all that lies below. It
 is kept on the peer's row (`OlderInstancesServeFrom`, by incarnation), which the report of the
 peer's current incarnation does not touch; each older instance's next report replaces its own entry
-alone, an entry the site no longer needs is dropped at any exchange with the peer, a message that
-names no reporting incarnation keeps nothing, and a registration again carries the entries over. The
-pruned-history alert of an open site reads it as it reads the current report, judged when asked
+alone, an entry below which the site has received everything is dropped at any exchange with the peer, a message that
+names no reporting incarnation keeps nothing, one that does not say from where its giver serves the stream
+replaces nothing, and a registration again carries the entries over. The
+pruned-history alert reads it as it reads the current report, judged when asked
 against the received cursor and the fence the site knows, so a fence merged in the same exchange
-counts; it stops no restore and makes no peer current. A backup and its restore keep the row; a seed
-starts with none. The answer that shows a site that it has gone back now ends the alert of a refusal
+counts, and one that rises later too; it stops no restore and makes no peer current. A backup and its restore keep it; a seed
+starts with none.
+
+Since decisions 165, 167 and 168 the two, the last report with who gave it (`PeerReport`) and the entries of older
+instances, are read and changed in one place, `PeerWord`. Where the site holds no row of the peer, as at one never
+registered, both lie on its state (`SiteState.LastReportedIncarnationsWithoutPeerRow`), raise the same alert, and
+move to the row with the registration. What the giver of the last report said there of its own stream goes to the
+entries when that giver is learned to be an older instance: as the next report replaces it, as the peer's `Site` row
+comes, or at a registration again. A registration again keeps nothing else of the last report; without the `Site` row
+it leaves that one entry in the report, where the next one replaces it. The direct tests are in
+`PeerWordDirectTests`. The answer that shows a site that it has gone back now ends the alert of a refusal
 as deregistered, in the handshake and in a batch, as any other answer does (K-4). The direct tests
 are in `OlderInstancePrunedDirectTests`.
 

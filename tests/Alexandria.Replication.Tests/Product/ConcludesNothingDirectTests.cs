@@ -116,7 +116,7 @@ public sealed class ConcludesNothingDirectTests
             _ => null,
         };
 
-        var pulled = await b2.Site.PullChanges(DirectSite.SiteA, new HoldsAnotherLink(reporter), streamA, new Sequence(long.MaxValue), null, null, Cancel);
+        var pulled = await b2.Site.PullChanges(DirectSite.SiteA, new HoldsAnotherLink(reporter), streamA, new Sequence(long.MaxValue), null, null, null, Cancel);
 
         Assert.Equal(ExchangeOutcome.Completed, pulled.Outcome);
         Assert.Empty(pulled.Delivered);
@@ -218,12 +218,12 @@ public sealed class ConcludesNothingDirectTests
         var afterPull = Assert.Single(await a.Read(r => r.Peers(default)), p => p.Site == DirectSite.SiteB);
         Assert.NotEmpty(afterPull.LastReportedHeads);
         Assert.False(afterPull.LastReportedHeads.ContainsKey(unknown), "X-3: the heads kept of the peer are of the incarnations it knows.");
-        Assert.DoesNotContain(afterPull.LastReportedIncarnations, i => i.Site == unknown.Site && i.Incarnation == unknown.Incarnation);
+        Assert.DoesNotContain(afterPull.LastReportedIncarnations.Incarnations, i => i.Site == unknown.Site && i.Incarnation == unknown.Incarnation);
 
         Assert.Equal(ExchangeOutcome.Completed, (await b.PullFrom(a)).Outcome);
         var afterRequest = Assert.Single(await a.Read(r => r.Peers(default)), p => p.Site == DirectSite.SiteB);
-        Assert.NotEmpty(afterRequest.LastReportedIncarnations);
-        Assert.DoesNotContain(afterRequest.LastReportedIncarnations, i => i.Site == unknown.Site && i.Incarnation == unknown.Incarnation);
+        Assert.NotEmpty(afterRequest.LastReportedIncarnations.Incarnations);
+        Assert.DoesNotContain(afterRequest.LastReportedIncarnations.Incarnations, i => i.Site == unknown.Site && i.Incarnation == unknown.Incarnation);
     }
 
     // (2), I-7: B holds changes of a stream of A's site whose incarnation B does not know. A restore of

@@ -71,7 +71,7 @@ public sealed class LogStartDirectTests
     {
         await using var w = await World.Create(word);
 
-        await w.B.Site.PullChanges(DirectSite.SiteA, w.ToA, w.Stream, new Sequence(long.MaxValue), null, null, Cancel);
+        await w.B.Site.PullChanges(DirectSite.SiteA, w.ToA, w.Stream, new Sequence(long.MaxValue), null, null, null, Cancel);
 
         await AssertGoneBackBy(w.A, word);
     }

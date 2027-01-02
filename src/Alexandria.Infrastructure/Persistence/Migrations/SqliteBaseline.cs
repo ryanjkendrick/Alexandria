@@ -5,7 +5,7 @@ namespace Alexandria.Infrastructure.Persistence.Migrations;
 
 /// <summary>The schema of a site's database on Sqlite, as the model gives it.</summary>
 [DbContext(typeof(SqliteMigrationContext))]
-[Migration("00000000000001_Baseline_1f6720326183")]
+[Migration("00000000000001_Baseline_7526ab1899e1")]
 internal sealed class SqliteBaseline : Migration
 {
     /// <summary>The model's create script. The specification test of the migrations fails, and writes the new one, when the model gives another.</summary>
@@ -664,6 +664,7 @@ internal sealed class SqliteBaseline : Migration
             "PeerReportedBy" TEXT NULL,
             "PeerReportedHeads" TEXT NOT NULL,
             "PeerReportedWaiting" TEXT NOT NULL,
+            "PeerReportedUnknown" TEXT NOT NULL,
             "OpenedOver" TEXT NOT NULL,
             "OlderPeerAnswered" INTEGER NOT NULL,
             "PartedStreams" TEXT NOT NULL,

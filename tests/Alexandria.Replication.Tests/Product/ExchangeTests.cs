@@ -127,7 +127,7 @@ public sealed partial class ExchangeTests
         var span = Assert.Single(handshake.Streams, s => s.Stream.Site == SiteA);
 
         await Assert.ThrowsAsync<AbandonedException>(() =>
-            pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, null, new AbandonAfter(2), Cancel));
+            pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, null, new AbandonAfter(2), null, Cancel));
 
         var after = await pair.B.Read(async r => (await r.Counter(default), await r.Cursors(default), await r.Changes(default)));
         Assert.Equal(before.Item1!.LastHlc, after.Item1!.LastHlc);
@@ -271,7 +271,7 @@ public sealed partial class ExchangeTests
 
         // A batch asked for beyond the fence, as no handshake of this build selects it: what the old
         // incarnation serves above the fence is rejected at admission, and the batch ends there.
-        var batch = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, oldStream, oldHead, null, null, Cancel);
+        var batch = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, oldStream, oldHead, null, null, null, Cancel);
 
         var rejected = Assert.Single(batch.Delivered);
         Assert.Equal(beyond.Id, rejected.Id);
@@ -284,7 +284,7 @@ public sealed partial class ExchangeTests
         // record, the first.
         var first = Assert.Single(await pair.A.Read(r => r.Rejections(default)));
         pair.A.Clock.Advance(TimeSpan.FromSeconds(5));
-        var again = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, oldStream, oldHead, null, null, Cancel);
+        var again = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, oldStream, oldHead, null, null, null, Cancel);
         Assert.Equal((beyond.Id, ChangeDisposition.Rejected(RejectionReason.AboveFence)), (Assert.Single(again.Delivered).Id, again.Delivered[0].Disposition));
         Assert.Equal(fence, (await pair.A.Read(r => r.Cursor(oldStream, default)))!.ReceivedSequence);
         Assert.Equal(first, Assert.Single(await pair.A.Read(r => r.Rejections(default))));

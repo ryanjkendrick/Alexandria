@@ -193,12 +193,6 @@ public sealed class RunReport
     }
 }
 
-/// <summary>
-/// A step at which the model does what the rules ask and the product does not yet, so that the two worlds differ from there on. Excused only where the lines that differ at that step are exactly
-/// these, no more and no fewer; the comparison of the two worlds stops there, and each goes on alone. Taken out by: decision 122, part B, step 2b.
-/// </summary>
-public sealed record Parting(string Name, int Step, string[] Product, string[] Model);
-
 /// <summary>How one run is checked.</summary>
 public sealed record OracleOptions
 {
@@ -206,12 +200,6 @@ public sealed record OracleOptions
 
     /// <summary>The known disagreements excused, by name (see <see cref="KnownDisagreements"/>).</summary>
     public IReadOnlyList<KnownDisagreement> Excuses { get; init; } = KnownDisagreements.All;
-
-    /// <summary>
-    /// The one step at which this history's two worlds are known to part, with every line in which they then differ (see <see cref="Parting"/>). Null but in a run of that history by its name.
-    /// Taken out by: decision 122, part B, step 2b.
-    /// </summary>
-    public Parting? Parting { get; init; }
 
     /// <summary>Stop at the first finding (the reducer and the seeded faults); otherwise collect up to a limit.</summary>
     public bool StopAtFirst { get; init; }
@@ -372,6 +360,9 @@ public static partial class Oracle
 
     /// <summary>K-1: a site that has not deregistered its peer pruned changes, each of which the harness then holds against what that peer had acknowledged.</summary>
     public const string PrunedBesideAPeerKey = "K-1 pruned beside a registered peer";
+
+    /// <summary>X-3: retention purged an entity at a site with a registered peer, whose latest delete records the harness then holds against what that peer had acknowledged.</summary>
+    public const string PurgedBesideAPeerKey = "X-3 retention purged beside a registered peer";
 
     /// <summary>
     /// G-7 (decision 158): a site published vectors of a generation that is not its source's lexically active one, while its reconciler's queue held the source in that space: the entry asks for
@@ -816,8 +807,8 @@ public static partial class Oracle
 
         private async Task<bool> StepCore(Step step, Coverage coverage, Coverage modelCoverage)
         {
-            var beforeP = Compare(Comparisons.Invariants) ? await BeforeRetention(product, step) : null;
-            var beforeM = Compare(Comparisons.Invariants) && model is not null ? await BeforeRetention(model, step) : null;
+            var beforeP = Compare(Comparisons.Invariants) ? await HeldBeforeRetention(product, step) : null;
+            var beforeM = Compare(Comparisons.Invariants) && model is not null ? await HeldBeforeRetention(model, step) : null;
             var pruningP = Compare(Comparisons.Invariants) ? await BeforePruning(product, step) : null;
             var pruningM = Compare(Comparisons.Invariants) && model is not null ? await BeforePruning(model, step) : null;
             var otherP = await OtherGenerationWhileDue(product, step);
@@ -997,13 +988,13 @@ public static partial class Oracle
             {
                 await CheckInvariants(product, step, p, coverage);
                 await CheckExpungeOrder(product, step, p);
-                CheckRetention(product, step.Id, beforeP, p.Outcome);
+                CheckRetention(product, step.Id, beforeP, p.Outcome, coverage);
                 CheckPruning(product, step.Id, pruningP, p.Outcome, coverage);
                 if (model is not null)
                 {
                     await CheckInvariants(model, step, m!, modelCoverage);
                     await CheckExpungeOrder(model, step, m!);
-                    CheckRetention(model, step.Id, beforeM, m!.Outcome);
+                    CheckRetention(model, step.Id, beforeM, m!.Outcome, modelCoverage);
                     CheckPruning(model, step.Id, pruningM, m.Outcome, modelCoverage);
                 }
             }
@@ -1031,12 +1022,7 @@ public static partial class Oracle
                 await PairExpunge(step, p, m!);
                 await PairOutcomes(p, m!);
                 await PairObservations();
-                var before = report.Findings.Count;
                 await CompareWorlds(step, p, m!);
-                if (options.Parting is { } parting && parting.Step == step.Id)
-                {
-                    ExcuseParting(parting, before);
-                }
 
                 // R4 of the review: once what is benign by construction is left out, a conflict of the pairing is a
                 // finding: the first pairing wins and a wrong one renames every later line. It is reported after the
@@ -1254,120 +1240,15 @@ public static partial class Oracle
             world.GoneBackLeft = 0;
         }
 
-
-        // ---- The pulls of another rule version (X-3, decision 163). Taken out by: decision 122, part B, step 2b. ----
-
-        /// <summary>The rule version each instance ran when it was last looked at.</summary>
-        private readonly Dictionary<SiteRef, RuleVersion> _ruleVersionSeen = [];
-
-        /// <summary>The instances started on another rule version, each with the peers it has completed no pull from since that counts.</summary>
-        private readonly Dictionary<SiteRef, HashSet<SiteId>> _sinceAnotherRuleVersion = [];
-
-        /// <summary>The instances whose mode, on either side, has them treat no peer as current.</summary>
-        private readonly HashSet<SiteRef> _treatsNoPeerAsCurrent = [];
-
-        /// <summary>The rule version and the peers above as they were at each backup, for a state that is put back: "the two belong together".</summary>
-        private readonly Dictionary<string, (SiteRef Site, RuleVersion Under, HashSet<SiteId>? Since)> _ruleVersionOfBackup = new(StringComparer.Ordinal);
-
-        /// <summary>
-        /// Follows, from the steps and from what the product says it runs, at which instances the last pull may have been answered under another rule version than the one they run. An entry ends
-        /// with the next completed pull from the peer, by the step's own outcome and whatever the model shows then: from there on the two sides owe each other nothing, and a peer that the model
-        /// does not show as current for another reason (a change that waits, heads not reached) is a difference. A step that changes a build changes it before it pulls, so its pulls end the entry
-        /// that it makes. A pull that an older instance of the peer answered is none from the peer (X-3).
-        /// </summary>
-        private async Task FollowRuleVersions(Step step, object? outcome, SiteRef site, ReplicationState ofTheProduct, ReplicationState ofTheModel)
-        {
-            var runs = ofTheProduct.Rules.Current;
-            var another = _ruleVersionSeen.TryGetValue(site, out var seen) && seen != runs;
-            if (step is PutBackStep put && _ruleVersionOfBackup.TryGetValue(put.Backup, out var backup) && backup.Site == site)
-            {
-                another = backup.Under != runs;
-                _sinceAnotherRuleVersion.Remove(site);
-                if (backup.Since is { } since)
-                {
-                    _sinceAnotherRuleVersion[site] = [.. since];
-                }
-            }
-
-            _ruleVersionSeen[site] = runs;
-            _treatsNoPeerAsCurrent.Remove(site);
-            if (new[] { ofTheProduct.Mode, ofTheModel.Mode }.Any(m => m is SiteMode.GoneBack or SiteMode.Maintenance or SiteMode.OpenIsolated))
-            {
-                _treatsNoPeerAsCurrent.Add(site);
-            }
-
-            if (another)
-            {
-                _sinceAnotherRuleVersion[site] = [.. ofTheModel.Peers.Select(p => p.Peer)];
-            }
-
-            if (_sinceAnotherRuleVersion.TryGetValue(site, out var waiting))
-            {
-                waiting.ExceptWith(ofTheModel.Peers.Where(p => p.IsCurrent).Select(p => p.Peer));
-                foreach (var pull in PullsOf(outcome).Where(d => d.Puller == site && d.Result == ExchangeResult.Completed))
-                {
-                    // X-3: a pull counts only if the peer's current incarnation answered it. One that an instance known to be an older one answered is no pull from the peer, and the last one is still the
-                    // one before the start.
-                    var responder = await product.Observe.Replication(pull.Responder);
-                    if (ofTheProduct.Incarnations.FirstOrDefault(i => i.Site == responder.Site && i.IsCurrent) is not { } known || known.Incarnation == responder.CurrentIncarnation)
-                    {
-                        waiting.Remove(responder.Site);
-                    }
-                }
-
-                if (waiting.Count == 0)
-                {
-                    _sinceAnotherRuleVersion.Remove(site);
-                }
-            }
-
-            if (step is TakeBackupStep take && product.Site(take.Site) == site)
-            {
-                _ruleVersionOfBackup[take.Sym] = (site, runs, _sinceAnotherRuleVersion.TryGetValue(site, out var held) ? [.. held] : null);
-            }
-        }
-
-        /// <summary>Every pull that a step's outcome tells of: its own, a settling's, a race's and a convergence point's.</summary>
-        private static IEnumerable<DeliveryReport> PullsOf(object? outcome) => outcome switch
-        {
-            DeliveryReport one => [one],
-            ValueList<DeliveryReport> many => many,
-            RaceOutcome race => race.Runs.SelectMany(r => PullsOf(r.First).Concat(PullsOf(r.Second))),
-            ConvergeOutcome converge => converge.Outcomes.SelectMany(PullsOf),
-            _ => [],
-        };
-
-        /// <summary>
-        /// Whether a pull answered under another rule version is what may part the two sides at this instance: it has completed none since, and no other rule decides what it shows of its peer. An
-        /// instance that has gone back, is in maintenance or is open isolated treats no peer as current whatever it has pulled (X-3, I-10), and both sides owe that.
-        /// </summary>
-        private bool OwesAPullUnderItsRuleVersion(SiteRef site) => _sinceAnotherRuleVersion.ContainsKey(site) && !_treatsNoPeerAsCurrent.Contains(site);
-
-        /// <summary>Takes back what the step's comparison found from <paramref name="first"/> on where it is the parting and nothing else. The comparison stays stopped.</summary>
-        private void ExcuseParting(Parting parting, int first)
-        {
-            var found = report.Findings.Skip(first).ToList();
-            if (found.Count == 0 || found.Any(f => f.Comparison != "product-model")
-                || !found.SelectMany(f => f.Product).SequenceEqual(parting.Product) || !found.SelectMany(f => f.Model).SequenceEqual(parting.Model))
-            {
-                return;
-            }
-
-            report.Findings.RemoveRange(first, found.Count);
-            report.Excused[parting.Name] = parting.Product.Length + parting.Model.Length;
-            report.CrossStopped = string.Create(CultureInfo.InvariantCulture, $"step {parting.Step} ({parting.Name})");
-        }
-
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
-        private (List<string> Product, List<string> Model) Excuse(int step, List<string> product, List<string> model, SiteRef? site = null)
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
         {
             if (product.Count == 0 && model.Count == 0)
             {
                 return (product, model);
             }
 
-            var owes = site is { } at && OwesAPullUnderItsRuleVersion(at);
-            var (p, m, excused) = KnownDisagreement.Apply([.. options.Excuses.Where(e => (!e.OnlySinceAnotherRuleVersion || owes) && (e.Only is not { } only || only == new Place(step, site)))], product, model);
+            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
@@ -3460,7 +3341,6 @@ public static partial class Oracle
 
                 var productReplication = await product.Observe.Replication(site);
                 var modelReplication = await model.Observe.Replication(site);
-                await FollowRuleVersions(step, p.Outcome, site, productReplication, modelReplication);
                 if (NoIncarnation(product, site, productReplication) || NoIncarnation(model, site, modelReplication))
                 {
                     // Exclusion E11 (decision 51, finding 86): an instance refused by the pruned-history check, or
@@ -3935,7 +3815,7 @@ public static partial class Oracle
         {
             var po = Marked(_pairing.Product, () => OutcomeLines(p, _pairing.Product)).Where(l => !IsBuildDetail(l)).ToList();
             var mo = Marked(_pairing.Model, () => OutcomeLines(m, _pairing.Model)).Where(l => !IsBuildDetail(l)).ToList();
-            var (onlyP, onlyM) = Excuse(step, Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
+            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
@@ -3984,7 +3864,7 @@ public static partial class Oracle
             var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
             var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
-            var (onlyP, onlyM) = Excuse(step, diff.OnlyLeft, diff.OnlyRight, site);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 // R8 of the review: the finding keeps every differing line, which the reducer matches; the text
@@ -4367,9 +4247,12 @@ public static partial class Oracle
             }
         }
 
-        private static async Task<(ReplicatedState State, ReplicationState Replication, ChangeLogState Log)?> BeforeRetention(WorldRun world, Step step) =>
+        /// <summary>What a site showed just before its retention ran, and what of its peer the harness holds the run against (none where it has no peer or has deregistered it, K-4).</summary>
+        private sealed record BeforeRetentionRun(ReplicatedState State, ReplicationState Replication, ChangeLogState Log, RegisteredAgain.BeforeRetention? Peer);
+
+        private static async Task<BeforeRetentionRun?> HeldBeforeRetention(WorldRun world, Step step) =>
             step is RunJobStep { Job: SiteJob.Retention } run && world.Site(run.Site) is { } site && await world.IsRunning(site)
-                ? (await world.Observe.State(site), await world.Observe.Replication(site), await world.Observe.Log(site))
+                ? new(await world.Observe.State(site), await world.Observe.Replication(site), await world.Observe.Log(site), await world.RegisteredAgain.OfRetention(site))
                 : null;
 
         /// <summary>
@@ -4377,9 +4260,12 @@ public static partial class Oracle
         /// site itself reported just before, and what is purged was, just before, a deleted page or
         /// document that is neither delete-conflicted nor orphaned, a deleted project without unseen
         /// content, or the content of a project purged in the same run (so never what a current peer
-        /// restored and this site applied).
+        /// restored and this site applied). Of each of its latest delete records the minimum age had passed, and a registered peer's applied
+        /// watermark had (decision 166), by the harness's own count of both (<see cref="RegisteredAgain.NotPassed"/>): where both sides purge on
+        /// a record that no peer can have seen, no comparison of the two says so. The content of a project purged in the same run is asked
+        /// neither, since X-4 asks the project alone. A run raced with an exchange is not judged.
         /// </summary>
-        private void CheckRetention(WorldRun world, int step, (ReplicatedState State, ReplicationState Replication, ChangeLogState Log)? before, object? outcome)
+        private void CheckRetention(WorldRun world, int step, BeforeRetentionRun? before, object? outcome, Coverage coverage)
         {
             if (before is not { } held || outcome is not JobReport { PurgesIssued.Count: > 0 } job)
             {
@@ -4400,10 +4286,29 @@ public static partial class Oracle
                     Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged what was not due", step,
                         $"{held.Replication.Instance} purged {entity}, which was not a deleted page, document or project retention may purge"));
                 }
-                else if (!projects.Contains(entity.Id) && YoungestDelete(held, entity) is { } young && !Aged(held.Replication.Clocks, young, world.Sim.Spec.Settings.MinimumAge))
+                else if (entity.Kind == EntityKind.Project || !InPurgedProject(held.State, entity, projects))
                 {
-                    Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged before the minimum age", step,
-                        $"{held.Replication.Instance} purged {entity}, whose latest delete was stored at {young.StoredAt:O} (run time {young.StoredRunTime.Elapsed}) and the site read {held.Replication.Clocks.WallClock:O} (run time {held.Replication.Clocks.RunningTime.Elapsed})"));
+                    var latest = LatestDeletes(held.State, entity);
+                    foreach (var young in held.Log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityId == entity.Id && latest.Contains(c.Envelope.Coordinates)
+                        && !Aged(held.Replication.Clocks, c, world.Sim.Spec.Settings.MinimumAge)))
+                    {
+                        Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged before the minimum age", step,
+                            $"{held.Replication.Instance} purged {entity}, whose latest delete was stored at {young.StoredAt:O} (run time {young.StoredRunTime.Elapsed}) and the site read {held.Replication.Clocks.WallClock:O} (run time {held.Replication.Clocks.RunningTime.Elapsed})"));
+                    }
+
+                    if (held.Peer is not { } beside)
+                    {
+                        continue;
+                    }
+
+                    coverage.Count(PurgedBesideAPeerKey);
+                    var unseen = RegisteredAgain.NotPassed(beside, latest).ToList();
+                    if (unseen.Count > 0)
+                    {
+                        Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged on a delete a registered peer had not acknowledged", step,
+                            $"{held.Replication.Instance} purged {entity}, whose latest delete stands at {string.Join(", ", unseen.Select(c => Canon.Render(c, Names.Identity)))}; it had written {beside.Written} of its own stream, "
+                            + $"and the peer's acknowledgement {(beside.Beside.Counts ? "is " + Canon.Render(beside.Beside.Peer.AcknowledgedWatermarks, Names.Identity) : "counts for nothing")}"));
+                    }
                 }
             }
         }
@@ -4451,17 +4356,27 @@ public static partial class Oracle
         }
 
         /// <summary>
-        /// R9 of the review: the latest delete of an entity in the log just before the run. K-2 ages a delete record
-        /// from when it was applied; the log row is stored when received, so its age is at least the record's, and
-        /// a purge before the row's age reaches the minimum is before the record's (the check can miss a record
-        /// that waited in the buffer, never accuse one). A row pruned from the log was older than the minimum age.
-        /// Ruling F-5 (round eighteen, part ten, seed 1876): the latest delete is the latest by the order of the writes, the
-        /// HLC and its tie by site and incarnation (X-3's "its latest delete record"), not the row stored last: two deletes
-        /// at one HLC are ordered by their sites, and the one that loses changes nothing a user saw, however late it arrived.
+        /// X-3: the coordinates of the entity's latest delete record, or of each where several share the highest HLC (decision 166), as the entity's own records
+        /// give them, whether or not the log still holds the change. Ruling F-5 (round eighteen, part ten, seed 1876): the latest is the latest by the order of
+        /// the writes, the HLC and its tie by site and incarnation, not the row stored last. R9 of the review: K-2 ages a record from when it was stored; the log
+        /// row is stored when received, so its age is at least the record's, and a purge before the row's age reaches the minimum is before the record's (the
+        /// check can miss a record that waited in the buffer, never accuse one). A row pruned from the log was older than the minimum age.
         /// </summary>
-        private static StoredChange? YoungestDelete((ReplicatedState State, ReplicationState Replication, ChangeLogState Log) held, EntityRef entity) =>
-            held.Log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityId == entity.Id)
-                .OrderBy(c => c.Envelope.Hlc).LastOrDefault();
+        private static HashSet<Coordinates> LatestDeletes(ReplicatedState state, EntityRef entity)
+        {
+            var registers = state.Registers;
+            List<(Hlc Hlc, Coordinates Origin)> records =
+                registers.Pages.TryGetValue(entity.Id, out var page) ? [.. page.Deletes.Select(d => (d.DeletedHlc, d.Origin))]
+                : registers.Documents.TryGetValue(entity.Id, out var document) ? [.. document.Deletes.Select(d => (d.DeletedHlc, d.Origin))]
+                : registers.Projects.TryGetValue(entity.Id, out var project) ? [.. project.Deletes.Select(d => (d.DeletedHlc, d.Origin))]
+                : [];
+            return [.. records.Where(r => r.Hlc == records.Max(other => other.Hlc)).Select(r => r.Origin)];
+        }
+
+        /// <summary>X-4: whether a page or document stood in a project that the same run purged.</summary>
+        private static bool InPurgedProject(ReplicatedState before, EntityRef entity, IReadOnlySet<EntityId> purgedProjects) =>
+            (before.Registers.Pages.TryGetValue(entity.Id, out var page) && purgedProjects.Contains(page.ProjectId.Value.Id))
+            || (before.Registers.Documents.TryGetValue(entity.Id, out var document) && purgedProjects.Contains(document.ProjectId.Value.Id));
 
         /// <summary>
         /// The minimum age has passed on both clocks of K-2. The running time is compared only where the row's

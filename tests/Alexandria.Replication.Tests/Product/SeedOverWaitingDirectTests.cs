@@ -160,7 +160,7 @@ public sealed class SeedOverWaitingDirectTests
 
         await seed.Site.CompleteRestore(new RewritingLink(toA, m => m is IncarnationsAnswer x ? x with { Reporter = OtherInstance } : m), Cancel);
         AssertSetup((await seed.Read(r => r.State(default)))!.HighWaterMark.GetValueOrDefault(pair.Stream) >= pair.Waiting.Coordinates.Sequence, "the second adoption to take the mark");
-        await seed.Site.PullChanges(DirectSite.SiteA, toA, pair.Stream, new Sequence(long.MaxValue), null, null, Cancel);
+        await seed.Site.PullChanges(DirectSite.SiteA, toA, pair.Stream, new Sequence(long.MaxValue), null, null, null, Cancel);
         await AssertKeptShort(seed, pair);
 
         Assert.Equal(RestorePhase.Replaying, (await seed.Site.CompleteRestore(Cancel)).Phase);

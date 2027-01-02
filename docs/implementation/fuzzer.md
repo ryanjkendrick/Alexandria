@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 321 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison. Since step 1 of part B of decision 122, and until its step 2b, they run with the allowances that are given by name (see "Decision 122, part B, steps 1 and 2a"); nothing else is excused; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 15 core fixed seeds of `FixedSeedRuns.Seeds` and the 328 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison. Nothing is excused, by name or otherwise, since step 2b of part B of decision 122; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 400 s alone, in four lanes (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 321 fixed histories first without any fault (they must find nothing), then each of the 217 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 328 fixed histories first without any fault (they must find nothing), then each of the 217 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run has a budget of 1,800 s (`-Budget`) and is killed at 2,100 s (`-Limit`), and a baseline that does not finish fails | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -164,7 +164,8 @@ What is left out, and why. None was added to make a run pass; each is listed her
 - The known disagreements in `KnownDisagreements.cs`, each cancelling only lines of the exact shape it
   was reduced to (round three: F47 only; rounds four and five: none; round six: the eleven of "Named
   excuses" below, the lead's worklist, each to come out when its fix lands; phase 1A: four, while P1A-1 was built;
-  decision 122: two, while its part A was built). None stands now ("Decision 122, part A, step 2").
+  decision 122: two, while its part A was built, and nine, with two partings, while its part B was). None stands now
+  ("Decision 122, part B, step 2b").
 - F104 and F105, left out of histories rather than excused, because each changes what the worlds hold
   afterwards: a publication of embeddings that would write no vector (another text, a source not
   current and live, a generation whose vectors in the space the site holds; decision 52 has both refuse
@@ -2553,15 +2554,89 @@ of the 36 long seeds has both in one pull.
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
 
+## Decision 122, part B, step 2b: nothing is allowed for any more
+
+The product follows part B, decisions 161 to 168 and decision 166 with them, and the harness says so without an allowance: the fixed set, the whole project and the seeds that had stopped run clean and are compared to their end. No difference was found.
+
+**The invariant, first.** The oracle's own check of a retention run asked that nothing was purged before its minimum age, that nothing was purged that was not due, and that no peer was not current. It did not ask for the acknowledgement: where both sides purge beside a delete that no peer has seen, no comparison says so. It asks now, of each purge beside a registered peer:
+
+- every latest delete record of the entity, the one with the highest HLC or each of several that share it (X-3, decision 166), by the entity's own records and not by the log;
+- of each, that no watermark is taken to pass what is no part of its stream as the site holds it: above what the site has written of the stream it writes under, or has received of any other (D-5);
+- of each, that the peer has acknowledged it: by its last acknowledgement where that counts (K-1: not without the row of the peer's site, and not where an instance gave it that is no longer the peer's current one), or by having written it under the incarnation that the site knows as its current one.
+
+A site without a peer, or that has deregistered it, is asked for the age alone (K-4), and the content that goes with a purged project for neither (X-4). The age is asked of each latest delete record too, and of a purged project. How far a site has written its own stream is counted from its rows without a gap, so a forged row above a gap does not count.
+A run raced with an exchange is not judged. The code is `RegisteredAgain.OfRetention` and `NotPassed`, and `Oracle.CheckRetention`; the finding reads "X-3 retention purged on a delete a registered peer had not acknowledged".
+
+It was written from the rules, the decisions and the model, run with the model on both sides (338 histories, clean) and committed before the product ran under it. The counter `X-3 retention purged beside a registered peer` has a floor of 10, for 15 with the model. Six planted cases find it: the peer shown to have acknowledged less, a newer instance of the peer known that has not reported, the row of the peer's site missing,
+and a purge claimed in each of the three histories of decision 166.
+
+**What came out.** All nine allowances of `KnownDisagreements` and both partings, which the next section names, and what served them alone: `Expectation.Ahead`, `ExcusesOf`, `PartingOf`, the excuse of a parting and the following of rule versions in `Oracle`, the excuse given by step and instance, what the reducer printed of them, and `ModelAheadAllowanceTests`.
+Each fixed history states one text for both sides and is compared to its end, the four that had parted among them. Nothing marked for this step was left.
+`KnownDisagreement` itself and the older named ones, which no run is given, stay as they were.
+
+**Seven histories are new**, each written from the rules and the model and committed before the product ran it.
+
+| History | Rule | What it holds |
+|---|---|---|
+| `x3-a-start-on-another-rule-version-alone` (12250, 12 steps) | X-3, decision 163 | the start alone holds a purge back (13), until the next pull (14, 15). Only a test of the allowance had held it |
+| `x3-a-start-on-another-rule-version-and-a-pull-that-an-older-instance-answers` (12251, 10) | X-3, decision 163 | such a pull completes and does not end that (7); the current instance's does (9) |
+| `k1-the-row-comes-beside-rule-versions-and-no-acknowledgement` (12252, 6) | K-1, decision 162 (5) | the row of the peer's site comes to a site that holds the peer's rule versions and no acknowledgement, left by a handshake: the pull that brings it counts (4) |
+| `k1-the-row-comes-beside-rule-versions-that-a-refused-request-left` (12253, 8) | K-1, P-9 | the same, left by a request refused for its rule version |
+| `k1-the-row-that-lifts-the-fence-comes-beside-rule-versions-and-no-acknowledgement` (12254, 9) | K-1, K-4 | the same, where the pull that brings the row lifts the fence of a refusal too |
+| `k2-an-enabling-that-the-check-refuses-keeps-nothing-of-the-report` (12255, 24) | I-10, K-2, decision 168 (3) | the peer holds one change more of a retired stream of the site, whose incarnation it does not know. The refused enabling raises the alert of pruned history and says nothing of what the site lacks |
+| `i10-an-enabling-that-goes-ahead-says-what-the-site-lacks-of-its-own` (12256, 21) | I-10, decision 154 (4) | the same where the peer has pruned nothing: the site opens and raises the alert `OwnChangesLacked` |
+
+In 12252 to 12254 the model shows the peer as current from the pull that brings the row, and the product does the same. K-1 has it so: "Where no acknowledgement is kept, such a pull goes on counting."
+In 12255 and 12256 the restore is loaded out of reach of its peer. With the peer in reach, the load's own call brings the report, and the model shows the alert at the site open isolated at once: so 12255 would tell a side that kept the report of the refused enabling.
+
+**The seeds that had stopped.** Each is compared to its end now.
+
+| Seeds | Where they stopped | Rule |
+|---|---|---|
+| 107,933 and 108,489 | steps 42 and 142 | K-1, decision 167 |
+| 108,949 | step 152 | X-3, decision 166 |
+| 107,861, 108,064 and 108,544 | steps 60, 148 and 99 | K-1 and K-4, decision 168 (2) |
+| 110,286, 110,320, 110,357, 110,376 and 110,450 | steps 83, 59, 106, 162 and 126 | K-4, I-7 and D-10, decision 157 |
+| 110,240 | step 105 | G-7, decision 78: no part of part B, and mended before this step (decision 158) |
+
+The 29 drawn seeds that set a build of another rule version and had been run while the allowance of decision 163 stood (110,006 to 110,182), 16 of which had met it, were run again: clean, and compared to the end.
+
+**Patches that no longer apply.** Of the 217 listed, 43, tried with `git apply --check` in a copy of the committed tree; all 217 applied before the product's step. They are left for step 3, as are the faults that decisions 161 to 168 want. That the other 174 still break what they name was not tried: 113 of them apply at other lines than they were made for.
+
+D-waiting, OF2b, OF3, OF8, I3, I4, I5, I8, I9, I13, I15, I23, I25, I27, I28, I48, I49, I50, I51, I57, I62, I76, I78, I79, I82, I85, K4, K9, K11, K12, K14, K16, K20, K22, K42, K44, K45, K47, K48, D104a, D106c, D106f and D106g.
+
+Until they are made again the faults script names each of them and fails.
+
+**Not held here.** Of what the product was changed for, no history shows a pull that is given a batch without the answer of its handshake, since the contract has no such step; nor that the peer's word is kept by what the site has received where that differs from what it needs, which wants a fence that rises later (decision 168 (2)); nor the two points of decision 165 that are named under "Of decisions 165 to 168" in the next section. Of decision 154 only the alert has a history here, not the three cases C-197 to C-199; and decision 157 (C-200) is held by the five drawn seeds above and by no fixed history.
+No survey over fresh seeds was run.
+
+**Runs of step 2b**, on SQLite alone, on a machine shared with another engineer's work:
+
+| Run | Result | Seconds | Limit (s) |
+|---|---|---|---|
+| The set of the faults script (338 histories) with the model on both sides, under the new invariant, before the product | 338 clean and compared to the end | 200 | not noted |
+| 12235 to 12253, `f147`, and the three histories of 100,091, 105,038 and decision 146 that had an allowance, each by its name and so with its facts | 23 clean and compared to the end | 77 | 590, its budget 290 |
+| 12254, then 12255 and 12256, the same way | 3 clean and compared to the end | 6 and 24 | 170 each, the budget 60 |
+| The whole fuzzing project, before 12255 and 12256 were written | 909 passed, none failed, none skipped | 1,742 | 7,200 |
+| The six seeds of the surveys that had stopped | 6 clean and compared to the end | 397 | 1,800, its budget 1,500 |
+| The five seeds of decision 157, and 110,240 | 6 clean and compared to the end | 591 | 1,500, its budget 1,200 |
+| The 29 seeds named above | 29 clean and compared to the end | 1,783 | 3,000, its budget 2,700 |
+| The whole fuzzing project, with all seven new histories | 913 passed, none failed, none skipped | 2,244 | 7,200 |
+| The extended seeds 22 and 198, which the suite does not run | 2 clean and compared to the end | 298 | 600, its budget 300 |
+
+No seeded fault was run.
+
 ## Decision 122, part B, steps 1 and 2a: the model ahead of the product
+
+*As it stood until step 2b.* The allowances named here are taken out, with their tests.
 
 Since step 2a the model follows decisions 165 to 168 too, and the product none of what they change in it. Decision 166 is an ordinary defect and no part of part B; its allowance comes out with the others.
 
 The model has the whole of part B: a site that does not hold its peer's `Site` row credits no answer, and judges the exchange that brings the row in the transaction that applies it (K-1, K-4, I-7). The product has none of it
-and follows in step 2b. Until then the search goes on with the allowances below. Every one of them, in the code and here, says "Taken out by: decision 122, part B, step 2b". One stands for every run, since any history in which a site changes its rule version can show it (decision 163). The others are given to a
-history by its name, each at one step and one instance (one of them in the answer of one step), in the suite, in the faults script and to the reducer, which prints them in the reduced test too (`FixedSeedRuns.ExcusesOf`, `PartingOf`); a drawn seed that shows what those cover is not excused: its comparison stops there and the run reports it.
+and follows in step 2b. Until then the search went on with the allowances below. Every one of them, in the code and here, said "Taken out by: decision 122, part B, step 2b". One stood for every run, since any history in which a site changes its rule version can show it (decision 163). The others were given to a
+history by its name, each at one step and one instance (one of them in the answer of one step), in the suite, in the faults script and to the reducer, which prints them in the reduced test too (`FixedSeedRuns.ExcusesOf`, `PartingOf`); a drawn seed that showed what those cover was not excused.
 
-**What is allowed for, by name.**
+**What was allowed for, by name.**
 
 | Name | What it allows | Where | Rule and case | Taken out by |
 |---|---|---|---|---|
@@ -2578,7 +2653,7 @@ history by its name, each at one step and one instance (one of them in the answe
 | `D122B-d146-fence-lifted-and-peer-registered-without-the-row` (`Parting`) | the nine lines that differ at step 9, exactly those, after which the two worlds are no longer compared | `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence` alone | C-159, by K-1 and K-4, and decision 146 (5): without the row no answer lifts the fence, and the peer is registered in the transaction that applies the row | decision 122, part B, step 2b |
 | `ModelAheadAllowanceTests` | nothing: they hold them to what they say | | | the class goes with them |
 
-**What the two sides do there.**
+**What the two sides did there**, the product before step 2b; the model does it still, and the product does the same now.
 
 - `s100091`, step 75, its last: A#2 is restored from a backup without B's row, and is answered by B#1, whose answer brings the row. That row shows B#1 to be older than B#2, so the model drops what it kept of B#1, the last success with its heads. The rule versions last heard stay (decision 162 (5)).
   The acknowledgement stays on both sides: B#2 gave it, which is B's current instance as A#2 then knows.
@@ -2600,10 +2675,10 @@ history by its name, each at one step and one instance (one of them in the answe
 - `c163-the-later-word-of-an-instance-learned-later-to-be-an-older-one` (12246, 20 steps), step 18: B#1, put back to before it pruned, says in a handshake that it serves everything it holds. The alert ends there in the model, and in the product with B#2's report (19). Without the put-back it stands on both sides at 18, which shows that it is that word that ends it.
 - `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence`, step 9, a handshake alone: the product lifts the fence and registers B there; the model does both at step 10, with the row.
 
-**Compared how far.** Every fixed history is compared to its end but four. `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence` is **not compared from step 9 on**: a registration at another step is another change, with another HLC, and the two worlds stay apart.
+**Compared how far, until step 2b.** Every fixed history was compared to its end but four. `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence` is **not compared from step 9 on**: a registration at another step is another change, with another HLC, and the two worlds stay apart.
 Its facts at steps 9 and 10 are still asked of each side, and the invariants of each world to the end. The three of decision 166 (12236, 12237 and 12247) part at step 9 too, which is their last, so that nothing of them goes uncompared but what the parting names; their facts are asked of each side there.
 
-**Histories of step 2a that need no allowance.** Four, whose facts hold both sides to the rules already:
+**Histories of step 2a that needed no allowance.** Four, whose facts hold both sides to the rules already:
 
 | History | Rule | What it holds |
 |---|---|---|
@@ -2616,47 +2691,24 @@ Two kinds of fact are new with the histories of this step: `Facts.PeersCurrent`,
 No counter was added and no floor moved: the 1,200 drawn seeds below met decision 167's situation twice, decision 166's once and that of decision 168 (2) three times, and the other shapes are held by facts.
 
 **The facts that part B changes.** Two. At step 94 of `f147` the enabling "refused Invalid" is now one without a refusal, restated from K-2 (decision 165 (1)) once the set was run and the history stopped there; fault I5-I7 is found by the step of the same answer, which is compared as before. The other is of `d146-a-peer-registered-in-the-exchange-that-lifts-the-fence`, and was restated from the rules and the model before `src` was opened. At step 9 that history stated "A#2 OpenDegraded, B Open; peers B Enabled": decision 146 (5) registered the peer in the handshake "now", and
-"in the transaction that applies the peer's `Site` row once decision 122 (2) is built". It states now that the fence stands and no peer is registered at step 9, and that the fence is lifted and B registered at step 10. The product's own text at step 9 stands beside it until step 2b.
+"in the transaction that applies the peer's `Site` row once decision 122 (2) is built". It states now that the fence stands and no peer is registered at step 9, and that the fence is lifted and B registered at step 10. The product's own text at step 9 stood beside it until step 2b.
 The two tests of `PlantTests` and the row of `RegisteredAgainTests` keep what they state.
 
-**Seeded fault K22-K4** (the exchange that lifts the fence does not register the peer) is found at step 9 of that history still: with the fault the lines that differ there are not the nine allowed for. Once the product registers the peer with the row, its step is 10, and its patch moves with the code.
+**Seeded fault K22-K4** (the exchange that lifts the fence does not register the peer) was found at step 9 of that history while the worlds parted there. The product registers the peer with the row now, at step 10, and the patch applies no longer.
 
-**A pull answered under another rule version** (decision 163). From a start on a build of another rule version, later or earlier, the last pull from each peer counts no more for retention, and the next that completes counts again. The product goes on counting it. What shows is one
-field, `PeerView.IsCurrent`, from the change of build to the next pull that completes and that the peer's current incarnation, as the site knows it, has answered. There the allowance ends, whatever the model shows: a peer that the model then does not show as current has another reason (a change that waits, heads not reached), and a product that shows it as current is found.
-A pull that an instance known to be an older one of the peer answers completes and ends nothing: X-3 counts a pull only if the peer's current incarnation answered it, so the last pull is still the one before the start, and the two sides differ until the current instance answers. At an instance that has gone back, is in
-maintenance or is open isolated nothing is allowed for: it treats no peer as current whatever it has pulled. The set of the faults script shows it in eight runs: core seed 66 (from step 17), the extended seed 198, `m64` (11), `m81` (117), `x3-a-start-on-another-rule-version-and-a-pull-too-long-ago` (8 and 9), `d140-a-request-below-its-callers-minimum` (3), `d149-a-pull-refused-for-the-rule-version-and-then-gone-back` (11) and
+**A pull answered under another rule version** (decision 163). From a start on a build of another rule version, later or earlier, the last pull from each peer counts no more for retention, and the next that completes counts again. The product went on counting it until step 2b. What showed was one
+field, `PeerView.IsCurrent`, from the change of build to the next pull that completes and that the peer's current incarnation, as the site knows it, has answered.
+A pull that an instance known to be an older one of the peer answers completes and ends nothing: X-3 counts a pull only if the peer's current incarnation answered it, so the last pull is still the one before the start. An instance that has gone back, is in
+maintenance or is open isolated treats no peer as current whatever it has pulled. The set of the faults script showed the difference in eight runs: core seed 66 (from step 17), the extended seed 198, `m64` (11), `m81` (117), `x3-a-start-on-another-rule-version-and-a-pull-too-long-ago` (8 and 9), `d140-a-request-below-its-callers-minimum` (3), `d149-a-pull-refused-for-the-rule-version-and-then-gone-back` (11) and
 `d149-gone-back-before-it-refuses-an-answer-for-the-rule-version` (11); and so does the row of `RegisteredAgainTests` of a request refused for the rule version (7). A refusal for the rule version is not what it takes: only the change of build. Of 2,000 drawn histories (110,001 to 112,000) 326 set a build of another rule version, about one in six.
-A backup carries what the harness follows, for a state that is put back. All of them are compared to their end.
 
-**What that allowance can hide until step 2b.** It covers the field wherever the two differ by it in that time, and does not ask why the model shows the peer as not current. A product that, after such a start and before such a pull, shows its peer as current against *another* condition of X-3 (the last pull out of the freshness window, a change
-that waits, heads not reached, a rule version reported that is not the site's own, a pull that an older instance answered) gives the same one line, and is not found there. It was left so, since the allowance goes with step 2b. Two things stand beside it. The two histories `x3-a-start-on-another-rule-version-and-...` state at the steps in question that no peer is current, of each side by
-itself, which no allowance touches: there the harness does tell such a product from the one that is merely behind (`What_the_allowance_of_a_start_hides_the_fact_of_a_fixed_history_shows` plants it: the run is clean and the fact is not met). And a purge is never excused: a product that purges for such a reason stops the comparison, but the first difference reads exactly like the
-one that decision 163 explains, so that the state of the model at that step has to be read before it is filed there. In a drawn history with neither, nothing tells the two apart. Seeds run while the allowance stands are to be run again once it is out.
-
-**Retention is not in that allowance.** The product can purge where the model does not: after such a start, where the peer's rule version as last reported is the site's own again, and something is due. That is the history decision 163 was written for, with the product behind; it is a difference in the job's outcome, it is not
-excused, and it stops the comparison. No fixed history shows it, so there is none to allow by name. `ModelAheadAllowanceTests` holds it: A starts on rule version 2 and on 1 again, and its retention run purges the deleted page in the product (1 purged) and nothing in the model (0). With a pull between, both purge it.
-In none of the 2,000 drawn histories does a step run retention at a site between the change of its rule version and the next pull, settling or convergence point.
-
-**No wider than they say** (`ModelAheadAllowanceTests`). Without its allowances each of the two seeds' histories shows the members named above at A#2 at its last step, and nothing else. With them these are found, wrong on either side: whether the peer is current, its state, an acknowledgement one too high, a
-cursor. A report that the model has and the product has not, one with other heads, rule versions that one side dropped, and a mark lower in the model are not covered. What is given by name is given at its step and its instance alone: a model that shows no acknowledgement at A#2 is found in both histories, and an allowance moved one step or one instance aside covers nothing. A peer current in the product alone is found before any change of build, and after the pull that follows one.
-It is found after a change of build as it is without one where a change of the peer waits for skew (at the pull that brought it), where the instance has gone back (at the pull that showed it; that is what X12-X3 plants), and where it is open isolated or in maintenance. The parting is found where it is not given, where the product registers no peer, where the model lifts the fence too, and where one more member differs.
-
-The allowances of step 2a are held in the same way: each of their histories shows the members named and nothing else without them, and an allowance moved one step or one instance aside, or one of the other direction, covers nothing. Of an enabling another refusal, one that names a number, another step and another incarnation are found. The parting of decision 166 is found where it is not given, a step
-aside, and where a cursor differs beside it; without the second copy both sides purge, and nothing is excused.
-
-**What the allowances of step 2a can hide**, each in its own histories alone, until step 2b:
-
-- the alert of pruned history that the model alone raises (three names): a product that raises none there for another reason than the missing rule, such as one that judges the need wrongly. The one line is the same. The steps before them, where both sides raise it, and the exchange after a registration again narrow that down.
-- the alert that the product alone raises: a product that would go on raising it after the peer's current instance has reported. The next step of that history asks for no alert on either side.
-- the refusal of an enabling: a product that refuses as invalid for another cause than that the instance is not open isolated. Nothing in the answer tells the causes apart.
-- the parting of decision 166: a product that asks for no acknowledgement at all, or takes any delete record of the set, purges there by the same lines. That it waits for the acknowledgement and the age of a single record is held by other histories.
-
-**In the faults script these allowances hide more than in the ordinary suite.** The script runs the fixed set with the allowances and without the facts, which are watched only for a history given by its name (`history:` in `ALEXANDRIA_FUZZ_SEEDS`). A seeded fault whose only sign is a line that an allowance covers, at its step and its instance, is told by the fact in `dotnet test` and passes the script as clean.
+**What the allowances could hide** went with them. While they stood, a product that showed the same line for another reason than the missing rule was not told from one that was merely behind, and in the faults script, which asks no facts, a seeded fault whose only sign was such a line passed as clean.
+The runs of step 2b were made without them.
 
 **A start that reaches its peer.** The simulator counted an instance as not running until its start had returned, so a call it made in its start reached nobody. It reaches the peer now, and of the fixed histories one fact changed: `m85`, step 96, where the start attempts again an adoption that was refused. I-6 says that "a start of the
 service attempts an adoption as a completion does", and that a restore takes its mark from the answer: the mark names 2 streams, A's and the one of B's earlier instance, where the history had stated none. Both sides show it. No floor moved, and T4-T5 is found there as before.
 
-**The contract's new members.** `PlantedWorld` passes `AdministratorOf` on to the world beneath, so a world whose second site is initialised by itself (`WorldSpec.SecondSiteInitialised`) can be planted in. The generator draws no such world; the histories of part B come in step 2b.
+**The contract's new members.** `PlantedWorld` passes `AdministratorOf` on to the world beneath, so a world whose second site is initialised by itself (`WorldSpec.SecondSiteInitialised`) can be planted in. The generator draws no such world.
 
 **The simulator replays no refused enabling.** An enabling at a restore that has adopted and waits is refused as invalid and names the step it stands at (K-2). The simulated world followed that answer with a pull and a completion, as it does after a restore that has just adopted, and gave the completion's report for the enabling's. Both sides went through it alike, so no comparison said anything. A report with a refusal is now left as it is.
 
@@ -2674,9 +2726,6 @@ The shape of seed 2718 in `PlantTests`, which is not in the fixed set, had the s
 
 **The drawn seeds are another matter.** The generator puts an enabling after every isolated restore of its restore shape, whether or not the restore stops before its replay (half of them do), and draws enablings at any instance besides. So the surveys made before the mend carried many a history on past a refusal that the product and the model had both given, and their seeds can run otherwise now: none has been drawn again on the mended simulator but those that are in the fixed set. The generator was left as it is, since a change there makes another history of every seed.
 
-**What step 2a leaves.** No survey over fresh seeds was run in it, and no fault was seeded for decisions 165 to 168: their faults come with the product's code. Step 2b takes out every allowance above with its class, gives `Expected` one text for both sides, compares the four parted histories to their end, and runs again the drawn seeds that stopped or showed an excuse. The oracle's own check of a
-retention run (not before the minimum age, nothing that was not due, no peer that is not current) does not ask for the acknowledgement: where both sides purge beside a record that no peer can have seen, only the facts of 12236, 12237 and 12247 say so in this harness, as the tests of decision 166 do in the specification.
-
 **Of decisions 165 to 168 no history here holds**, each for the reason given:
 
 - 165 (1), two enablings side by side. The specification tests race them, and in each race one enables the site and the other is refused as invalid. The generator draws no such race: what it races is a write or a pull against an expunge. A `RaceStep` can carry two enablings, and no fixed history has one, since those tests hold what such a race can show.
@@ -2684,8 +2733,7 @@ retention run (not before the minimum age, nothing that was not due, no peer tha
 - 165 (2), the row of the peer's site arriving between a registration again and the next report. The contract can drive it: the row waits for clock skew, and `AcceptSkew` lets it pass in no exchange. The harness has that step and not the world for it: the row has to lie ahead of the other site from its initialisation on, and every world here begins with both clocks together (`WorldRun.SpecFor`); a clock moved later does
   not help, since the site's own HLC stands where the row does. It was left so, since the specification tests hold it in the skewed world of C-160, with the instance that reported last as the current one and as an older one;
 - 166, a stream that grows to the coordinates of a forgery, which the contract never lets it;
-- 168 (2), a message that does not say from where its sender serves a stream: no build sends one;
-- 168 (3), that a refused enabling keeps nothing of the peer's report: nothing shows it before the product has the alert of decision 154 (4).
+- 168 (2), a message that does not say from where its sender serves a stream: no build sends one.
 
 These could be driven and are left to the specification tests: a seed load stopped at pruned history and then enabled (165 (1)), an attempt to adopt with the clock out (165 (3)), the age of a second copy at a site that has deregistered its peer (166), a fence learned only after the newer instance has reported (168 (2)), a kept word at a completion that asks nobody (168 (1)) and
 the backup of a stopped restore (168 (5)).
@@ -2755,33 +2803,9 @@ All 217 listed patches still apply.
 
 Of the seeded faults only K22-K4 was run.
 
-**What a survey of fresh seeds shows while the model is ahead.** Most histories are compared to their end. A run line that says "excused n by D122B-pull-under-another-rule-version-counted" is expected: one drawn history in six sets a build of another rule version, and 16 of the 29 such seeds that were run showed the difference. Such a line comes from a step before the site's next completed pull that the current incarnation of its peer answered. Where an older instance of the peer answers in between, the line goes on past that pull, and it can do so for as long as only that instance answers. It never comes from an instance that has gone back, is in maintenance or is open isolated. A clean seed with such a line may hide what is said above under "What that allowance can hide". A survey made before the allowance was narrowed does not say that: there a clean seed with such a line may hide a difference, and only a run at this head settles it. A first difference of one of the
-kinds below is the model being ahead, where the history has the situation named; the comparison stops there. Of 1,200 drawn seeds run with the model ahead (107,801 to 108,400 and 108,401 to 109,000), three showed one of them after step 1: two that of decision 167 and one that of decision 166. After step 2a, with the model at decision 168, the same three did and three more, all that of decision 168 (2). See below. The step at which the worlds part has to be read all the same, since a fault can look like any of them.
+**What a survey of fresh seeds shows.** While the model was ahead this place listed the first differences that said no more than that. They are findings now, each of them, in a drawn history as in a fixed one. Of 1,200 drawn seeds run with the model ahead (107,801 to 108,400 and 108,401 to 109,000), six stopped by one: three after step 1, and after step 2a, with the model at decision 168, the same three and three more.
 
-| First difference | The situation | Rule |
-|---|---|---|
-| `outcome` of a retention run, the product purging more | a start on another rule version, no pull since that counts, and no other condition of X-3 that fails in the model | X-3, decision 163 |
-| the same | the site holds two delete records of the entity with the highest HLC, or one that lies above what the site has of its stream (`#forged` among the `Deletes` of the model's line) | X-3, decision 166 |
-| `Replication.Peers`: last success, heads or acknowledgement in the product alone; or the peer current in the product alone with its acknowledgement | a site answered by, or asked by, an older instance of its peer before it held the peer's `Site` row | K-1, decision 162 (5) |
-| `Replication.HighWaterMark`, lower in the product | a restore without that row | C-161 |
-| `Replication.ReadOnly` `DeregisteredByPeer` or the alert of a refusal as not registered, standing in the model alone; the peer registered a step later | an answer at a site without that row | C-159, C-160, decision 146 (5) |
-| an alert `OwnChangesLacked` in the model alone; a stop as gone back in the model alone | the peer reports a stream of this site whose incarnation it does not know | decision 154 |
-| a mark of any stream lower in the model | the peer's current incarnation no longer reports the stream | decision 154, C-199 |
-| a restore open in the model and replaying in the product, or lost history reported in the model alone | a restore whose rows hold the peer deregistered, or a purge that waits for a dependency | decision 157, C-200 |
-| a restore stopped at pruned history in the product alone, or open degraded in the model alone | an older instance's answer at a restore without the row | decision 148 (1) |
-| a refusal for the rule version, or as deregistered, recorded in one alone | the site has deregistered the peer since; or two enablings | decisions 161 and 162 (2) |
-| an alert `PrunedHistory` in the model alone | a site that holds no `Site` row of the peer that answered and has not registered it | C-162, decision 122 (2) |
-| the same | a site that holds that row and has never registered the peer (seeds 107,933 and 108,489) | K-1, decision 167, the last clause of C-162 |
-| the same, from a registration again to the next exchange | a site without the row, whose peer's last word named what it had pruned of its own stream | K-4, decision 165 (2), C-163 |
-| the same, after the report of the peer's current instance or a registration again | a site that holds the word of an instance it knows by now as an older one | K-1, decision 168 (2), C-163 |
-| an alert `PrunedHistory` in the product alone, at an open site or in maintenance, until the peer's current instance reports | an older instance of the peer has said since that it serves its own stream from lower | K-1, decision 168 (2), C-163 |
-| `outcome.Refusal` of an enabling, `Invalid` in the product alone beside the step `PrunedHistory` | a restore or a seed load stopped at pruned history, not open isolated | K-2, decision 165 (1) |
-| `outcome differs at action` of a convergence point: a pull, a seed of one site and its settling, in the model alone, followed by the alert `PrunedHistory` at the instance that the seed replaced | any of the rows above that raise that alert in the model alone: the convergence point seeds a site whose live instance shows it (`SeedWherePruned`), as the alert asks, so that the two worlds are driven apart from there | the row's own rule |
-
-Anything else is a finding: a difference of `IsCurrent` the other way round, or at an instance with no change of rule version since its last completed pull and no acknowledgement gone, or at one that has gone back, is in maintenance or is open isolated; a purge of the model alone, or of the product with none of the two situations above; a difference of entities, cursors, the log or what is derived with none of these before it; and every finding of an invariant, of the ledger or of the comparison of sites, in either world. One exception, to be read and not excused: the product
-may leave its own sites apart at a convergence point where one of the rows above is what part B mends.
-
-**The six seeds of those 1,200 that stopped**, each traced to its clause; the last three since step 2a alone:
+**The six seeds of those 1,200 that stopped**, each traced to its clause; the last three since step 2a alone. What they do now is said under step 2b:
 
 | Seed | Where it stopped | What it is |
 |---|---|---|
@@ -2793,17 +2817,15 @@ may leave its own sites apart at a convergence point where one of the rows above
 | 108,544 | step 99, a convergence point, `outcome differs at action` | the same, inside the convergence point. B has gone back and is replaced by a seed from A, whose report shows no gap. A lacks 4 to 22 of B's first stream, which its writer pruned below 10. The model shows the alert still, so that the harness seeds A as well; the product shows none, and it does not. All the other differences follow from that seed |
 
 The last three were followed past that step, in a scratch copy. With that one alert allowed for at every step from there on, and their convergence points left out, 107,861 and 108,064 are compared to their end and show nothing else. 108,544 agrees at step 99 and on to its next convergence point (149) once the alert is hidden at A in the model; with it hidden the worlds
-then part there, since by then both raise it. The product keeps an older instance's word only where that instance was known as an older one when it spoke, and takes nothing from a report that another replaces: that is what decision 168 (2) has it change. `c163-registered-again-beside-an-older-word-that-the-report-showed-too` and `c163-a-peer-seeded-from-the-site-that-holds-an-older-word` hold the two shapes.
+then part there, since by then both raise it. The product kept an older instance's word only where that instance was known as an older one when it spoke, and took nothing from a report that another replaces: that is what decision 168 (2) had it change. `c163-registered-again-beside-an-older-word-that-the-report-showed-too` and `c163-a-peer-seeded-from-the-site-that-holds-an-older-word` hold the two shapes.
 
 The first two were filed under C-162 without that clause, as a site that lacks the row. In both the site holds it, which the trace of the step shows in its `incarnations`. Run again at the head of step 2a, the first three stop at the same steps by the same lines.
 
 **Not held by any history here:** a site that asks while its peer has it deregistered, and is fenced, and whose next pull is answered and brings nothing. Whether that exchange lifts the fence is open (decision 106), and no fact of these histories expects it to stand or to lift.
 
-Fixed histories by name hold all six until step 2b, and nothing is allowed for in a drawn seed: one that meets it stops there, as these did.
-
 **Two deletes with one HLC (seed 108,949), ruled by decision 166.** The harness delivered a forgery at other coordinates of a page's delete (`ForgeStep` "Other") to the instance that wrote it. The instance then holds two delete records of the page with the same HLC: the one of its stream, which the peer has applied, and the forged one,
 at a sequence that no peer can ever acknowledge. X-3 asked whether every peer's applied watermark "has passed its latest delete record", and no rule said which of two equal ones that is: the product took the first it holds, and purges the page, and the model took the last. X-3 now says that "each of them is its latest", and that "no applied watermark passes a delete record whose
-coordinates are no part of their stream as this site holds it". So nothing may be purged there while the site has a registered peer; the purge comes from the other site. The model follows it, and the product is behind: an ordinary defect, as old as retention, that the seed would have met before part B too. What else differs at that step (the audit event of the purge, the site's HLC and the pairing of
+coordinates are no part of their stream as this site holds it". So nothing may be purged there while the site has a registered peer; the purge comes from the other site. The model followed it first, and the product since step 2b: an ordinary defect, as old as retention, that the seed would have met before part B too. What else differs at that step (the audit event of the purge, the site's HLC and the pairing of
 what is then written) follows from it. Nine steps show it alone (12236), and nine more at the site that received the delete (12237), where the product purges too. Ruling F-7 already leaves such a record out of the comparison of sites, because no stream holds its coordinates.
 
 ## Decision 158: what an entry of the queue asks for
@@ -2943,7 +2965,7 @@ The last two and `k1-a-prune-beside-the-export-of-a-seed` were written once the 
 The hosted survey found 586 clean. In seven seeds the sides differ: five meet a rule that is ruled and not yet built, one is a fault of the product, and one is the model's. In the other seven both sides are alike and right, and the
 harness misjudged them in four ways. Those are corrected, each with a history in the fixed set that gave the finding on both sides before. Nothing is allowed for in the seven that differ: they show until the sides are mended.
 
-*Since then* the model is mended for group C (seed 110,502). The hosted survey at the head that holds the mend shows six seeds: 594 are clean and compared to the end, and 110,240 and the five of group A differ at the steps below.
+*Since then* the model is mended for group C (seed 110,502). The hosted survey at the head that holds the mend shows six seeds: 594 are clean and compared to the end, and 110,240 and the five of group A differ at the steps below. Since step 2b of part B of decision 122 those six are clean too and compared to the end.
 
 | Seed | Step | Group | Whose fault | The rule | What is to be done |
 |---|---|---|---|---|---|

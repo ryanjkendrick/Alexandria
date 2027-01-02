@@ -385,7 +385,7 @@ public sealed partial class LongWorkTests
         log.Recording = true;
         foreach (var span in handshake.Streams)
         {
-            released.AddRange((await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, null, null, Cancel)).FromBuffer);
+            released.AddRange((await b.Site.PullChanges(DirectSite.SiteA, link, span.Stream, span.Through, null, null, null, Cancel)).FromBuffer);
         }
 
         log.Recording = false;

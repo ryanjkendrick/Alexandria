@@ -14,8 +14,8 @@ public sealed class LastAnswerDirectTests
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     // The attempt at adoption that a start makes (T-5): at a loaded instance whose adoption is refused as uncorroborated, at
-    // its load and at its start. The simulation counts an instance as running only once its start has returned, so there its
-    // call reaches nobody.
+    // its load and at its start. C-182 to C-187 make no such attempt at a start; here the link that the start asks over is the
+    // test's own.
     // Catches: an answer, or a refusal as deregistered, dropped because the start adopts nothing, so that a backup of the
     // instance opens under an alert that has ended, or without a fence that it has met.
     [Theory]

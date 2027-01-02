@@ -154,7 +154,7 @@ public sealed partial class ExchangeTests
         async Task<IReadOnlyList<ReceivedChange>> ByABatch()
         {
             pair.B.Clock.Advance(Ninety);
-            var batch = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, Cancel);
+            var batch = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, null, Cancel);
             Assert.Equal(label.Id, Assert.Single(batch.Delivered).Id);
             return batch.FromBuffer;
         }
@@ -173,11 +173,11 @@ public sealed partial class ExchangeTests
         Assert.Equal(first.Hlc.PhysicalMilliseconds, second.Hlc.PhysicalMilliseconds);
         var span = Assert.Single((await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel)).Streams, s => s.Stream.Site == SiteA);
 
-        var batch1 = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, Cancel);
+        var batch1 = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, null, Cancel);
         Assert.Equal((first.Id, BufferReason.ClockSkew), (Assert.Single(batch1.Delivered).Id, batch1.Delivered[0].Buffered));
 
         pair.B.Clock.Advance(TimeSpan.FromSeconds(1));
-        var batch2 = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, Cancel);
+        var batch2 = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, null, Cancel);
 
         var released = Assert.Single(batch2.FromBuffer);
         Assert.Equal((first.Id, ChangeDisposition.Applied), (released.Id, released.Disposition));

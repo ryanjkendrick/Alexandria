@@ -237,6 +237,9 @@ public sealed class ApplyContext : IRuleContext
     /// <inheritdoc/>
     public HashSet<SiteId> SiteRowsArrived { get; } = [];
 
+    /// <summary>The sites among those whose row this transaction applied for which what was kept of their incarnations is merged (I-5).</summary>
+    public HashSet<SiteId> SiteRowsMerged { get; } = [];
+
     public async Task Forget(EntityId generation, EntityRef source)
     {
         await Data.ForgetGeneration(generation, _cancellationToken);

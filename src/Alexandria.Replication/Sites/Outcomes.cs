@@ -362,6 +362,14 @@ public enum SiteAlertKind
     /// peer and, as its position, the stream and the lowest sequence told. It stands for good.
     /// </summary>
     StreamParted,
+
+    /// <summary>
+    /// I-10 (decision 154): the peer's current incarnation has received more of a retired stream of this site than this
+    /// instance holds, and does not know the stream's incarnation, so no exchange with it can bring the rest. One per
+    /// stream, naming the peer and, as its position, the stream and the first sequence lacked. It stands while that is the
+    /// peer's last report; the peer is to be seeded from this site.
+    /// </summary>
+    OwnChangesLacked,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -379,7 +387,10 @@ public sealed record SiteAlert(SiteAlertKind Kind)
     /// <summary>The figure of the alert's own condition, for each condition of T-8.</summary>
     public TimeSpan? Figure { get; init; }
 
-    /// <summary>For <see cref="SiteAlertKind.StreamParted"/>: the stream, and the lowest sequence told of it.</summary>
+    /// <summary>
+    /// For <see cref="SiteAlertKind.StreamParted"/>: the stream, and the lowest sequence told of it. For
+    /// <see cref="SiteAlertKind.OwnChangesLacked"/>: the stream, and the first sequence this site lacks of it.
+    /// </summary>
     public Coordinates? Position { get; init; }
 }
 
