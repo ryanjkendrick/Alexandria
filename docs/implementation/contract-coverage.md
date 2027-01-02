@@ -1774,9 +1774,9 @@ current w = TwoSites; settle; ConfigurePeer(B, A, Deregister); CreateProject(B);
 older   the history of C-142: the alert rests on the word of an older instance of B
         A deregisters B -> none; A registers B -> active at once; the row holds no report
 ```
-What the case says of a site that holds no row of B's site has the subject `P1A-1/registered-again-without-the-row` until both
-sides have it (decision 165 (2)), and is below with decision 165. Its last four sentences have the subject
-`P1A-1/learned-later-to-be-older` (decision 168 (2)), below with decision 168.
+What the case says of a site that holds no row of B's site has the subject `P1A-1/registered-again-without-the-row` until the
+product has it (decision 165 (2)), and is below with decision 165. Its last four sentences have the subject
+`P1A-1/learned-later-to-be-older` (decision 168 (2)) until the product has them, and are below with decision 168. The model has both.
 
 ### C-164 An older instance's word after a registration again (I-10, K-4)
 ```
@@ -2096,13 +2096,19 @@ order   A's clock is out. The call of a load; of a completion, or a start, after
         refused; of a completion, or an enabling {stop}, that has to adopt afresh, A#3 having adopted since
         x neither: refused for the clock; gone back: GoneBack; B has pruned what A lacks: PrunedHistory, no refusal; both:
         GoneBack, and no alert of pruned history
-counter A applies a copy of its own delete with MaximalCounter, and no time passes: the same four, at a load and at a
-        completion after a load that the exhausted counter refused
+counter A applies a copy of its own delete with MaximalCounter, and no time passes: the same four, at a load, and at a
+        completion or a start after a load that the exhausted counter refused
+seed    B holds lost; s = ExportSeed(B); A and B are put back to before it; A writes since; settle; or s alone. A's clock is out.
+        Seed(s), answered; answered by nobody, and then a completion, or a start, that B answers
+        x neither, or B has pruned what the seed lacks: refused for the clock, no alert; gone back, or both: GoneBack
+stop    A's clock is out, and the load reaches nobody: refused for the clock. A completion, or a start, that B answers:
+        PrunedHistory. B put back to before its pruning registers A; A's clock put right; a completion, or a start:
+        PrunedHistory, no incarnation, NotAdopted. Another restore of the same backup adopts
 ```
 After the start, B is cut off and a completion reports where the start has left the instance: a start gives no report.
 
 ### Decision 168, which has no case but the last four sentences of C-163
-The subjects `P1A-1/learned-later-to-be-older`, which is pending, and `P1A-1/learned-later-to-be-older-held`,
+The subjects `P1A-1/learned-later-to-be-older` and `P1A-1/peer-never-registered`, which are pending, and `P1A-1/learned-later-to-be-older-held`,
 `P1A-1/kept-word-stops-no-restore-held`, `P1A-1/enabling-refused-for-pruned-history-held` and
 `P1A-1/backup-of-a-stopped-restore-held`.
 ```
@@ -2118,9 +2124,25 @@ last    A#2 = Restore(bk){stop}, answered by B#2; B put back to before its pruni
 again   fence; A#2 = Restore(bk){stop}, answered by B alone; nobody in reach: OpenDegraded, active; deregisters B: none;
         registers B: active, no report held; hs A#2<-B#2: active
 never   fence; hs A<-B#2; A PutBack(bk): active; hs A<-B#2: active; registered (again, or for the first time): active
-held    fence: active; B put back to before its pruning registers A; either asks: none; hs A<-B#2: none
+low     B#2, B#1 and the still older B#0; B#1 has pruned, A#1 has its word as the current one's, and is backed up. B#0 alone answers
+        Restore(bk){stop} beside A#1, and tells of B#2 and of a low fence; nobody in reach: OpenDegraded, none; A#2 deregisters
+        and registers B: none. hs A#1<-B#1, which tells its fence; hs A#1<-B#2; hs A#2<-B#2: active
+two     B#2 has pruned the first stream of B and, later, its own; hs A<-B#2: active; B#3, from before either; hs A<-B#3: active;
+        B#2 put back to between the two registers A; hs A<-B#2: none, though it serves the first stream from above what A has
+nobody  w = TwoSites { RegisterPeers = false }: A registers nobody, and asks alone.
+        pull A<-B; B#2 beside B; pull A<-B#2; B deregisters A, writes, prune B, registers A: none; hs A<-B x2: active; hs A<-B#2:
+        active
+        B has pruned, hs A<-B: active; B put back to before that registers A: active; hs A<-B: none
+        setup; fence; A PutBack(bk): active; hs A<-B: active, and A knows B#2; B put back to before its pruning registers A; hs
+        A<-B: none
+        setup; fence; hs A<-B#2; A PutBack(bk) registers B, or Restore(bk){Rejoin, stop}, answered by B#2, does: active; hs A<-B#2:
+        active
+held    B#2 beside B, both known to A; B, cut off, prunes what it wrote and registers A; hs B<-A: none; bk; hs A<-B: active; hs A<-B#2,
+        B#2<-A; Restore(bk){stop} beside A; hs A#2<-B#2: active
+        fence: active; B put back to before its pruning registers A; either asks: none; hs A<-B#2: none
         B has pruned a stream that it does not write under, and the rest as in again: active; registered again: none; hs
         A#2<-B#2: none, registered again or not
+        the same, and A#2 and the older one meet first, either asks: active; hs A#2<-B#2: none
 stops   B#2 is current and A knows it; B#2 prunes what A lacks; bk; Restore(bk){Rejoin} answered by nobody, or by B: Replaying, or
         OpenDegraded where acknowledged, active; CompleteRestore x2 Replaying. hs A#2<-B#2: PrunedHistory, or OpenDegraded still
         B has pruned; bk; B put back to before that answers Restore(bk){stop}: active; CompleteRestore x2 Replaying, the mark
@@ -2131,7 +2153,8 @@ enable  A#2 isolated, B has pruned what it lacks: EnableReplication x2 -> (Prune
         OpenIsolated, A#2 writes under the same incarnation
         C-197's setup, B#3 = Restore(bk) isolated, A has pruned what B#3 lacks: EnableReplication(B#3) x2 -> PrunedHistory, no
         OwnChangesLacked
-backup  a restore stopped at its load, or at an exchange; Restore(TakeBackup(it)), B out of reach: Replaying, OpenDegraded
+backup  a restore stopped at its load, or at an exchange, or a site open isolated whose enabling was refused at pruned history;
+        Restore(TakeBackup(it)), B out of reach: Replaying, OpenDegraded
         where acknowledged, or OpenIsolated; PrunedHistory active only after the exchange, whose report is kept
 ```
 
@@ -2184,13 +2207,10 @@ act     CompleteRestore(B#2), answered by A#2: adopted, Replaying; pull B#2<-A#2
   acknowledges, nothing, is read from the view of the peer. That what is kept goes once another instance has brought what was
   pruned is not shown either: the exchange that brings it is a report that replaces it.
 - **Of decision 165 (3)**, that nothing is compared where nobody answers: what is shown is that the clock or the counter alone
-  then decides. The counter is exhausted at a load and a completion only: the two that have to adopt afresh, and the start,
-  have the clock out.
-- **Of decision 168 (2)**, a registration again while the older instance's report is still the kept one and the fence is low: the
-  site would have to learn of the newer instance from an answer to a call, have its peer out of reach, and have nobody tell it the
-  older one's fence. Only the newer one can tell it so, and after its answer the peer is in reach (I-6), so the site does not open
-  to register anybody. Shown instead: the registration again after the newer one's report, under a low fence. Nor does the contract
-  send a message that does not say from where a stream is served, or show where the word is kept.
+  then decides. And the two attempts that have to adopt afresh, of a completion and of an enabling, with the counter in place of
+  the clock: they have the clock out alone. So has a seed, whose counter is not tried.
+- **Of decision 168 (2)**, a message that does not say from where a stream is served, which no build of the contract sends, and
+  where the word is kept, which no view shows.
 - **Of decision 168 (3)**, that nothing of the report is kept is seen only by the alert for what a site lacks of a retired stream of
   its own. The test holds the product once it has that alert (decision 154 (4)).
 - **Of decision 168 (5)**, the two fields themselves: that they are empty is read from the step and the alert.
