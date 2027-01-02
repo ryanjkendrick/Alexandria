@@ -16,6 +16,46 @@ public sealed class GoneBackModelTests
 {
     private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
 
+    // ---- The report of an instance that has gone back (decision 168) -------------------------------------------------------------------------------------
+
+    // I-10: the report "names no incarnation where the instance had adopted none, and otherwise the one that the instance wrote under when it stopped, also at a site that was never restored". B#1 was never
+    // restored. It is put back to before a project that A#1 holds, and A#1 shows it that it has gone back; or A#2, which holds no more of B#1's stream than B#1 does, tells it before that that B#2, restored
+    // beside it, has retired it, and it names its own incarnation all the same.
+    [RuleTheory("I-10", "K-2")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task I10_an_instance_that_has_gone_back_names_the_incarnation_it_wrote_under_also_where_it_was_retired_first(bool retiredFirst)
+    {
+        await using var w = await ModelWorld(WorldSpec.TwoSites);
+        await w.Settle();
+        var own = (await w.Replication(w.B)).CurrentIncarnation;
+        var (ofA, ofB) = (await w.TakeBackup(w.A), await w.TakeBackup(w.B));
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "lost", "Lost at B"));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await w.PutBack(ofB);
+        if (retiredFirst)
+        {
+            await w.Cut(w.A, w.B);
+            var a2 = (await w.Restore(new RestoreBackup(ofA) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+            var b2 = (await w.Restore(new RestoreBackup(ofB) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+            await w.Heal(a2, b2);
+            (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
+            await w.Heal(a2, w.B);
+            (await w.Handshake(w.B, a2)).AssertExchange(ExchangeResult.Completed);
+            var told = await w.Replication(w.B);
+            AssertSetup(told.Mode == SiteMode.Open && told.ReadOnly == ReadOnlyReason.IncarnationRetired, $"B#1 to have learned that it is retired ({told.Mode}, {told.ReadOnly})");
+            await w.Heal(w.A, w.B);
+        }
+
+        (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.GoneBack);
+
+        Assert.Equal(SiteMode.GoneBack, (await w.Replication(w.B)).Mode);
+        foreach (var report in new[] { await w.Act(new CompleteRestore(w.B)), await w.Act(new EnableReplication(w.B)) })
+        {
+            Assert.Equal((RestoreStep.GoneBack, own, RefusalKind.ReadOnly), (report.Step, report.Incarnation, report.Refusal?.Kind));
+        }
+    }
+
     // ---- I-3 (decision 92) --------------------------------------------------------------------------------------------------------------------------------
 
     // I-3: the fence is "the maximum of the reported fence and its own received sequence for that incarnation, which counts what the transaction in hand has admitted

@@ -1332,8 +1332,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         // Decision 77 (finding 147; seed 1198 reduced): A is backed up; 91 days pass and B prunes its log; A is restored
         // rejoining from the old backup, and the pruned-history check stops A#2 (I-7). Replication is then enabled at A#2,
-        // which is not opened isolated: the enable is refused as invalid, changes nothing, and its report says where the
-        // restore stands, at pruned history, as the instance shows afterwards.
+        // which is not opened isolated: the enable changes nothing, and its report says where the restore stands, at pruned
+        // history, as the instance shows afterwards, and gives no refusal (K-2, decision 165 (1)).
         ("f147", new History(1198UL, false,
         [
             new TakeBackupStep(28, "A", "b28"),
@@ -2700,6 +2700,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // Decision 98, seed 101,234 reduced (55 steps): at the convergence point A's restore needs B's mark, and B's newest instance
         // by number is an older incarnation, retired by a later adoption at an instance with a lower number. The replay is taken
         // from the instance A's restore does not know as older, so A opens (counted).
+        // Step 18 was an enabling, which K-2 refuses at a restore that has adopted and waits; the simulator replayed it all the same. A completion stands there now.
         ("s101234-replay-from-the-current-instance-not-the-newest-numbered", new History(101234UL, true,
         [
             new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
@@ -2709,7 +2710,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreatePageStep(15, "B", "g15", "r15", "p2", null, "after the backup 15"),
             new SettleStep(16, 20),
             new RestoreBackupStep(17, "b13", false, true, false, false, null),
-            new EnableReplicationStep(18, "B", false),
+            new CompleteRestoreStep(18, "B"),
             new PullStep(19, "B", "A", "Everything", [], 0, 0L, null, false, null),
             new RunJobStep(39, "A", SiteJob.Retention),
             new RunJobStep(40, "B", SiteJob.ChangeLogPruning),
@@ -3438,12 +3439,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         // B#2's stream. A#1 cannot learn the incarnation retired (I-5), so its fence never rises; once A's current incarnation
         // has reported, B#3 raises StreamParted naming A, B#2's stream and the first sequence above the fence, and admits
         // nothing above it. The two changes are named reported, not owed. Seeded fault D104c.
+        // Steps 63 and 64 were one enabling, which K-2 refuses at a restore that has adopted and waits; the simulator replayed it all the same. The replay is a pull and a completion now.
         ("s102547-parted-above-the-fence-at-an-older-instance", new History(102547UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
             new TakeBackupStep(29, "A", "b29"),
             new RestoreBackupStep(36, "b29", true, true, true, true, null),
-            new EnableReplicationStep(64, "A", false),
+            new PullStep(63, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(64, "A"),
             new PullStep(65, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new ClockChangeStep(67, null, "Elapse", 7862400L, false, 0L),
             new RunJobStep(71, "B", SiteJob.ChangeLogPruning),
@@ -5274,12 +5277,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ])),
         // C-164, K-4, I-10 (decision 104): s102547's history up to the restore of B#3 beside a page that A#1 alone received and that lies above B#3's fence; A#1 holds no row of B. B#3 hears A#2
         // (147), deregisters A and registers it again. A#1 asks first: no stream is shown to have parted (150). A#2 reports (151), and A#1 shows the same once more (152): the alert is raised.
+        // Steps 63 and 64 as in s102547.
         ("c164-a-change-above-the-fence-waits-for-the-current-again", new History(12216UL, false,
         [
             new CreateProjectStep(2, "A", "p2", "ops"),
             new TakeBackupStep(29, "A", "b29"),
             new RestoreBackupStep(36, "b29", true, true, true, true, null),
-            new EnableReplicationStep(64, "A", false),
+            new PullStep(63, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(64, "A"),
             Pull(65, "A", "B"),
             new ClockChangeStep(67, null, "Elapse", 7862400L, false, 0L),
             new RunJobStep(71, "B", SiteJob.ChangeLogPruning),
@@ -5728,6 +5733,316 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Pull(7, "A", "B"),
         ])
         { Unregistered = true }),
+
+        // K-1, I-7 (decision 167), C-162's clause for a site that holds the row: the same with one answered pull of A first (1), which brings it B's Site row, and none while B has it deregistered (4).
+        // The next pull (8) is answered and can bring nothing: the alert is raised at a site that has never registered its peer. No pull was refused, so no fence is in question.
+        ("c162-pruned-history-at-a-site-that-holds-the-row-and-never-registered-its-peer", new History(12235UL, true,
+        [
+            Pull(1, "A", "B"),
+            new CreateLabelStep(2, "B", "l2", "one"),
+            new CreateLabelStep(3, "B", "l3", "two"),
+            new ConfigurePeerStep(4, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(6, "B", SiteJob.ChangeLogPruning),
+            // A's one request acknowledged nothing: B's three changes of its initialisation, its two labels and the deregistration.
+            new RegisterPeerStep(7, "B", "A", "None") { PrunedChanges = 6 },
+            Pull(8, "A", "B"),
+        ])
+        { Unregistered = true }),
+
+        // X-3 (decision 166): "every peer's applied watermark has to have passed each, and the minimum age has to have passed since each", and "No applied watermark passes a delete record whose
+        // coordinates are no part of their stream as this site holds it". B, which wrote the delete of g2, is handed a second copy of it at other coordinates, above all it has written: its retention
+        // purges nothing, however long it waits.
+        ("x3-a-second-copy-of-a-delete-at-the-site-that-wrote-it", new History(12236UL, false,
+        [
+            .. PageDeletedAtB,
+            new ForgeStep(6, "B", "c4.0", "Other"),
+            .. NinetyOneDaysOn(7),
+            new RunJobStep(9, "B", SiteJob.Retention),
+        ])),
+        // The same at the site that received the delete: the copy is in its peer's stream, above what it has received of it, and nothing shows that the peer has seen it (K-1, D-5).
+        ("x3-a-second-copy-of-a-delete-at-the-site-that-received-it", new History(12237UL, false,
+        [
+            .. PageDeletedAtB,
+            new ForgeStep(6, "A", "c4.0", "Other"),
+            .. NinetyOneDaysOn(7),
+            new RunJobStep(9, "A", SiteJob.Retention),
+        ])),
+        // One such record alone: with its counter at the largest value the copy is later than the delete it was made from, and is the page's latest. It claims the stream of B, which is current with A and
+        // has acknowledged all of its own stream that A holds (K-1): "nothing that a peer acknowledges of the stream, or has written in it where the stream is its own (K-1), shows that the peer has seen
+        // that record".
+        ("x3-a-forged-delete-alone-the-latest-in-the-stream-of-the-peer", new History(12247UL, false,
+        [
+            .. PageDeletedAtB,
+            new ForgeStep(6, "A", "c4.0", "MaximalCounter"),
+            .. NinetyOneDaysOn(7),
+            new RunJobStep(9, "A", SiteJob.Retention),
+        ])),
+        // "The purge can still come from a site that does not hold the record": A's retention purges the page (9), and B, which holds the copy, purges it on A's word (10).
+        ("x3-the-purge-comes-from-the-site-without-the-second-copy", new History(12238UL, false,
+        [
+            .. PageDeletedAtB,
+            new ForgeStep(6, "B", "c4.0", "Other"),
+            .. NinetyOneDaysOn(7),
+            new RunJobStep(9, "A", SiteJob.Retention),
+            new SettleStep(10, 20),
+            new ConvergeStep(11),
+        ])),
+
+        // X-3, P-9 (decision 163): A starts on another rule version and on its own again, and its last pull counts no more. Here that is not all: the window of that pull has passed too (11), "a pull
+        // from it has completed within the freshness window". Its retention (12) purges nothing for either reason, and once a pull has completed it does (14).
+        ("x3-a-start-on-another-rule-version-and-a-pull-too-long-ago", new History(12239UL, false,
+        [
+            .. PageDeletedAtB,
+            .. NinetyOneDaysOn(6),
+            new SetBuildStep(8, "A", "Rules:2:1"),
+            new SetBuildStep(9, "A", "Current"),
+            new ClockChangeStep(11, null, "Elapse", 600L, false, 0L),
+            new RunJobStep(12, "A", SiteJob.Retention),
+            Pull(13, "A", "B"),
+            new RunJobStep(14, "A", SiteJob.Retention),
+            new ConvergeStep(15),
+        ])),
+        // The same where a change of the peer waits: "nothing from that peer is buffered". B's clock is an hour ahead, so its label waits at A for skew, and goes on waiting over the two starts.
+        ("x3-a-start-on-another-rule-version-and-a-change-that-waits", new History(12240UL, false,
+        [
+            .. PageDeletedAtB,
+            .. NinetyOneDaysOn(6),
+            new ClockChangeStep(8, "B", "Elapse", 3600L, false, 0L),
+            new CreateLabelStep(9, "B", "l9", "waits"),
+            Pull(10, "A", "B"),
+            new SetBuildStep(11, "A", "Rules:2:1"),
+            new SetBuildStep(12, "A", "Current"),
+            new RunJobStep(13, "A", SiteJob.Retention),
+            new ClockChangeStep(14, "A", "Elapse", 3600L, false, 0L),
+            Pull(15, "A", "B"),
+            new RunJobStep(16, "A", SiteJob.Retention),
+            new ConvergeStep(17),
+        ])),
+
+        // K-2 (decision 165 (1)): "Where its restore or seed load has stopped at pruned history it reports that step, with the incarnation where one was adopted, and no refusal, as a completion there
+        // does". A adopts with B out of reach, and B, back, has pruned the label that the replay needs: the handshake (12) stops it.
+        ("k2-an-enabling-where-the-restore-stopped-at-pruned-history-after-its-adoption", new History(12241UL, false,
+        [
+            .. PendingBesideAPeerThatMayPrune(),
+            new RunJobStep(11, "B", SiteJob.ChangeLogPruning),
+            Pull(12, "A", "B"),
+            new CompleteRestoreStep(13, "A"),
+            new EnableReplicationStep(14, "A", false),
+        ])),
+        // The same where B's answer to the load's call shows it (9), before A has adopted anything.
+        ("k2-an-enabling-where-the-restore-stopped-at-pruned-history-before-its-adoption", new History(12242UL, false,
+        [
+            .. LabelPrunedAtB,
+            new RestoreBackupStep(9, "b3", true, false, true, false, null),
+            new CompleteRestoreStep(10, "A"),
+            new EnableReplicationStep(11, "A", false),
+        ])),
+        // K-2, I-7 (decision 168 (3)): an enabling at a site open isolated that the check refuses "reports the step of pruned history, with the incarnation that the site goes on writing under, and no
+        // refusal: nothing is wrong with the command, and the site stays open isolated". The next one asks again, and is answered the same.
+        ("k2-an-enabling-at-a-site-open-isolated-that-the-check-refuses", new History(12243UL, false,
+        [
+            .. LabelPrunedAtB,
+            new RestoreBackupStep(9, "b3", false, false, true, false, null),
+            new EnableReplicationStep(10, "A", false),
+            new CreateLabelStep(11, "A", "l11", "under the same incarnation"),
+            new EnableReplicationStep(12, "A", false),
+        ])),
+
+        // K-4, K-1 (decision 165 (2)), C-163 at a site that holds no row of its peer's site: A has registered B, whose stream begins after its Site row's creation. The alert of pruned history (7)
+        // ends with the deregistration (8) and "stands again from the registration on" (9), "where it rested on what the instance that reported last ... has pruned of the stream it writes under".
+        ("c163-registered-again-without-the-row-of-the-peer", new History(12244UL, true,
+        [
+            new CreateLabelStep(1, "B", "l1", "one"),
+            new RegisterPeerStep(2, "A", "B", "None"),
+            new ConfigurePeerStep(3, "B", "A", PeerAction.Deregister),
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(5, "B", SiteJob.ChangeLogPruning),
+            // B's three changes of its initialisation, its label and the deregistration.
+            new RegisterPeerStep(6, "B", "A", "None") { PrunedChanges = 5 },
+            Pull(7, "A", "B"),
+            new ConfigurePeerStep(8, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(9, "A", "B", "None"),
+            Pull(10, "A", "B"),
+        ])
+        { Unregistered = true }),
+
+        // K-1, K-4 (decision 168 (2)), C-163 at a site that holds the row: the alert rests on the report of an instance that was B's current one when it gave it, and that A#2 knows by now as an older
+        // one. What B#1 has pruned of the stream it writes under raises the alert after B#2's report too (17), and from a registration again on (20).
+        ("c163-the-word-of-an-instance-learned-later-to-be-an-older-one", new History(12245UL, false,
+        [
+            .. WordOfAnOlderInstanceInTheBackup,
+            new StopInstanceStep(15, "B#1"),
+            new RestoreBackupStep(16, "b10", true, true, true, false, null),
+            Pull(17, "A", "B"),
+            new CompleteRestoreStep(18, "A"),
+            new ConfigurePeerStep(19, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(20, "A", "B", "None"),
+        ])),
+        // "What the older one says later of that stream takes the place of what it said of it before": B#1, put back to before it pruned anything (15), serves everything it holds and says so in a
+        // handshake (18) before B#2 has reported: the alert ends there, and B#2's report (19) brings none of the first word.
+        ("c163-the-later-word-of-an-instance-learned-later-to-be-an-older-one", new History(12246UL, false,
+        [
+            .. WordOfAnOlderInstanceInTheBackup,
+            new PutBackStep(15, "b3"),
+            new RestoreBackupStep(16, "b10", true, true, true, false, null),
+            new LinkStep(17, "A", "B#1", true),
+            new PullStep(18, "A", "B#1", "Handshake", [], 0, 0L, null, false, null),
+            Pull(19, "A", "B"),
+        ])),
+        // The word of B#1 beside a report of B#2 that shows the same gap, since B#2 holds B#1's stream from where B#1 pruned it: K-1 keeps that word "where this site has not received every change below that",
+        // whatever the newer one shows. Then the report goes. Here by a registration again: what B's "current incarnation reported last is gone", and what "an older instance of the peer said of the stream
+        // it writes under (K-1) stays with the peer's row, and its alert stands from the registration on" (K-4). Drawn as seed 107,861.
+        ("c163-registered-again-beside-an-older-word-that-the-report-showed-too", new History(12248UL, false,
+        [
+            .. WordOfAnOlderInstanceBesideAReportThatShowsItToo,
+            new ConfigurePeerStep(12, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(13, "A", "B", "None"),
+        ])),
+        // The same, and the report goes by the next one: B is seeded from A, which holds nothing of what B#1 pruned, so that B#3 shows no gap ("the newer one may never show it", K-1). A still lacks what B#1
+        // wrote, up to the fence it knows. Drawn as seeds 108,064 and 108,544.
+        ("c163-a-peer-seeded-from-the-site-that-holds-an-older-word", new History(12249UL, false,
+        [
+            .. WordOfAnOlderInstanceBesideAReportThatShowsItToo,
+            new ExportSeedStep(12, "A", "e12"),
+            new SeedSiteStep(13, "e12", "B", false, null),
+            Pull(14, "A", "B"),
+        ])),
+    ];
+
+    /// <summary>A project and a page at A, settled; the page deleted at B, settled. Steps 1 to 5, the delete being c4.0.</summary>
+    private static Step[] PageDeletedAtB =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text"),
+        new SettleStep(3, 20),
+        new DeleteStep(4, "B", "g2"),
+        new SettleStep(5, 20),
+    ];
+
+    /// <summary>
+    /// X-3 (decision 166): the product purges the page at a site that holds a second copy of its delete at other coordinates, with the same HLC or with another (<paramref name="copied"/>), and the model does not. The lines are all that follows from one purge: the
+    /// page and its revision go, with their log rows' content, and the purge and its audit event stand at the two next sequences of the stream that the site writes under.
+    /// Taken out by: decision 122, part B, step 2b.
+    /// </summary>
+    private static Parting PurgedBesideASecondCopy(string site, string stream, int purge, string? copied = null)
+    {
+        const string Start = "2026-01-01T00:00:00.0000000", Now = "2026-04-02T00:00:00.0000000", Deleted = "1767225600000.4@siteB/#3", Applied = "ChangeDisposition{DiscardStep=null, Kind=Applied, Rejection=null}";
+        const string OfThePage = "PurgeScope{Entities=[Page:#24], IsEmpty=false}", OfTheRevision = "PurgeScope{Entities=[Page:#24, PageRevision:#25], IsEmpty=false}", Created = "1767225600000.3@siteA/#1";
+        const string Graph = "RevisionGraphFields{MergedFrom=[], Owner=Page:#24, Parent=null}", Nothing = "PurgeScope{Entities=[], IsEmpty=true}";
+        var copy = copied ?? Deleted;
+        string hlc = "1775088000000.0@" + stream, ofA = site == "siteA" ? "null" : Applied, ofB = site == "siteA" ? Applied : "null";
+
+        static string Delete(string at, string origin) => $"ContentDeleteRecord{{CreatedAt={Start}, DeletedHeads=[#25], DeletedHlc={at}, Origin={origin}}}";
+
+        // The latest delete stands first, and of two with one HLC the one at the lower coordinates.
+        string first = Delete(Deleted, "siteB/#3#4"), second = Delete(copy, "siteB/#3#forged"), deletes = copied is null ? $"{first}, {second}" : $"{second}, {first}";
+
+        // One row of the log: its name and place, when it was written, what it says, and the form it is kept in.
+        static string Row(string place, string when, string what, string scope, string held, string disposition) => $"{place} {when} {what} {held.Replace("SCOPE", scope, StringComparison.Ordinal)} {Start} rt00:00:00 {disposition}";
+        static string Stub(string graph) => $"stub true scope SCOPE deps [] actor null graph {graph} removal null root null purged null payload none blobs [] Stub";
+        static string Whole(string dependency, string graph) => $"stub false scope SCOPE deps [{dependency}] actor admin graph {graph} removal null root null purged null payload held blobs [] Whole";
+
+        return new("D166-purged-beside-a-second-copy-of-its-delete", 9,
+        [
+            "outcome.PurgesIssued[] = Page:#24",
+            "State.Projections.Content = {}",
+            "State.Projections.Sources = {}",
+            "State.Projections.Tree = {}",
+            $"State.Registers.AuditEvents[?1] = AuditEventView{{Action=\"RetentionPurge\", AuditEvent=AuditEvent:?1, Class=Administrative, Hlc={hlc}, Origin={stream}#{purge + 1}, Site={site}, Target=Page:#24}}",
+            "State.Registers.Pages = {}",
+            $"State.Registers.PurgeSet[#24] = PurgeRecord{{ActorId=jobs, Entity=Page:#24, Expunge=null, Expunged=false, Origin={stream}#{purge}, PurgedHlc={hlc}, Reason=Retention, Stub=null}}",
+            "State.Registers.Revisions = {}",
+            "Report.HlcAheadOfWallClock = 00:00:00",
+            .. site == "siteA" ? ["Report.OldestHeldBackByPeer[siteB] = 00:00:00"] : Array.Empty<string>(),
+            $"Replication.LastHlc = {hlc}",
+            Row($"#22 siteA/#1#9 {Created}", Start, "Page:#24 Page.Create", OfThePage, Stub("null"), ofA),
+            Row($"#23 siteA/#1#10 {Created}", Start, "PageRevision:#25 PageRevision.AddRevision", OfTheRevision, Stub(Graph), ofA),
+            Row($"#26 siteB/#3#4 {Deleted}", Start, "Page:#24 Page.Delete", OfThePage, Stub("null"), ofB),
+            $"?1 {stream}#{purge} {hlc} {Now} Page:#24 Page.Purge stub false scope {Nothing} deps [] actor jobs graph null removal RemovalVersion{{Value=1}} root Page:#24 purged null payload held blobs [] Whole {Now} rt91.00:00:00 null",
+            $"?2 {stream}#{purge + 1} {hlc} {Now} AuditEvent:?3 AuditEvent.Create stub false scope {Nothing} deps [] actor jobs graph null removal null root null purged null payload held blobs [] Whole {Now} rt91.00:00:00 null",
+            Row($"?4 siteB/#3#forged {copy}", Start, "Page:#24 Page.Delete", OfThePage, Stub("null"), Applied),
+            "Removals = [RowRemoval{Cause=Purge, PurgedEntity=Page:#24, Row=Page:#24, Table=\"-\"}, RowRemoval{Cause=Purge, PurgedEntity=Page:#24, Row=PageRevision:#25, Table=\"-\"}]",
+        ],
+        [
+            "outcome.PurgesIssued = []",
+            "State.Projections.Content[#24] = ContentProjection{CurrentRevision=PageRevision:#25, EffectiveHeads=[#25], IsDeleteConflicted=false, IsDeleted=true, IsInConflict=false, IsOrphaned=false}",
+            "State.Projections.Sources[#25] = SourceProjection{EmbeddableIn=[], IsCurrent=true, IsLive=false, LexicallyActiveGeneration=null, Root=Page:#24, Source=PageRevision:#25}",
+            "State.Projections.Tree[#24] = TreeProjection{IsDisplaced=false, Parent=null}",
+            $"State.Registers.Pages[#24] = PageView{{Deletes=[{deletes}], Origin=siteA/#1#9, Page=Page:#24, Position=\"\"@{Created}, ProjectId=Project:#21@{Created}, "
+                + $"ProjectIdOrigin=siteA/#1#9, RequestedParent=null@{Created}, RestoreHlc=null, Title=\"Page g2\"@{Created}}}",
+            "State.Registers.PurgeSet = {}",
+            $"State.Registers.Revisions[#25] = RevisionView{{Author=Principal:admin, BlobHash=null, Comment=null, Content=\"text\", FileName=null, Hlc={Created}, IsStub=false, MediaType=null, MergedFrom=[], "
+                + "Origin=siteA/#1#10, Owner=Page:#24, Parent=null, Revision=PageRevision:#25, SizeBytes=null, Summary=null}",
+            "Report.HlcAheadOfWallClock = -91.00:00:00",
+            .. site == "siteA" ? ["Report.OldestHeldBackByPeer = {}"] : Array.Empty<string>(),
+            $"Replication.LastHlc = {copy}",
+            Row($"#22 siteA/#1#9 {Created}", Start, "Page:#24 Page.Create", OfThePage, Whole("Project:#21", "null"), ofA),
+            Row($"#23 siteA/#1#10 {Created}", Start, "PageRevision:#25 PageRevision.AddRevision", OfTheRevision, Whole("Page:#24", Graph), ofA),
+            Row($"#26 siteB/#3#4 {Deleted}", Start, "Page:#24 Page.Delete", OfThePage, Whole("PageRevision:#25", "null"), ofB),
+            Row($"?1 siteB/#3#forged {copy}", Start, "Page:#24 Page.Delete", OfThePage, Whole("PageRevision:#25", "null"), Applied),
+            "Removals = []",
+        ]);
+    }
+
+    /// <summary>The clocks 91 days on, and a settling, so that each site is current with the other. Two steps.</summary>
+    private static Step[] NinetyOneDaysOn(int first) => [new ClockChangeStep(first, null, "Elapse", 7862400L, false, 0L), new SettleStep(first + 1, 20)];
+
+    /// <summary>A is backed up (b3), B writes a label that A receives, and B prunes it by age. Steps 1 to 8.</summary>
+    private static Step[] LabelPrunedAtB =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new CreateLabelStep(4, "B", "l4", "pruned"),
+        new SettleStep(5, 20),
+        .. NinetyOneDaysOn(6),
+        new RunJobStep(8, "B", SiteJob.ChangeLogPruning),
+    ];
+
+    /// <summary>
+    /// The history of decision 168 (2), to the loss of the first two instances: B deregisters A, writes, prunes that by age and registers A again; A pulls, shows the alert and is backed up (b10). B is
+    /// restored beside itself from before those writes (b3). A hears of B#2 (12), and then B#1, which learns from A that it is retired, fences itself and says so in its answer (13); B#2 hears of that
+    /// fence from A (14). Steps 1 to 14.
+    /// </summary>
+    private static Step[] WordOfAnOlderInstanceInTheBackup =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "B", "b3"),
+        new ConfigurePeerStep(4, "B", "A", PeerAction.Deregister),
+        new CreateLabelStep(5, "B", "l5", "pruned"),
+        new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(7, "B", SiteJob.ChangeLogPruning),
+        // The deregistration and the label: A has acknowledged what came before.
+        new RegisterPeerStep(8, "B", "A", "None") { PrunedChanges = 2 },
+        Pull(9, "A", "B"),
+        new TakeBackupStep(10, "A", "b10"),
+        new RestoreBackupStep(11, "b3", true, false, false, false, null),
+        Pull(12, "A", "B"),
+        new LinkStep(21, "A", "B#1", true),
+        Pull(13, "A", "B#1"),
+        Pull(14, "B", "A"),
+    ];
+
+    /// <summary>
+    /// B deregisters A, writes, prunes that by age and registers A again; A pulls and shows the alert on the word of B#1. B is then backed up and restored in its own place, so that B#2 holds B#1's stream
+    /// from where B#1 pruned it, and A hears of B#2, whose report shows the same gap. Steps 1 to 11.
+    /// </summary>
+    private static Step[] WordOfAnOlderInstanceBesideAReportThatShowsItToo =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new ConfigurePeerStep(3, "B", "A", PeerAction.Deregister),
+        new CreateLabelStep(4, "B", "l4", "pruned"),
+        new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(6, "B", SiteJob.ChangeLogPruning),
+        // The deregistration and the label: A has acknowledged what came before.
+        new RegisterPeerStep(7, "B", "A", "None") { PrunedChanges = 2 },
+        Pull(8, "A", "B"),
+        new TakeBackupStep(9, "B", "b9"),
+        new RestoreBackupStep(10, "b9", true, false, true, false, null),
+        Pull(11, "A", "B"),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -6029,7 +6344,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <summary>
     /// A history in which the model already does what decision 122, part B, asks and the product does not yet: the rule it waits for, what the product shows at a stated fact that it does not meet
     /// yet, the differences excused in this history and in no other, and the step at which the two worlds part, if they do. The record goes with its last use.
-    /// Taken out by: decision 122, part B, step 2.
+    /// Taken out by: decision 122, part B, step 2b.
     /// </summary>
     public sealed record ModelAhead(string Case, params (int Step, string Got)[] Facts)
     {
@@ -6271,7 +6586,16 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["race-1089"] = new(12, 0) { Facts = [(56, Fuzzing.Facts.ReportedHeads("A", "B"), "heads reported 2, 5, 5, 10")] },
         ["m66"] = new(27, 4) { Facts = [(85, Fuzzing.Facts.Removals("B#1"), "no removal")] },
         ["m67"] = new(12, 0) { Facts = [(116, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
-        ["f147"] = new(6, 0) { Facts = [(94, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore PrunedHistory, refused Invalid; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")] },
+        ["f147"] = new(6, 0)
+        {
+            Facts = [(94, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore PrunedHistory; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("K-2 (decision 165 (1)): the model reports the step and no refusal, and the product refuses the enabling as invalid beside it",
+                (94, "restore PrunedHistory, refused Invalid; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams"))
+            {
+                Excuses = [KnownDisagreements.EnablingRefusedWherePrunedHistoryStopped.AtTheOutcomeOf(94)],
+            },
+        },
         ["f148"] = new(13, 0) { Facts = [(85, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n22", "n24")), "job ChunkCollection: 0 purged, 0 pruned, 1 collected, 0 vectors removed, 0 queued; n22 absent, n24 held")] },
         ["f149"] = new(13, 0) { Facts = [(99, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")] },
         ["f150"] = new(2, 0) { Facts = [(168, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Alerts("A")), "restore Open, refused Invalid; no alert")] },
@@ -6623,7 +6947,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             PastPruned = [(65, 4), (65, 4), (65, 4), (65, 4)],
             Counters = [Oracle.PrunedAtTheCurrentNotTheNewestKey],
         },
-        ["s102547-parted-above-the-fence-at-an-older-instance"] = new(18, 0)
+        ["s102547-parted-above-the-fence-at-an-older-instance"] = new(19, 0)
         {
             Counters = [Ledger.AboveTheFenceAtAnOlderInstanceReported],
             Facts = [(145, Fuzzing.Facts.Parted("B"), "no stream parted"),
@@ -6718,7 +7042,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["d146-a-peer-registered-in-the-exchange-that-lifts-the-fence"] = new(11, 0)
         {
-            // Taken out by: decision 122, part B, step 2.
+            // Taken out by: decision 122, part B, step 2b.
             Ahead = new("K-1, K-4 (decisions 122 (2) and 146 (5), C-159): without B's Site row the handshake lifts no fence and registers no peer in the model; in the product it does both",
                 (9, "A Stopped, A#2 OpenDegraded, B Open; peers B Enabled"))
             {
@@ -6978,7 +7302,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["s105038-the-newest-fenced-beside-a-restore-left-to-f8"] = new(7, 0)
         {
-            // Taken out by: decision 122, part B, step 2.
+            // Taken out by: decision 122, part B, step 2b.
             Ahead = new("K-1, I-7 (C-161): A#2 holds no Site row of B, so the answer of an older instance lowers no mark in the model; and the model drops that report once the row has come")
             {
                 Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept.At(17, "A", 2), KnownDisagreements.MarkLoweredWithoutTheRow.At(17, "A", 2)],
@@ -7360,7 +7684,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         },
         ["s100091-two-restores-beside-an-older-peer-instance"] = new(8, 0)
         {
-            // Taken out by: decision 122, part B, step 2.
+            // Taken out by: decision 122, part B, step 2b.
             Ahead = new("K-1 (decision 122 (2)): A#2 kept the answer of B#1, and the row that came with it shows B#1 to be an older instance: the model drops that report")
             {
                 Excuses = [KnownDisagreements.ReportOfAnOlderInstanceKept.At(75, "A", 2)],
@@ -7572,7 +7896,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A#1"), Fuzzing.Facts.AlertsNaming("A#1")),
                     "pull Completed: Site.Update Applied, AuditEvent.Create Applied; alerts SelfFenced naming none")],
         },
-        ["c164-a-change-above-the-fence-waits-for-the-current-again"] = new(25, 0)
+        ["c164-a-change-above-the-fence-waits-for-the-current-again"] = new(26, 0)
         {
             Facts = [(147, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Instances(), Fuzzing.Facts.Parted("B")),
                     "pull Completed: ; A Open, read-only IncarnationRetired, A#2 Open, B Stopped, B#2 Stopped, B#3 OpenDegraded; no stream parted"),
@@ -7757,6 +8081,170 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (7, "pull Completed: ; no peer; no alert"))
             {
                 Excuses = [KnownDisagreements.PrunedHistoryWithoutThePeer.At(7, "A", 1)],
+            },
+        },
+        ["c162-pruned-history-at-a-site-that-holds-the-row-and-never-registered-its-peer"] = new(8, 0)
+        {
+            PastPruned = [(7, 6)],
+            Facts = [(1, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.Peers("A"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 0 retired, the latest current; no peer; no alert"),
+                (8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A"), Fuzzing.Facts.AlertsNaming("A")), "pull Completed: ; no peer; alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-162, its clause for a site that holds the row (K-1, I-7, decision 167): the model raises the alert at a site that has never registered the peer that answered, and the product does not",
+                (8, "pull Completed: ; no peer; no alert"))
+            {
+                Excuses = [KnownDisagreements.PrunedHistoryWithoutThePeer.At(8, "A", 1)],
+            },
+        },
+        ["x3-a-second-copy-of-a-delete-at-the-site-that-wrote-it"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("B"), Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.InPurgeSet("B", "g2")), "current A; job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 not purged")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("X-3 (decision 166): the model waits for each of the two delete records, and no peer can ever acknowledge the one that is no part of its stream; the product asks the first alone, and purges",
+                (9, "current A; job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 purged"))
+            {
+                Parting = PurgedBesideASecondCopy("siteB", "siteB/#3", 5),
+            },
+        },
+        ["x3-a-second-copy-of-a-delete-at-the-site-that-received-it"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.InPurgeSet("A", "g2")), "current B; job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 not purged")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("X-3 (decision 166): the model waits for each of the two delete records, and no peer can ever acknowledge the one that is no part of its stream; the product asks the first alone, and purges",
+                (9, "current B; job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 purged"))
+            {
+                Parting = PurgedBesideASecondCopy("siteA", "siteA/#1", 11),
+            },
+        },
+        ["x3-a-forged-delete-alone-the-latest-in-the-stream-of-the-peer"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.InPurgeSet("A", "g2")), "current B; job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 not purged")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("X-3 (decision 166): the model waits for the forged record, the latest of the two, which no peer can ever acknowledge though its stream is the peer's own; the product purges",
+                (9, "current B; job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 purged"))
+            {
+                Parting = PurgedBesideASecondCopy("siteA", "siteA/#1", 11, "1767225600000.4294967295@siteB/#3"),
+            },
+        },
+        ["x3-the-purge-comes-from-the-site-without-the-second-copy"] = new(11, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.InPurgeSet("B", "g2")), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; g2 not purged"),
+                (10, Fuzzing.Facts.InPurgeSet("B", "g2"), "g2 purged")],
+        },
+        ["x3-a-start-on-another-rule-version-and-a-pull-too-long-ago"] = new(14, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (11, Fuzzing.Facts.PeersCurrent("A"), "no peer current"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Outcome("A")), "no peer current; job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (13, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (14, Fuzzing.Facts.Outcome("A"), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")],
+        },
+        ["x3-a-start-on-another-rule-version-and-a-change-that-waits"] = new(17, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Outcome("A")), "no peer current; pull Completed: Label.Create buffered ClockSkew"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Buffer("A")), "no peer current; buffer Label.Create ClockSkew"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Outcome("A")), "no peer current; job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued"),
+                (15, Fuzzing.Facts.PeersCurrent("A"), "current B"),
+                (16, Fuzzing.Facts.Outcome("A"), "job Retention: 1 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")],
+        },
+        ["k2-an-enabling-where-the-restore-stopped-at-pruned-history-after-its-adoption"] = new(14, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.Answer(), "Adopted, incarnation of A#2, no refusal"),
+                (12, Fuzzing.Facts.Restore("A"), "mode Maintenance, restore PrunedHistory, high-water mark of 0 streams"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Answer(), Fuzzing.Facts.Restore("A")), "PrunedHistory, incarnation of A#2, no refusal; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams"),
+                (14, Fuzzing.Facts.All(Fuzzing.Facts.Answer(), Fuzzing.Facts.Restore("A")), "PrunedHistory, incarnation of A#2, no refusal; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("K-2 (decision 165 (1)): the model reports the step and no refusal, and the product refuses the enabling as invalid beside it",
+                (14, "PrunedHistory, incarnation of A#2, refused Invalid; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams"))
+            {
+                Excuses = [KnownDisagreements.EnablingRefusedWherePrunedHistoryStopped.AtTheOutcomeOf(14)],
+            },
+        },
+        ["k2-an-enabling-where-the-restore-stopped-at-pruned-history-before-its-adoption"] = new(11, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Answer(), Fuzzing.Facts.Incarnations("A")), "PrunedHistory, no incarnation, no refusal; own incarnations 1 current, 0 retired, writes under none"),
+                (10, Fuzzing.Facts.Answer(), "PrunedHistory, no incarnation, no refusal"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Answer(), Fuzzing.Facts.Restore("A")), "PrunedHistory, no incarnation, no refusal; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("K-2 (decision 165 (1)): the model reports the step and no refusal, and the product refuses the enabling as invalid beside it",
+                (11, "PrunedHistory, no incarnation, refused Invalid; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams"))
+            {
+                Excuses = [KnownDisagreements.EnablingRefusedWherePrunedHistoryStopped.AtTheOutcomeOf(11)],
+            },
+        },
+        ["k2-an-enabling-at-a-site-open-isolated-that-the-check-refuses"] = new(12, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Answer(), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("A")), "PrunedHistory, incarnation of A#2, no refusal; A Stopped, A#2 OpenIsolated, B Open; alerts PrunedHistory naming B"),
+                (11, Fuzzing.Facts.Outcome("A"), "committed: Label Create"),
+                (12, Fuzzing.Facts.All(Fuzzing.Facts.Answer(), Fuzzing.Facts.Instances()), "PrunedHistory, incarnation of A#2, no refusal; A Stopped, A#2 OpenIsolated, B Open")],
+        },
+        ["c163-registered-again-without-the-row-of-the-peer"] = new(10, 0)
+        {
+            PastPruned = [(6, 5)],
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Peers("A"), Fuzzing.Facts.AlertsNaming("A")), "pull Completed: ; peers B Enabled; alerts PrunedHistory naming B"),
+                (8, Fuzzing.Facts.All(Fuzzing.Facts.Peers("A"), Fuzzing.Facts.AlertsNaming("A")), "peers B Deregistered; no alert"),
+                (9, Fuzzing.Facts.All(Fuzzing.Facts.Peers("A"), Fuzzing.Facts.AlertsNaming("A")), "peers B Enabled; alerts PrunedHistory naming B"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")), "pull Completed: ; alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 without the peer's row (K-4, K-1, decision 165 (2)): the alert stands from the registration on in the model, and from the next exchange on in the product",
+                (9, "peers B Enabled; no alert"))
+            {
+                Excuses = [KnownDisagreements.PrunedHistoryOnceRegisteredAgain.At(9, "A", 1)],
+            },
+        },
+        ["c163-the-word-of-an-instance-learned-later-to-be-an-older-one"] = new(21, 0)
+        {
+            PastPruned = [(8, 2)],
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")), "pull Completed: ; alerts PrunedHistory naming B"),
+                (16, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
+                (17, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.AlertsNaming("A")), "mode Open, restore Open, high-water mark of 3 streams; alerts PrunedHistory naming B"),
+                (19, Fuzzing.Facts.AlertsNaming("A"), "no alert"),
+                (20, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-1, K-4, decision 168 (2)): what B#1 has pruned of its own stream raises the alert beyond B#2's report in the model; the product drops it with the rest of B#1's report",
+                (17, "no alert"), (18, "mode Open, restore Open, high-water mark of 3 streams; no alert"), (20, "no alert"))
+            {
+                Excuses = [.. new[] { 17, 18, 20 }.Select(step => KnownDisagreements.WordOfAnInstanceLearnedToBeOlder.At(step, "A", 2))],
+            },
+        },
+        ["c163-the-later-word-of-an-instance-learned-later-to-be-an-older-one"] = new(20, 0)
+        {
+            PastPruned = [(8, 2)],
+            Facts = [(16, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
+                (18, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.AlertsNaming("A")), "pull Completed: ; no alert"),
+                (19, Fuzzing.Facts.AlertsNaming("A"), "no alert")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-1, decision 168 (2)): what B#1 says later of its stream replaces its first word in the report that A#2 keeps in the model; the product keeps that word until B#2 reports",
+                (18, "pull Completed: ; alerts PrunedHistory naming B"))
+            {
+                Excuses = [KnownDisagreements.FirstWordOfAnOlderInstanceKept.At(18, "A", 2)],
+            },
+        },
+        ["c163-registered-again-beside-an-older-word-that-the-report-showed-too"] = new(13, 0)
+        {
+            PastPruned = [(7, 2)],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 0 retired, the latest current; alerts PrunedHistory naming B"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
+                (12, Fuzzing.Facts.AlertsNaming("A"), "no alert"),
+                (13, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-4, decision 168 (2)): B#1's word on its own stream, kept beside B#2's report in the model, stands from the registration again on; the product dropped it when B#2's report replaced B#1's",
+                (13, "no alert"))
+            {
+                Excuses = [KnownDisagreements.WordOfAnInstanceLearnedToBeOlder.At(13, "A", 1)],
+            },
+        },
+        ["c163-a-peer-seeded-from-the-site-that-holds-an-older-word"] = new(14, 0)
+        {
+            PastPruned = [(7, 2)],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 2 retired, the latest current; alerts PrunedHistory naming B"),
+                (14, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-1, decision 168 (2)): B#1's word on its own stream, kept beside B#2's report in the model, outlasts the report of the seeded B#3 too; the product dropped it when B#2's report replaced B#1's",
+                (13, "incarnations of B 1 current, 2 retired, the latest current; no alert"), (14, "no alert"))
+            {
+                Excuses = [.. new[] { 13, 14 }.Select(step => KnownDisagreements.WordOfAnInstanceLearnedToBeOlder.At(step, "A", 1))],
             },
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)

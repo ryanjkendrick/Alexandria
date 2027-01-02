@@ -209,6 +209,190 @@ public sealed class RegistrationAgainModelTests
         await AssertPrunedHistory(w, w.A, h.SiteB, true);
     }
 
+    // ---- What it keeps without the row of the peer's site (decision 165) ----------------------------------------------------------------------------------
+
+    // C-163: "At one that holds none it stands again from the registration on, until another report replaces that one". "It acknowledges nothing, and nothing that waits for a report is met by it"; "all
+    // else of the report goes". B has pruned the change that created its row, and A can never hold it; B has acknowledged what A has written.
+    [RuleTheory("K-4", "K-1", "I-7")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K4_without_the_row_an_alert_of_what_the_instance_that_reported_last_has_pruned_of_its_own_stream_stands_again_from_the_registration_on(bool aAsked)
+    {
+        await using var w = await World();
+        var siteB = (await w.Replication(w.B)).Site;
+        await DeregisterAndPrune(w, w.B, w.A, 2);
+        await RegisterWithWhatItAsks(w, w.B, w.A);
+        await (aAsked ? w.Handshake(w.A, w.B) : w.Pull(w.B, w.A));
+        await w.Pull(w.B, w.A);
+        await w.Handshake(w.A, w.B);
+        AssertSetup((await w.Replication(w.A)).Incarnations.All(i => i.Site != siteB), "A to hold no row of B's site");
+        AssertSetup((await w.Replication(w.A)).PeerOf(siteB) is { AcknowledgedWatermarks.Count: > 0, LastSuccessAt: not null, ReportedHeads.Count: > 0 }, "A to hold a report of B");
+        await AssertPrunedHistory(w, w.A, siteB, true);
+
+        for (var times = 0; times < 2; times++)
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+            await AssertPrunedHistory(w, w.A, siteB, false);
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+            await AssertPrunedHistory(w, w.A, siteB, true);
+            var row = (await w.Replication(w.A)).PeerOf(siteB)!;
+            Assert.Empty(row.AcknowledgedWatermarks);
+            Assert.Empty(row.ReportedHeads);
+            Assert.Null(row.LastSuccessAt);
+        }
+
+        // "A stream for which no acknowledgement of the peer counts is counted from its first change": A prunes nothing of its own on it.
+        await w.Elapse(PastTheAge);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+    }
+
+    // "The next report that the site keeps replaces it, whichever instance gives it (K-1)." B#1 has pruned its stream and B#2, restored beside it from before, has not. Neither is known for what it is. The
+    // word of the one that is kept goes with the report of the other, whether A asks it or it asks A.
+    [RuleTheory("K-4", "K-1")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K4_without_the_row_what_is_kept_goes_with_the_next_report_whichever_instance_gives_it(bool aAsks)
+    {
+        await using var w = await World();
+        var siteB = (await w.Replication(w.B)).Site;
+        var b2 = await RestoredBeside(w);
+        await DeregisterAndPrune(w, w.B, w.A, 2);
+        await RegisterWithWhatItAsks(w, w.B, w.A);
+        await w.Handshake(w.A, w.B);
+        await RegisterAgain(w, w.A, w.B);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+
+        await w.Heal(w.A, b2);
+        (await (aAsks ? w.Handshake(w.A, b2) : w.Pull(b2, w.A))).AssertExchange(ExchangeResult.Completed);
+
+        await AssertPrunedHistory(w, w.A, siteB, false);
+        AssertSetup((await w.Replication(w.A)).Incarnations.All(i => i.Site != siteB), "A to hold no row of B's site");
+    }
+
+    // "Where it rested on what that one has pruned of another stream, it returns at the next exchange that shows it." B#2, restored beside B#1, has pruned all of B#1's stream by age and nothing of its own.
+    [RuleTheory("K-4", "K-1")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K4_without_the_row_what_the_instance_that_reported_last_has_pruned_of_another_stream_is_not_kept(bool aAsks)
+    {
+        await using var w = await World();
+        var siteB = (await w.Replication(w.B)).Site;
+        await w.Elapse(PastTheAge);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "late", "Stores the running time"));
+        var b2 = await RestoredBeside(w);
+        var (older, own) = (await w.CurrentStream(w.B), await w.CurrentStream(b2));
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
+        await w.RunJob(b2, SiteJob.ChangeLogPruning);
+        var starts = (await w.Replication(b2)).LogStarts;
+        AssertSetup(starts.ContainsKey(older) && !starts.ContainsKey(own), "B#2 to have pruned of B#1's stream alone");
+        await RegisterWithWhatItAsks(w, b2, w.A);
+        await w.Heal(w.A, b2);
+        await w.Handshake(w.A, b2);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+
+        await RegisterAgain(w, w.A, w.B);
+        await AssertPrunedHistory(w, w.A, siteB, false);
+
+        await (aAsks ? w.Handshake(w.A, b2) : w.Pull(b2, w.A));
+        await AssertPrunedHistory(w, w.A, siteB, true);
+    }
+
+    // "Where the row arrives before that, it stands as an older instance's word if the row shows that instance to be one, and otherwise until the current one reports." The override brings the row, in no
+    // exchange: the row waits at A for clock skew until then. Where B#2 has reported before, the row shows B#1 to be older, and what B#2 reports later ends nothing. Where nobody has, the word is B#1's as B's
+    // current instance, and ends once that is put back to before it pruned and reports again.
+    [RuleTheory("K-4", "K-1", "T-6")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task K4_what_was_kept_without_the_row_is_judged_by_the_row_where_that_comes_first(bool shownToBeAnOlderOne)
+    {
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(
+            WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { WallClockOffset = TimeSpan.FromDays(300) }]) }, TestContext.Current.CancellationToken));
+        var siteB = (await w.Replication(w.B)).Site;
+        await w.Pull(w.A, w.B);
+        AssertSetup((await w.Replication(w.A)).Buffer.Any() && (await w.Replication(w.A)).Incarnations.All(i => i.Site != siteB), "the row of B's site to wait at A for clock skew");
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "lacked", "Written before B#2 was restored")); // below the fence of B#1's stream, so that A goes on needing it.
+        var beforePruning = await w.TakeBackup(w.B);
+        var b2 = shownToBeAnOlderOne ? await RestoredBeside(w) : w.B;
+        await DeregisterAndPrune(w, w.B, w.A, 2);
+        await RegisterWithWhatItAsks(w, w.B, w.A);
+        if (shownToBeAnOlderOne)
+        {
+            await w.Heal(w.A, b2);
+            (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed); // what it says of incarnations is kept in its order.
+        }
+
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await RegisterAgain(w, w.A, w.B);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+
+        await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
+
+        AssertSetup((await w.Replication(w.A)).Incarnations.Any(i => i.Site == siteB), "the override to apply the row");
+        await AssertPrunedHistory(w, w.A, siteB, true);
+        if (shownToBeAnOlderOne)
+        {
+            (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+            await AssertPrunedHistory(w, w.A, siteB, true);
+            return;
+        }
+
+        await w.PutBack(beforePruning);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, false);
+    }
+
+    // And where B#1 wrote nothing between A's last pull and the backup that B#2 is restored from. What A has received of B#1's stream: all up to what the backup held, since its pull completed then; the
+    // rows that wait for skew count as received (D-5). What fence it knows once the row is there: B#2 said that B#1 is retired at what the backup held, kept until the row came and merged with it as the
+    // higher of that and what A has received (I-5, I-3), which are the same. What A needs: "of a retired incarnation's stream it needs nothing above the fence it knows when it is asked" (I-7), and
+    // below the fence it lacks nothing. The change that B#1 wrote alone lies above it. So the word is kept as an older instance's (K-4, K-1), and raises nothing "while the site still needs any of it"
+    // (C-163): neither as the row comes nor after B#2's next answer. "The need begins when that fence rises" (I-7): B#1 learns from A that it is retired, fences itself at the last that it wrote (I-8),
+    // and says so at the next exchange. From then on A lacks a change that nobody serves, and the alert stands, whatever B#2 answers.
+    [RuleFact("K-4", "K-1", "I-7", "T-6")]
+    public async Task K4_what_was_kept_without_the_row_raises_nothing_where_the_fence_that_comes_with_the_row_is_what_the_site_has_received()
+    {
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(
+            WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { WallClockOffset = TimeSpan.FromDays(300) }]) }, TestContext.Current.CancellationToken));
+        var siteB = (await w.Replication(w.B)).Site;
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.Replication(w.A)).Incarnations.All(i => i.Site != siteB), "the row of B's site to wait at A for clock skew");
+        var older = await w.CurrentStream(w.B);
+        var b2 = await RestoredBeside(w);
+        await w.Cut(w.A, w.B);
+        await w.Heal(w.A, b2);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, b2);
+        await DeregisterAndPrune(w, w.B, w.A, 1);
+        await RegisterWithWhatItAsks(w, w.B, w.A);
+        await w.Heal(w.A, w.B);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+        await RegisterAgain(w, w.A, w.B);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+
+        await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
+
+        var state = await w.Replication(w.A);
+        var received = state.Cursors[older].Received;
+        Assert.Equal(new KnownIncarnation(siteB, older.Incarnation, false) { Fence = received }, state.IncarnationOf(older.Incarnation));
+        Assert.Equal((await w.CurrentStream(b2)).Incarnation, state.Incarnations.Single(i => i.Site == siteB && i.IsCurrent).Incarnation);
+        await AssertPrunedHistory(w, w.A, siteB, false);
+
+        await w.Heal(w.A, b2);
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, false);
+
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        state = await w.Replication(w.A);
+        Assert.Equal(received, state.Cursors[older].Received);
+        Assert.True(state.IncarnationOf(older.Incarnation)!.Fence > received, "B#1's fence is above what A has received.");
+        await AssertPrunedHistory(w, w.A, siteB, true);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB, true);
+    }
+
     // C-164: the site "admits nothing of it and raises no alert of a parted stream until the peer's current incarnation has reported again and the older one has shown the same once more".
     [RuleTheory("K-4", "I-10")]
     [InlineData(true)]
@@ -287,6 +471,31 @@ public sealed class RegistrationAgainModelTests
         await w.Elapse(PastTheAge);
         await w.RunJob(site, SiteJob.ChangeLogPruning);
         AssertSetup((await w.Replication(site)).LogStarts[last.Coordinates.Stream] == new LogStart(last.Coordinates.Sequence, last.Id), "the site to have pruned all that it wrote");
+    }
+
+    /// <summary>The site registers the peer, acknowledging how many pruned changes it is asked about.</summary>
+    private static async Task RegisterWithWhatItAsks(SpecWorld w, SiteRef site, SiteRef peer)
+    {
+        var asked = (await Register(w, site, peer, null)).AssertRefused(RefusalKind.Unacknowledged).PrunedChanges;
+        Assert.Null((await Register(w, site, peer, asked)).Refusal);
+    }
+
+    /// <summary>The site deregisters the peer and registers it again, having pruned nothing.</summary>
+    private static async Task RegisterAgain(SpecWorld w, SiteRef site, SiteRef peer)
+    {
+        await w.ActAssertCommitted(new ConfigurePeer(site, w.Admin, peer, PeerAction.Deregister));
+        await w.ActAssertCommitted(new ConfigurePeer(site, w.Admin, peer, PeerAction.Register));
+    }
+
+    /// <summary>B#2, restored beside B#1 from its state of now while A is out of reach of both. A is in reach of B#1 again.</summary>
+    private static async Task<SiteRef> RestoredBeside(SpecWorld w)
+    {
+        var backup = await w.TakeBackup(w.B);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"B#2 to open degraded ({restored.Step})");
+        await w.Heal(w.A, w.B);
+        return restored.Instance;
     }
 
     private static async Task<WriteOutcome<PeerResult>> Register(SpecWorld w, SiteRef site, SiteRef peer, long? pruned, long? purges = null) =>

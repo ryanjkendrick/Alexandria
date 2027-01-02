@@ -1025,23 +1025,25 @@ public sealed class JudgingInPartsModelTests
         }
     }
 
-    /// <summary>A host as it is, but for the link that a restore's load is given.</summary>
+    /// <summary>A host as it is, but for the link that the load of a restore or of a seed is given.</summary>
     internal class LoadsOver : DispatchProxy
     {
         private ISiteHost _host = null!;
         private Func<IPeerChannel, IPeerChannel> _link = null!;
+        private bool _seeds;
 
-        public static ISiteHost Of(ISiteHost host, Func<IPeerChannel, IPeerChannel> link)
+        public static ISiteHost Of(ISiteHost host, Func<IPeerChannel, IPeerChannel> link, bool seeds)
         {
             var over = Create<ISiteHost, LoadsOver>();
             ((LoadsOver)(object)over)._host = host;
             ((LoadsOver)(object)over)._link = link;
+            ((LoadsOver)(object)over)._seeds = seeds;
             return over;
         }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name == nameof(ISiteHost.RestoreBackup))
+            if (targetMethod!.Name == nameof(ISiteHost.RestoreBackup) || (_seeds && targetMethod.Name == nameof(ISiteHost.LoadSeed)))
             {
                 args![1] = _link((IPeerChannel)args[1]!);
             }
@@ -1060,6 +1062,9 @@ public sealed class JudgingInPartsModelTests
         /// <summary>Stands between a restore and the link that its load is given, which its completions use as well until an instance of the peer has answered a handshake.</summary>
         public Func<IPeerChannel, IPeerChannel>? OnTheLinkOfALoad { get; init; }
 
+        /// <summary>It stands on the link that a seed's load is given as well.</summary>
+        public bool LoadsOfSeedsToo { get; init; }
+
         public Watch Of(SiteRef instance) => _watches[instance];
 
         public ISiteHost HostOf(SiteRef instance) => _hosts[instance];
@@ -1068,7 +1073,7 @@ public sealed class JudgingInPartsModelTests
         {
             var watch = _watches[context.Instance] = new Watch(context.Sources.WallClock, context.Interleaving);
             var host = _model.CreateHost(context with { Interleaving = watch, Sources = context.Sources with { WallClock = watch } });
-            return _hosts[context.Instance] = OnTheLinkOfALoad is { } link ? LoadsOver.Of(host, link) : host;
+            return _hosts[context.Instance] = OnTheLinkOfALoad is { } link ? LoadsOver.Of(host, link, LoadsOfSeedsToo) : host;
         }
 
         public Task<ReplicatedModelDescription> Model() => _model.Model();

@@ -198,6 +198,68 @@ internal static class Subjects
     public const string EnablingElsewhereHeld = "P1A-1/enabling-elsewhere-held";
 
     /// <summary>
+    /// Of decision 165 (1), which has no case: what an enabling reports where the restore or the seed load has stopped at pruned
+    /// history and is not open isolated (K-2).
+    /// </summary>
+    public const string EnablingWhereStopped = "P1A-1/enabling-where-stopped";
+
+    /// <summary>Of decision 165 (1), which has no case: the refusal in a report of an instance that has gone back (I-10).</summary>
+    public const string RefusalOfOneGoneBackHeld = "P1A-1/refusal-of-one-gone-back-held";
+
+    /// <summary>
+    /// The last sentence of C-163 (decision 165 (2)): a registration again at a site without the row of its peer's site. It is not
+    /// under the case, whose other tests pass and would be skipped with it.
+    /// </summary>
+    public const string RegisteredAgainWithoutTheRow = "P1A-1/registered-again-without-the-row";
+
+    /// <summary>As <see cref="RegisteredAgainWithoutTheRow"/>, for what goes of the report.</summary>
+    public const string RegisteredAgainWithoutTheRowHeld = "P1A-1/registered-again-without-the-row-held";
+
+    /// <summary>Of decision 165 (3), which has no case: gone back, then pruned history, then the clock and the counter (I-10, T-5).</summary>
+    public const string OrderOfAnAdoptionHeld = "P1A-1/order-of-an-adoption-held";
+
+    /// <summary>
+    /// Of decision 166, which has no case and is no part of decision 122: a delete record that is no part of its stream, and two
+    /// with one HLC, at the retention run (X-3).
+    /// </summary>
+    public const string ForgedDeleteRecords = "P1A-1/forged-delete-records";
+
+    /// <summary>As <see cref="ForgedDeleteRecords"/>, for what such a record does not keep from being purged.</summary>
+    public const string ForgedDeleteRecordsHeld = "P1A-1/forged-delete-records-held";
+
+    /// <summary>
+    /// Of I-7, where C-147 does not say it: whose word on what waits lets a seed open, where its first adoption was refused and an
+    /// older instance of the exporter answers the second attempt.
+    /// </summary>
+    public const string SeedAnsweredByAnOlderInstance = "P1A-1/seed-answered-by-an-older-instance-held";
+
+    /// <summary>
+    /// The sentences that decision 168 (2) adds to C-163: the word on pruning of an instance that the site learns later to be an older
+    /// one of its peer, where that outlasts the report it was given in (K-1, K-4). Apart from the case for the reason that
+    /// <see cref="RegisteredAgainWithoutTheRow"/> has.
+    /// </summary>
+    public const string LearnedLaterToBeOlder = "P1A-1/learned-later-to-be-older";
+
+    /// <summary>As <see cref="LearnedLaterToBeOlder"/>, for what of it the product has.</summary>
+    public const string LearnedLaterToBeOlderHeld = "P1A-1/learned-later-to-be-older-held";
+
+    /// <summary>
+    /// Of decisions 167 and 168 (2), at a site that has never registered the peer: the last answer is replaced by the next, an older
+    /// instance's word on its own stream is kept beside it, and a first registration moves both with the name of who gave them (K-1,
+    /// K-4). C-162 and C-163 have the neighbouring histories.
+    /// </summary>
+    public const string PeerNeverRegistered = "P1A-1/peer-never-registered";
+
+    /// <summary>Of decision 168 (1), which has no case: what a site keeps of an earlier report stops no restore (I-7).</summary>
+    public const string KeptWordStopsNoRestoreHeld = "P1A-1/kept-word-stops-no-restore-held";
+
+    /// <summary>Of decision 168 (3), which has no case: an enabling that the pruned-history check refuses (K-2, I-10).</summary>
+    public const string EnablingRefusedForPrunedHistoryHeld = "P1A-1/enabling-refused-for-pruned-history-held";
+
+    /// <summary>Of decision 168 (5), which has no case: the backup of a restore that has stopped at pruned history (I-7).</summary>
+    public const string BackupOfAStoppedRestoreHeld = "P1A-1/backup-of-a-stopped-restore-held";
+
+    /// <summary>
     /// What cases C-168 and C-170 say of a text that rule R-9 refuses, until the package that builds R-9 has them: see
     /// <see cref="DamagedReplayTests"/> and <see cref="SeedChunkSetTests"/>.
     /// </summary>

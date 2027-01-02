@@ -79,6 +79,7 @@ internal sealed partial class SiteLogic
     /// X-3: whether retention may purge a deleted page, document or project now: deleted and not delete-conflicted
     /// (a project with no unseen content), every registered peer's applied watermark past the latest delete record,
     /// the minimum age passed on both clocks, every peer current, and every peer on this site's rule version.
+    /// Decision 166: "Where several delete records of the entity share the highest HLC, which no origin writes (T-3), each of them is its latest": both are asked of each, by its own times.
     /// </summary>
     private bool RetentionMayPurge(
         EntityRef entity, IEnumerable<ContentDeleteRecord>? contentDeletes, IEnumerable<ProjectDeleteRecord>? projectDeletes, Hlc? restoreHlc, List<ChangeRecord> buffered)
@@ -91,11 +92,14 @@ internal sealed partial class SiteLogic
             return false;
         }
 
-        var latest = inForce.OrderBy(d => d.DeletedHlc).Last();
+        var highest = inForce.Max(d => d.DeletedHlc);
+        var latest = inForce.Where(d => d.DeletedHlc == highest).ToList();
         foreach (var peer in RegisteredPeers())
         {
             // Decision 103: the acknowledgement alone. K-1's hold of a peer's retired stream until its cursor has reached the fence keeps rows; it is no condition of X-3.
-            var passed = HasAcknowledged(peer, latest.Origin.Stream, latest.Origin.Sequence);
+            // Decision 166: "No applied watermark passes a delete record whose coordinates are no part of their stream as this site holds it (D-5)", the peer's own current stream included: nothing
+            // shows that the peer has seen it. That is asked here alone: "what is pruned from the log stays as K-1 has it".
+            var passed = latest.All(d => d.Origin.Sequence <= Received(d.Origin.Stream) && HasAcknowledged(peer, d.Origin.Stream, d.Origin.Sequence));
             var view = PeerViewOf(peer.Key, peer.Value, buffered);
             if (!passed || !view.IsCurrent || peer.Value.ReportedRules?.Current != Build.Rules.Current)
             {
@@ -103,12 +107,7 @@ internal sealed partial class SiteLogic
             }
         }
 
-        if (!Store.Receipts.TryGetValue(latest.Origin, out var receipt))
-        {
-            return false;
-        }
-
-        return AgedOnBothClocks(latest.CreatedAt, receipt.Stored, latest.DeletedHlc, receipt.Run);
+        return latest.All(d => Store.Receipts.TryGetValue(d.Origin, out var receipt) && AgedOnBothClocks(d.CreatedAt, receipt.Stored, d.DeletedHlc, receipt.Run));
     }
 
     private EntityRef JobsActor(RegisterState rows) =>

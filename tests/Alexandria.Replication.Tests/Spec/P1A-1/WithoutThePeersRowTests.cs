@@ -395,6 +395,52 @@ public sealed class WithoutThePeersRowTests
         await AssertSeededAndWell(w);
     }
 
+    // "That alert does not rest on the lack of the row: where the first has never registered the other and holds its row from an earlier
+    // pull, and the other deregisters it, prunes changes that it lacks and registers it again, acknowledging what that asks (C-165), all
+    // before the first pulls again, its next pull is answered and raises the alert, and it is under no fence, since no pull of it was
+    // refused" (decision 167). K-1: the site keeps the last answer of a peer that it has never registered and judges the alert from it.
+    // The neighbouring history, in which A asks while it is deregistered, is not asserted here or anywhere: whether its fence lifts is open
+    // since decision 106.
+    // Catches: the last answer kept only while the row is not held, so that the alert is never raised, or ends with the row; the alert
+    // taken for a stop; the kept answer dropped when A registers B, which is the first registration and no registration again (K-4).
+    [CaseFact("C-162", "K-1", "K-4", "I-7", Phase = "1A")]
+    public async Task C162_a_site_that_holds_the_row_and_never_registered_the_peer_shows_the_alert_and_no_fence_where_it_asked_only_after_all_that()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var ofB = (await w.Replication(w.B)).Site;
+        var stream = await w.CurrentStream(w.B);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup(await HoldsTheRow(w, w.A, ofB) && (await w.Replication(w.A)).PeerOf(ofB) is null, "A to hold the row and to have registered nobody");
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "lacked", "Lacked"));
+        await PrunedToItsHead(w, w.B);
+        await RegistersAgain(w, w.B);
+        var received = (await w.Replication(w.A)).CursorOf(stream);
+
+        for (var i = 0; i < 2; i++)
+        {
+            await PullBringsNothing(w, w.A, w.B);
+            await AssertPrunedHistoryOf(w, w.A, ofB);
+            await AssertStopsNothing($"label{i}");
+        }
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await AssertPrunedHistoryOf(w, w.A, ofB);
+        await PullBringsNothing(w, w.A, w.B);
+        await AssertPrunedHistoryOf(w, w.A, ofB);
+        await AssertStopsNothing("registered");
+        await AssertSeededAndWell(w);
+
+        async Task AssertStopsNothing(string label)
+        {
+            var state = await w.Replication(w.A);
+            Assert.Equal((SiteMode.Open, null), (state.Mode, state.ReadOnly));
+            Assert.Equal(received, state.CursorOf(stream));
+            (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+            await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, label));
+        }
+    }
+
     /// <summary>Ninety-one days pass, and the site prunes the whole of the stream it writes under. Gives the stream's head.</summary>
     private static async Task<Sequence> PrunedToItsHead(SpecWorld w, SiteRef site)
     {

@@ -299,6 +299,13 @@ internal sealed partial class SiteLogic
             AddLoadedMarks();
             Store.HwmUnknown = false;
             Store.MarkGivenBy = null;
+            if (peer is not null && !IsCurrentOnceMerged(peer.Peer, peer.By, []))
+            {
+                // I-7: a seed opens short of a mark only over what the exporter's current incarnation named "in the report the marks were taken from or a later one". Where that incarnation answered an
+                // earlier attempt, refused since, and another instance gives the marks, what it named then came before them, and it names it again in its next report. What it then
+                // reported of this site's streams still counts: I-10 asks for a report since the load.
+                Store.CurrentPeerWaiting = [];
+            }
         }
         else if (!TakeMarkFrom(peer) && peer is null && LeftWithNoPeer())
         {
@@ -468,6 +475,7 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
         Store.EnableRefusedAsPruned = false;
+        Store.PrunedFrom = null; // I-7 (decision 168): a load of a backup starts with no stop at pruned history and nobody who showed one, "since the restore makes the check itself".
         Store.AdoptionRefused = false; // the backup may be of an instance whose own adoption was refused (T-5): this load attempts its own, and has nothing of that one's to attempt again.
         Store.PendingAdoption = null;
 
@@ -593,33 +601,59 @@ internal sealed partial class SiteLogic
     /// I-7: what a credited report shows the peer serves only from above what this site holds, kept with the head it gave: whether this site needs it is judged when it is
     /// asked, against what it then holds and the fence it then knows (<see cref="PrunedStream.StillNeeded"/>).
     /// </summary>
-    private void NotePruned(PeerRecord peer, IncarnationId? by, IEnumerable<IncarnationEntry> entries)
+    private void NotePruned(PeerRecord peer, SiteId peerSite, IncarnationId? by, IEnumerable<IncarnationEntry> entries)
     {
+        KeepWhatItsOlderGiverSaidOfItsOwnStream(peer, peerSite); // K-1 (decision 168): before the report that replaces it, "asked once the new report or answer is merged".
+
         // K-1, I-7, X-3 (M73): this is the peer's own report, taken from its current incarnation, or from any where the site holds no row of the peer's site: an answer from any other instance
         // neither clears what the last such report noted nor notes anything itself.
         peer.Pruned.Clear();
         peer.PrunedBy = by;
-        foreach (var entry in entries.Where(e => e.Stream != CurrentStream && Received(e.Stream) < e.Head && Received(e.Stream).Value + 1 < e.Low.Value))
+        foreach (var entry in entries.Where(e => e.Stream != CurrentStream && Received(e.Stream) < e.Head && HasNotReceivedAllBelow(e.Stream, e.Low)))
         {
             peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
         }
     }
 
     /// <summary>
-    /// K-1 (decision 102): an older instance of the peer, <paramref name="by"/>, says from where it serves the stream it writes under itself. Where that is above what this
-    /// site then needs of the stream, it is kept beside the report of the peer's current incarnation; of every other stream it says nothing that is kept.
+    /// K-1 (decision 102): an older instance of the peer, <paramref name="by"/>, says from where it serves the stream it writes under itself. Where this site "has not received every change below
+    /// that", it is kept beside the report of the peer's current incarnation; of every other stream it says nothing that is kept. Decision 168: what the instance says later of that stream "takes the
+    /// place of what it said before, wherever that is kept: here, or in the last report or answer that the site still keeps of it from when it was the peer's current one", also where it lacks nothing
+    /// by now; "a message that does not say from where it serves that stream is no later word on it, and replaces none".
     /// </summary>
     private void NotePrunedByOlder(PeerRecord peer, SiteId peerSite, IncarnationId by, IEnumerable<IncarnationEntry> entries)
     {
         var own = new OriginStream(peerSite, by);
-        foreach (var entry in entries.Where(e => e.Stream == own))
+        if (entries.FirstOrDefault(e => e.Stream == own) is not { SaysFromWhere: true } said)
         {
-            if (Received(entry.Stream) < entry.Head && Received(entry.Stream).Value + 1 < entry.Low.Value)
+            return;
+        }
+
+        foreach (var kept in peer.PrunedBy == by ? new[] { peer.PrunedByOlder, peer.Pruned } : [peer.PrunedByOlder])
+        {
+            kept.Remove(own);
+            if (HasNotReceivedAllBelow(own, said.Low))
             {
-                peer.PrunedByOlder[entry.Stream] = new PrunedStream(entry.Low, entry.Head);
+                kept[own] = new PrunedStream(said.Low, said.Head);
             }
         }
     }
+
+    /// <summary>
+    /// K-1, K-4 (decision 168): the report in <paramref name="record"/> is about to be replaced, dropped or cleared. Where its giver is known by now as an older instance of the peer, "what the older one
+    /// said there of the stream it writes under is kept beyond that as an older instance's", where this site has not received every change below it. "The newer one may never show it."
+    /// </summary>
+    private void KeepWhatItsOlderGiverSaidOfItsOwnStream(PeerRecord record, SiteId peer)
+    {
+        if (record.PrunedBy is { } giver && KnownAsOlder(peer, giver, []) && record.Pruned.TryGetValue(new OriginStream(peer, giver), out var said)
+            && HasNotReceivedAllBelow(new OriginStream(peer, giver), said.Low))
+        {
+            record.PrunedByOlder[new OriginStream(peer, giver)] = said;
+        }
+    }
+
+    /// <summary>K-1 (decision 168): what an older instance's word on its own stream is kept by: "what the site has received, and not what it needs then", since a fence may rise and the need with it.</summary>
+    private bool HasNotReceivedAllBelow(OriginStream stream, Sequence low) => Received(stream).Value + 1 < low.Value;
 
     private bool StillNeeded(OriginStream stream, PrunedStream pruned) =>
         pruned.StillNeeded(Received(stream), Store.Retired.TryGetValue(stream.Incarnation, out var retired) ? retired.Fence : null);
@@ -714,8 +748,13 @@ internal sealed partial class SiteLogic
         {
             // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid. The contract on RestoreReport.Incarnation
             // (round fifteen, M16): the report names the incarnation adopted, so an instance that has adopted none (its adoption refused, or its restore stopped at the
-            // pruned-history check) names none: the incarnation it holds is its loaded rows', the old instance's.
-            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
+            // pruned-history check) names none: the incarnation it holds is its loaded rows', the old instance's. K-2 (decision 165): where the restore or the seed's load has stopped at pruned
+            // history the enabling reports that step, as a completion there does, and no refusal.
+            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open)
+            {
+                Incarnation = AdoptedNone ? null : Store.Incarnation,
+                Refusal = StoppedAtPrunedHistory ? null : new Refusal(RefusalKind.Invalid),
+            };
         }
 
         if (LeftWithNoPeer())
@@ -968,16 +1007,8 @@ internal sealed partial class SiteLogic
         var opensOver = new List<ChangeRecord>();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
-            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check. "What a site needs is judged against what it
-            // holds when it is asked", and it holds what waits in its buffer: what is asked here is what was received. Whether the mark is reached (D-5) is the question above.
-            if (Store.HighWaterMark.Any(mark => Received(mark.Key) < mark.Value
-                && Store.Peers.Concat(Store.Unregistered).Any(p => PrunesForThis(p) && p.Value.Pruned.TryGetValue(mark.Key, out var pruned) && StillNeeded(mark.Key, pruned))))
-            {
-                Store.RestoreStep = RestoreStep.PrunedHistory;
-                Store.PrunedFrom ??= Store.Peers.Concat(Store.Unregistered).Where(p => PrunesForThis(p) && p.Value.Pruned.Any(e => StillNeeded(e.Key, e.Value))).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
-                return Report(RestoreStep.PrunedHistory);
-            }
-
+            // I-7: a peer that has pruned what the replay still needs stops the restore "at the handshake or the answer that shows it, not when it is next completed". What the loaded rows keep of an
+            // earlier report raises the alert and stops nothing: the peer may have been put back since, or the instance that gave it may be another than the one that answers now.
             if (WaitingAtTheExporterToo(buffered) is not { } waiting)
             {
                 Store.RestoreStep = RestoreStep.Replaying;
@@ -1022,12 +1053,6 @@ internal sealed partial class SiteLogic
         var buffered = Buffered();
         return [.. buffered.Where(r => WaitsForADependency(r) && !WaitsForAPurgedInTheBuffer(r, buffered))];
     }
-
-    /// <summary>
-    /// I-7 (decision 146): whether what a peer's kept report shows pruned can stop this load. At a restore not where the instance that gave the report is known by now to be an
-    /// older one of the peer, by what it has kept too (decision 148); the peer's current incarnation shows it itself.
-    /// </summary>
-    private bool PrunesForThis(KeyValuePair<SiteId, PeerRecord> peer) => Store.SeededFrom is not null || !IsOlderToARestore(peer.Key, peer.Value.PrunedBy, []);
 
     /// <summary>
     /// What the answer to the call of a completion does at a load that has adopted, or that has stopped, by the time it arrives; a start whose attempt at adoption finds the restore

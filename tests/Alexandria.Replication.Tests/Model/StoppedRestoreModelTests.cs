@@ -208,15 +208,24 @@ public sealed class StoppedRestoreModelTests
         IsOpen,
 
         HasStoppedAtPrunedHistory,
+
+        /// <summary>A restore that the answer to its load's call stopped there, before its adoption.</summary>
+        HasStoppedThereAtItsLoad,
+
+        /// <summary>A seed that a handshake stopped there.</summary>
+        IsASeedThatHasStoppedThere,
     }
 
     // "Whether the instance is open isolated is asked before the call: an enabling at one that is not is refused there, as invalid or for where its restore has stopped: it asks the peer nothing, so that
-    // it meets no refusal, and records and stores nothing." Were the call made first, a completion beside it could open the site isolated, and the enabling would go ahead.
+    // it meets no refusal, and records and stores nothing." Were the call made first, a completion beside it could open the site isolated, and the enabling would go ahead. Where a restore or a seed's
+    // load has stopped at pruned history it "reports that step, with the incarnation where one was adopted and no refusal, as a completion there does".
     [RuleTheory("K-2", "K-4", "I-7")]
     [InlineData(NotIsolated.IsToOpenIsolated, RestoreStep.Adopted)]
     [InlineData(NotIsolated.Replays, RestoreStep.Adopted)]
     [InlineData(NotIsolated.IsOpen, RestoreStep.Open)]
     [InlineData(NotIsolated.HasStoppedAtPrunedHistory, RestoreStep.PrunedHistory)]
+    [InlineData(NotIsolated.HasStoppedThereAtItsLoad, RestoreStep.PrunedHistory)]
+    [InlineData(NotIsolated.IsASeedThatHasStoppedThere, RestoreStep.PrunedHistory)]
     public async Task K2_an_enabling_at_a_site_that_is_not_open_isolated_is_refused_before_its_call(NotIsolated site, RestoreStep step)
     {
         var hosts = new JudgingInPartsModelTests.WatchedHosts();
@@ -236,6 +245,12 @@ public sealed class StoppedRestoreModelTests
                 await w.Settle();
                 instance = w.A;
                 break;
+            case NotIsolated.HasStoppedThereAtItsLoad:
+                instance = await StoppedAtItsLoad(w, RestoreStep.PrunedHistory);
+                break;
+            case NotIsolated.IsASeedThatHasStoppedThere:
+                instance = await SeedOfWhatItsExporterHasPrunedSince(w);
+                break;
             default:
                 instance = (await PeerPrunedWhileTheMarkWasPending(w)).Restored;
                 AssertSetup((await w.Act(new CompleteRestore(instance))).Step == RestoreStep.PrunedHistory, "the restore to stop at pruned history");
@@ -246,7 +261,7 @@ public sealed class StoppedRestoreModelTests
         var (before, stored) = (await w.Replication(instance), await Spec.P1A_1.StoppedRestoreTests.Stored(w, instance));
         AssertSetup(before.Mode != SiteMode.OpenIsolated, "the site not to be open isolated");
         var calls = 0;
-        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), before.Site, w.B)
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(site == NotIsolated.IsASeedThatHasStoppedThere ? w.A : w.B), before.Site, site == NotIsolated.IsASeedThatHasStoppedThere ? w.A : w.B)
         {
             Meanwhile = async () =>
             {
@@ -261,7 +276,14 @@ public sealed class StoppedRestoreModelTests
         var refused = await hosts.HostOf(instance).EnableReplication(new EnableReplication(instance) { StopBeforeReplay = true }, link);
 
         Assert.Equal(0, calls);
-        Assert.Equal((step, RefusalKind.Invalid), (refused.Step, refused.Refusal?.Kind));
+        Assert.Equal((step, step == RestoreStep.PrunedHistory ? null : new Refusal(RefusalKind.Invalid)), (refused.Step, refused.Refusal));
+        Assert.Equal(site == NotIsolated.HasStoppedThereAtItsLoad ? null : before.CurrentIncarnation, refused.Incarnation);
+        if (step == RestoreStep.PrunedHistory)
+        {
+            var completed = await w.Act(new CompleteRestore(instance)); // "as a completion there does".
+            Assert.Equal((completed.Step, completed.Incarnation, completed.Refusal), (refused.Step, refused.Incarnation, refused.Refusal));
+        }
+
         Assert.Equal(before, await w.Replication(instance));
         Assert.Equal(stored, await Spec.P1A_1.StoppedRestoreTests.Stored(w, instance));
         if (site == NotIsolated.IsToOpenIsolated)
@@ -329,6 +351,45 @@ public sealed class StoppedRestoreModelTests
         Assert.Equal(stored, await Spec.P1A_1.StoppedRestoreTests.Stored(w, a2));
     }
 
+    // "... otherwise it answers as one that begins there would, ... and records nothing but a refusal as deregistered". The enabling beside takes A#2 out of open isolated, B prunes what its replay needs,
+    // and a handshake stops it there, all while the answer to the second enabling, which shows none of it, is on its way: that one reports the step of pruned history without a refusal, and is
+    // not taken for an enabling that finds the pruned history itself, which stores the running time.
+    [RuleFact("K-2", "I-7")]
+    public async Task K2_the_second_of_two_enablings_stores_nothing_where_the_restore_has_stopped_at_pruned_history_meanwhile()
+    {
+        var hosts = new JudgingInPartsModelTests.WatchedHosts();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(hosts, new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "after the backup"));
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = false })).Instance;
+        var site = (await w.Replication(a2)).Site;
+        AssertSetup((await w.Replication(a2)).Mode == SiteMode.OpenIsolated, "A#2 to be open isolated");
+        var (beside, stored) = (default(ReplicationState), TimeSpan.Zero);
+        var link = new JudgingInPartsModelTests.Channel(hosts.HostOf(w.B), site, w.B)
+        {
+            Meanwhile = async () =>
+            {
+                AssertSetup((await w.Act(new EnableReplication(a2) { StopBeforeReplay = true })).Step == RestoreStep.Adopted, "the enabling beside to go ahead");
+                AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "B to prune");
+                await w.Handshake(a2, w.B);
+                stored = await Spec.P1A_1.StoppedRestoreTests.Stored(w, a2);
+                await w.Elapse(TimeSpan.FromMinutes(10));
+                beside = await w.Replication(a2);
+                AssertSetup(beside.RestoreStep == RestoreStep.PrunedHistory, $"the handshake to stop the restore ({beside.RestoreStep})");
+            },
+        };
+
+        var second = await hosts.HostOf(a2).EnableReplication(new EnableReplication(a2), link);
+
+        Assert.Equal((RestoreStep.PrunedHistory, null, beside!.CurrentIncarnation), (second.Step, second.Refusal, second.Incarnation!.Value));
+        Assert.Equal(beside, await w.Replication(a2));
+        Assert.Equal(stored, await Spec.P1A_1.StoppedRestoreTests.Stored(w, a2));
+    }
+
     // I-7: a restore that stopped at pruned history "does not replay for good"; what completes it later records nothing. Its peer is put back to before it pruned, and could serve
     // it now: the restore asks for no mark and takes none.
     [RuleFact("I-7", "K-2")]
@@ -345,6 +406,80 @@ public sealed class StoppedRestoreModelTests
         var after = await w.Replication(restored);
         Assert.Empty(after.HighWaterMark);
         Assert.Equal(stopped with { Clocks = after.Clocks }, after);
+    }
+
+    /// <summary>What the backup that is loaded was taken of.</summary>
+    public enum StoppedAtPrunedHistory
+    {
+        BeforeItsAdoption,
+        AtACompletion,
+        AtAHandshake,
+        AtAnEnabling,
+    }
+
+    // I-7 (decision 168): "a load of a backup starts with neither" the stop at pruned history nor who showed it, "since the restore makes the check itself". The peer is out of reach at the load, so nothing
+    // shows a stop there, at a completion either; on the acknowledgement the restore opens degraded. What raises the alert is the peer's word in a report that the loaded rows hold, which a handshake left
+    // and the answer to a call does not (I-5).
+    [RuleTheory("I-7", "I-6")]
+    [InlineData(StoppedAtPrunedHistory.BeforeItsAdoption, false)]
+    [InlineData(StoppedAtPrunedHistory.BeforeItsAdoption, true)]
+    [InlineData(StoppedAtPrunedHistory.AtACompletion, false)]
+    [InlineData(StoppedAtPrunedHistory.AtACompletion, true)]
+    [InlineData(StoppedAtPrunedHistory.AtAHandshake, false)]
+    [InlineData(StoppedAtPrunedHistory.AtAHandshake, true)]
+    [InlineData(StoppedAtPrunedHistory.AtAnEnabling, false)]
+    [InlineData(StoppedAtPrunedHistory.AtAnEnabling, true)]
+    public async Task I7_the_backup_of_a_restore_that_stopped_at_pruned_history_has_not_stopped_when_it_is_loaded(StoppedAtPrunedHistory of, bool acknowledged)
+    {
+        await using var w = await ModelWorld();
+        SiteRef stopped;
+        switch (of)
+        {
+            case StoppedAtPrunedHistory.BeforeItsAdoption:
+                stopped = await StoppedAtItsLoad(w, RestoreStep.PrunedHistory);
+                break;
+            case StoppedAtPrunedHistory.AtAnEnabling:
+                stopped = await IsolatedBeforeWhatThePeerPruned(w);
+                AssertSetup((await w.Act(new EnableReplication(stopped))).Step == RestoreStep.PrunedHistory, "the enabling to be refused at pruned history");
+                break;
+            default:
+                stopped = (await PeerPrunedWhileTheMarkWasPending(w)).Restored;
+                if (of == StoppedAtPrunedHistory.AtAHandshake)
+                {
+                    await w.Handshake(stopped, w.B);
+                }
+
+                AssertSetup((await w.Act(new CompleteRestore(stopped))).Step == RestoreStep.PrunedHistory, "the restore to stop at pruned history");
+                break;
+        }
+
+        (await w.Report(stopped)).AssertAlertActive(AlertKind.PrunedHistory);
+        var backup = await w.TakeBackup(stopped);
+        await w.Cut(stopped, w.B);
+
+        var loaded = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = acknowledged });
+
+        var step = acknowledged ? RestoreStep.OpenDegraded : RestoreStep.Replaying;
+        Assert.Equal((step, null), (loaded.Step, loaded.Refusal));
+        Assert.NotNull(loaded.Incarnation);
+        Assert.Equal(step, (await w.Act(new CompleteRestore(loaded.Instance))).Step);
+        Assert.Equal(of == StoppedAtPrunedHistory.AtAHandshake, (await w.Report(loaded.Instance)).Alerts.Any(a => a.Kind == AlertKind.PrunedHistory && a.IsActive));
+    }
+
+    /// <summary>B, seeded from A with an export from before a change that A has pruned since: a handshake has stopped it at pruned history.</summary>
+    private static async Task<SiteRef> SeedOfWhatItsExporterHasPrunedSince(SpecWorld w)
+    {
+        await w.Settle();
+        var seed = await w.ExportSeed(w.A);
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "after the seed"));
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        AssertSetup((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "A to prune");
+        var seeded = (await w.SeedFrom(seed, w.B, stop: true)).Instance;
+        await w.Handshake(seeded, w.A);
+        AssertSetup((await w.Replication(seeded)).RestoreStep == RestoreStep.PrunedHistory, "the handshake to stop the seed");
+        return seeded;
     }
 
     /// <summary>A's backup, restored while its peer is out of reach, so that its mark is pending; B has pruned since what the replay needs, and is in reach again. B's backup is from before.</summary>
