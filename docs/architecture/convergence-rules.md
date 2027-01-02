@@ -2040,16 +2040,19 @@ incarnation that it reports, from where its sender serves that stream (I-7). A s
 incarnation the sender does not know, a watermark, and a request for changes with its answer name a
 stream without that, and are as they should be. A message that lacks it for an incarnation that it
 reports is of no build that was ever released. Such a request is refused as malformed, and such an
-answer is one that the site cannot read: it finds its peer out of reach. Either way nothing of the
-message is merged or recorded, whichever instance of the peer gave it: what was kept stands, and a
-restore's check has had no answer. A request that names no reporting incarnation, as an older
-build's does, is credited to none and leaves no report: its rule versions are not kept either,
-unless it is refused for them (P-9). What it says of incarnations is merged as what any other says
-(I-5). A peer on such a build acknowledges nothing and is never current (X-3): pruning and retention
-wait for its upgrade. Until this site learns of the restore it reads the old report: what it prunes
-then is met by the pruned-history check, and what it purges then is the restore inside the freshness
-window that X-3 accepts. A backup older than the minimum age may therefore need history its peer has
-pruned; it is then refused by the pruned-history check and the site is seeded.
+answer is one that the site cannot read: it finds its peer out of reach, and so does the site whose
+request is refused as malformed. That refusal comes last of four: a request that is to be refused as
+not registered or as deregistered (K-4), or that meets a site that serves nobody (I-9), is answered
+so, whatever it lacks. Either way nothing of the message is merged or recorded, whichever instance
+of the peer gave it: what was kept stands, and a restore's check has had no answer. A request that
+names no reporting incarnation, as an older build's does, is credited to none and leaves no report:
+its rule versions are not kept either, unless it is refused for them (P-9). What it says of
+incarnations is merged as what any other says (I-5). A peer on such a build acknowledges nothing and
+is never current (X-3): pruning and retention wait for its upgrade. Until this site learns of the
+restore it reads the old report: what it prunes then is met by the pruned-history check, and what it
+purges then is the restore inside the freshness window that X-3 accepts. A backup older than the
+minimum age may therefore need history its peer has pruned; it is then refused by the pruned-history
+check and the site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is the creation
