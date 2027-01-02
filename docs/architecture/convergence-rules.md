@@ -2135,11 +2135,12 @@ K-3, K-5, G-6), the minimum age must have passed on both of these:
   adoption that records why it was refused, an event of the index feed; and so does its service when
   it stops. A responder that refuses a request as deregistered or as not registered records nothing
   and stores nothing, wherever in its handling the refusal is found; the puller that is refused
-  records the refusal and stores the counter, unless it has gone back meanwhile (I-10); where it has
-  deregistered the peer meanwhile, it stores the counter and nothing of the refusal (K-4). A refusal
-  by rule version stores it, and records the caller's rule versions (P-9) unless this site knows the
-  caller to be an old instance of the peer: a request from one says nothing of what the peer now
-  runs (K-1), and the versions recorded stay as they were.
+  records the refusal and stores the counter, unless it has gone back meanwhile (I-10) or its
+  service was started since, which ended the pull (P-9); where it has deregistered the peer
+  meanwhile, it stores the counter and nothing of the refusal (K-4). A refusal by rule version
+  stores it, and records the caller's rule versions (P-9) unless this site knows the caller to be an
+  old instance of the peer: a request from one says nothing of what the peer now runs (K-1), and the
+  versions recorded stay as they were.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
