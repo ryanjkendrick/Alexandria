@@ -1774,9 +1774,9 @@ current w = TwoSites; settle; ConfigurePeer(B, A, Deregister); CreateProject(B);
 older   the history of C-142: the alert rests on the word of an older instance of B
         A deregisters B -> none; A registers B -> active at once; the row holds no report
 ```
-What the case says of a site that holds no row of B's site has the subject `P1A-1/registered-again-without-the-row` until both
-sides have it (decision 165 (2)), and is below with decision 165. Its last four sentences have the subject
-`P1A-1/learned-later-to-be-older` (decision 168 (2)), below with decision 168.
+What the case says of a site that holds no row of B's site has the subject `P1A-1/registered-again-without-the-row` until the
+product has it (decision 165 (2)), and is below with decision 165. Its last four sentences have the subject
+`P1A-1/learned-later-to-be-older` (decision 168 (2)) until the product has them, and are below with decision 168. The model has both.
 
 ### C-164 An older instance's word after a registration again (I-10, K-4)
 ```
@@ -1837,7 +1837,7 @@ alert   pull B<-A -> NotRegistered, Rep(B) PeerNotRegistered; B deregisters A ->
 ```
 The test expects no order. On the model and on SQLite, where a seed draws the same turns each time, it
 checks that one seed at least drew the deregistration between the refusal and its record; on PostgreSQL
-the race may never draw it. An enabling is in no race, and a pull whose answer comes after the peer was
+the race may never draw it. No enabling is in this race, and a pull whose answer comes after the peer was
 registered again is not drawn: the tests of each side's own host hold those answers back.
 
 What the contract does not show of these cases: the words of the refusal (that the peer will have to
@@ -2058,10 +2058,12 @@ row     the skewed world of C-160: pull A<-B, the row waits; clock * Elapse(1 h)
         no incarnation of B known; hs A<-B: Applied. A has B registered from the start, or it would refuse B's request (K-4)
 cases   C-177, C-179, C-184, C-200: "the next exchange", and the first after the registration, are the site's own
         pull. In one test of each the peer pulls before it, and what waits waits on
-enable  A is open, open degraded, replaying, or stopped at pruned history at its load or after it adopted; B
+enable  A is open, open degraded, adopted and waiting, replaying, or stopped at pruned history at its load or after it adopted; B
         deregisters A; clock * Elapse(1 h); EnableReplication(A) -> Invalid, or PrunedHistory where it has stopped;
         no PeerCall, no fence, no alert, nothing changed, the stored counter an hour behind
         A, open, has gone back and nobody has told it: EnableReplication(A) -> Invalid; A goes on writing; hs: GoneBack
+race    A open isolated; Race(EnableReplication(A){stop}, EnableReplication(A){stop}) x1, a fresh world for each seed 1 to 12:
+        one Adopted under A's incarnation, the other Invalid; pull; CompleteRestore Open
 ```
 
 ### Decision 165, which has no case but the last sentence of C-163
@@ -2094,13 +2096,19 @@ order   A's clock is out. The call of a load; of a completion, or a start, after
         refused; of a completion, or an enabling {stop}, that has to adopt afresh, A#3 having adopted since
         x neither: refused for the clock; gone back: GoneBack; B has pruned what A lacks: PrunedHistory, no refusal; both:
         GoneBack, and no alert of pruned history
-counter A applies a copy of its own delete with MaximalCounter, and no time passes: the same four, at a load and at a
-        completion after a load that the exhausted counter refused
+counter A applies a copy of its own delete with MaximalCounter, and no time passes: the same four, at a load, and at a
+        completion or a start after a load that the exhausted counter refused
+seed    B holds lost; s = ExportSeed(B); A and B are put back to before it; A writes since; settle; or s alone. A's clock is out.
+        Seed(s), answered; answered by nobody, and then a completion, or a start, that B answers
+        x neither, or B has pruned what the seed lacks: refused for the clock, no alert; gone back, or both: GoneBack
+stop    A's clock is out, and the load reaches nobody: refused for the clock. A completion, or a start, that B answers:
+        PrunedHistory. B put back to before its pruning registers A; A's clock put right; a completion, or a start:
+        PrunedHistory, no incarnation, NotAdopted. Another restore of the same backup adopts
 ```
 After the start, B is cut off and a completion reports where the start has left the instance: a start gives no report.
 
 ### Decision 168, which has no case but the last four sentences of C-163
-The subjects `P1A-1/learned-later-to-be-older`, which is pending, and `P1A-1/learned-later-to-be-older-held`,
+The subjects `P1A-1/learned-later-to-be-older` and `P1A-1/peer-never-registered`, which are pending, and `P1A-1/learned-later-to-be-older-held`,
 `P1A-1/kept-word-stops-no-restore-held`, `P1A-1/enabling-refused-for-pruned-history-held` and
 `P1A-1/backup-of-a-stopped-restore-held`.
 ```
@@ -2116,9 +2124,25 @@ last    A#2 = Restore(bk){stop}, answered by B#2; B put back to before its pruni
 again   fence; A#2 = Restore(bk){stop}, answered by B alone; nobody in reach: OpenDegraded, active; deregisters B: none;
         registers B: active, no report held; hs A#2<-B#2: active
 never   fence; hs A<-B#2; A PutBack(bk): active; hs A<-B#2: active; registered (again, or for the first time): active
-held    fence: active; B put back to before its pruning registers A; either asks: none; hs A<-B#2: none
+low     B#2, B#1 and the still older B#0; B#1 has pruned, A#1 has its word as the current one's, and is backed up. B#0 alone answers
+        Restore(bk){stop} beside A#1, and tells of B#2 and of a low fence; nobody in reach: OpenDegraded, none; A#2 deregisters
+        and registers B: none. hs A#1<-B#1, which tells its fence; hs A#1<-B#2; hs A#2<-B#2: active
+two     B#2 has pruned the first stream of B and, later, its own; hs A<-B#2: active; B#3, from before either; hs A<-B#3: active;
+        B#2 put back to between the two registers A; hs A<-B#2: none, though it serves the first stream from above what A has
+nobody  w = TwoSites { RegisterPeers = false }: A registers nobody, and asks alone.
+        pull A<-B; B#2 beside B; pull A<-B#2; B deregisters A, writes, prune B, registers A: none; hs A<-B x2: active; hs A<-B#2:
+        active
+        B has pruned, hs A<-B: active; B put back to before that registers A: active; hs A<-B: none
+        setup; fence; A PutBack(bk): active; hs A<-B: active, and A knows B#2; B put back to before its pruning registers A; hs
+        A<-B: none
+        setup; fence; hs A<-B#2; A PutBack(bk) registers B, or Restore(bk){Rejoin, stop}, answered by B#2, does: active; hs A<-B#2:
+        active
+held    B#2 beside B, both known to A; B, cut off, prunes what it wrote and registers A; hs B<-A: none; bk; hs A<-B: active; hs A<-B#2,
+        B#2<-A; Restore(bk){stop} beside A; hs A#2<-B#2: active
+        fence: active; B put back to before its pruning registers A; either asks: none; hs A<-B#2: none
         B has pruned a stream that it does not write under, and the rest as in again: active; registered again: none; hs
         A#2<-B#2: none, registered again or not
+        the same, and A#2 and the older one meet first, either asks: active; hs A#2<-B#2: none
 stops   B#2 is current and A knows it; B#2 prunes what A lacks; bk; Restore(bk){Rejoin} answered by nobody, or by B: Replaying, or
         OpenDegraded where acknowledged, active; CompleteRestore x2 Replaying. hs A#2<-B#2: PrunedHistory, or OpenDegraded still
         B has pruned; bk; B put back to before that answers Restore(bk){stop}: active; CompleteRestore x2 Replaying, the mark
@@ -2129,18 +2153,21 @@ enable  A#2 isolated, B has pruned what it lacks: EnableReplication x2 -> (Prune
         OpenIsolated, A#2 writes under the same incarnation
         C-197's setup, B#3 = Restore(bk) isolated, A has pruned what B#3 lacks: EnableReplication(B#3) x2 -> PrunedHistory, no
         OwnChangesLacked
-backup  a restore stopped at its load, or at an exchange; Restore(TakeBackup(it)), B out of reach: Replaying, OpenDegraded
+backup  a restore stopped at its load, or at an exchange, or a site open isolated whose enabling was refused at pruned history;
+        Restore(TakeBackup(it)), B out of reach: Replaying, OpenDegraded
         where acknowledged, or OpenIsolated; PrunedHistory active only after the exchange, whose report is kept
 ```
 
 ### Decision 166, which has no case and is no part of decision 122
 The subjects `P1A-1/forged-delete-records`, which is pending under a line of its own, and
 `P1A-1/forged-delete-records-held`. `copy` is `DeliverForged` of the delete with `OtherCoordinates`; `single`, with
-`MaximalCounter`, which makes the copy alone the latest.
+`MaximalCounter`, which makes the copy alone the latest. Of `single` the row in which A is the holder, and of `age` the one in which
+the original comes later, pass on the product and are under the second subject, with `log`, `project`, `later` and `apart`.
 ```
 setup   A creates and deletes a page, a document or a project with a page; the holder of the copy is A, or B, which gets it
         after the original or before it. clock * Elapse(91 d); settle
 copy    Retention(holder) none, also once its log is pruned; Retention(other) purges, and the purge reaches the holder
+log     PruneChangeLog(holder) takes the original, and the copy at B, whose peer writes the stream; A keeps the copy (K-1)
 single  Retention(holder) none; Retention(other) purges
 alone   B gets the copy and not the original; A is put back to before the delete and edits the page: neither purges
 both    a copy at each: neither purges; an expunge does
@@ -2148,6 +2175,8 @@ age     a site that has deregistered its peer, with a copy ten days after the or
         the copy, or a single ten days after the original: none at 91 and 99 days from the first, the purge at 101
 project the page has a copy, and its project is deleted: Retention(holder) purges the page and the project
 later   the page is restored and deleted again: Retention(holder) purges
+apart   cut A|B; Delete(B); clock * Elapse(1 min); Delete(A); heal; settle; a copy of B's delete at A, or none: Retention(A)
+        purges
 ```
 
 ### I-7, a seed whose second attempt an older instance answers
@@ -2168,20 +2197,20 @@ act     CompleteRestore(B#2), answered by A#2: adopted, Replaying; pull B#2<-A#2
   records nothing of an incarnation call, and `PeerCall` is null where the host does not say, so a call whose
   answer is dropped looks like no call. Shown instead: nothing is recorded or stored of an answer that an enabling
   would act on. The model counts the calls on its own host.
-- **Of decision 165 (1)**, the second of two enablings side by side, which finds after its call that the other has taken the
-  site out of open isolated: a `Race` has no order. Each side holds it on its own host. And the report of a start: the
-  contract gives none, so that what a start found is read from the instance, and from a completion after it.
+- **Of decision 165 (1)**, the second of two enablings side by side. A `Race` of the two is run, and needs no order of its own: in
+  each one enables the site and the other is refused as invalid. What it does not show: whether the refused one had called its peer
+  before the other ended, or began after it, since both are refused so; that its answer is compared before anything else is asked,
+  since one peer answers both calls, and what shows the second that the site has gone back shows it to the first; and that it stores
+  nothing of what its call brought, since the first has stored the same answer. Each side holds these on its own host. And the
+  report of a start: the contract gives none, so that what a start found is read from the instance, and from a completion after it.
 - **Of decision 165 (2)**, where the entry that is kept is stored, and that it names its giver: no view shows either. What it
   acknowledges, nothing, is read from the view of the peer. That what is kept goes once another instance has brought what was
   pruned is not shown either: the exchange that brings it is a report that replaces it.
 - **Of decision 165 (3)**, that nothing is compared where nobody answers: what is shown is that the clock or the counter alone
-  then decides. The counter is exhausted at a load and a completion only: the two that have to adopt afresh, and the start,
-  have the clock out.
-- **Of decision 168 (2)**, a registration again while the older instance's report is still the kept one and the fence is low: the
-  site would have to learn of the newer instance from an answer to a call, have its peer out of reach, and have nobody tell it the
-  older one's fence. Only the newer one can tell it so, and after its answer the peer is in reach (I-6), so the site does not open
-  to register anybody. Shown instead: the registration again after the newer one's report, under a low fence. Nor does the contract
-  send a message that does not say from where a stream is served, or show where the word is kept.
+  then decides. And the two attempts that have to adopt afresh, of a completion and of an enabling, with the counter in place of
+  the clock: they have the clock out alone. So has a seed, whose counter is not tried.
+- **Of decision 168 (2)**, a message that does not say from where a stream is served, which no build of the contract sends, and
+  where the word is kept, which no view shows.
 - **Of decision 168 (3)**, that nothing of the report is kept is seen only by the alert for what a site lacks of a retired stream of
   its own. The test holds the product once it has that alert (decision 154 (4)).
 - **Of decision 168 (5)**, the two fields themselves: that they are empty is read from the step and the alert.
@@ -2191,10 +2220,10 @@ act     CompleteRestore(B#2), answered by A#2: adopted, Replaying; pull B#2<-A#2
 - **Decision 162 (2)**, a refusal recorded, or another exchange answered, between the handshake of a pull and
   the batch that brings the row, and **(4)**, an older instance's answer to a completion's call that finds a mark
   standing where another instance has answered meanwhile. Each needs two calls under way in a given order. A
-  `Race` has two actions and no order, and `Interrupted` puts a stop, a failure or a clock step between two
+  `Race` has two actions, and the seed and not the test gives the order; and `Interrupted` puts a stop, a failure or a clock step between two
   transactions, and no action. Each side holds them by tests on its own host.
 - **K-4's sentence on an enabling refused as deregistered** after another enabling has taken the site out of open
-  isolated: two enablings side by side, for the same reason.
+  isolated: the peer has to answer the one call and to refuse the other, so that a third action comes between the two.
 - **The retention run in the history of decision 162 (5).** In it another instance answers, and the older one asks,
   between the handshake and the batch of one pull. Every pull of the contract begins with a handshake, which
   makes the pull the responder's own. The row held for skew does not serve: what the current instance writes is

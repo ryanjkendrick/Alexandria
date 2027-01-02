@@ -462,8 +462,11 @@
 //   opens degraded when it is completed (I-6; finding 88; decision 148). A seed's cursors carry the creation time of the change at each
 //   watermark, from which the lag of a freshly seeded site is measured (T-7; finding 89). After a
 //   refused `EnableReplication` the instance stays opened isolated and its alert stands (finding 96).
-//   A refused `EnableReplication` changes and stores nothing, and reports where the restore stands: pruned
-//   history where the check stopped it (decision 77, finding 147).
+//   A refused `EnableReplication` changes and stores nothing but three things: a refusal as deregistered, which fences the
+//   instance, and a stop, as gone back or at pruned history, each with the counter (K-2, K-4). At a site open isolated that the
+//   pruned-history check refuses, the restore stands open isolated and may be enabled again, and the report says `PrunedHistory`,
+//   with no refusal (decision 168); at a restore that has stopped there the report says so too (decision 77, finding 147;
+//   decision 165). Anywhere else that is not open isolated it is refused as invalid, and stores nothing.
 //   The pruned-history check is made at every handshake that reports where a stream is served from,
 //   not at a restore only (I-7; finding 55).
 // - A publication of a generation that is applied stores the chunks it carries, whatever the generation's
@@ -530,7 +533,8 @@
 //    The site-local security reset of step 1 (tokens, hosts, sessions, the reset requirement on
 //    local accounts) is phase 1A.
 // 2. **Adopt.** The product's adoption procedure: with the peer reachable, the read-only
-//    incarnation call and its HLCs merged first (I-6); the time judged by T-5 (a refused adoption
+//    incarnation call and its HLCs merged first (I-6); on its answer first the comparison of I-10, then the check of
+//    step 3, and only then the time and the counter judged by T-5 (decision 165; a refused adoption
 //    makes no replicated write); the old incarnations retired with their fences; the site's own
 //    retired cursors recorded at what the loaded rows hold, with the fence and the high-water mark
 //    at the highest sequence known (I-7); the `Site` row re-asserted; at a seed, the exporter
@@ -540,7 +544,7 @@
 //    administrative audit event (`AuditActions.IncarnationAdopted`), and at a seed the audit event
 //    of the exporter's registration.
 // 3. **Pruned-history check**, with `Rejoin` and the peer reachable; on failure the report says
-//    `PrunedHistory` and nothing is replayed.
+//    `PrunedHistory`, and nothing is adopted or replayed. A seed is checked at its handshakes alone (I-7).
 // 4. **Replay** to the high-water mark captured at the start of this step. An instance that the site knows
 //    to be an older one of its peer gives a restore no mark, and one that it gave before the site knew it is
 //    pending again; a seed takes its exporter's, whichever instance gives it (I-6, decision 146).

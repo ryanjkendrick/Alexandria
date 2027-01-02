@@ -75,6 +75,19 @@ public sealed class ReportsOfAStopTests
         }
     }
 
+    /// <summary>What the check had found when the backup was taken.</summary>
+    public enum Found
+    {
+        /// <summary>At the load, in the answer to its call: the restore has stopped.</summary>
+        AtItsLoad,
+
+        /// <summary>At the first exchange of the replay: the restore has stopped.</summary>
+        AtAnExchange,
+
+        /// <summary>At the enabling of a site open isolated, which stays so.</summary>
+        AtItsEnabling,
+    }
+
     /// <summary>How the backup of the stopped restore is loaded, with the peer out of reach.</summary>
     public enum Loaded
     {
@@ -85,20 +98,27 @@ public sealed class ReportsOfAStopTests
 
     // I-7, and the data model: a load of a backup starts with no record of the stop and no name of who showed it, "since the restore makes
     // the check itself". Where the first restore stopped at its load, the answer that showed it left no word on pruning (I-5), and nothing
-    // raises the alert at the second. Where it stopped at an exchange, B's report is kept, and raises the alert and nothing else.
+    // raises the alert at the second. Where it stopped at an exchange, B's report is kept, and raises the alert and nothing else. A site
+    // open isolated whose enabling the check has refused shows the alert on that answer, which leaves no word either.
     // Catches: the stop carried over by the load, so that the backup of a stopped restore never opens; the alert raised on a name of a peer
     // that has shown this instance nothing; the kept report taken for a stop.
     [SubjectTheory(Subjects.BackupOfAStoppedRestoreHeld, "I-7", "I-6", "168")]
-    [InlineData(false, Loaded.WithRejoin)]
-    [InlineData(false, Loaded.WithRejoinAcknowledged)]
-    [InlineData(false, Loaded.Isolated)]
-    [InlineData(true, Loaded.WithRejoin)]
-    [InlineData(true, Loaded.WithRejoinAcknowledged)]
-    [InlineData(true, Loaded.Isolated)]
-    public async Task The_backup_of_a_restore_that_has_stopped_at_pruned_history_has_not_stopped(bool stoppedAtAnExchange, Loaded loaded)
+    [InlineData(Found.AtItsLoad, Loaded.WithRejoin)]
+    [InlineData(Found.AtItsLoad, Loaded.WithRejoinAcknowledged)]
+    [InlineData(Found.AtItsLoad, Loaded.Isolated)]
+    [InlineData(Found.AtAnExchange, Loaded.WithRejoin)]
+    [InlineData(Found.AtAnExchange, Loaded.WithRejoinAcknowledged)]
+    [InlineData(Found.AtAnExchange, Loaded.Isolated)]
+    [InlineData(Found.AtItsEnabling, Loaded.WithRejoin)]
+    [InlineData(Found.AtItsEnabling, Loaded.WithRejoinAcknowledged)]
+    [InlineData(Found.AtItsEnabling, Loaded.Isolated)]
+    public async Task The_backup_of_a_restore_that_the_pruned_history_check_has_found_wanting_is_not_loaded_as_stopped(Found found, Loaded loaded)
     {
         await using var w = await SpecWorld.TwoSites();
-        var stopped = await StoppedAssertPrunedHistory(w, (await PrunedAtB(w)).Backup, adopted: stoppedAtAnExchange);
+        var earlier = (await PrunedAtB(w)).Backup;
+        var stopped = found == Found.AtItsEnabling
+            ? await RefusedAtItsEnabling(w, earlier)
+            : await StoppedAssertPrunedHistory(w, earlier, adopted: found == Found.AtAnExchange);
         (await w.Report(stopped)).AssertAlertActive(AlertKind.PrunedHistory);
         var backup = await w.TakeBackup(stopped);
         await w.Cut(stopped, w.B);
@@ -119,7 +139,7 @@ public sealed class ReportsOfAStopTests
         Assert.NotNull(restored.Incarnation);
         var a = restored.Instance;
         Assert.Equal(expected, (await w.Replication(a)).RestoreStep);
-        if (stoppedAtAnExchange)
+        if (found == Found.AtAnExchange)
         {
             (await w.Report(a)).AssertAlertActive(AlertKind.PrunedHistory);
         }
@@ -137,5 +157,14 @@ public sealed class ReportsOfAStopTests
         Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(a))).Step);
         await w.Heal(a, w.B);
         Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new CompleteRestore(a))).Step); // B's answer shows it again.
+    }
+
+    private static async Task<SiteRef> RefusedAtItsEnabling(SpecWorld w, BackupRef backup)
+    {
+        await w.Cut(w.A, w.B);
+        var a = await IsolatedAssertOpen(w, backup);
+        await w.Heal(a, w.B);
+        AssertSetup((await w.Act(new EnableReplication(a))).Step == RestoreStep.PrunedHistory, "the enabling to be refused at pruned history");
+        return a;
     }
 }

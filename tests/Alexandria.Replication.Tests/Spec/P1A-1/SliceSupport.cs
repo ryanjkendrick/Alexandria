@@ -243,6 +243,13 @@ internal static class Subjects
     /// <summary>As <see cref="LearnedLaterToBeOlder"/>, for what of it the product has.</summary>
     public const string LearnedLaterToBeOlderHeld = "P1A-1/learned-later-to-be-older-held";
 
+    /// <summary>
+    /// Of decisions 167 and 168 (2), at a site that has never registered the peer: the last answer is replaced by the next, an older
+    /// instance's word on its own stream is kept beside it, and a first registration moves both with the name of who gave them (K-1,
+    /// K-4). C-162 and C-163 have the neighbouring histories.
+    /// </summary>
+    public const string PeerNeverRegistered = "P1A-1/peer-never-registered";
+
     /// <summary>Of decision 168 (1), which has no case: what a site keeps of an earlier report stops no restore (I-7).</summary>
     public const string KeptWordStopsNoRestoreHeld = "P1A-1/kept-word-stops-no-restore-held";
 

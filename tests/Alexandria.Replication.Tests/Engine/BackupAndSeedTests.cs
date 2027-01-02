@@ -156,6 +156,22 @@ public class BackupAndSeedTests
         Assert.Equal(RestoreStep.Adopted, (await world.Act(new EnableReplication(A) { StopBeforeReplay = true })).Step);
     }
 
+    // An enabling at a restore that has adopted and waits is refused, and reports the step that the restore stands at.
+    // Catches: the restore replayed and completed by the world, and the refusal lost with it.
+    [Fact]
+    public async Task A_refused_enabling_is_left_as_it_is_whatever_its_step()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        var refusal = new Refusal(RefusalKind.Invalid);
+        site[A].EnablingRefusal = refusal;
+        var mark = site.Journal.Count;
+
+        Assert.Equal(new RestoreReport(A, RestoreStep.Adopted) { Refusal = refusal }, await world.Act(new EnableReplication(A)));
+
+        Assert.DoesNotContain(site.Journal.Skip(mark), e => e.Contains("opens a pull", StringComparison.Ordinal) || e.Contains("completes", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_second_restore_without_replacement_takes_the_links_of_the_backed_up_instance_not_of_the_first_restore()
     {
