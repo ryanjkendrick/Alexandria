@@ -1039,66 +1039,70 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(GoneBackProgress(state, counter));
             }
 
-            if (state?.Mode != ServiceMode.OpenIsolated || counter?.Stream is not { } stream)
+            // I-10: the answer to the enable's call is compared with this site's log before anything
+            // else is asked; having gone back, the instance stops where it stands, also where another
+            // enabling has taken the site out of open isolated while the call was under way (decision 164). The
+            // enabling takes the restore up again as one that rejoins, which has adopted, so it stops
+            // in its replay, as such a restore does, and its step shows it, not only its answer
+            // (decision 97, finding 161). Its mode is left as it was: it serves readers as before.
+            var call = asked?.Answer;
+            var verdict = call is null || state is null
+                ? null
+                : await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, call.Incarnations, call.UnknownStreams, cancellationToken);
+            if (verdict?.GoneBack == true)
             {
-                // Nothing is stored; the answer says where the restore stands, as its completion does:
-                // at pruned history where step 3 stopped it (decision 77, finding 147).
-                var stoppedAtPrunedHistory = state is { PrunedHistory: true, RestorePhase: not RestorePhase.Open };
-                return TransactionEnd<RestoreProgress>.RolledBack(
-                    Progress(state, counter) with { Refusal = WriteRefusal.Invalid, PrunedHistory = stoppedAtPrunedHistory });
+                var stoppedGoneBack = await GoneBackCheck.Stopped(
+                    writer, state!.Mode == ServiceMode.OpenIsolated ? state with { RestorePhase = RestorePhase.Replaying } : state, call!.Responder, cancellationToken);
+                await writer.Put(stoppedGoneBack, cancellationToken);
+                return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
             }
 
-            var call = asked?.Answer;
+            if (state?.Mode != ServiceMode.OpenIsolated || counter?.Stream is not { } stream)
+            {
+                // Nothing is stored. A restore that has stopped at pruned history says that, as its completion
+                // does, and refuses nothing (K-2; decisions 77 and 165); at any other the enabling is invalid.
+                return TransactionEnd<RestoreProgress>.RolledBack(StoppedAtPrunedHistory(state)
+                    ? Progress(state, counter) with { PrunedHistory = true }
+                    : Progress(state, counter) with { Refusal = WriteRefusal.Invalid });
+            }
+
             var noPeerLeft = await NoPeerLeft(writer, state, call?.Responder ?? pointedAt, cancellationToken);
             if (call is null && !noPeerLeft)
             {
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = asked?.Failure });
             }
 
-            // I-10: the answer to the enable's call is compared with this site's log before anything
-            // else it brings is used; having gone back, the instance stops where it stands. The
-            // enabling takes the restore up again as one that rejoins, which has adopted, so it stops
-            // in its replay, as such a restore does, and its step shows it, not only its answer
-            // (decision 97, finding 161). Its mode is left as it was: it serves readers as before.
-            if (call is not null)
+            if (noPeerLeft)
             {
-                var verdict = await GoneBackCheck.Judge(writer, counter, self, call.Responder, call.Reporter, call.Incarnations, call.UnknownStreams, cancellationToken);
-                if (verdict.GoneBack)
-                {
-                    var stoppedGoneBack = await GoneBackCheck.Stopped(writer, state with { RestorePhase = RestorePhase.Replaying }, call.Responder, cancellationToken);
-                    await writer.Put(stoppedGoneBack, cancellationToken);
-                    return TransactionEnd<RestoreProgress>.Committed(GoneBackProgress(stoppedGoneBack, counter), null);
-                }
-
-                if (noPeerLeft)
-                {
-                    // K-4 (decision 155): the site has deregistered the peer while the call was under way. It
-                    // enables as a site with no peer, whatever became of the call, and takes nothing more of
-                    // the answer: no mark, which could never be reached, since it pulls nothing from that peer.
-                    call = null;
-                }
-                else if (verdict.FromOlder)
-                {
-                    // I-6 (decision 146): to an enabling, the answer of an instance known to be an older one of
-                    // the peer is none. Nothing of it is recorded or taken in, and the site stays as it is.
-                    return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = PeerCallFailure.OlderInstanceAlone });
-                }
-                else
-                {
-                    // Decision 98: the answer heard as at a restore's adoption.
-                    state = GoneBackCheck.Heard(state, self, call.Reporter, verdict, call.Incarnations, call.UnknownStreams);
-                }
+                // K-4 (decision 155): the site has deregistered the peer, before the call or while it was under
+                // way. It enables as a site with no peer, whatever became of the call, and takes nothing more of
+                // the answer: no mark, which could never be reached, since it pulls nothing from that peer.
+                call = null;
+            }
+            else if (verdict?.FromOlder == true)
+            {
+                // I-6 (decision 146): to an enabling, the answer of an instance known to be an older one of
+                // the peer is none. Nothing of it is recorded or taken in, and the site stays as it is.
+                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PeerCall = PeerCallFailure.OlderInstanceAlone });
             }
 
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
             // The site stays opened isolated, and the report of pruned history stands. A site whose
-            // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
+            // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48). An
+            // enabling that does not go ahead keeps nothing of the report in the answer, from which an open
+            // site would go on to judge its peer (I-10; decision 168).
             if (call is not null && (await Unservable(writer, call, stream, cancellationToken)).Count != 0)
             {
                 state = await EndAlertOfRefusal(writer, call, state, cancellationToken);
                 var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder };
                 await writer.Put(stopped, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(Progress(stopped, counter) with { PrunedHistory = true }, null);
+            }
+
+            if (call is not null)
+            {
+                // Decision 98: the answer heard as at a restore's adoption.
+                state = GoneBackCheck.Heard(state, self, call.Reporter, verdict!, call.Incarnations, call.UnknownStreams);
             }
 
             // K-4: enabling after an isolated restore registers the peer that answered, where this

@@ -132,7 +132,6 @@ P1A-1/lacked-at-a-stop 1A
 # for it would skip what it holds. The product's step of part B takes both out. The subjects P1A-1/refusal-of-one-gone-back-held,
 # P1A-1/registered-again-without-the-row-held, P1A-1/order-of-an-adoption-held and P1A-1/seed-answered-by-an-older-instance-held pass,
 # and are not listed.
-P1A-1/enabling-where-stopped 1A
 P1A-1/registered-again-without-the-row 1A
 #
 # Decisions 167 and 168 (2) (Spec/P1A-1: KeptWordTests, PeerNeverRegisteredTests): the last four sentences of C-163, on the word of an

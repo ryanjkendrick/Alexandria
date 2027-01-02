@@ -3,24 +3,23 @@ using Alexandria.Simulation;
 
 namespace Alexandria.Replication.Tests.Product;
 
-// Finding 147 (seed 1198; decision 77): enabling replication at an instance that is not opened
-// isolated is refused as invalid and changes nothing, and the report of the refusal says where the
-// restore stands, as the report of its completion does. A restore that the pruned-history check
-// stopped, before its adoption or after it, stands at pruned history; an instance that is still
-// replaying, or open, stands where it does.
+// Finding 147 (seed 1198; decision 77) and K-2 (decision 165 (1)): enabling replication at an instance that is not
+// opened isolated changes nothing, and its report says where the restore stands, as the report of its completion does.
+// It is refused as invalid, but at a restore that the pruned-history check stopped, before its adoption or after it: there
+// the step of pruned history is the whole answer, with no refusal beside it.
 public sealed class RefusedEnableReportTests
 {
-    public static TheoryData<string, RestoreStep> Stands => new()
+    public static TheoryData<string, RestoreStep, RefusalKind?> Stands => new()
     {
-        { "loaded and stopped at the pruned-history check", RestoreStep.PrunedHistory },
-        { "adopted and stopped at the pruned-history check", RestoreStep.PrunedHistory },
-        { "replaying and not stopped", RestoreStep.Replaying },
-        { "open", RestoreStep.Open },
+        { "loaded and stopped at the pruned-history check", RestoreStep.PrunedHistory, null },
+        { "adopted and stopped at the pruned-history check", RestoreStep.PrunedHistory, null },
+        { "replaying and not stopped", RestoreStep.Replaying, RefusalKind.Invalid },
+        { "open", RestoreStep.Open, RefusalKind.Invalid },
     };
 
     [Theory]
     [MemberData(nameof(Stands))]
-    public async Task A_refused_enable_changes_nothing_and_reports_where_the_restore_stands(string state, RestoreStep stands)
+    public async Task An_enable_of_an_instance_not_opened_isolated_changes_nothing_and_reports_where_the_restore_stands(string state, RestoreStep stands, RefusalKind? refusal)
     {
         await using var w = await SpecWorld.TwoSites();
         var instance = state switch
@@ -43,7 +42,8 @@ public sealed class RefusedEnableReportTests
         var enabled = await w.Act(new EnableReplication(instance));
 
         Assert.Equal(stands, enabled.Step);
-        Assert.Equal(RefusalKind.Invalid, enabled.Refusal?.Kind);
+        Assert.Equal(refusal, enabled.Refusal?.Kind);
+        Assert.Equal(state.StartsWith("loaded", StringComparison.Ordinal), enabled.Incarnation is null);
         Assert.Equal(replication, await w.Replication(instance));
         Assert.Equal(log, (await w.Log(instance)).Changes);
         Assert.Equal(alerts, (await w.Report(instance)).Alerts);

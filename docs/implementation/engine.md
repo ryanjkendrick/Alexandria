@@ -162,6 +162,14 @@ stopped, gone back or at pruned history, applies nothing of an exchange that was
 it ends (`SiteService.AsItStands`; decision 147). The direct tests are in `OlderInstanceMarkTests` and
 `StoppedInstanceTests`.
 
+
+Since decision 165 an attempt asks in one order, at a load, a completion, an enabling, a start and a seed: whether
+the site has gone back, then whether the peer has pruned what is needed, then the clock and the counter. An
+enabling that finds the restore stopped at pruned history, before its call or after it, reports that step, with the
+incarnation where one was adopted, and no refusal, and stores nothing; one that the check itself refuses reports the
+same and keeps nothing of the answer but the end of a refusal's alert (decision 168). The direct tests are in
+`EnablingsSideBySideDirectTests` and `RefusedEnableReportTests`.
+
 Since decision 148 the operator's acknowledgement of a degraded opening counts only with a load that
 rejoins (I-6). The load records `SiteState.OpenDegradedIfUnreachable` as not given where it does not
 rejoin, rather than the open check asking `Rejoin`, which an enabling sets. The direct tests are in
