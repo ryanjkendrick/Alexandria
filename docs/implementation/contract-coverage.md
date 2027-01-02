@@ -2138,11 +2138,13 @@ backup  a restore stopped at its load, or at an exchange; Restore(TakeBackup(it)
 ### Decision 166, which has no case and is no part of decision 122
 The subjects `P1A-1/forged-delete-records`, which is pending under a line of its own, and
 `P1A-1/forged-delete-records-held`. `copy` is `DeliverForged` of the delete with `OtherCoordinates`; `single`, with
-`MaximalCounter`, which makes the copy alone the latest.
+`MaximalCounter`, which makes the copy alone the latest. Of `single` the row in which A is the holder, and of `age` the one in which
+the original comes later, pass on the product and are under the second subject, with `log`, `project`, `later` and `apart`.
 ```
 setup   A creates and deletes a page, a document or a project with a page; the holder of the copy is A, or B, which gets it
         after the original or before it. clock * Elapse(91 d); settle
 copy    Retention(holder) none, also once its log is pruned; Retention(other) purges, and the purge reaches the holder
+log     PruneChangeLog(holder) takes the original, and the copy at B, whose peer writes the stream; A keeps the copy (K-1)
 single  Retention(holder) none; Retention(other) purges
 alone   B gets the copy and not the original; A is put back to before the delete and edits the page: neither purges
 both    a copy at each: neither purges; an expunge does
@@ -2150,6 +2152,8 @@ age     a site that has deregistered its peer, with a copy ten days after the or
         the copy, or a single ten days after the original: none at 91 and 99 days from the first, the purge at 101
 project the page has a copy, and its project is deleted: Retention(holder) purges the page and the project
 later   the page is restored and deleted again: Retention(holder) purges
+apart   cut A|B; Delete(B); clock * Elapse(1 min); Delete(A); heal; settle; a copy of B's delete at A, or none: Retention(A)
+        purges
 ```
 
 ### I-7, a seed whose second attempt an older instance answers

@@ -36,6 +36,7 @@ public sealed class ForgedDeleteRecordTests
         ThePeerBeforeTheOriginal,
     }
 
+    // The record goes on holding retention once the holder's log is pruned, whether or not the copy's row is among what goes.
     // Catches: one of the equal records taken for the latest, by sequence or by arrival; every record of the peer's stream taken for
     // acknowledged because the stream is the peer's own; the same for a document or a project, whose records are read elsewhere.
     [SubjectTheory(Subjects.ForgedDeleteRecords, "X-3", "K-1", "D-5", "166")]
@@ -54,7 +55,7 @@ public sealed class ForgedDeleteRecordTests
         await AgeAndSettle(w);
 
         AssertNoPurge(await w.RunJob(h.Site, SiteJob.Retention), $"at {h.Site}, which holds the copy");
-        await w.RunJob(h.Site, SiteJob.ChangeLogPruning);
+        await AssertPrunedAsK1HasIt(w, h);
         AssertNoPurge(await w.RunJob(h.Site, SiteJob.Retention), $"at {h.Site} once its log is pruned");
 
         Assert.Equal(h.Purged, (await w.RunJob(h.Other, SiteJob.Retention)).PurgesIssued);
@@ -67,10 +68,12 @@ public sealed class ForgedDeleteRecordTests
     // The copy alone is the latest: its HLC is the original's with the counter at its largest.
     // Catches: the check made only where two records tie.
     [SubjectTheory(Subjects.ForgedDeleteRecords, "X-3", "K-1", "D-5", "166")]
-    [InlineData(Holder.TheWriter)]
     [InlineData(Holder.ThePeerAfterTheOriginal)]
     [InlineData(Holder.ThePeerBeforeTheOriginal)]
-    public async Task A_site_whose_single_latest_delete_record_is_no_part_of_its_stream_purges_nothing(Holder holder)
+    public Task A_site_whose_single_latest_delete_record_is_no_part_of_its_peers_stream_purges_nothing(Holder holder) =>
+        AssertASingleLatestCopyHoldsThePurge(holder);
+
+    private static async Task AssertASingleLatestCopyHoldsThePurge(Holder holder)
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
@@ -125,7 +128,7 @@ public sealed class ForgedDeleteRecordTests
     }
 
     /// <summary>What the site holds last, and ten days after the first, once it has deregistered its peer.</summary>
-    public enum Later
+    private enum Later
     {
         /// <summary>The copy, of the site's own stream.</summary>
         TheCopy,
@@ -135,12 +138,13 @@ public sealed class ForgedDeleteRecordTests
     }
 
     // K-4: "A site with no peer has no acknowledgement to wait for, and only the age conditions apply." The origin's time is the same in
-    // both records; the second is stored ten days after the first, by both clocks of K-2.
+    // both records; the second is stored ten days after the first, by both clocks of K-2. Here the second is the copy; where it is the
+    // original, the test is below.
     // Catches: the age taken from one of the two, by sequence, by arrival or by the origin's time; a site with no peer held up for good.
-    [SubjectTheory(Subjects.ForgedDeleteRecords, "X-3", "K-2", "K-4", "166")]
-    [InlineData(Later.TheCopy)]
-    [InlineData(Later.TheOriginal)]
-    public async Task At_a_site_with_no_peer_the_age_has_to_have_passed_since_each_record_by_its_own_times(Later later)
+    [SubjectFact(Subjects.ForgedDeleteRecords, "X-3", "K-2", "K-4", "166")]
+    public Task At_a_site_with_no_peer_the_age_has_to_have_passed_since_the_copy_that_came_later() => AssertTheAgeOfEachCounts(Later.TheCopy);
+
+    private static async Task AssertTheAgeOfEachCounts(Later later)
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
@@ -166,6 +170,63 @@ public sealed class ForgedDeleteRecordTests
     }
 
     // ---- What holds on both sides today ----------------------------------------------------------------
+
+    // As above, at the site that writes the stream: the peer's watermark does not pass the copy.
+    // Catches: the site's own delete taken for acknowledged because the peer has passed the last that it wrote.
+    [SubjectFact(Subjects.ForgedDeleteRecordsHeld, "X-3", "K-1", "D-5", "166")]
+    public Task A_site_whose_single_latest_delete_record_is_no_part_of_its_own_stream_purges_nothing() =>
+        AssertASingleLatestCopyHoldsThePurge(Holder.TheWriter);
+
+    // Catches: the age taken from the copy, which came first and has the higher sequence.
+    [SubjectFact(Subjects.ForgedDeleteRecordsHeld, "X-3", "K-2", "K-4", "166")]
+    public Task At_a_site_with_no_peer_the_age_has_to_have_passed_since_the_original_that_came_later() => AssertTheAgeOfEachCounts(Later.TheOriginal);
+
+    // "What is pruned stays as K-1 has it" (decision 166): what is asked of each record is asked for a purge alone.
+    // Catches: the check of X-3 made by log pruning too, which would keep the copy's row at the peer for good; the copy's row pruned at the
+    // writer, whose stream it is no part of, as the peer's watermark is not above it.
+    [SubjectTheory(Subjects.ForgedDeleteRecordsHeld, "K-1", "X-3", "166")]
+    [InlineData(Holder.TheWriter)]
+    [InlineData(Holder.ThePeerAfterTheOriginal)]
+    [InlineData(Holder.ThePeerBeforeTheOriginal)]
+    public async Task Log_pruning_takes_the_row_of_a_copy_as_it_does_any_other(Holder holder)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var h = await Arranged(w, Deleted.APage, holder, new Forgery.OtherCoordinates());
+        await AgeAndSettle(w);
+
+        await AssertPrunedAsK1HasIt(w, h);
+    }
+
+    // B deletes the page, and A, which has not heard of it, deletes it a minute later: two delete records, of which A's is the latest. A is
+    // handed a copy of B's, which no peer can acknowledge, or nothing.
+    // Catches: every delete record of the entity asked for its acknowledgement, and not the latest alone, which holds the site up for good.
+    [SubjectTheory(Subjects.ForgedDeleteRecordsHeld, "X-3", "P-5", "166")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_copy_of_an_earlier_delete_beside_a_later_one_holds_no_purge(bool copied)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var earlier = (await w.ActAssertCommitted(new Delete(w.B, w.Admin, page))).Last();
+        await w.Elapse(TimeSpan.FromMinutes(1));
+        var later = (await w.ActAssertCommitted(new Delete(w.A, w.Admin, page))).Last();
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        (await w.Disposition(w.A, earlier)).AssertDisposition(ChangeDisposition.Applied, "the earlier delete, at A");
+        (await w.Disposition(w.B, later)).AssertDisposition(ChangeDisposition.Applied, "the later delete, at B");
+        if (copied)
+        {
+            await DeliveredAssertStored(w, w.A, earlier, new Forgery.OtherCoordinates());
+        }
+
+        await AgeAndSettle(w);
+
+        Assert.Equal(page, Assert.Single((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued));
+    }
 
     // The copy, ten days after the original, is the latest alone.
     // Catches: the age taken from the original because the copy is no part of the stream.
@@ -215,8 +276,8 @@ public sealed class ForgedDeleteRecordTests
         await ExpungeAssertPurgedAtBoth(w, h.Site, Assert.Single(h.Purged));
     }
 
-    // The page is restored and deleted again: the latest record is one that the stream brought.
-    // Catches: a site held up for good by a record that is not the latest.
+    // The page is restored and deleted again: the restoration undoes the two records, and the one that stands the stream brought.
+    // Catches: a site held up for good by a record that a restoration has undone.
     [SubjectTheory(Subjects.ForgedDeleteRecordsHeld, "X-3", "P-5", "166")]
     [InlineData(Holder.TheWriter)]
     [InlineData(Holder.ThePeerAfterTheOriginal)]
@@ -237,7 +298,7 @@ public sealed class ForgedDeleteRecordTests
 
     // ---- The shared world ------------------------------------------------------------------------------
 
-    private sealed record Copied(SiteRef Site, SiteRef Other, ChangeRef Delete, EntityRef Project, IReadOnlyList<EntityRef> Purged);
+    private sealed record Copied(SiteRef Site, SiteRef Other, ChangeRef Delete, ChangeRef Copy, EntityRef Project, IReadOnlyList<EntityRef> Purged);
 
     /// <summary>A creates and deletes; the holder has the original and the copy, and the other site the original alone.</summary>
     private static async Task<Copied> Arranged(SpecWorld w, Deleted deleted, Holder holder, Forgery copy)
@@ -257,14 +318,25 @@ public sealed class ForgedDeleteRecordTests
             await w.Settle();
         }
 
-        await DeliveredAssertStored(w, site, delete, copy);
+        var forged = await DeliveredAssertStored(w, site, delete, copy);
         await w.Settle();
         (await w.Disposition(w.B, delete)).AssertDisposition(ChangeDisposition.Applied, "the original, at B");
-        return new Copied(site, site == w.A ? w.B : w.A, delete, project, deleted == Deleted.AProject ? [page, project] : [target]);
+        return new Copied(site, site == w.A ? w.B : w.A, delete, forged, project, deleted == Deleted.AProject ? [page, project] : [target]);
+    }
+
+    /// <summary>
+    /// The holder prunes its log. K-1: a change of the incarnation known as the peer's current one is acknowledged by that peer, so that B
+    /// prunes the copy in A's stream with the original. In A's own stream no watermark of B passes the copy, and A keeps its row.
+    /// </summary>
+    private static async Task AssertPrunedAsK1HasIt(SpecWorld w, Copied h)
+    {
+        var pruned = (await w.RunJob(h.Site, SiteJob.ChangeLogPruning)).ChangesPruned;
+        Assert.Contains(h.Delete, pruned);
+        Assert.Equal(h.Site == w.B, pruned.Contains(h.Copy));
     }
 
     /// <summary>The copy is stored at the site as a change of its own, above everything that the site holds of the stream.</summary>
-    private static async Task DeliveredAssertStored(SpecWorld w, SiteRef site, ChangeRef delete, Forgery copy)
+    private static async Task<ChangeRef> DeliveredAssertStored(SpecWorld w, SiteRef site, ChangeRef delete, Forgery copy)
     {
         var delivered = (await w.DeliverForged(site, delete, copy)).Delivered;
         var (forged, disposition) = (Assert.Single(delivered).Change, Assert.Single(delivered).Disposition);
@@ -273,6 +345,7 @@ public sealed class ForgedDeleteRecordTests
             forged.Id != delete.Id && forged.Coordinates.Stream == delete.Coordinates.Stream
             && forged.Coordinates.Sequence > (await w.Log(site)).Changes.Where(c => c.Ref.Coordinates.Stream == delete.Coordinates.Stream && c.Ref.Id != forged.Id).Max(c => c.Ref.Coordinates.Sequence),
             "the copy to lie above everything that the site holds of the stream");
+        return forged;
     }
 
     /// <summary>Ninety-one days after the first record, ten less after the second, nothing; nor ninety-nine; at a hundred and one the purge.</summary>
