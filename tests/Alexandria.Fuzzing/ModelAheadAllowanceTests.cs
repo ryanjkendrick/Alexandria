@@ -23,6 +23,10 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
 
     private const string LearnedToBeOlder = "c163-the-word-of-an-instance-learned-later-to-be-an-older-one";
 
+    private const string BesideTheReport = "c163-registered-again-beside-an-older-word-that-the-report-showed-too";
+
+    private const string BesideASeededPeer = "c163-a-peer-seeded-from-the-site-that-holds-an-older-word";
+
     private const string LaterWord = "c163-the-later-word-of-an-instance-learned-later-to-be-an-older-one";
 
     private const string StoppedAdopted = "k2-an-enabling-where-the-restore-stopped-at-pruned-history-after-its-adoption";
@@ -74,6 +78,8 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
     [InlineData(HoldsTheRow, 8, "A", "Report.Alerts")]
     [InlineData(RegisteredAgain, 9, "A", "Report.Alerts")]
     [InlineData(LearnedToBeOlder, 17, "A#2", "Report.Alerts")]
+    [InlineData(BesideTheReport, 13, "A", "Report.Alerts")]
+    [InlineData(BesideASeededPeer, 13, "A", "Report.Alerts")]
     [InlineData(LaterWord, 18, "A#2", "Report.Alerts")]
     [InlineData(LoweredMark, 17, "A#2", "Replication.HighWaterMark[siteB/#22]", "Replication.Peers[]")]
     public async Task The_allowances_cover_all_there_is_to_excuse(string name, int step, string instance, params string[] members)
@@ -132,6 +138,8 @@ public sealed class ModelAheadAllowanceTests(ITestOutputHelper output)
     [InlineData(HoldsTheRow, 8)]
     [InlineData(RegisteredAgain, 9)]
     [InlineData(LearnedToBeOlder, 17)]
+    [InlineData(BesideTheReport, 13)]
+    [InlineData(BesideASeededPeer, 13)]
     [InlineData(LaterWord, 18)]
     public async Task The_word_on_pruning_is_excused_at_its_step_and_its_instance(string name, int step)
     {

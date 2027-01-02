@@ -5885,6 +5885,24 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(18, "A", "B#1", "Handshake", [], 0, 0L, null, false, null),
             Pull(19, "A", "B"),
         ])),
+        // The word of B#1 beside a report of B#2 that shows the same gap, since B#2 holds B#1's stream from where B#1 pruned it: K-1 keeps that word "where this site has not received every change below that",
+        // whatever the newer one shows. Then the report goes. Here by a registration again: what B's "current incarnation reported last is gone", and what "an older instance of the peer said of the stream
+        // it writes under (K-1) stays with the peer's row, and its alert stands from the registration on" (K-4). Drawn as seed 107,861.
+        ("c163-registered-again-beside-an-older-word-that-the-report-showed-too", new History(12248UL, false,
+        [
+            .. WordOfAnOlderInstanceBesideAReportThatShowsItToo,
+            new ConfigurePeerStep(12, "A", "B", PeerAction.Deregister),
+            new RegisterPeerStep(13, "A", "B", "None"),
+        ])),
+        // The same, and the report goes by the next one: B is seeded from A, which holds nothing of what B#1 pruned, so that B#3 shows no gap ("the newer one may never show it", K-1). A still lacks what B#1
+        // wrote, up to the fence it knows. Drawn as seeds 108,064 and 108,544.
+        ("c163-a-peer-seeded-from-the-site-that-holds-an-older-word", new History(12249UL, false,
+        [
+            .. WordOfAnOlderInstanceBesideAReportThatShowsItToo,
+            new ExportSeedStep(12, "A", "e12"),
+            new SeedSiteStep(13, "e12", "B", false, null),
+            Pull(14, "A", "B"),
+        ])),
     ];
 
     /// <summary>A project and a page at A, settled; the page deleted at B, settled. Steps 1 to 5, the delete being c4.0.</summary>
@@ -6000,6 +6018,26 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new LinkStep(21, "A", "B#1", true),
         Pull(13, "A", "B#1"),
         Pull(14, "B", "A"),
+    ];
+
+    /// <summary>
+    /// B deregisters A, writes, prunes that by age and registers A again; A pulls and shows the alert on the word of B#1. B is then backed up and restored in its own place, so that B#2 holds B#1's stream
+    /// from where B#1 pruned it, and A hears of B#2, whose report shows the same gap. Steps 1 to 11.
+    /// </summary>
+    private static Step[] WordOfAnOlderInstanceBesideAReportThatShowsItToo =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new ConfigurePeerStep(3, "B", "A", PeerAction.Deregister),
+        new CreateLabelStep(4, "B", "l4", "pruned"),
+        new ClockChangeStep(5, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(6, "B", SiteJob.ChangeLogPruning),
+        // The deregistration and the label: A has acknowledged what came before.
+        new RegisterPeerStep(7, "B", "A", "None") { PrunedChanges = 2 },
+        Pull(8, "A", "B"),
+        new TakeBackupStep(9, "B", "b9"),
+        new RestoreBackupStep(10, "b9", true, false, true, false, null),
+        Pull(11, "A", "B"),
     ];
 
     /// <summary>C-138 (decision 98), with and without the acknowledgement of opening degraded.</summary>
@@ -8175,6 +8213,33 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (18, "pull Completed: ; alerts PrunedHistory naming B"))
             {
                 Excuses = [KnownDisagreements.FirstWordOfAnOlderInstanceKept.At(18, "A", 2)],
+            },
+        },
+        ["c163-registered-again-beside-an-older-word-that-the-report-showed-too"] = new(13, 0)
+        {
+            PastPruned = [(7, 2)],
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 0 retired, the latest current; alerts PrunedHistory naming B"),
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
+                (12, Fuzzing.Facts.AlertsNaming("A"), "no alert"),
+                (13, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-4, decision 168 (2)): B#1's word on its own stream, kept beside B#2's report in the model, stands from the registration again on; the product dropped it when B#2's report replaced B#1's",
+                (13, "no alert"))
+            {
+                Excuses = [KnownDisagreements.WordOfAnInstanceLearnedToBeOlder.At(13, "A", 1)],
+            },
+        },
+        ["c163-a-peer-seeded-from-the-site-that-holds-an-older-word"] = new(14, 0)
+        {
+            PastPruned = [(7, 2)],
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 1 retired, the latest current; alerts PrunedHistory naming B"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.KnownOf("A", "B"), Fuzzing.Facts.AlertsNaming("A")), "incarnations of B 1 current, 2 retired, the latest current; alerts PrunedHistory naming B"),
+                (14, Fuzzing.Facts.AlertsNaming("A"), "alerts PrunedHistory naming B")],
+            // Taken out by: decision 122, part B, step 2b.
+            Ahead = new("C-163 (K-1, decision 168 (2)): B#1's word on its own stream, kept beside B#2's report in the model, outlasts the report of the seeded B#3 too; the product dropped it when B#2's report replaced B#1's",
+                (13, "incarnations of B 1 current, 2 retired, the latest current; no alert"), (14, "no alert"))
+            {
+                Excuses = [.. new[] { 13, 14 }.Select(step => KnownDisagreements.WordOfAnInstanceLearnedToBeOlder.At(step, "A", 1))],
             },
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
