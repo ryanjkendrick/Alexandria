@@ -86,6 +86,49 @@ public sealed class EnablingsSideBySideDirectTests
         Assert.True((await restored.Read(r => r.State(Cancel)))!.GoneBack);
     }
 
+    // Decision 164 (2): the stop leaves the site in the mode and at the step where the other call has brought it.
+    // Catches: the step put back to the replay at every stop of an enabling, also where the site has left open isolated.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_stop_as_gone_back_leaves_the_mode_and_the_step_that_another_call_has_brought(bool completed)
+    {
+        var (a, b, _) = await DirectSite.CreatePair();
+        await using var first = a;
+        await using var second = b;
+        await a.PullFrom(b);
+        await b.PullFrom(a);
+        await using var restored = await Isolated(a);
+        var toB = new DirectLink(b.Site, DirectSite.SiteA);
+        (ServiceMode, RestorePhase?) brought = default;
+        var link = new Meanwhile<IncarnationsRequest>(toB, async answer =>
+        {
+            Assert.Null((await restored.Site.EnableReplication(toB, Cancel)).Refusal);
+            if (completed)
+            {
+                await restored.PullFrom(b);
+                await restored.Site.CompleteRestore(toB, Cancel);
+            }
+
+            var state = (await restored.Read(r => r.State(Cancel)))!;
+            brought = (state.Mode, state.RestorePhase);
+            Assert.Equal(completed ? (ServiceMode.Open, RestorePhase.Open) : (ServiceMode.Maintenance, RestorePhase.Adopted), brought);
+            var own = (await restored.Read(r => r.Counter(Cancel)))!;
+            var told = (IncarnationsAnswer)ReplicationMessage.FromBytes(answer!);
+            var contradicts = new ReportedIncarnation(DirectSite.SiteA, own.Incarnation!.Value, true, own.Head, null, null)
+            {
+                HeadChangeId = new ChangeId(Guid.Parse("01900000-0000-7000-8000-0000000f1643")),
+            };
+            return (told with { Incarnations = [.. told.Incarnations.Where(i => i.Stream != own.Stream), contradicts] }).ToBytes();
+        });
+
+        var progress = await restored.Site.EnableReplication(link, Cancel);
+
+        Assert.Equal((1, true), (link.Met, progress.GoneBack));
+        var stands = (await restored.Read(r => r.State(Cancel)))!;
+        Assert.Equal((true, brought), (stands.GoneBack, (stands.Mode, stands.RestorePhase)));
+    }
+
     // K-4: "A refusal as deregistered that an enabling's call meets is recorded also where another enabling has meanwhile taken the site
     // out of open isolated."
     [Theory]

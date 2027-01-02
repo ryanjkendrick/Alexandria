@@ -70,6 +70,46 @@ public sealed class RuleVersionDirectTests
         Assert.Equal(2, (await restored.Read(r => r.State(Cancel)))!.ProjectionRuleVersion);
     }
 
+    // The same, by what the load stores: a page's placement and a project's key stood wrong in the backup, and the stored projections are
+    // the computed ones afterwards.
+    // Catches: the version written without the projections computed under it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_load_under_another_rule_version_stores_the_projections_that_the_backup_held_wrong(bool rejoins)
+    {
+        var (a, b, administrator) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var project = (await a.Site.CreateProject(administrator, "right", "Project", Cancel)).AssertCommitted();
+        var (page, _) = (await a.Site.CreatePage(administrator, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        await a.Store.Transactions.Run(new StoredWrong(project.Id, page.Id), Cancel);
+        await using var restored = await a.Backup();
+        Assert.NotEqual(await restored.Site.RecomputeProjections(Cancel), await restored.Site.ObserveProjections(Cancel));
+        restored.Site.SetBuild(Second);
+
+        var loaded = await restored.Site.RestoreBackup(
+            new RestoreOptions(rejoins, false, false) { Peer = DirectSite.SiteB }, new DirectLink(b.Site, DirectSite.SiteA), Cancel);
+
+        Assert.Null(loaded.Refusal);
+        Assert.Equal(rejoins ? ServiceMode.Maintenance : ServiceMode.OpenIsolated, loaded.Mode);
+        Assert.Equal(await restored.Site.RecomputeProjections(Cancel), await restored.Site.ObserveProjections(Cancel));
+    }
+
+    /// <summary>A write of the test's own that stores projections which no rule computes.</summary>
+    private sealed class StoredWrong(EntityId project, EntityId page) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            await writer.Store(page, new PageProjected(null, true, false, false), cancellationToken);
+            await writer.Store(project, new ProjectProjected("WRONG", false, true), cancellationToken);
+            return TransactionEnd<bool>.Committed(true, null);
+        }
+    }
+
     private static async Task Settle(DirectSite a, DirectSite b)
     {
         for (var round = 0; round < 3; round++)
