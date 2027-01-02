@@ -2314,6 +2314,84 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Contains(planted.Findings, f => f.Signature == "Model K-1 pruned what a registered peer had not acknowledged" && f.Detail.EndsWith("counts for nothing", StringComparison.Ordinal));
     }
 
+    /// <summary>X-3, retention beside a registered peer: a page deleted at A itself, B has pulled the delete and is current, and A purges the page 91 days on (8).</summary>
+    private static History PurgedBesideAPeer() => new(8190UL, false,
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text"),
+        new SettleStep(3, 20),
+        new DeleteStep(4, "A", "g2"),
+        new SettleStep(5, 20),
+        new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(7, 20),
+        new RunJobStep(8, "A", SiteJob.Retention),
+        new ConvergeStep(9),
+    ]);
+
+    /// <summary>
+    /// X-3: "every peer's applied watermark has passed its latest delete record (K-4)". Where both sides purge alike without it no difference shows it, so the harness holds it itself. Each plant takes
+    /// what shows that the peer has seen the delete away from what the model's world shows before the run; without a plant the same run is clean and judged in both worlds.
+    /// </summary>
+    [Theory]
+    [InlineData("the peer acknowledged less of the site's own stream")]
+    [InlineData("a newer instance of the peer is known, which has not reported")]
+    [InlineData("the site holds no row of the peer's site")]
+    public async Task A_purge_planted_past_what_a_registered_peer_acknowledged_is_reported_by_the_invariant(string plant)
+    {
+        var clean = await Run(PurgedBesideAPeer(), null);
+        Assert.False(clean.Failed, clean.Summary());
+        Assert.True(clean.Coverage[Oracle.PurgedBesideAPeerKey] == 1 && clean.ModelCoverage[Oracle.PurgedBesideAPeerKey] == 1, "the purge beside a registered peer was not judged");
+
+        var planted = await Run(PurgedBesideAPeer(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site.Name != "A" || state.Peers.FirstOrDefault() is not { } peer ? state : plant switch
+            {
+                "the peer acknowledged less of the site's own stream" =>
+                    state with { Peers = new ValueList<PeerView>([peer with { AcknowledgedWatermarks = new(peer.AcknowledgedWatermarks.Where(w => w.Key.Site != state.Site)) }]) },
+                "a newer instance of the peer is known, which has not reported" =>
+                    state with
+                    {
+                        Incarnations = new ValueList<KnownIncarnation>(state.Incarnations.Select(i => i.Site == peer.Peer && i.IsCurrent ? i with { IsCurrent = false, Fence = new Sequence(1) } : i)
+                            .Append(new KnownIncarnation(peer.Peer, ElsewhereIncarnation, true))),
+                    },
+                _ => state,
+            },
+            State = (site, state) => plant == "the site holds no row of the peer's site" && site.Name == "A"
+                ? state with { Registers = state.Registers with { SiteRows = new(state.Registers.SiteRows.Where(row => row.Key != new SiteId(Guid.Parse("00000000-0000-0000-0000-000000000001")))) } } : state,
+        });
+        var found = Assert.Single(planted.Findings, f => f.Signature == "Model X-3 retention purged on a delete a registered peer had not acknowledged");
+        Assert.Equal(("invariant", 8), (found.Comparison, found.Step));
+    }
+
+    /// <summary>
+    /// X-3 (decision 166): "No applied watermark passes a delete record whose coordinates are no part of their stream as this site holds it", be the stream the site's own, its peer's beside the delete
+    /// it was made from, or its peer's alone. In the three histories retention purges nothing; said to have purged the page, the site is accused, whichever stream the record claims.
+    /// </summary>
+    [Theory]
+    [InlineData("x3-a-second-copy-of-a-delete-at-the-site-that-wrote-it")]
+    [InlineData("x3-a-second-copy-of-a-delete-at-the-site-that-received-it")]
+    [InlineData("x3-a-forged-delete-alone-the-latest-in-the-stream-of-the-peer")]
+    public async Task A_purge_planted_on_a_delete_that_is_no_part_of_its_stream_is_reported_by_the_invariant(string name)
+    {
+        var page = default(EntityRef?);
+        var planted = await Run(Fixed(name), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                if (action is CreatePage && result is WriteOutcome<PageCreated> { Result: { } created })
+                {
+                    page = created.Page;
+                }
+
+                return result is JobReport { Job: SiteJob.Retention, PurgesIssued.Count: 0 } job ? job with { PurgesIssued = new ValueList<EntityRef>([page!.Value]) } : result;
+            },
+        });
+        var found = Assert.Single(planted.Findings, f => f.Signature == "Model X-3 retention purged on a delete a registered peer had not acknowledged");
+        Assert.Equal(("invariant", 9), (found.Comparison, found.Step));
+    }
+
     private static readonly SiteRef OlderA = new("A", 2);
 
     /// <summary>Seed 107,156, no wider: with <paramref name="shown"/> in the model's world, what A#2 (and not only the newest, A#3) holds is reported.</summary>

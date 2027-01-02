@@ -373,6 +373,9 @@ public static partial class Oracle
     /// <summary>K-1: a site that has not deregistered its peer pruned changes, each of which the harness then holds against what that peer had acknowledged.</summary>
     public const string PrunedBesideAPeerKey = "K-1 pruned beside a registered peer";
 
+    /// <summary>X-3: retention purged an entity at a site with a registered peer, whose latest delete records the harness then holds against what that peer had acknowledged.</summary>
+    public const string PurgedBesideAPeerKey = "X-3 retention purged beside a registered peer";
+
     /// <summary>
     /// G-7 (decision 158): a site published vectors of a generation that is not its source's lexically active one, while its reconciler's queue held the source in that space: the entry asks for
     /// those of the active one, and stays. Counted by what stood before the write, whatever the write did to the queue.
@@ -816,8 +819,8 @@ public static partial class Oracle
 
         private async Task<bool> StepCore(Step step, Coverage coverage, Coverage modelCoverage)
         {
-            var beforeP = Compare(Comparisons.Invariants) ? await BeforeRetention(product, step) : null;
-            var beforeM = Compare(Comparisons.Invariants) && model is not null ? await BeforeRetention(model, step) : null;
+            var beforeP = Compare(Comparisons.Invariants) ? await HeldBeforeRetention(product, step) : null;
+            var beforeM = Compare(Comparisons.Invariants) && model is not null ? await HeldBeforeRetention(model, step) : null;
             var pruningP = Compare(Comparisons.Invariants) ? await BeforePruning(product, step) : null;
             var pruningM = Compare(Comparisons.Invariants) && model is not null ? await BeforePruning(model, step) : null;
             var otherP = await OtherGenerationWhileDue(product, step);
@@ -997,13 +1000,13 @@ public static partial class Oracle
             {
                 await CheckInvariants(product, step, p, coverage);
                 await CheckExpungeOrder(product, step, p);
-                CheckRetention(product, step.Id, beforeP, p.Outcome);
+                CheckRetention(product, step.Id, beforeP, p.Outcome, coverage);
                 CheckPruning(product, step.Id, pruningP, p.Outcome, coverage);
                 if (model is not null)
                 {
                     await CheckInvariants(model, step, m!, modelCoverage);
                     await CheckExpungeOrder(model, step, m!);
-                    CheckRetention(model, step.Id, beforeM, m!.Outcome);
+                    CheckRetention(model, step.Id, beforeM, m!.Outcome, modelCoverage);
                     CheckPruning(model, step.Id, pruningM, m.Outcome, modelCoverage);
                 }
             }
@@ -4367,9 +4370,12 @@ public static partial class Oracle
             }
         }
 
-        private static async Task<(ReplicatedState State, ReplicationState Replication, ChangeLogState Log)?> BeforeRetention(WorldRun world, Step step) =>
+        /// <summary>What a site showed just before its retention ran, and what of its peer the harness holds the run against (none where it has no peer or has deregistered it, K-4).</summary>
+        private sealed record BeforeRetentionRun(ReplicatedState State, ReplicationState Replication, ChangeLogState Log, RegisteredAgain.BeforeRetention? Peer);
+
+        private static async Task<BeforeRetentionRun?> HeldBeforeRetention(WorldRun world, Step step) =>
             step is RunJobStep { Job: SiteJob.Retention } run && world.Site(run.Site) is { } site && await world.IsRunning(site)
-                ? (await world.Observe.State(site), await world.Observe.Replication(site), await world.Observe.Log(site))
+                ? new(await world.Observe.State(site), await world.Observe.Replication(site), await world.Observe.Log(site), await world.RegisteredAgain.OfRetention(site))
                 : null;
 
         /// <summary>
@@ -4377,9 +4383,12 @@ public static partial class Oracle
         /// site itself reported just before, and what is purged was, just before, a deleted page or
         /// document that is neither delete-conflicted nor orphaned, a deleted project without unseen
         /// content, or the content of a project purged in the same run (so never what a current peer
-        /// restored and this site applied).
+        /// restored and this site applied). Of each of its latest delete records the minimum age had passed, and a registered peer's applied
+        /// watermark had (decision 166), by the harness's own count of both (<see cref="RegisteredAgain.NotPassed"/>): where both sides purge on
+        /// a record that no peer can have seen, no comparison of the two says so. The content of a project purged in the same run is asked
+        /// neither, since X-4 asks the project alone. A run raced with an exchange is not judged.
         /// </summary>
-        private void CheckRetention(WorldRun world, int step, (ReplicatedState State, ReplicationState Replication, ChangeLogState Log)? before, object? outcome)
+        private void CheckRetention(WorldRun world, int step, BeforeRetentionRun? before, object? outcome, Coverage coverage)
         {
             if (before is not { } held || outcome is not JobReport { PurgesIssued.Count: > 0 } job)
             {
@@ -4400,10 +4409,29 @@ public static partial class Oracle
                     Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged what was not due", step,
                         $"{held.Replication.Instance} purged {entity}, which was not a deleted page, document or project retention may purge"));
                 }
-                else if (!projects.Contains(entity.Id) && YoungestDelete(held, entity) is { } young && !Aged(held.Replication.Clocks, young, world.Sim.Spec.Settings.MinimumAge))
+                else if (entity.Kind == EntityKind.Project || !InPurgedProject(held.State, entity, projects))
                 {
-                    Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged before the minimum age", step,
-                        $"{held.Replication.Instance} purged {entity}, whose latest delete was stored at {young.StoredAt:O} (run time {young.StoredRunTime.Elapsed}) and the site read {held.Replication.Clocks.WallClock:O} (run time {held.Replication.Clocks.RunningTime.Elapsed})"));
+                    var latest = LatestDeletes(held.State, entity);
+                    foreach (var young in held.Log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityId == entity.Id && latest.Contains(c.Envelope.Coordinates)
+                        && !Aged(held.Replication.Clocks, c, world.Sim.Spec.Settings.MinimumAge)))
+                    {
+                        Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged before the minimum age", step,
+                            $"{held.Replication.Instance} purged {entity}, whose latest delete was stored at {young.StoredAt:O} (run time {young.StoredRunTime.Elapsed}) and the site read {held.Replication.Clocks.WallClock:O} (run time {held.Replication.Clocks.RunningTime.Elapsed})"));
+                    }
+
+                    if (held.Peer is not { } beside)
+                    {
+                        continue;
+                    }
+
+                    coverage.Count(PurgedBesideAPeerKey);
+                    var unseen = RegisteredAgain.NotPassed(beside, latest).ToList();
+                    if (unseen.Count > 0)
+                    {
+                        Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged on a delete a registered peer had not acknowledged", step,
+                            $"{held.Replication.Instance} purged {entity}, whose latest delete stands at {string.Join(", ", unseen.Select(c => Canon.Render(c, Names.Identity)))}; it had written {beside.Written} of its own stream, "
+                            + $"and the peer's acknowledgement {(beside.Beside.Counts ? "is " + Canon.Render(beside.Beside.Peer.AcknowledgedWatermarks, Names.Identity) : "counts for nothing")}"));
+                    }
                 }
             }
         }
@@ -4451,17 +4479,27 @@ public static partial class Oracle
         }
 
         /// <summary>
-        /// R9 of the review: the latest delete of an entity in the log just before the run. K-2 ages a delete record
-        /// from when it was applied; the log row is stored when received, so its age is at least the record's, and
-        /// a purge before the row's age reaches the minimum is before the record's (the check can miss a record
-        /// that waited in the buffer, never accuse one). A row pruned from the log was older than the minimum age.
-        /// Ruling F-5 (round eighteen, part ten, seed 1876): the latest delete is the latest by the order of the writes, the
-        /// HLC and its tie by site and incarnation (X-3's "its latest delete record"), not the row stored last: two deletes
-        /// at one HLC are ordered by their sites, and the one that loses changes nothing a user saw, however late it arrived.
+        /// X-3: the coordinates of the entity's latest delete record, or of each where several share the highest HLC (decision 166), as the entity's own records
+        /// give them, whether or not the log still holds the change. Ruling F-5 (round eighteen, part ten, seed 1876): the latest is the latest by the order of
+        /// the writes, the HLC and its tie by site and incarnation, not the row stored last. R9 of the review: K-2 ages a record from when it was stored; the log
+        /// row is stored when received, so its age is at least the record's, and a purge before the row's age reaches the minimum is before the record's (the
+        /// check can miss a record that waited in the buffer, never accuse one). A row pruned from the log was older than the minimum age.
         /// </summary>
-        private static StoredChange? YoungestDelete((ReplicatedState State, ReplicationState Replication, ChangeLogState Log) held, EntityRef entity) =>
-            held.Log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityId == entity.Id)
-                .OrderBy(c => c.Envelope.Hlc).LastOrDefault();
+        private static HashSet<Coordinates> LatestDeletes(ReplicatedState state, EntityRef entity)
+        {
+            var registers = state.Registers;
+            List<(Hlc Hlc, Coordinates Origin)> records =
+                registers.Pages.TryGetValue(entity.Id, out var page) ? [.. page.Deletes.Select(d => (d.DeletedHlc, d.Origin))]
+                : registers.Documents.TryGetValue(entity.Id, out var document) ? [.. document.Deletes.Select(d => (d.DeletedHlc, d.Origin))]
+                : registers.Projects.TryGetValue(entity.Id, out var project) ? [.. project.Deletes.Select(d => (d.DeletedHlc, d.Origin))]
+                : [];
+            return [.. records.Where(r => r.Hlc == records.Max(other => other.Hlc)).Select(r => r.Origin)];
+        }
+
+        /// <summary>X-4: whether a page or document stood in a project that the same run purged.</summary>
+        private static bool InPurgedProject(ReplicatedState before, EntityRef entity, IReadOnlySet<EntityId> purgedProjects) =>
+            (before.Registers.Pages.TryGetValue(entity.Id, out var page) && purgedProjects.Contains(page.ProjectId.Value.Id))
+            || (before.Registers.Documents.TryGetValue(entity.Id, out var document) && purgedProjects.Contains(document.ProjectId.Value.Id));
 
         /// <summary>
         /// The minimum age has passed on both clocks of K-2. The running time is compared only where the row's

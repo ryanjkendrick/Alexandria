@@ -237,6 +237,54 @@ public sealed class RegisteredAgain(WorldRun world)
         }
     }
 
+    /// <summary>What a site shows of its peer just before retention runs (<see cref="BeforePruning"/>), and how far the stream it writes under has been written.</summary>
+    public sealed record BeforeRetention(BeforePruning Beside, long Written);
+
+    /// <summary>
+    /// X-3, before a retention run: a site whose peer is registered, disabled or not. Null where it has none, or has deregistered it: then only the age counts (K-4).
+    /// How far its own stream is written is told by its rows without a gap from the last it pruned, and not by a row that lies above a gap.
+    /// </summary>
+    public async Task<BeforeRetention?> OfRetention(SiteRef site)
+    {
+        if (await OfPruning(site) is not { } beside)
+        {
+            return null;
+        }
+
+        var own = new OriginStream(beside.State.Site, beside.State.CurrentIncarnation);
+        var rows = (await world.Observe.Log(site)).Changes.Select(c => c.Envelope.Coordinates).Where(c => c.Stream == own).Select(c => c.Sequence.Value).ToHashSet();
+        var written = Of(site).PrunedTo.GetValueOrDefault(own);
+        while (rows.Contains(written + 1))
+        {
+            written++;
+        }
+
+        return new BeforeRetention(beside, written);
+    }
+
+    /// <summary>
+    /// X-3 (decision 166): "every peer's applied watermark has to have passed each", which of an entity's latest delete records the peer has not shown to have seen. "No applied watermark passes a
+    /// delete record whose coordinates are no part of their stream as this site holds it (D-5)": for the stream it writes under, what it has written; for any other, what it has received. Of the rest,
+    /// a change of the incarnation the site knows as the peer's current one is acknowledged by that peer, and any other by its last acknowledgement, while that counts (K-1). The fence of a retired
+    /// stream of the peer holds rows back from pruning and is no condition here (decision 103).
+    /// </summary>
+    public static IEnumerable<Coordinates> NotPassed(BeforeRetention before, IEnumerable<Coordinates> latest)
+    {
+        var (state, peer, counts) = before.Beside;
+        foreach (var record in latest)
+        {
+            var stream = record.Stream;
+            var reached = stream == new OriginStream(state.Site, state.CurrentIncarnation) ? before.Written
+                : state.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received.Value : 0;
+            var written = stream.Site == peer.Peer && state.Incarnations.Any(i => i.Site == stream.Site && i.Incarnation == stream.Incarnation && i.IsCurrent);
+            var acknowledged = counts ? peer.AcknowledgedWatermarks.GetValueOrDefault(stream).Value : 0;
+            if (record.Sequence.Value > reached || (!written && record.Sequence.Value > acknowledged))
+            {
+                yield return record;
+            }
+        }
+    }
+
     private async Task<PeerView?> DeregisteredPeer(SiteRef site) =>
         (await world.Observe.Replication(site)).Peers.FirstOrDefault(p => p.Status == PeerStatus.Deregistered);
 
