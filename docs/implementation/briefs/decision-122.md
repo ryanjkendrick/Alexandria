@@ -248,7 +248,8 @@ Part B:
 - Where the peer was registered between that handshake and the transaction, for the first time or again, by an
   operator or at the answer to a restore's own call, the transaction writes nothing of its own answer to the
   peer's row: no pull, no heads, no versions (row 169). It records them only where it registers the peer itself
-  and no other exchange was answered since. What a handshake recorded on a peer's row that stood then stays.
+  and no other exchange was answered since. What the answer lifts and ends, it lifts and ends all the same. What
+  a handshake recorded on a peer's row that stood then stays, unless the peer was registered again since.
 - A refusal by the peer is not such an answer: as deregistered or for a rule version, it ends the alert of a
   refusal as not registered without the row too (row 162 (1)).
 - What is dropped of a kept report when the row shows its sender to be an older instance is listed in K-1, item
