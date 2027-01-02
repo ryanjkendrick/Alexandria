@@ -257,16 +257,17 @@ site's HLC over every change of the named origin that is deferred for skew and w
 event, stamped after them, in one transaction; it is refused there or not at all. Those changes are
 then judged, each purge among them in a transaction of its own (X-4), and they pass the skew check
 because the reference time has reached them (T-4). If the site stops in between, the rest stays
-deferred until the site's next pull, or the override run again, judges it (T-4). A failure of the
-store after that first transaction is no refusal: the answer is that the changes were accepted, and
-how many are still deferred. A failure that is not of the store is a fault of the build and is not
-turned into that answer, and a cancellation or a stop is let out as it is; what is committed stands
-in each case. The alert that the override was run names the origin and stands until the site's wall
-clock has passed the HLC of that audit event, since until then the site's clock runs ahead because
-of it; it is worked out from the audit event, which is kept, and not from the change log, which is
-pruned. The site's own next stamps then follow from that HLC, and the guard of T-5 measures from
-them, as it does after any applied change: the site never stamps further ahead than the HLC it
-already held plus the bound.
+deferred until the site's next pull, or the override run again, judges it (T-4). A start in between
+is such a stop, also where the process goes on (P-9). A failure of the store after that first
+transaction is no refusal: the answer is that the changes were accepted, and how many are still
+deferred. A failure that is not of the store is a fault of the build and is not turned into that
+answer, and a cancellation or a stop is let out as it is; what is committed stands in each case. The
+alert that the override was run names the origin and stands until the site's wall clock has passed
+the HLC of that audit event, since until then the site's clock runs ahead because of it; it is
+worked out from the audit event, which is kept, and not from the change log, which is pruned. The
+site's own next stamps then follow from that HLC, and the guard of T-5 measures from them, as it
+does after any applied change: the site never stamps further ahead than the HLC it already held plus
+the bound.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
 Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
