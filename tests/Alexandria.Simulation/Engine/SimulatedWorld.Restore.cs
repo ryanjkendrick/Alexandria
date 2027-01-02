@@ -129,11 +129,12 @@ public sealed partial class SimulatedWorld
     /// <summary>
     /// Steps 4 and 5 when the action does not stop before the replay: one pull of everything from the
     /// peer, then the open check. The same as a test's own pull followed by CompleteRestore, but that
-    /// the report goes on naming what the load of a seed found at fault.
+    /// the report goes on naming what the load of a seed found at fault. A report with a refusal is left as it is: an enabling that is
+    /// refused at a restore which has adopted and waits names that step too, and nothing is to follow it (K-2, decision 164).
     /// </summary>
     private async Task<RestoreReport> Replay(Instance instance, RestoreReport report, bool stopBeforeReplay)
     {
-        if (report.Step != RestoreStep.Adopted || stopBeforeReplay)
+        if (report.Step != RestoreStep.Adopted || report.Refusal is not null || stopBeforeReplay)
         {
             return report;
         }

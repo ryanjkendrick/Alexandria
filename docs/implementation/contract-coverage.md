@@ -1837,7 +1837,7 @@ alert   pull B<-A -> NotRegistered, Rep(B) PeerNotRegistered; B deregisters A ->
 ```
 The test expects no order. On the model and on SQLite, where a seed draws the same turns each time, it
 checks that one seed at least drew the deregistration between the refusal and its record; on PostgreSQL
-the race may never draw it. An enabling is in no race, and a pull whose answer comes after the peer was
+the race may never draw it. No enabling is in this race, and a pull whose answer comes after the peer was
 registered again is not drawn: the tests of each side's own host hold those answers back.
 
 What the contract does not show of these cases: the words of the refusal (that the peer will have to
@@ -2058,10 +2058,12 @@ row     the skewed world of C-160: pull A<-B, the row waits; clock * Elapse(1 h)
         no incarnation of B known; hs A<-B: Applied. A has B registered from the start, or it would refuse B's request (K-4)
 cases   C-177, C-179, C-184, C-200: "the next exchange", and the first after the registration, are the site's own
         pull. In one test of each the peer pulls before it, and what waits waits on
-enable  A is open, open degraded, replaying, or stopped at pruned history at its load or after it adopted; B
+enable  A is open, open degraded, adopted and waiting, replaying, or stopped at pruned history at its load or after it adopted; B
         deregisters A; clock * Elapse(1 h); EnableReplication(A) -> Invalid, or PrunedHistory where it has stopped;
         no PeerCall, no fence, no alert, nothing changed, the stored counter an hour behind
         A, open, has gone back and nobody has told it: EnableReplication(A) -> Invalid; A goes on writing; hs: GoneBack
+race    A open isolated; Race(EnableReplication(A){stop}, EnableReplication(A){stop}) x1, a fresh world for each seed 1 to 12:
+        one Adopted under A's incarnation, the other Invalid; pull; CompleteRestore Open
 ```
 
 ### Decision 165, which has no case but the last sentence of C-163
@@ -2168,9 +2170,12 @@ act     CompleteRestore(B#2), answered by A#2: adopted, Replaying; pull B#2<-A#2
   records nothing of an incarnation call, and `PeerCall` is null where the host does not say, so a call whose
   answer is dropped looks like no call. Shown instead: nothing is recorded or stored of an answer that an enabling
   would act on. The model counts the calls on its own host.
-- **Of decision 165 (1)**, the second of two enablings side by side, which finds after its call that the other has taken the
-  site out of open isolated: a `Race` has no order. Each side holds it on its own host. And the report of a start: the
-  contract gives none, so that what a start found is read from the instance, and from a completion after it.
+- **Of decision 165 (1)**, the second of two enablings side by side. A `Race` of the two is run, and needs no order of its own: in
+  each one enables the site and the other is refused as invalid. What it does not show: whether the refused one had called its peer
+  before the other ended, or began after it, since both are refused so; that its answer is compared before anything else is asked,
+  since one peer answers both calls, and what shows the second that the site has gone back shows it to the first; and that it stores
+  nothing of what its call brought, since the first has stored the same answer. Each side holds these on its own host. And the
+  report of a start: the contract gives none, so that what a start found is read from the instance, and from a completion after it.
 - **Of decision 165 (2)**, where the entry that is kept is stored, and that it names its giver: no view shows either. What it
   acknowledges, nothing, is read from the view of the peer. That what is kept goes once another instance has brought what was
   pruned is not shown either: the exchange that brings it is a report that replaces it.
@@ -2191,10 +2196,10 @@ act     CompleteRestore(B#2), answered by A#2: adopted, Replaying; pull B#2<-A#2
 - **Decision 162 (2)**, a refusal recorded, or another exchange answered, between the handshake of a pull and
   the batch that brings the row, and **(4)**, an older instance's answer to a completion's call that finds a mark
   standing where another instance has answered meanwhile. Each needs two calls under way in a given order. A
-  `Race` has two actions and no order, and `Interrupted` puts a stop, a failure or a clock step between two
+  `Race` has two actions, and the seed and not the test gives the order; and `Interrupted` puts a stop, a failure or a clock step between two
   transactions, and no action. Each side holds them by tests on its own host.
 - **K-4's sentence on an enabling refused as deregistered** after another enabling has taken the site out of open
-  isolated: two enablings side by side, for the same reason.
+  isolated: the peer has to answer the one call and to refuse the other, so that a third action comes between the two.
 - **The retention run in the history of decision 162 (5).** In it another instance answers, and the older one asks,
   between the handshake and the batch of one pull. Every pull of the contract begins with a handshake, which
   makes the pull the responder's own. The row held for skew does not serve: what the current instance writes is

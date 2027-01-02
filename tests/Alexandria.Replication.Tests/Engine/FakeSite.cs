@@ -151,6 +151,9 @@ internal sealed class FakeSiteHost : ISiteHost
 
     public RestoreStep AdoptionStep { get; set; } = RestoreStep.Adopted;
 
+    /// <summary>The refusal that an enabling reports beside <see cref="AdoptionStep"/>.</summary>
+    public Refusal? EnablingRefusal { get; set; }
+
     public RestoreStep CompletionStep { get; set; } = RestoreStep.Open;
 
     /// <summary>Awaited at the start of every write, before its first yield.</summary>
@@ -468,7 +471,7 @@ internal sealed class FakeSiteHost : ISiteHost
         Check(nameof(EnableReplication));
         var answered = await peer.Send(Message($"incarnations, from {Me}")) is not null;
         Note($"{Me} enables replication, peer {peer.Peer} {(answered ? "answered" : "unreachable")}");
-        return new RestoreReport(Me, AdoptionStep);
+        return new RestoreReport(Me, AdoptionStep) { Refusal = EnablingRefusal };
     }
 
     public Task<RestoreReport> CompleteRestore()

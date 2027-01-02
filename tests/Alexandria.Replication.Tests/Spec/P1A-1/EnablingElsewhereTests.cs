@@ -23,6 +23,9 @@ public sealed class EnablingElsewhereTests
     {
         Open,
         OpenDegraded,
+
+        /// <summary>It has adopted and stopped before its replay, with B in reach.</summary>
+        Adopted,
         Replaying,
         StoppedAtItsLoad,
         StoppedAfterItAdopted,
@@ -34,6 +37,7 @@ public sealed class EnablingElsewhereTests
     [SubjectTheory(Subjects.EnablingElsewhereHeld, "K-2", "K-4", "164")]
     [InlineData(Is.Open)]
     [InlineData(Is.OpenDegraded)]
+    [InlineData(Is.Adopted)]
     [InlineData(Is.Replaying)]
     [InlineData(Is.StoppedAtItsLoad)]
     [InlineData(Is.StoppedAfterItAdopted)]
@@ -83,6 +87,42 @@ public sealed class EnablingElsewhereTests
         }
 
         Assert.Equal((true, true), await HeldOfTheLastAnswer(w, a, w.B));
+    }
+
+    // K-2: "Only one that called from an instance open isolated can find, when the answer comes, that another enabling has taken it out of
+    // that. [...] Otherwise it answers as one that begins there would", and that is refused as invalid. So of two side by side, or one
+    // after the other, one enables the site and the other is refused, and the race asks for no order. Each is a fresh world.
+    // Catches: both enabled, the second adopting or taking a mark over the first; both refused; a second one that waits for the first
+    // and then reports the step without the refusal.
+    [SubjectFact(Subjects.EnablingElsewhereHeld, "K-2", "164", "165")]
+    public async Task Of_two_enablings_side_by_side_one_enables_the_site_and_the_other_is_refused_as_invalid()
+    {
+        for (ulong seed = 1; seed <= 12; seed++)
+        {
+            await using var w = await SpecWorld.TwoSites();
+            await w.Settle();
+            var backup = await w.TakeBackup(w.A);
+            await w.Cut(w.A, w.B);
+            var a = await IsolatedAssertOpen(w, backup);
+            await w.Heal(a, w.B);
+            var incarnation = (await w.Replication(a)).CurrentIncarnation;
+
+            var run = Assert.Single((await w.Race(
+                "two enablings side by side",
+                (_, _) => Task.FromResult(new RacePair<RestoreReport, RestoreReport>(
+                    new EnableReplication(a) { StopBeforeReplay = true }, new EnableReplication(a) { StopBeforeReplay = true })),
+                repetitions: 1,
+                seed: seed)).Runs);
+
+            var reports = new[] { run.First, run.Second };
+            var enabled = Assert.Single(reports, r => r.Refusal is null);
+            Assert.Equal((RestoreStep.Adopted, incarnation), (enabled.Step, enabled.Incarnation));
+            Assert.Equal(RefusalKind.Invalid, Assert.Single(reports, r => r.Refusal is not null).Refusal?.Kind);
+            var state = await w.Replication(a);
+            Assert.Equal((RestoreStep.Adopted, incarnation), (state.RestoreStep, state.CurrentIncarnation));
+            (await w.Pull(a, w.B)).AssertExchange(ExchangeResult.Completed);
+            Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a))).Step);
+        }
     }
 
     /// <summary>What has stopped at pruned history, and when.</summary>
@@ -286,6 +326,13 @@ public sealed class EnablingElsewhereTests
         }
 
         var backup = await w.TakeBackup(w.A);
+        if (it == Is.Adopted)
+        {
+            var waiting = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+            AssertSetup(waiting.Step == RestoreStep.Adopted, $"A to have adopted and wait ({waiting.Step})");
+            return waiting.Instance;
+        }
+
         if (it == Is.Replaying)
         {
             var pending = await PendingAssertReplaying(w, backup);
