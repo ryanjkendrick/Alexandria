@@ -69,23 +69,27 @@ the creation from the lowest site id, where the row's own rule does not say othe
 generation, G-4 for a vector). A space's probe vectors, which each creator computes independently,
 are such a field. One site can also create a row twice, under two of its incarnations, as when a
 restored site creates again what its earlier incarnation created after the backup: between two
-creations from one site, the one with the lowest HLC wins.
+creations from one site, the one with the lowest HLC wins. No origin gives two creations one HLC
+(T-3). Where a forged copy does, the one with the lowest coordinates wins, by incarnation and then
+by sequence, whichever came first: a copy forged above everything that its origin has written in the
+stream loses to the original.
 
 **N-3. Rows record origin coordinates.** Every replicated row created by a change of its own records
 the coordinates of that change. Rows published as a set, the chunks of a generation and the vectors
 of an embedding set, share the coordinates recorded for the set. The `ProjectId` register of a page
 or document also records the coordinates of the write it holds (`ProjectIdOrigin`), not of the write
-last applied, because only that converges. A row with a derived identifier that two sites, or two
-incarnations of one site, created records the coordinates of the creation that wins under its rule:
-for a generation or a vector the origin site of the source first (G-3, G-4), then for every such row
-the lowest site id, and then the lowest HLC (N-2). The HLC of that creation is recorded with its
-coordinates (a chunk's on its generation's row). Both are part of the row and not of the log: a seed
-and a backup carry them, and pruning the change leaves them, so that another creation is judged
-against the one recorded however the row came to the site, and no row counts as the earliest because
-its change is not held. Both sites therefore record the same coordinates, whichever creation each
-saw first. A setting's row is such a row: a creation that comes before every creation of it already
-held moves the recorded coordinates, and so has changed the row, though the value written under the
-higher HLC stands.
+last applied, because only that converges. Of two writes to that register with one HLC, one of them
+forged (T-3), it records the lower coordinates. A row with a derived identifier that two sites, or
+two incarnations of one site, created records the coordinates of the creation that wins under its
+rule: for a generation or a vector the origin site of the source first (G-3, G-4), then for every
+such row the lowest site id, then the lowest HLC, and then the lowest coordinates (N-2). The HLC of
+that creation is recorded with its coordinates (a chunk's on its generation's row). Both are part of
+the row and not of the log: a seed and a backup carry them, and pruning the change leaves them, so
+that another creation is judged against the one recorded however the row came to the site, and no
+row counts as the earliest because its change is not held. Both sites therefore record the same
+coordinates, whichever creation each saw first. A setting's row is such a row: a creation that comes
+before every creation of it already held moves the recorded coordinates, and so has changed the row,
+though the value written under the higher HLC stands.
 
 **N-4. Nothing refers to a change identifier.** No dependency, projection or rule names a change
 or needs the change log to be evaluated. Seeds carry no log and the log is pruned, so a rule over
@@ -744,13 +748,14 @@ it, and then the peer raises the alert of pruned history.
 **R-1. A mutable row is a last-writer-wins register.** It stores `UpdatedHlc`. A write, local or
 replicated, is applied only when its HLC is higher than the stored one. A write whose HLC equals the
 one a field it writes holds is that same write arriving again, since no two transactions share an
-HLC (T-3), and is recorded as replayed. Otherwise it is recorded as superseded. A write that arrives
-again after a higher one has overwritten it cannot be told from a losing write, and is recorded as
-superseded too, so "replayed" is not a complete record of replays. The register therefore holds the
-requested value with the highest HLC whatever the arrival order. A local update that sets no field
-changes nothing and writes no change: it succeeds, as creating a directory principal again under the
-name it has does (N-2). So does a local creation of a project's model policy or of a credential that
-gives no value.
+HLC (T-3), and is recorded as replayed, but where it changes the coordinates that the row records
+(N-3, D-7). Otherwise it is recorded as superseded. A write that arrives again after a higher one
+has overwritten it cannot be told from a losing write, and is recorded as superseded too, so
+"replayed" is not a complete record of replays. The register therefore holds the requested value
+with the highest HLC whatever the arrival order. A local update that sets no field changes nothing
+and writes no change: it succeeds, as creating a directory principal again under the name it has
+does (N-2). So does a local creation of a project's model policy or of a credential that gives no
+value.
 
 **R-2. Independent fields have independent clocks.** Where fields of a row are merged separately,
 each has its own HLC (`FieldHlcs`) and R-1 applies per field. The creation of a row that another
@@ -1236,7 +1241,10 @@ anything at the receiver is recorded as applied, and as superseded only when it 
 the losing creation of a relation row whose write still wins the register is applied. An update
 whose HLC equals the one a field it writes already holds is recorded as replayed (R-1). The
 coordinates a row records as its origin (N-3) are part of the row: a received creation that changes
-them and nothing else has altered the row, and is recorded as applied.
+them and nothing else has altered the row, and is recorded as applied, also where its HLC is the one
+that the row holds. So is a received update that changes `ProjectIdOrigin` and nothing else. A
+creation that loses and alters nothing is recorded as R-1 has it: as replayed where a field that it
+writes holds its HLC, and otherwise as superseded.
 
 A change that writes a row with a derived identifier says whether it created the row at its
 origin. Only a creation contests the row's coordinates: a later write to a row the receiver
