@@ -170,7 +170,151 @@ public sealed class KeptWordTests
         await AssertPrunedHistory(w, w.A, h.SiteB);
     }
 
+    // A registration again while the older instance's report is still the kept one, under a low fence. A still older
+    // instance, B#0, answers A#2's load, tells it of B#2, the current one, and of the fence that B#2 knows of B#1's stream, and leaves
+    // the peer out of reach (I-6). B#1 tells its own fence to A#1 only afterwards, and A#2 has it from B#2.
+    // Catches: what a registration again keeps asked by what the site needs then.
+    [SubjectFact(Subjects.LearnedLaterToBeOlder, "K-4", "K-1", "I-7", "I-3", "168")]
+    public async Task A_registration_again_keeps_it_while_the_report_is_still_kept_and_the_fence_is_low()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var (b0, b1) = (w.B, await RestoredBesideAssertOpen(w, w.B));
+        (await w.Pull(w.A, b1)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(b1, w.A)).AssertExchange(ExchangeResult.Completed);
+        var stream = await w.CurrentStream(b1);
+        var beforeWrites = await w.TakeBackup(b1);
+        await PrunesAndRegistersAgain(w, b1);
+        var prunedTo = (await LogStartTests.LogStartOf(w, b1, stream))!.Sequence;
+        (await w.Handshake(w.A, b1)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB);
+        var backup = await w.TakeBackup(w.A);
+        var newest = await w.Restore(new RestoreBackup(beforeWrites) { Rejoin = true, ReplaceInstance = false });
+        AssertSetup(newest.Step == RestoreStep.Open, $"B#2 to open ({newest.Step})");
+        var b2 = newest.Instance;
+        await w.Cut(w.A, b0);
+        await w.Cut(w.A, b1);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.Heal(w.A, b0);
+        (await w.Handshake(b0, w.A)).AssertExchange(ExchangeResult.Completed);
+        (await w.Handshake(w.A, b0)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, b2);
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true, StopBeforeReplay = true, ReplaceInstance = false });
+        AssertSetup(restored.Step == RestoreStep.Adopted, $"A#2 to stop before its replay ({restored.Step})");
+        var a2 = restored.Instance;
+        foreach (var instance in new[] { b0, b1, b2 })
+        {
+            await w.Cut(a2, instance);
+        }
+
+        AssertSetup((await Completed(w, a2)).Step == RestoreStep.OpenDegraded, "A#2 to open degraded");
+        var state = await w.Replication(a2);
+        AssertSetup(state.IncarnationOf((await w.Replication(b2)).CurrentIncarnation)?.IsCurrent == true, "A#2 to know B#2 as the current instance");
+        AssertSetup(state.IncarnationOf(stream.Incarnation)?.Fence < prunedTo, "A#2 to know a low fence of B#1's stream");
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+
+        await RegisteredAgain(w, a2);
+
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+        await w.Heal(w.A, b1);
+        (await w.Handshake(w.A, b1)).AssertExchange(ExchangeResult.Completed);
+        await w.Heal(w.A, b2);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.Heal(a2, b2);
+        (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        state = await w.Replication(a2);
+        AssertSetup(state.IncarnationOf(stream.Incarnation)?.Fence >= prunedTo && state.CursorOf(stream)?.Received < prunedTo, "A#2 to lack what B#1 pruned, below the fence");
+        await AssertPrunedHistory(w, a2, siteB);
+    }
+
+    // The older instance, B#2, had pruned both the stream that it writes under and B's first. The newer one, from before either, serves the
+    // first whole, and shows so. B#2 is then put back to where it had pruned the first alone: its word on its own stream is that it
+    // serves it from the first change, and its word on the other counts for nothing beside the newer one's report.
+    // Catches: both kept beside that report, so that the alert stands for changes that the newer instance serves.
+    [SubjectFact(Subjects.LearnedLaterToBeOlder, "K-1", "I-7", "168")]
+    public async Task Of_an_instance_that_had_pruned_two_streams_its_word_on_its_own_alone_outlasts_the_report()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var first = await w.CurrentStream(w.B);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "pruned", "Pruned"));
+        await w.Elapse(PastTheAge);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "later", "Later")); // K-2: it stores the running time that the restore starts from.
+        var second = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true });
+        AssertSetup(second.Step == RestoreStep.Open, $"B#2 to open ({second.Step})");
+        var older = second.Instance;
+        var own = await w.CurrentStream(older);
+        var beforeEither = await w.TakeBackup(older);
+        await w.ActAssertCommitted(new CreateProject(older, w.Admin, "own", "Own"));
+        await w.RunJob(older, SiteJob.ChangeLogPruning);
+        var firstPrunedTo = (await LogStartTests.LogStartOf(w, older, first))!.Sequence;
+        AssertSetup(await LogStartTests.LogStartOf(w, older, own) is null, "B#2 to have pruned nothing of its own stream yet");
+        var ownWhole = await w.TakeBackup(older);
+        await w.Elapse(PastTheAge);
+        await w.RunJob(older, SiteJob.ChangeLogPruning);
+        AssertSetup(await LogStartTests.LogStartOf(w, older, own) is not null, "B#2 to have pruned its own stream");
+        await RegistersAgain(w, older);
+        (await w.Handshake(w.A, older)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB);
+        var third = await w.Restore(new RestoreBackup(beforeEither) { Rejoin = true, ReplaceInstance = false });
+        AssertSetup(third.Step == RestoreStep.Open, $"B#3 to open ({third.Step})");
+        await w.ActAssertCommitted(new ConfigurePeer(third.Instance, w.Admin, w.A, PeerAction.Register));
+
+        (await w.Handshake(w.A, third.Instance)).AssertExchange(ExchangeResult.Completed);
+
+        await AssertPrunedHistory(w, w.A, siteB); // On the older one's word on its own stream, of which A has received nothing.
+        await w.PutBack(ownWhole);
+        await RegistersAgain(w, older);
+        (await w.Handshake(w.A, older)).AssertExchange(ExchangeResult.Completed);
+        var state = await w.Replication(w.A);
+        AssertSetup(state.IncarnationOf(first.Incarnation)?.Fence >= firstPrunedTo && (state.CursorOf(first)?.Received ?? Sequence.Zero) < firstPrunedTo, "A to lack what was pruned of B's first stream, below its fence");
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+    }
+
     // ---- What of it the product has --------------------------------------------------------------------
+
+    // The older instance is known as one when it speaks. It does not know it, and tells no fence,
+    // so that A needs nothing yet, and is backed up so. Then the fence rises, at A and at the newer instance, which alone is heard by A#2.
+    // Catches: an older instance's word kept only where the site needs the changes as it is spoken; not kept over a load of the backup.
+    [SubjectFact(Subjects.LearnedLaterToBeOlderHeld, "K-1", "I-7", "I-3", "168")]
+    public async Task What_an_instance_known_as_an_older_one_says_is_kept_under_a_low_fence_and_over_a_load()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        var siteB = (await w.Replication(w.B)).Site;
+        var stream = await w.CurrentStream(w.B);
+        var newer = await RestoredBesideAssertOpen(w, w.B);
+        (await w.Pull(w.A, newer)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, w.B);
+        await PrunesAndRegistersAgain(w, w.B);
+        var prunedTo = (await LogStartTests.LogStartOf(w, w.B, stream))!.Sequence;
+        await w.Heal(w.A, w.B);
+
+        (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+
+        AssertSetup((await w.Replication(w.A)).IncarnationOf(stream.Incarnation) is { IsCurrent: false } known && known.Fence < prunedTo, "A to know B#1 as an older instance, under a low fence");
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+        var backup = await w.TakeBackup(w.A);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await AssertPrunedHistory(w, w.A, siteB);
+        (await w.Handshake(w.A, newer)).AssertExchange(ExchangeResult.Completed);
+        (await w.Handshake(newer, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false });
+        AssertSetup(restored.Step == RestoreStep.Adopted, $"A#2 to stop before its replay ({restored.Step})");
+        var a2 = restored.Instance;
+
+        (await w.Handshake(a2, newer)).AssertExchange(ExchangeResult.Completed);
+
+        var state = await w.Replication(a2);
+        AssertSetup(state.IncarnationOf(stream.Incarnation)?.Fence >= prunedTo && state.CursorOf(stream)?.Received < prunedTo, "A#2 to lack what B#1 pruned, below the fence");
+        await AssertPrunedHistory(w, a2, siteB);
+    }
 
     // The older instance has spoken as one, so that its word is kept beside the newer one's report. Put back, it serves everything.
     // Catches: a word that lacks nothing passed over, so that the earlier one stands for good.
@@ -217,6 +361,30 @@ public sealed class KeptWordTests
         (await w.Handshake(a2, h.Newer)).AssertExchange(ExchangeResult.Completed);
 
         AssertSetup((await w.Replication(a2)).CursorOf(h.Stream)?.Received < h.PrunedTo, "A#2 to have received nothing of it");
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+    }
+
+    // As the one before, and the older instance speaks once more, as one, before the newer one reports: it has pruned nothing of the stream
+    // it writes under, and says so. "What the instance says later of that stream [...] takes the place of what it said before".
+    // Catches: its later word taken for one on everything that the kept report says, so that the alert on the other stream ends, or comes
+    // to rest on what an older instance says of a stream that is not its own.
+    [SubjectTheory(Subjects.LearnedLaterToBeOlderHeld, "K-1", "I-7", "168")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_it_says_later_of_its_own_stream_changes_nothing_of_what_it_had_said_of_another(bool siteAsks)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var h = await AlertOnAnotherStreamOfAnInstanceSinceReplaced(w);
+        await ToldOfTheFence(w, h);
+        var a2 = await RestoredWhereTheOlderOneAlone(w, h);
+        await AssertPrunedHistory(w, a2, h.SiteB);
+        await w.Heal(a2, h.Older);
+
+        await Exchange(w, a2, h.Older, siteAsks);
+
+        await AssertPrunedHistory(w, a2, h.SiteB);
+        await w.Heal(a2, h.Newer);
+        (await w.Handshake(a2, h.Newer)).AssertExchange(ExchangeResult.Completed);
         (await w.Report(a2)).AssertNoActiveAlert(AlertKind.PrunedHistory);
     }
 
@@ -360,10 +528,10 @@ public sealed class KeptWordTests
     /// The instance whose word A has, and the one that is B's current instance since; the stream that the older one pruned, to where; A's
     /// backup, which shows the alert and knows nothing of the newer one; and the older one's, from before it pruned.
     /// </summary>
-    private sealed record History(SiteId SiteB, SiteRef Older, SiteRef Newer, OriginStream Stream, Sequence PrunedTo, BackupRef BackupOfA, BackupRef BeforePruning);
+    internal sealed record History(SiteId SiteB, SiteRef Older, SiteRef Newer, OriginStream Stream, Sequence PrunedTo, BackupRef BackupOfA, BackupRef BeforePruning);
 
     /// <summary>B prunes what it wrote under itself and A lacks, and A shows the alert and is backed up. B#2 is restored beside B from before those writes.</summary>
-    private static async Task<History> AlertOnAnInstanceSinceReplaced(SpecWorld w, bool registered = true)
+    internal static async Task<History> AlertOnAnInstanceSinceReplaced(SpecWorld w, bool registered = true)
     {
         await w.Settle();
         (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
@@ -412,7 +580,7 @@ public sealed class KeptWordTests
     }
 
     /// <summary>A hears the newer instance and then the older one, which learns from A that it is retired and tells its fence in the answer.</summary>
-    private static async Task ToldOfTheFence(SpecWorld w, History h)
+    internal static async Task ToldOfTheFence(SpecWorld w, History h)
     {
         (await w.Handshake(w.A, h.Newer)).AssertExchange(ExchangeResult.Completed);
         (await w.Handshake(w.A, h.Older)).AssertExchange(ExchangeResult.Completed);
@@ -438,7 +606,7 @@ public sealed class KeptWordTests
     }
 
     /// <summary>The older instance is put back to before its pruning, without the restore tool, and registers A, which it has nothing to ask about.</summary>
-    private static async Task ServesEverythingAgain(SpecWorld w, History h)
+    internal static async Task ServesEverythingAgain(SpecWorld w, History h)
     {
         await w.PutBack(h.BeforePruning);
         await w.ActAssertCommitted(new ConfigurePeer(h.Older, w.Admin, w.A, PeerAction.Register));
@@ -446,7 +614,7 @@ public sealed class KeptWordTests
     }
 
     /// <summary>The site would take in what the older instance had pruned, and holds none of it.</summary>
-    private static async Task AssertFenceAboveWhatWasReceived(SpecWorld w, History h, SiteRef site)
+    internal static async Task AssertFenceAboveWhatWasReceived(SpecWorld w, History h, SiteRef site)
     {
         var state = await w.Replication(site);
         AssertSetup(
@@ -458,7 +626,7 @@ public sealed class KeptWordTests
     /// The instance of B deregisters A, writes a project that A lacks, prunes it by age, and registers A again. Gives its backup from before
     /// the pruning, in which A is deregistered.
     /// </summary>
-    private static async Task<BackupRef> PrunesAndRegistersAgain(SpecWorld w, SiteRef instance)
+    internal static async Task<BackupRef> PrunesAndRegistersAgain(SpecWorld w, SiteRef instance)
     {
         await w.ActAssertCommitted(new ConfigurePeer(instance, w.Admin, w.A, PeerAction.Deregister));
         var lacked = (await w.ActAssertCommitted(new CreateProject(instance, w.Admin, "pruned", "Pruned"))).Last();
@@ -480,7 +648,7 @@ public sealed class KeptWordTests
     private static async Task Exchange(SpecWorld w, SiteRef site, SiteRef peer, bool siteAsks) =>
         (siteAsks ? await w.Handshake(site, peer) : await w.Handshake(peer, site)).AssertExchange(ExchangeResult.Completed);
 
-    private static async Task AssertPrunedHistory(SpecWorld w, SiteRef site, SiteId peer) =>
+    internal static async Task AssertPrunedHistory(SpecWorld w, SiteRef site, SiteId peer) =>
         Assert.Equal(peer, Assert.Single((await w.Report(site)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
 
     private static async Task<(RestoreStep Step, Refusal? Refusal)> Completed(SpecWorld w, SiteRef instance)
