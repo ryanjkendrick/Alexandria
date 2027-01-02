@@ -123,8 +123,6 @@ C-200 1A
 # KeptOfAnOlderInstanceTests, RuleVersionOfAPullTests): the model has followed. The product's step of part B takes these out, and
 # the two subjects of decision 163 then become tests of C-075, which is not listed, since a line for it would skip what it holds.
 # The subjects P1A-1/rule-version-of-a-pull-held and P1A-1/kept-of-an-older-instance-held pass, and are not listed.
-P1A-1/pull-under-another-rule-version 1A
-P1A-1/loaded-under-another-rule-version 1A
 P1A-1/kept-of-an-older-instance 1A
 P1A-1/lacked-at-a-stop 1A
 #

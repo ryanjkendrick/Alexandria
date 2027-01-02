@@ -251,7 +251,10 @@ what the rows the change wrote could have changed, reading the stored projection
 else; `Reprojection` recomputes everything from rows alone, and is what `RecomputedProjections`
 observes, what a seed load stores and what `SetBuild` stores when the rule version the stored
 projections were computed under (kept in `SiteState`) is not the build's (`SiteService.Upgrade`;
-a start does the same). The two share the functions and the reading of rows as their inputs, and
+a start does the same). In the same transaction `LastSuccessIncarnation` is emptied for every peer, so that no
+pull answered under the earlier rules counts for X-3, and the rest of the last pull stays; and the load of a
+backup stores them where its version is not the build's, before the instance asks its peer anything or opens
+(P-9, decision 163; `RuleVersionDirectTests`). The two share the functions and the reading of rows as their inputs, and
 nothing else. `State` maps the stored projections, and the projections per source (P0-15) and
 orphaning (P0-13) stay empty until those packages. `Write(Delete)` and `Write(Restore)` call the
 handlers of `Writes.Liveness.cs`; `AddRevision` passes `ThroughEditor`. `Report` maps

@@ -3,6 +3,7 @@ using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Projections;
 using Alexandria.Replication.Protocol;
 
 namespace Alexandria.Replication.Sites;
@@ -883,11 +884,16 @@ public sealed partial class SiteService
                     cancellationToken);
             }
 
-            // The projections the backup holds were computed under the rule version its state
-            // records, which the load keeps so that a release that runs another re-projects (P-9).
-            // So does it keep a deregistered refusal the state holds for a site with no peer row,
-            // the fence and the alert, as a backup's peer rows keep theirs (K-4; decision 61).
+            // The projections the backup holds were computed under the rule version its state records. Where
+            // this build runs another they are computed again here, before the instance exchanges or opens
+            // (P-9; decision 163): a start compares that version with its build's, and one left over from the
+            // backup would have a start on the backup's own build find nothing changed since.
             var loaded = await writer.State(cancellationToken);
+            var rules = site._build.Rules.Current.Value;
+            if (loaded?.ProjectionRuleVersion != rules)
+            {
+                await Reprojection.Store(writer, cancellationToken);
+            }
 
             // K-4: a restore registers the peer it was pointed at where the loaded rows hold no row for
             // it, one that rejoins in its adoption or at the peer's first answer, an isolated one when
@@ -909,7 +915,10 @@ public sealed partial class SiteService
                     // I-6 (decision 148): recorded as not given where the load does not rejoin, since an enabling
                     // sets Rejoin, and what was acknowledged is that the peer is out of reach at this load.
                     OpenDegradedIfUnreachable = options.Rejoin && options.OpenDegradedIfUnreachable,
-                    ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
+                    ProjectionRuleVersion = rules,
+
+                    // K-4 (decision 61): a deregistered refusal the state holds for a site with no peer row, the
+                    // fence and the alert, is kept as a backup's peer rows keep theirs.
                     FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
                     LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,
                     PeerToRegister = toRegister,
