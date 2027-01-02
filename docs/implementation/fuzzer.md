@@ -2554,6 +2554,51 @@ of the 36 long seeds has both in one pull.
 *By reading, not met.* An instance that goes back while its request for chunk sets is under way is, to its caller, one whose peer is out of reach (decision 146 (6)). The product says so; the
 model's `PullEverything` answered "completed" whatever became of that request, and says so too since it follows decision 147. It wants two requests that run beside each other.
 
+## Seeds 109,001 to 109,600: two with findings, traced
+
+The hosted survey at the head of step 2b of part B of decision 122: 600 ran, 598 clean, 599 compared to the end. Both seeds show the same findings at the same steps at the head of step 2a, so neither comes from step 2b. Run again here, both are found at the same steps, with the same lines.
+
+| Seed | Step | Whose fault | The rule | What is to be done |
+|---|---|---|---|---|
+| 109,077 | 75 | the model's | N-3, D-7 | the model: judge the creation as its own row shows it; a sentence of N-2 is asked for |
+| 109,412 | 158 | the harness's, the ledger | I-10, K-1, I-7 | the ledger: a log start that a seed brought counts as one that a pruning left |
+
+**109,077, a forged copy before the creation.** A, its clock 61 s ahead, writes the creation of a setting (step 13). B holds it for skew (18), is backed up, put back and restored from a backup that holds the buffer, as B#2. At 48 a forged copy of that creation reaches B#2: the same site, the same HLC, other coordinates (a
+sequence that A never gives). B#2 has no row of the setting, so both sides apply the copy, and the row records the copy's coordinates. At 75 the creation itself leaves the buffer. The product records `Applied`, the model `Replayed`.
+
+- *The rules.* The value and its HLC are the same, so only the coordinates can change. N-3: "Both sites therefore record the same coordinates, whichever creation each saw first". A never has the copy, and records the creation's own; so B must come to those. D-7: "a received creation that changes them and nothing else has altered the row, and is recorded as applied". The
+  first case of D-7, a replay, compares the coordinates alone, which differ; R-1 records a write as replayed by its HLC, but D-7 puts a change that alters anything before that.
+- *The product* (`CreationOrder.Precedes`) orders two creations by site, then HLC, then the lower coordinates, so that the order is total. The row moves to the creation's coordinates, and the change is applied.
+- *The model* has two orders. Its judgement (`SiteLogic.ComesFirst`) asks for the site and the HLC only, finds that neither comes first, and says replayed. The row it works out (`SiteLogic.Hidden`) joins the changes by HLC and then coordinates, so it records the lower coordinates: they move there too, and the disposition does not say it. For a label, whose view shows the
+  coordinates, the model compares the row before and after, and by reading gives `Applied`. The same
+  judgement is made of a profile's access row, a credential and a site's own row, so they should go as the setting does (read, not tried).
+- *What the rules do not say.* N-2 and N-3 end at "the lowest HLC". T-3 has no two transactions share one, so two creations of one site with one HLC are never both genuine, and no sentence orders them. N-3's purpose decides this case, since one site never sees the copy. It does not where the copy has the lower coordinates. A sentence "and then the lower coordinates" would say what both
+  sides work out already.
+
+**109,412, a parting below a log start that a seed brought.** Both sides agree, and both are right by the rules. The first instance of A was replaced (26) and its machine started again (71), so it still runs, and answers. B#2 writes a label, number 40 of its stream (136), which only that older instance receives (137), holding it for skew. B#2 is put back to before it (138) and gives
+number 40 to a page and 41 to its revision (139). A#3, the newest of A, has received the stream to 24 and takes 25 to 41 (140): nothing shows it that B#2 went back. B is seeded from A#3 as B#3 (142) and B#2 stops, before the older instance of A has met it again. At the convergence point A#3 and B#3 have the page, the older instance alone the label.
+
+- *The rules.* K-1: a log start is "the last one pruned, or the one a seed's starting cursor names". B#3's is 41, and the older instance has received 40. I-10: "A side that has received a stream only to below the other's log start lacks changes that were pruned, and the alert of pruned history shows that (I-7). It does not show whether the two histories had parted as well, which nothing left can show:
+  before the one is seeded from the other, what it alone holds is looked for, and carried over by hand." The older instance raises that alert, naming B, from step 154 on, on both sides. So no exchange owes the label to anyone.
+- *The ledger* has this case since 110,315, as a parting below the log start, but only where the writer itself pruned past the position while its peer was deregistered. Here the writer is stopped with its rows, and it is its replacement whose log starts above. The ledger asks for what the rules do not give.
+- The first instance of B, which also runs, does raise `StreamParted` for number 40, at the convergence point: it takes 26 to 41 from A#3 and then meets the older instance of A. So where such an instance runs something does show the parting. The ledger counts that alert only at the instance judged and at the newest of each site.
+
+*A correction to the ledger, proposed and not made.* Name the change so as well where all of this holds: its writer lost it at a put back; the instance judged is past its sequence; its holder is an older instance of the other site that shows the alert of pruned history naming the writer's site; the newest instance of the writer's site is another than the writer, was seeded since, and has its log
+start of that stream above what the holder has received, with no row at or below it; and no answered exchange between the holder and an instance that held another change there went before, since that should have shown it. What it could hide: a loss of such a change for another reason while that alert stands.
+
+**The histories.** `KnownFindingTests` holds four. Each states what the rules give as a fact, in the form of the fixed set, and the test writes out what each side shows.
+
+| History | Reduced from | Found today | What the rules give |
+|---|---|---|---|
+| `n3-a-forged-copy-of-a-setting-before-its-creation` (12257, 6 steps) | 109,077 | the disposition differs | 5: `Setting.Create` is applied |
+| `n3-a-forged-copy-of-a-label-before-its-creation` (12258, 5) | its neighbour | nothing is expected | 4: `Label.Create` is applied |
+| `i10-parted-below-the-log-start-a-seed-brought` (12259, 14) | 109,412 | the ledger, on both sides | 14: the older instance of A shows the alert of pruned history naming B |
+| `i10-parted-at-the-log-start-a-seed-brought` (12260, 13) | its neighbour, with one change fewer after the put back | nothing is expected | 14: B shows the alert of a parted stream naming A |
+
+**They are written from the reading and not yet built or run**: runs were held on the machine. The facts, and in the first the signature with the change's number, are what the reading expects. The first run with the model on both sides, and then with the product, is to confirm or correct them.
+
+*How they are switched on.* A neighbour that runs clean goes to the fixed set at once. The first history goes there when the model is mended, and the third when the ledger is corrected; the test says so when one is clean. To move one: its history to `FixedSeedRuns.Histories`, its facts to an entry of `FixedSeedRuns.Expected` with the steps it performs and skips, and its entry here out.
+
 ## Decision 122, part B, step 2b: nothing is allowed for any more
 
 The product follows part B, decisions 161 to 168 and decision 166 with them, and the harness says so without an allowance: the fixed set, the whole project and the seeds that had stopped run clean and are compared to their end. No difference was found.
