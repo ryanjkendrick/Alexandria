@@ -5980,6 +5980,58 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Pull(9, "A", "B"),
         ])
         { Unregistered = true }),
+
+        // I-10 (decision 168 (3)): a report of the peer that shows more of a retired stream than the site has raises an alert, where the peer does not know the stream's incarnation. "Nor does the answer
+        // to an enabling that is refused" bring such a report: "such an enabling leaves the site as it was". B's Site row was pruned before A had it (4), and A has received one change more of B#2's
+        // stream (15) than the backup holds (13). The restore is loaded out of A's reach. A has pruned what B needs, and the enabling (24) reports that step and nothing of what A holds.
+        ("k2-an-enabling-that-the-check-refuses-keeps-nothing-of-the-report", new History(12255UL, true,
+        [
+            .. BsSiteRowPrunedBeforeItsPeerHadIt,
+            new CreateLabelStep(16, "A", "l16", "pruned before B has it"),
+            new ConfigurePeerStep(17, "A", "B", PeerAction.Deregister),
+            new ClockChangeStep(18, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(19, "A", SiteJob.ChangeLogPruning),
+            // A holds no row of B's site, so that no acknowledgement of B's counts (K-4): the six changes of A's initialisation, its first registration, the label and the deregistration.
+            new RegisterPeerStep(20, "A", "B", "None") { PrunedChanges = 9 },
+            new LinkStep(21, "A", "B", false),
+            new RestoreBackupStep(22, "b13", false, false, true, false, null),
+            new LinkStep(23, "A", "B", true),
+            new EnableReplicationStep(24, "B", false),
+        ])
+        { Unregistered = true }),
+        // The same enabling where A has pruned nothing: it goes ahead, and the site says what it lacks.
+        ("i10-an-enabling-that-goes-ahead-says-what-the-site-lacks-of-its-own", new History(12256UL, true,
+        [
+            .. BsSiteRowPrunedBeforeItsPeerHadIt,
+            new LinkStep(16, "A", "B", false),
+            new RestoreBackupStep(17, "b13", false, false, true, false, null),
+            new LinkStep(18, "A", "B", true),
+            new EnableReplicationStep(19, "B", false),
+            Pull(20, "B", "A"),
+            new CompleteRestoreStep(21, "B"),
+        ])
+        { Unregistered = true }),
+    ];
+
+    /// <summary>I-10 (decision 154): B, whose stream A has received nothing of, prunes its Site row (4), is restored as B#2 (8), and is backed up (13) before the last change that A receives of B#2's stream (15).</summary>
+    private static Step[] BsSiteRowPrunedBeforeItsPeerHadIt =>
+    [
+        new CreateLabelStep(1, "B", "l1", "one"),
+        new ConfigurePeerStep(2, "B", "A", PeerAction.Deregister),
+        new ClockChangeStep(3, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(4, "B", SiteJob.ChangeLogPruning),
+        new RegisterPeerStep(5, "A", "B", "None"),
+        // B's three changes of its initialisation, its label and the deregistration.
+        new RegisterPeerStep(6, "B", "A", "None") { PrunedChanges = 5 },
+        new TakeBackupStep(7, "B", "b7"),
+        new RestoreBackupStep(8, "b7", true, false, true, false, null),
+        Pull(9, "B", "A"),
+        new CompleteRestoreStep(10, "B"),
+        new CreateLabelStep(11, "B", "l11", "two"),
+        Pull(12, "A", "B"),
+        new TakeBackupStep(13, "B", "b13"),
+        new CreateLabelStep(14, "B", "l14", "after the backup"),
+        Pull(15, "A", "B"),
     ];
 
     /// <summary>A project and a page at A, settled; the page deleted at B, settled. Steps 1 to 5, the delete being c4.0.</summary>
@@ -8163,6 +8215,19 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(5, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Instances()), "pull RefusedDeregistered: ; A Open, read-only DeregisteredByPeer, B Open"),
                 (7, Fuzzing.Facts.All(Fuzzing.Facts.PeersCurrent("A"), Fuzzing.Facts.Instances()), "current B; A Open, B Open"),
                 (9, Fuzzing.Facts.PeersCurrent("A"), "current B")],
+        },
+        ["k2-an-enabling-that-the-check-refuses-keeps-nothing-of-the-report"] = new(24, 0)
+        {
+            PastPruned = [(6, 5), (20, 9)],
+            Facts = [(15, Fuzzing.Facts.KnownOf("A", "B"), "incarnations of B 0 current, 0 retired, the latest not current"),
+                (22, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B")), "A Open, B Stopped, B#2 Stopped, B#3 OpenIsolated; no alert"),
+                (24, Fuzzing.Facts.All(Fuzzing.Facts.Answer(), Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B")), "PrunedHistory, incarnation of B#3, no refusal; A Open, B Stopped, B#2 Stopped, B#3 OpenIsolated; alerts PrunedHistory naming A")],
+        },
+        ["i10-an-enabling-that-goes-ahead-says-what-the-site-lacks-of-its-own"] = new(21, 0)
+        {
+            PastPruned = [(6, 5)],
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B")), "A Open, B Stopped, B#2 Stopped, B#3 OpenIsolated; no alert"),
+                (21, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.AlertsNaming("B")), "A Open, B Stopped, B#2 Stopped, B#3 Open; alerts OwnChangesLacked naming A")],
         },
         ["k4-the-alert-of-a-refusal-as-not-registered-ends-with-the-deregistration"] = new(5, 0)
         {
