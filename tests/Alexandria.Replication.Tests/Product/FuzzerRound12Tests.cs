@@ -39,14 +39,16 @@ public sealed class FuzzerRound12Tests
         await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p12", "docs"));
     }
 
-    // n101 (I-6, I-7, K-1; decision 59): a restore's mark is what the peer's current incarnation
-    // reports, and it falls with that report. A is restored, stopped, with its mark taken from B;
+    // n101 (I-6, I-7, K-1; decisions 59 and 146): a restore's mark is what the peer's current
+    // incarnation reports. A is restored, stopped, with its mark taken from B;
     // its first pull crashes, and B is rebuilt from a seed A's new instance exports, so B's new
     // incarnation holds less of B's old stream, and of A's own old one, than the mark asks for. The
-    // changes above existed only at B's lost instance and no exchange can bring them: the next
-    // handshake lowers the mark to what B now reports, and the restore opens.
+    // changes above existed only at B's lost instance and no exchange can bring them. A's backup holds
+    // no row of B, and no answer lowers a mark until the row is held. Once it has come, it shows the
+    // instance that gave the mark retired, so the mark is pending again, and the next completion takes
+    // it from what B now reports and opens the restore.
     [Fact]
-    public async Task Finding_n101_a_restores_mark_falls_with_the_report_of_the_peers_current_incarnation()
+    public async Task Finding_n101_a_restores_mark_is_taken_afresh_once_the_row_shows_its_giver_retired()
     {
         await using var w = await SpecWorld.TwoSites();
         var backup = await w.TakeBackup(w.A);
@@ -65,8 +67,9 @@ public sealed class FuzzerRound12Tests
 
         (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
 
-        Assert.True((await w.Replication(a2)).HighWaterMark[oldB] < asked, "The mark falls to what B's current incarnation reports of its old stream.");
+        Assert.Equal(asked, (await w.Replication(a2)).HighWaterMark[oldB]);
         (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.Empty((await w.Replication(a2)).HighWaterMark);
         // Decision 98: A's backup holds no row of B, so the restore opens only after an exchange that
         // follows the one that brought that row, in which B's current incarnation reports to it.
         (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
