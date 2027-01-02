@@ -566,7 +566,9 @@ refuses every write as not adopted, before any other refusal, and takes part in 
 whatever calls it or delivers to it finds it out of reach; so does a restore or a seed load that the
 pruned-history check has stopped, which can only be seeded or restored again. Of an exchange that
 was under way when it stopped, such a restore or seed load applies and records nothing more, but for
-a refusal that its peer gives it (K-2). An answer that it would itself have refused for the rule
+a refusal that its peer gives it (K-2). Where the service was started since, that exchange has ended
+(P-9), and the refusal is not recorded either: what stands is the stop, and the seed or the restore
+that remedies it asks the peer for itself. An answer that it would itself have refused for the rule
 version (P-9) is dropped as any other is, since it judges no answer of an exchange any more. An
 answer to a completion's call that was under way ends the alert of a refusal (K-4), and does nothing
 else, unless it shows that the instance has gone back (I-10). Where the instance has stopped by the
@@ -970,32 +972,33 @@ nobody, on projections computed under another version than its build's: a start 
 the two differ, and the load of a backup or a seed does no later than its adoption. Wherever that
 step runs, at a start on an earlier version and on a state that was put back as well, the last pull
 from each peer counts no more for retention from then on (X-3). A start, on whatever build, ends
-every pull that the site has under way, also where its process goes on: what the pull has committed
-stays, and nothing more of it is applied or recorded. The next pull asks again, from the received
-cursors. While two sites run different rule versions: registers, sets and graphs still replicate;
-the claim that projections are equal is suspended, and both dashboards say so; and **retention
-issues no purge** (X-3) at either site, because a purge is final and its conditions are projections
-the two sites may compute differently. An expunge names its entities and reads no projection, and
-stays available. A release whose rule change would be unsafe even so (anything access decisions
-read: project liveness, keys, tree placement across projects) sets its minimum compatible version
-above the old one, and a site refuses to replicate with a peer below its minimum, as for a protocol
-mismatch. Each site judges the other by its own minimum alone. A site that finds its own version
-below the minimum that a request gives answers it as any other request, and records what it reports;
-the site that asked refuses the answer. Where the versions do not fit, exactly one of the two sites
-refuses, whichever asks, since no build's minimum is above its own version. The check is made in the
-handshake, not left to release notes. The alert that a peer is below the minimum stands whenever the
-peer's last report is below the minimum the site now runs, so it appears as soon as the site is
-upgraded and not only at the next exchange. A request or an answer refused for the rule version
-records the peer's rule versions, so that this alert can stand, and nothing else of what it reports.
-Two other things in such a message are read: what it reports of this site's own streams, which I-10
-compares before this refusal is judged, and the incarnation it names as its sender's, which tells
-whose versions they are. Neither is merged into anything. A refusal received from the peer names no
-sender, and the versions in it are not recorded; the peer's own request brings them. A message from
-an instance that this site knows to be an old one of the peer is refused the same and records none
-(K-2). From any other the versions are recorded, also where this site has not heard of its
-incarnation, since a refused message tells it of none. Where two instances of the peer run, each
-such message replaces the versions the one before it left, until an exchange that is not refused
-tells this site that one of them is old (I-5).
+every pull that the site has under way, from its first request on, also where its process goes on:
+what the pull has committed stays, and nothing more of it is applied or recorded, a refusal and the
+chunk sets it asked for included. The next pull asks again, from the received cursors. While two
+sites run different rule versions: registers, sets and graphs still replicate; the claim that
+projections are equal is suspended, and both dashboards say so; and **retention issues no purge**
+(X-3) at either site, because a purge is final and its conditions are projections the two sites may
+compute differently. An expunge names its entities and reads no projection, and stays available. A
+release whose rule change would be unsafe even so (anything access decisions read: project liveness,
+keys, tree placement across projects) sets its minimum compatible version above the old one, and a
+site refuses to replicate with a peer below its minimum, as for a protocol mismatch. Each site
+judges the other by its own minimum alone. A site that finds its own version below the minimum that
+a request gives answers it as any other request, and records what it reports; the site that asked
+refuses the answer. Where the versions do not fit, exactly one of the two sites refuses, whichever
+asks, since no build's minimum is above its own version. The check is made in the handshake, not
+left to release notes. The alert that a peer is below the minimum stands whenever the peer's last
+report is below the minimum the site now runs, so it appears as soon as the site is upgraded and not
+only at the next exchange. A request or an answer refused for the rule version records the peer's
+rule versions, so that this alert can stand, and nothing else of what it reports. Two other things
+in such a message are read: what it reports of this site's own streams, which I-10 compares before
+this refusal is judged, and the incarnation it names as its sender's, which tells whose versions
+they are. Neither is merged into anything. A refusal received from the peer names no sender, and the
+versions in it are not recorded; the peer's own request brings them. A message from an instance that
+this site knows to be an old one of the peer is refused the same and records none (K-2). From any
+other the versions are recorded, also where this site has not heard of its incarnation, since a
+refused message tells it of none. Where two instances of the peer run, each such message replaces
+the versions the one before it left, until an exchange that is not refused tells this site that one
+of them is old (I-5).
 
 **P-10. Sign-in name.** Inputs: the `SignInName` registers of every local credential, enabled or
 not. A name is made of 1 to 64 ASCII letters, digits, dots, hyphens and underscores, and does not
