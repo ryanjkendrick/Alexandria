@@ -193,12 +193,6 @@ public sealed class RunReport
     }
 }
 
-/// <summary>
-/// A step at which the model does what the rules ask and the product does not yet, so that the two worlds differ from there on. Excused only where the lines that differ at that step are exactly
-/// these, no more and no fewer; the comparison of the two worlds stops there, and each goes on alone. Taken out by: decision 122, part B, step 2b.
-/// </summary>
-public sealed record Parting(string Name, int Step, string[] Product, string[] Model);
-
 /// <summary>How one run is checked.</summary>
 public sealed record OracleOptions
 {
@@ -206,12 +200,6 @@ public sealed record OracleOptions
 
     /// <summary>The known disagreements excused, by name (see <see cref="KnownDisagreements"/>).</summary>
     public IReadOnlyList<KnownDisagreement> Excuses { get; init; } = KnownDisagreements.All;
-
-    /// <summary>
-    /// The one step at which this history's two worlds are known to part, with every line in which they then differ (see <see cref="Parting"/>). Null but in a run of that history by its name.
-    /// Taken out by: decision 122, part B, step 2b.
-    /// </summary>
-    public Parting? Parting { get; init; }
 
     /// <summary>Stop at the first finding (the reducer and the seeded faults); otherwise collect up to a limit.</summary>
     public bool StopAtFirst { get; init; }
@@ -1034,12 +1022,7 @@ public static partial class Oracle
                 await PairExpunge(step, p, m!);
                 await PairOutcomes(p, m!);
                 await PairObservations();
-                var before = report.Findings.Count;
                 await CompareWorlds(step, p, m!);
-                if (options.Parting is { } parting && parting.Step == step.Id)
-                {
-                    ExcuseParting(parting, before);
-                }
 
                 // R4 of the review: once what is benign by construction is left out, a conflict of the pairing is a
                 // finding: the first pairing wins and a wrong one renames every later line. It is reported after the
@@ -1257,120 +1240,15 @@ public static partial class Oracle
             world.GoneBackLeft = 0;
         }
 
-
-        // ---- The pulls of another rule version (X-3, decision 163). Taken out by: decision 122, part B, step 2b. ----
-
-        /// <summary>The rule version each instance ran when it was last looked at.</summary>
-        private readonly Dictionary<SiteRef, RuleVersion> _ruleVersionSeen = [];
-
-        /// <summary>The instances started on another rule version, each with the peers it has completed no pull from since that counts.</summary>
-        private readonly Dictionary<SiteRef, HashSet<SiteId>> _sinceAnotherRuleVersion = [];
-
-        /// <summary>The instances whose mode, on either side, has them treat no peer as current.</summary>
-        private readonly HashSet<SiteRef> _treatsNoPeerAsCurrent = [];
-
-        /// <summary>The rule version and the peers above as they were at each backup, for a state that is put back: "the two belong together".</summary>
-        private readonly Dictionary<string, (SiteRef Site, RuleVersion Under, HashSet<SiteId>? Since)> _ruleVersionOfBackup = new(StringComparer.Ordinal);
-
-        /// <summary>
-        /// Follows, from the steps and from what the product says it runs, at which instances the last pull may have been answered under another rule version than the one they run. An entry ends
-        /// with the next completed pull from the peer, by the step's own outcome and whatever the model shows then: from there on the two sides owe each other nothing, and a peer that the model
-        /// does not show as current for another reason (a change that waits, heads not reached) is a difference. A step that changes a build changes it before it pulls, so its pulls end the entry
-        /// that it makes. A pull that an older instance of the peer answered is none from the peer (X-3).
-        /// </summary>
-        private async Task FollowRuleVersions(Step step, object? outcome, SiteRef site, ReplicationState ofTheProduct, ReplicationState ofTheModel)
-        {
-            var runs = ofTheProduct.Rules.Current;
-            var another = _ruleVersionSeen.TryGetValue(site, out var seen) && seen != runs;
-            if (step is PutBackStep put && _ruleVersionOfBackup.TryGetValue(put.Backup, out var backup) && backup.Site == site)
-            {
-                another = backup.Under != runs;
-                _sinceAnotherRuleVersion.Remove(site);
-                if (backup.Since is { } since)
-                {
-                    _sinceAnotherRuleVersion[site] = [.. since];
-                }
-            }
-
-            _ruleVersionSeen[site] = runs;
-            _treatsNoPeerAsCurrent.Remove(site);
-            if (new[] { ofTheProduct.Mode, ofTheModel.Mode }.Any(m => m is SiteMode.GoneBack or SiteMode.Maintenance or SiteMode.OpenIsolated))
-            {
-                _treatsNoPeerAsCurrent.Add(site);
-            }
-
-            if (another)
-            {
-                _sinceAnotherRuleVersion[site] = [.. ofTheModel.Peers.Select(p => p.Peer)];
-            }
-
-            if (_sinceAnotherRuleVersion.TryGetValue(site, out var waiting))
-            {
-                waiting.ExceptWith(ofTheModel.Peers.Where(p => p.IsCurrent).Select(p => p.Peer));
-                foreach (var pull in PullsOf(outcome).Where(d => d.Puller == site && d.Result == ExchangeResult.Completed))
-                {
-                    // X-3: a pull counts only if the peer's current incarnation answered it. One that an instance known to be an older one answered is no pull from the peer, and the last one is still the
-                    // one before the start.
-                    var responder = await product.Observe.Replication(pull.Responder);
-                    if (ofTheProduct.Incarnations.FirstOrDefault(i => i.Site == responder.Site && i.IsCurrent) is not { } known || known.Incarnation == responder.CurrentIncarnation)
-                    {
-                        waiting.Remove(responder.Site);
-                    }
-                }
-
-                if (waiting.Count == 0)
-                {
-                    _sinceAnotherRuleVersion.Remove(site);
-                }
-            }
-
-            if (step is TakeBackupStep take && product.Site(take.Site) == site)
-            {
-                _ruleVersionOfBackup[take.Sym] = (site, runs, _sinceAnotherRuleVersion.TryGetValue(site, out var held) ? [.. held] : null);
-            }
-        }
-
-        /// <summary>Every pull that a step's outcome tells of: its own, a settling's, a race's and a convergence point's.</summary>
-        private static IEnumerable<DeliveryReport> PullsOf(object? outcome) => outcome switch
-        {
-            DeliveryReport one => [one],
-            ValueList<DeliveryReport> many => many,
-            RaceOutcome race => race.Runs.SelectMany(r => PullsOf(r.First).Concat(PullsOf(r.Second))),
-            ConvergeOutcome converge => converge.Outcomes.SelectMany(PullsOf),
-            _ => [],
-        };
-
-        /// <summary>
-        /// Whether a pull answered under another rule version is what may part the two sides at this instance: it has completed none since, and no other rule decides what it shows of its peer. An
-        /// instance that has gone back, is in maintenance or is open isolated treats no peer as current whatever it has pulled (X-3, I-10), and both sides owe that.
-        /// </summary>
-        private bool OwesAPullUnderItsRuleVersion(SiteRef site) => _sinceAnotherRuleVersion.ContainsKey(site) && !_treatsNoPeerAsCurrent.Contains(site);
-
-        /// <summary>Takes back what the step's comparison found from <paramref name="first"/> on where it is the parting and nothing else. The comparison stays stopped.</summary>
-        private void ExcuseParting(Parting parting, int first)
-        {
-            var found = report.Findings.Skip(first).ToList();
-            if (found.Count == 0 || found.Any(f => f.Comparison != "product-model")
-                || !found.SelectMany(f => f.Product).SequenceEqual(parting.Product) || !found.SelectMany(f => f.Model).SequenceEqual(parting.Model))
-            {
-                return;
-            }
-
-            report.Findings.RemoveRange(first, found.Count);
-            report.Excused[parting.Name] = parting.Product.Length + parting.Model.Length;
-            report.CrossStopped = string.Create(CultureInfo.InvariantCulture, $"step {parting.Step} ({parting.Name})");
-        }
-
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
-        private (List<string> Product, List<string> Model) Excuse(int step, List<string> product, List<string> model, SiteRef? site = null)
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
         {
             if (product.Count == 0 && model.Count == 0)
             {
                 return (product, model);
             }
 
-            var owes = site is { } at && OwesAPullUnderItsRuleVersion(at);
-            var (p, m, excused) = KnownDisagreement.Apply([.. options.Excuses.Where(e => (!e.OnlySinceAnotherRuleVersion || owes) && (e.Only is not { } only || only == new Place(step, site)))], product, model);
+            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
             foreach (var (name, count) in excused)
             {
                 report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
@@ -3463,7 +3341,6 @@ public static partial class Oracle
 
                 var productReplication = await product.Observe.Replication(site);
                 var modelReplication = await model.Observe.Replication(site);
-                await FollowRuleVersions(step, p.Outcome, site, productReplication, modelReplication);
                 if (NoIncarnation(product, site, productReplication) || NoIncarnation(model, site, modelReplication))
                 {
                     // Exclusion E11 (decision 51, finding 86): an instance refused by the pruned-history check, or
@@ -3938,7 +3815,7 @@ public static partial class Oracle
         {
             var po = Marked(_pairing.Product, () => OutcomeLines(p, _pairing.Product)).Where(l => !IsBuildDetail(l)).ToList();
             var mo = Marked(_pairing.Model, () => OutcomeLines(m, _pairing.Model)).Where(l => !IsBuildDetail(l)).ToList();
-            var (onlyP, onlyM) = Excuse(step, Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
+            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
@@ -3987,7 +3864,7 @@ public static partial class Oracle
             var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
             var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
-            var (onlyP, onlyM) = Excuse(step, diff.OnlyLeft, diff.OnlyRight, site);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
                 // R8 of the review: the finding keeps every differing line, which the reducer matches; the text
