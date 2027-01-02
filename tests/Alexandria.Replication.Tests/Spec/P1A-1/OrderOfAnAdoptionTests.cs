@@ -28,21 +28,24 @@ public sealed class OrderOfAnAdoptionTests
         AfreshByAnEnabling,
     }
 
-    public static TheoryData<Attempt, Finding> Rows
-    {
-        get
-        {
-            var rows = new TheoryData<Attempt, Finding>();
-            foreach (var attempt in Enum.GetValues<Attempt>())
-            {
-                foreach (var finding in Enum.GetValues<Finding>())
-                {
-                    rows.Add(attempt, finding);
-                }
-            }
+    public static TheoryData<Attempt, Finding> Rows => RowsOf(Enum.GetValues<Attempt>());
 
-            return rows;
+    /// <summary>The attempts of an instance that has adopted nothing.</summary>
+    public static TheoryData<Attempt, Finding> RowsOfAFirstAdoption =>
+        RowsOf(Attempt.ByTheLoad, Attempt.ByACompletionAfterARefusedLoad, Attempt.ByAStartAfterARefusedLoad);
+
+    private static TheoryData<Attempt, Finding> RowsOf(params Attempt[] attempts)
+    {
+        var rows = new TheoryData<Attempt, Finding>();
+        foreach (var attempt in attempts)
+        {
+            foreach (var finding in Enum.GetValues<Finding>())
+            {
+                rows.Add(attempt, finding);
+            }
         }
+
+        return rows;
     }
 
     /// <summary>What B's answer shows.</summary>
@@ -64,10 +67,7 @@ public sealed class OrderOfAnAdoptionTests
     [MemberData(nameof(Rows))]
     public async Task What_the_answer_shows_stops_an_adoption_before_the_clock_refuses_it(Attempt attempt, Finding finding)
     {
-        await using var w = await SpecWorld.TwoSites(spec => spec with
-        {
-            Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "A" ? s with { OperatingSystemSynchronised = false } : s)),
-        });
+        await using var w = await WithAnUnvouchedClockAtA();
         await w.Settle();
         var siteB = (await w.Replication(w.B)).Site;
         var earlier = await w.TakeBackup(w.A);
@@ -129,16 +129,10 @@ public sealed class OrderOfAnAdoptionTests
     // no time passes from then on. B prunes before that, and A hears nothing of it.
     // Catches: the two checks set before the clock's refusal and after the counter's.
     [SubjectTheory(Subjects.OrderOfAnAdoptionHeld, "I-10", "I-7", "T-5", "165")]
-    [InlineData(Finding.Neither, true)]
-    [InlineData(Finding.Neither, false)]
-    [InlineData(Finding.GoneBack, true)]
-    [InlineData(Finding.GoneBack, false)]
-    [InlineData(Finding.PrunedHistory, true)]
-    [InlineData(Finding.PrunedHistory, false)]
-    [InlineData(Finding.Both, true)]
-    [InlineData(Finding.Both, false)]
-    public async Task What_the_answer_shows_stops_an_adoption_before_the_counter_refuses_it(Finding finding, bool byTheLoad)
+    [MemberData(nameof(RowsOfAFirstAdoption))]
+    public async Task What_the_answer_shows_stops_an_adoption_before_the_counter_refuses_it(Attempt attempt, Finding finding)
     {
+        var byTheLoad = attempt == Attempt.ByTheLoad;
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
@@ -173,7 +167,7 @@ public sealed class OrderOfAnAdoptionTests
                 report is { Step: RestoreStep.Replaying, Incarnation: null, Refusal.ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted },
                 $"the counter to refuse the load's adoption ({report.Step}, {report.Refusal})");
             await w.Heal(report.Instance, w.B);
-            report = await w.Act(new CompleteRestore(report.Instance));
+            report = await AttemptedAgain(w, attempt, report.Instance);
         }
 
         Assert.Null(report.Incarnation);
@@ -185,6 +179,144 @@ public sealed class OrderOfAnAdoptionTests
                 _ => ((RestoreStep, RefusalKind?, ReadOnlyReason?))(RestoreStep.GoneBack, RefusalKind.NotAdopted, null),
             },
             (report.Step, report.Refusal?.Kind, report.Refusal?.ReadOnlyReason));
+    }
+
+    // T-5: "The load of a seed" adopts as a restore does, and a loaded instance that has not adopted "makes every check an adoption makes, in
+    // their order: whether the instance has gone back, the pruned-history check at a restore that rejoins (a seed is checked for that at
+    // its handshakes alone, I-7), and then the clock and the counter". A is rebuilt from a seed of B, its clock out. Gone back: the seed
+    // holds "lost" of A's stream, and B, put back with A to before it, has received "since" in its place. Pruned history: as above.
+    // Catches: the comparison made for the load of a backup alone, or after the clock has refused; a seed stopped for what the answer to
+    // its call shows to be pruned, or its clock not judged then.
+    [SubjectTheory(Subjects.OrderOfAnAdoptionHeld, "I-10", "I-7", "T-5", "165")]
+    [MemberData(nameof(RowsOfAFirstAdoption))]
+    public async Task What_the_answer_shows_stops_the_adoption_of_a_seed_before_the_clock_refuses_it_and_pruned_history_does_not(Attempt attempt, Finding finding)
+    {
+        await using var w = await WithAnUnvouchedClockAtA();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        SeedRef seed;
+        if (finding.HasFlag(Finding.GoneBack))
+        {
+            var (earlierA, earlierB) = (await w.TakeBackup(w.A), await w.TakeBackup(w.B));
+            var lost = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "lost", "Lost"))).Last();
+            await w.Settle();
+            seed = await w.ExportSeed(w.B);
+            await w.PutBack(earlierB);
+            await w.PutBack(earlierA);
+            var since = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "since", "Since"))).Last();
+            AssertSetup(since.Coordinates == lost.Coordinates, "A to give the sequence of the one to the other");
+            await w.Settle();
+            (await w.Disposition(w.B, since)).AssertDisposition(ChangeDisposition.Applied, "the change that took its place, at B");
+        }
+        else
+        {
+            seed = await w.ExportSeed(w.B);
+        }
+
+        if (finding.HasFlag(Finding.PrunedHistory))
+        {
+            await PrunesWhatTheRestoreLacks(w);
+        }
+
+        if (attempt != Attempt.ByTheLoad)
+        {
+            await w.Cut(w.A, w.B);
+        }
+
+        var report = await w.Act(new SeedSite(seed, w.A) { WallClockOffset = TimeSpan.FromMinutes(5) });
+        if (attempt != Attempt.ByTheLoad)
+        {
+            AssertSetup(
+                report is { Step: RestoreStep.Replaying, Incarnation: null, Refusal.ReadOnlyReason: ReadOnlyReason.ClockUncorroborated },
+                $"the clock to refuse the load's adoption ({report.Step}, {report.Refusal})");
+            await w.Heal(report.Instance, w.B);
+            report = await AttemptedAgain(w, attempt, report.Instance);
+        }
+
+        Assert.Null(report.Incarnation);
+        var shown = await w.Report(report.Instance);
+        shown.AssertNoActiveAlert(AlertKind.PrunedHistory);
+        if (finding.HasFlag(Finding.GoneBack))
+        {
+            Assert.Equal((RestoreStep.GoneBack, RefusalKind.NotAdopted, null), (report.Step, report.Refusal?.Kind, report.Refusal?.ReadOnlyReason));
+            Assert.Equal(SiteMode.GoneBack, (await w.Replication(report.Instance)).Mode);
+            Assert.Equal(siteB, Assert.Single(shown.AssertAlertActive(AlertKind.GoneBack)).Origin);
+        }
+        else
+        {
+            Assert.Equal((RestoreStep.Replaying, RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated), (report.Step, report.Refusal?.Kind, report.Refusal?.ReadOnlyReason));
+            shown.AssertNoActiveAlert(AlertKind.GoneBack);
+        }
+
+        (await w.Act(new CreateProject(report.Instance, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.NotAdopted); // I-9
+    }
+
+    // T-5: "Where it is stopped, the stop is what the instance reports from then on, and no longer why an earlier attempt was refused. One
+    // that the pruned-history check has stopped is not attempted again (I-9)". The clock refuses the load's adoption while nobody answers;
+    // the next attempt stops. Then everything that stood against the adoption is gone: B is put back to before its pruning and registers
+    // A, and the clock is right.
+    // Catches: the refused adoption left standing beside the stop, so that a later start, or a completion, takes it up and adopts.
+    [SubjectTheory(Subjects.OrderOfAnAdoptionHeld, "I-7", "I-9", "T-5", "165")]
+    [InlineData(Attempt.ByACompletionAfterARefusedLoad, Attempt.ByACompletionAfterARefusedLoad)]
+    [InlineData(Attempt.ByACompletionAfterARefusedLoad, Attempt.ByAStartAfterARefusedLoad)]
+    [InlineData(Attempt.ByAStartAfterARefusedLoad, Attempt.ByACompletionAfterARefusedLoad)]
+    [InlineData(Attempt.ByAStartAfterARefusedLoad, Attempt.ByAStartAfterARefusedLoad)]
+    public async Task A_stop_at_pruned_history_takes_the_place_of_the_refusal_of_an_earlier_attempt_and_is_for_good(Attempt stopped, Attempt again)
+    {
+        await using var w = await WithAnUnvouchedClockAtA();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        var needed = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "needed", "Needed"))).Last();
+        var beforePruning = await w.TakeBackup(w.B);
+        await w.Elapse(PastTheAge);
+        AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == needed.Id), "B to prune the project");
+        await WithoutThePeersRowTests.RegistersAgain(w, w.B);
+        await w.Cut(w.A, w.B);
+        var offset = TimeSpan.FromMinutes(5);
+        var refused = await w.Restore(new RestoreBackup(backup) { Rejoin = true, WallClockOffset = offset });
+        AssertSetup(
+            refused is { Step: RestoreStep.Replaying, Incarnation: null, Refusal.ReadOnlyReason: ReadOnlyReason.ClockUncorroborated },
+            $"the clock to refuse the load's adoption ({refused.Step}, {refused.Refusal})");
+        var a2 = refused.Instance;
+        await w.Heal(a2, w.B);
+        AssertStopped(await AttemptedAgain(w, stopped, a2));
+        await w.PutBack(beforePruning);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        await w.Clock(a2, new ClockStep.JumpWallClock(-offset));
+        await w.Heal(a2, w.B);
+
+        AssertStopped(await AttemptedAgain(w, again, a2));
+
+        Assert.Equal(siteB, Assert.Single((await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
+        (await w.Act(new CreateProject(a2, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.NotAdopted);
+
+        // The same backup restored now adopts: nothing but the stop has kept A#2 from it.
+        await w.Heal(w.A, w.B);
+        var sound = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false });
+        AssertSetup(sound is { Step: RestoreStep.Adopted, Incarnation: not null, Refusal: null }, $"another restore of the backup to adopt ({sound.Step}, {sound.Refusal})");
+
+        static void AssertStopped(RestoreReport report) =>
+            Assert.Equal((RestoreStep.PrunedHistory, null, null), (report.Step, report.Incarnation, report.Refusal));
+    }
+
+    private static Task<SpecWorld> WithAnUnvouchedClockAtA() => SpecWorld.TwoSites(spec => spec with
+    {
+        Sites = new ValueList<SiteSpec>(spec.Sites.Select(s => s.Name == "A" ? s with { OperatingSystemSynchronised = false } : s)),
+    });
+
+    /// <summary>A completion, or a stop and a start, of an instance whose adoption was refused, with B in reach.</summary>
+    private static async Task<RestoreReport> AttemptedAgain(SpecWorld w, Attempt attempt, SiteRef instance)
+    {
+        if (attempt == Attempt.ByAStartAfterARefusedLoad)
+        {
+            await w.StopInstance(instance);
+            await w.StartInstance(instance);
+            await w.Cut(instance, w.B); // So that the completion finds nothing that the start did not.
+        }
+
+        return await w.Act(new CompleteRestore(instance));
     }
 
     /// <summary>The attempt's report. A start gives none in the contract: a completion then reports where the start has left the instance.</summary>
@@ -203,14 +335,7 @@ public sealed class OrderOfAnAdoptionTests
                     refused is { Step: RestoreStep.Replaying, Incarnation: null, Refusal.ReadOnlyReason: ReadOnlyReason.ClockUncorroborated },
                     $"the clock to refuse the load's adoption ({refused.Step}, {refused.Refusal})");
                 await w.Heal(refused.Instance, w.B);
-                if (attempt == Attempt.ByAStartAfterARefusedLoad)
-                {
-                    await w.StopInstance(refused.Instance);
-                    await w.StartInstance(refused.Instance);
-                    await w.Cut(refused.Instance, w.B); // So that the completion finds nothing that the start did not.
-                }
-
-                report = await w.Act(new CompleteRestore(refused.Instance));
+                report = await AttemptedAgain(w, attempt, refused.Instance);
                 break;
             default:
                 await w.Clock(restored!, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(10)));
