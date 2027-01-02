@@ -21,39 +21,49 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
 
     private static readonly Dictionary<string, Known> s_known = new(StringComparer.Ordinal)
     {
-        // Seed 109,077 (N-3, D-7). A forged copy of the creation of a setting, at other coordinates, reaches B before the creation itself. A never has the copy, so its row records the
-        // creation's own coordinates; "both sites therefore record the same coordinates, whichever creation each saw first", so the creation moves B's; and "a received creation that
-        // changes them and nothing else has altered the row, and is recorded as applied".
+        // Seed 109,077 (N-2, N-3, D-7, R-1; decision 170 (1)). B holds the creation of a setting for skew (T-4) when a forged copy of it, at other coordinates, reaches it and is applied. Of two creations of
+        // one row with one site and one HLC "the one with the lowest coordinates wins, by incarnation and then by sequence, whichever came first", so the creation moves the coordinates
+        // that B's row records, and is recorded "as applied where it changes the coordinates that the row records".
         ["n3-a-forged-copy-of-a-setting-before-its-creation"] = new(
             "The model: where the two creations share the site and the HLC, its judgement finds that neither comes first and records a replay, though the row it works out then records the lower coordinates.",
-            ["outcome differs at delivered", "Log differs at #22"],
+            ["outcome differs at released", "Log differs at #22"],
             new History(12257UL, true,
             [
                 new CreateChunkingConfigurationStep(1, "A", "k1", 0),
                 new SettleStep(2, 20),
-                new SetActiveConfigurationStep(3, "A", "k1"),
-                new ForgeStep(4, "B", "c3.0", "Other"),
+                new ClockChangeStep(3, "A", "Elapse", 7200L, false, 0L),
+                new SetActiveConfigurationStep(4, "A", "k1"),
                 new PullStep(5, "B", "A", "Everything", [], 0, 0L, null, false, null),
-                new ConvergeStep(6),
+                new ClockChangeStep(6, "B", "Elapse", 7200L, false, 0L),
+                new ForgeStep(7, "B", "c4.0", "Other"),
+                new PullStep(8, "B", "A", "Everything", [], 0, 0L, null, false, null),
+                new ConvergeStep(9),
             ]))
         {
-            Facts = [(5, Fuzzing.Facts.Outcome("B"), "pull Completed: Setting.Create Applied")],
+            Facts = [(5, Fuzzing.Facts.Buffer("B"), "buffer Setting.Create ClockSkew"),
+                (7, Fuzzing.Facts.Outcome("B"), "pull Completed: Setting.Create Applied"),
+                (8, Fuzzing.Facts.Outcome("B"), "pull Completed: ; from the buffer Setting.Create Applied")],
         },
 
-        // The same of a label, whose view shows the coordinates it records. By the same sentences; to find nothing.
+        // The same of a label, whose view shows the coordinates it records. By the same sentences and decision 170 (1); to find nothing.
         ["n3-a-forged-copy-of-a-label-before-its-creation"] = new(
             "None: the neighbour of the history above.",
             [],
             new History(12258UL, true,
             [
                 new SettleStep(1, 20),
-                new CreateLabelStep(2, "A", "l2", "first"),
-                new ForgeStep(3, "B", "c2.0", "Other"),
+                new ClockChangeStep(2, "A", "Elapse", 7200L, false, 0L),
+                new CreateLabelStep(3, "A", "l3", "first"),
                 new PullStep(4, "B", "A", "Everything", [], 0, 0L, null, false, null),
-                new ConvergeStep(5),
+                new ClockChangeStep(5, "B", "Elapse", 7200L, false, 0L),
+                new ForgeStep(6, "B", "c3.0", "Other"),
+                new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
+                new ConvergeStep(8),
             ]))
         {
-            Facts = [(4, Fuzzing.Facts.Outcome("B"), "pull Completed: Label.Create Applied")],
+            Facts = [(4, Fuzzing.Facts.Buffer("B"), "buffer Label.Create ClockSkew"),
+                (6, Fuzzing.Facts.Outcome("B"), "pull Completed: Label.Create Applied"),
+                (7, Fuzzing.Facts.Outcome("B"), "pull Completed: ; from the buffer Label.Create Applied")],
         },
 
         // Seed 109,412 (I-10, I-7, K-1). A has B's first label. B is put back and gives its sequence to another, then writes a third. A is restored beside itself and takes those two, and B is
@@ -110,9 +120,10 @@ public sealed class KnownFindingTests(ITestOutputHelper output)
                 other.Add($"{name} finds something not recorded for it: {report.Summary()}");
             }
 
+            var asRuled = known.Facts.All(f => report.Facts.GetValueOrDefault(f.Step) is { } got && got.SequenceEqual(["product: " + f.Wanted, "model: " + f.Wanted]));
             output.WriteLine(report.Failed
                 ? string.Create(CultureInfo.InvariantCulture, $"{name}: found as recorded ({report.Findings.Count}). {known.Reason}")
-                : $"{name}: clean now; move it to the fixed set.");
+                : asRuled ? $"{name}: clean now; move it to the fixed set." : $"{name}: the sides agree, and not on what the rules give.");
             foreach (var (step, _, wanted) in known.Facts)
             {
                 output.WriteLine($"  step {step}: wanted {wanted}");
