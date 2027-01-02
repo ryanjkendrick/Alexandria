@@ -655,7 +655,7 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Seed 109,412 (a reading of I-10 and K-1): the same below a log start that a seed brought. With the alert of pruned history hidden, or naming another site, the change is owed. So it is where the
+    /// Seed 109,412 (I-10, K-1): the same below a log start that a seed brought. With the alert of pruned history hidden, or naming another site, the change is owed. So it is where the
     /// older instance of B, which takes what was written since and then meets the holder, does not show that the stream parted; and where a pull that found the writer out
     /// of reach is shown as answered, since the writer should have stopped there.
     /// </summary>
@@ -721,8 +721,88 @@ public sealed class LedgerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The same where the second of three instances of A holds the earlier of two changes that B lost. It asks B while B is out of its reach, and is replaced from a backup of before either, so that the
+    /// first instance alone is left to hold them. Shown as answered, that pull should have stopped B as gone back, whose alert would be the notice of both: I-10 has whichever instance of the
+    /// peer shows it stop the writer. So both are owed again.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_change_lost_below_a_log_start_that_a_seed_brought_is_owed_where_any_instance_of_the_peer_should_have_stopped_the_writer(bool answered)
+    {
+        var history = new History(109413UL, false,
+        [
+            new SettleStep(1, 20),
+            new TakeBackupStep(2, "A", "b2"),
+            new TakeBackupStep(3, "B", "b3"),
+            new CreateLabelStep(4, "B", "l4", "first"),
+            new PullStep(5, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new TakeBackupStep(6, "A", "b6"),
+            new CreateLabelStep(7, "B", "l7", "second"),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new PutBackStep(9, "b3"),
+            new CreateLabelStep(10, "B", "l10", "first again"),
+            new CreateLabelStep(11, "B", "l11", "second again"),
+            new CreateLabelStep(12, "B", "l12", "third"),
+            new StopInstanceStep(13, "B"),
+            new RestoreBackupStep(14, "b6", true, false, false, false, null),
+            new LinkStep(15, "A", "B", false),
+            new StartInstanceStep(16, "B"),
+            new PullStep(17, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new StopInstanceStep(18, "B"),
+            new RestoreBackupStep(19, "b2", true, false, true, false, null),
+            new StartInstanceStep(20, "B"),
+            new LinkStep(21, "A", "B", true),
+            new PullStep(22, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(23, "A"),
+            new ExportSeedStep(24, "A", "e24"),
+            new SeedSiteStep(25, "e24", "B", false, null),
+            new ConvergeStep(26),
+        ]);
+        var report = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Outcome = (_, outcome) => answered && outcome is DeliveryReport { Result: ExchangeResult.Unreachable, Puller: { Name: "A", Instance: 2 } } pull
+                    ? pull with { Result = ExchangeResult.Completed } : outcome,
+            },
+            Watch = new Dictionary<int, Func<WorldRun, StepResult, Task<string>>> { [17] = Facts.Outcome("A"), [26] = Facts.Instances() },
+        });
+        output.WriteLine(report.Summary());
+        output.WriteLine(string.Join(Environment.NewLine, report.Facts.SelectMany(f => f.Value)));
+        Assert.Equal(0, report.StepsSkipped);
+        Assert.Equal(answered ? 0 : 4, report.Coverage[Ledger.PartedBelowASeededLogStartReported]);
+        Assert.Equal(answered ? 4 : 0, report.Findings.Count(f => f.Signature == "Product: a committed change not received while an instance that answers holds it" && f.Detail.Contains("held by A", StringComparison.Ordinal)));
+        Assert.Equal(answered, report.Failed);
+    }
+
+    /// <summary>
+    /// I-10, K-1: where the seed's log start is at the very sequence the holder has received, the two are compared there, and the alert of a parted stream at the newest instance of the writer's site is
+    /// the notice. With it hidden there the change is owed: the excuse of a parting below that log start does not take its place.
+    /// </summary>
+    [Fact]
+    public async Task A_change_parted_at_a_log_start_that_a_seed_brought_is_owed_where_StreamParted_does_not_report_it()
+    {
+        var history = FixedSeedRuns.Histories.Single(h => h.Name == "i10-parted-at-the-log-start-a-seed-brought").History;
+        var report = await Oracle.Run(history, new OracleOptions
+        {
+            Comparisons = Comparisons.Ledger,
+            MaxFindings = 50,
+            Plant = (_, inner) => new PlantedWorld(inner)
+            {
+                Report = (site, shown) => site is { Name: "B", Instance: 2 } ? shown with { Alerts = new ValueList<Alert>([.. shown.Alerts.Where(a => a.Kind != AlertKind.StreamParted)]) } : shown,
+            },
+        });
+        output.WriteLine(report.Summary());
+        Assert.Contains(report.Findings, f => f.Signature == "Product: a committed change not received while an instance that answers holds it" && f.Detail.Contains("held by A", StringComparison.Ordinal));
+        Assert.Equal(0, report.Coverage[Ledger.PartedBelowASeededLogStartReported]);
+    }
+
+    /// <summary>
     /// The same, driven action by action (K-1, K-4, I-10). It is so named only where the writer pruned past the peer's position while it held the peer deregistered: with the
-    /// peer shown registered while it prunes, what it prunes would have to be acknowledged. And only where no answered exchange between the two went before
+    /// peer shown registered while it prunes, what it prunes would have to be acknowledged. And only where no answered exchange between the writer and any instance of B went before
     /// while they could still be compared: with a pull that found the peer out of reach shown as completed, the writer should have stopped there. And only where the instance judged has received the
     /// stream past the change's own sequence, where it holds another change: shown to have received less, it may still ask for this one. The change is judged at the writer, which has lost it, and at the newest instance of B: <paramref name="named"/> is at how many of them it is named so.
     /// </summary>
@@ -730,6 +810,7 @@ public sealed class LedgerTests(ITestOutputHelper output)
     [InlineData("nothing", 2)]
     [InlineData("the peer registered while the writer prunes", 0)]
     [InlineData("an answered exchange before the prune", 0)]
+    [InlineData("an answered exchange of another instance of B before the prune", 0)]
     [InlineData("the instance judged below the change", 1)]
     public async Task A_change_lost_at_a_put_back_below_the_log_start_is_owed_after_a_prune_or_an_exchange_that_was_not_right(string plant, int named)
     {
@@ -746,7 +827,8 @@ public sealed class LedgerTests(ITestOutputHelper output)
         {
             Replication = (site, state) => judging && site.Name == "B" ? Below(site, state) : !pruning || site != A || plant != "the peer registered while the writer prunes" ? state
                 : state with { Peers = new ValueList<PeerView>(state.Peers.Select(p => p with { Status = PeerStatus.Enabled })) },
-            Outcome = (_, outcome) => plant == "an answered exchange before the prune" && outcome is DeliveryReport { Result: ExchangeResult.Unreachable } report
+            Outcome = (_, outcome) => outcome is DeliveryReport { Result: ExchangeResult.Unreachable } report
+                && plant == (report.Puller == B ? "an answered exchange before the prune" : "an answered exchange of another instance of B before the prune")
                 ? report with { Result = ExchangeResult.Completed } : outcome,
         }, ledger: true);
         await Settle(world);
@@ -754,10 +836,23 @@ public sealed class LedgerTests(ITestOutputHelper output)
         var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
         await Write(world, new CreateLabel(A, world.Sim.Administrator, "first"));
         await world.Perform(Pull.Everything(B, A));
+        var holding = (BackupRef)(await world.Perform(new TakeBackup(B)))!;
         await world.Perform(new PutBack(backup));
         await Write(world, new CreateLabel(A, world.Sim.Administrator, "second"));
         await world.Perform(new SetLink(A, B, false));
         await world.Perform(Pull.Everything(B, A));
+        if (plant == "an answered exchange of another instance of B before the prune")
+        {
+            // Another instance of B holds the lost label too, asks A while A is out of its reach, and is stopped. Any instance of the peer that shows A its going back should have stopped it (I-10).
+            await world.Perform(new StopInstance(A));
+            await world.Perform(new RestoreBackup(holding) { Rejoin = true, ReplaceInstance = false });
+            var another = world.Site("B")!;
+            await world.Perform(new SetLink(A, another, false));
+            await world.Perform(new StartInstance(A));
+            await world.Perform(Pull.Everything(another, A));
+            await world.Perform(new StopInstance(another));
+        }
+
         await world.Perform(new SetLink(A, B, true));
         await Write(world, new ConfigurePeer(A, world.Sim.Administrator, B, PeerAction.Deregister));
         await world.Perform(new ChangeClock(null, new ClockStep.Elapse(TimeSpan.FromDays(91))));

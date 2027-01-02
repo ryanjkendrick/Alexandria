@@ -6025,7 +6025,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(7, "B", "A", "Everything", [], 0, 0L, null, false, null),
             new ConvergeStep(8),
         ])),
-        // Seed 109,412 (a reading of I-10, I-7 and K-1). A has B's first label. B is put back and gives its sequence to another, then writes a third. A is restored beside itself and takes those two, and B is
+        // Seed 109,412 (I-10, I-7, K-1). A has B's first label. B is put back and gives its sequence to another, then writes a third. A is restored beside itself and takes those two, and B is
         // seeded from it before the older instance of A has met B again. The seed brings B's former stream as a log start at the third label, one above what the older instance has received: "a
         // side that has received a stream only to below the other's log start lacks changes that were pruned, and the alert of pruned history shows that. It does not show whether the two
         // histories had parted as well, which nothing left can show". What the older instance alone holds "is looked for, and carried over by hand".

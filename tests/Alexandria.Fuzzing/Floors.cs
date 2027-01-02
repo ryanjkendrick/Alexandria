@@ -166,7 +166,7 @@ public static class Floors
         // site then seeded. Each held by the fixed history that carries its seed's number.
         [Oracle.GoneBackByAnotherInstanceKey] = 1,
         [Ledger.PartedBelowTheLogStartReported] = 1,
-        // Seed 109,412 (a reading of I-10 and K-1): held by i10-parted-below-the-log-start-a-seed-brought.
+        // Seed 109,412 (I-10, K-1): held by i10-parted-below-the-log-start-a-seed-brought.
         [Ledger.PartedBelowASeededLogStartReported] = 1,
         [Oracle.SeededAfterARestoreRetiredAgainKey] = 1,
         // Seed 106,817 (T-5): held by s106817-a-jumped-clock-behind-maintenance.
