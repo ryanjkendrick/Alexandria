@@ -293,6 +293,8 @@ public static class Floors
         ["X-2 stub received"] = 27,
         ["X-2 whole change with a purged scope"] = 1,
         ["X-3 retention purged"] = 4,
+        // Decision 122, part B, step 2b (15 with the model on both sides when it was set).
+        [Oracle.PurgedBesideAPeerKey] = 10,
         ["X-7 expunge stopped part-way kept its purges"] = 1,  // no core seed reaches it; the fixed history x7 does (round fifteen)
     };
 

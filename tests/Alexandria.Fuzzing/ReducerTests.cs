@@ -1,6 +1,3 @@
-using Alexandria.Core;
-using Alexandria.Simulation;
-
 namespace Alexandria.Fuzzing;
 
 /// <summary>
@@ -98,54 +95,5 @@ public sealed class ReducerTests
         var report = new RunReport { History = new History(5UL, true, [new ConvergeStep(1)]) };
         var text = Reducer.AsTest(report, new OracleOptions { Comparisons = Comparisons.ProductAgainstModel | Comparisons.Invariants, StopAtFirst = true, Excuses = [] });
         Assert.Contains("Comparisons = Comparisons.ProductAgainstModel | Comparisons.Invariants, StopAtFirst = true, Excuses = []", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("Parting", text, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// What a history is given by its name goes to the reduced test as it was given: an excuse with its step and its instance, one of a step's own answer with the step, and the parting. Taken out by: decision 122, part B, step 2b.
-    /// </summary>
-    [Fact]
-    public void A_reduced_test_carries_what_its_history_is_given_by_name()
-    {
-        var report = new RunReport { History = new History(5UL, true, [new ConvergeStep(1)]) };
-        var text = Reducer.AsTest(report, new OracleOptions
-        {
-            Excuses = [.. KnownDisagreements.All, KnownDisagreements.MarkLoweredWithoutTheRow.At(17, "A", 2), KnownDisagreements.EnablingRefusedWherePrunedHistoryStopped.AtTheOutcomeOf(14)],
-            Parting = new Parting("parts", 9, ["at \"A\""], ["b", "c"]),
-        });
-        Assert.Contains(
-            "Excuses = [.. KnownDisagreements.Named(\"D122B-pull-under-another-rule-version-counted\"), KnownDisagreements.Named(\"D122B-mark-lowered-without-the-row\")[0].At(17, \"A\", 2), "
-                + "KnownDisagreements.Named(\"D122B-enabling-refused-where-pruned-history-stopped\")[0].AtTheOutcomeOf(14)], "
-                + "Parting = new Parting(\"parts\", 9, [\"at \\\"A\\\"\"], [\"b\", \"c\"]) }",
-            text, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// The reducer runs its candidates with the parting: a failure planted in the history whose two worlds are known to part is reduced to that failure, and never to the parting. Taken out by:
-    /// decision 122, part B, step 2b.
-    /// </summary>
-    [Fact]
-    public async Task A_failure_in_a_history_that_parts_is_not_reduced_to_the_parting()
-    {
-        const string Name = "d146-a-peer-registered-in-the-exchange-that-lifts-the-fence";
-        var history = FixedSeedRuns.Histories.Single(h => h.Name == Name).History;
-        var options = new OracleOptions { StopAtFirst = true, Excuses = FixedSeedRuns.ExcusesOf(Name), Parting = FixedSeedRuns.PartingOf(Name) };
-
-        // The history is sound with what it is given, so it can be reduced only where something else fails; without the parting it fails at the step where the worlds part.
-        Assert.False((await Oracle.Run(history, options)).Failed);
-        Assert.Equal(options.Parting!.Step, (await Oracle.Run(history, options with { Parting = null })).Findings[0].Step);
-
-        var planted = options with
-        {
-            Plant = (implementation, inner) => implementation != Implementation.Model ? inner : new PlantedWorld(inner)
-            {
-                Replication = (site, state) => site == new SiteRef("A", 2) ? state with { Cursors = ValueMap<OriginStream, StreamCursor>.Empty } : state,
-            },
-        };
-        var failing = await Oracle.Run(history, planted);
-        Assert.True(failing.Failed);
-        var reduced = await Reducer.Reduce(failing, planted, TimeSpan.FromMinutes(2));
-        Assert.Equal(failing.Findings[0].Signature, reduced.Findings[0].Signature);
-        Assert.True(reduced.History.Steps.Count < history.Steps.Count);
     }
 }

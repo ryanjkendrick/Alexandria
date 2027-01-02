@@ -127,18 +127,9 @@ public static partial class Reducer
         // R8 of the review: the test runs with the options the reduction ran with.
         var comparisons = options.Comparisons == Comparisons.All ? "Comparisons.All"
             : string.Join(" | ", Enum.GetValues<Comparisons>().Where(c => c is not (Comparisons.None or Comparisons.All) && options.Comparisons.HasFlag(c)).Select(c => "Comparisons." + c));
-        // The excuses that stand for every place together, and each of the others with the step and the instance, or the step's own answer, it is bound to.
-        string Named(IEnumerable<KnownDisagreement> named) => "KnownDisagreements.Named(" + string.Join(", ", named.Select(e => Literal(e.Name))) + ")";
-        var bound = options.Excuses.Where(e => e.Only is { } only && only != default).ToList();
-        var anywhere = options.Excuses.Except(bound).ToList();
-        var excuses = options.Excuses.Count == 0 ? "[]"
-            : bound.Count == 0 ? Named(anywhere)
-            : "[" + string.Join(", ", new[] { ".. " + Named(anywhere) }.Where(_ => anywhere.Count > 0).Concat(bound.Select(e => Named([e]) + "[0]." + (e.Only!.Value is { Site: { } at } place
-                ? $"At({Literal(place.Step)}, {Literal(at.Name)}, {Literal(at.Instance)})" : $"AtTheOutcomeOf({Literal(e.Only.Value.Step)})")))) + "]";
-        var parting = options.Parting is not { } parted ? string.Empty
-            : $", Parting = new Parting({Literal(parted.Name)}, {Literal(parted.Step)}, {Literal(parted.Product)}, {Literal(parted.Model)})";
+        var excuses = options.Excuses.Count == 0 ? "[]" : "KnownDisagreements.Named(" + string.Join(", ", options.Excuses.Select(e => Literal(e.Name))) + ")";
         text.AppendLine(CultureInfo.InvariantCulture,
-            $"        var report = await Oracle.Run(history, new OracleOptions {{ Comparisons = {(comparisons.Length == 0 ? "Comparisons.None" : comparisons)}, StopAtFirst = {Literal(options.StopAtFirst)}, Excuses = {excuses}{parting} }});");
+            $"        var report = await Oracle.Run(history, new OracleOptions {{ Comparisons = {(comparisons.Length == 0 ? "Comparisons.None" : comparisons)}, StopAtFirst = {Literal(options.StopAtFirst)}, Excuses = {excuses} }});");
         text.AppendLine("        Assert.False(report.Failed, report.Summary());");
         text.AppendLine("    }");
         return text.ToString();
