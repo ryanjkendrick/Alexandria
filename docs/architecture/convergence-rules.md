@@ -260,8 +260,9 @@ because the reference time has reached them (T-4). If the site stops in between,
 deferred until the site's next pull, or the override run again, judges it (T-4). A start in between
 is such a stop, also where the process goes on (P-9). A failure of the store after that first
 transaction is no refusal: the answer is that the changes were accepted, and how many are still
-deferred. A failure that is not of the store is a fault of the build and is not turned into that
-answer, and a cancellation or a stop is let out as it is; what is committed stands in each case. The
+deferred. The caller of an override that a start has ended while the process goes on is answered the
+same. A failure that is not of the store is a fault of the build and is not turned into that answer,
+and a cancellation or any other stop is let out as it is; what is committed stands in each case. The
 alert that the override was run names the origin and stands until the site's wall clock has passed
 the HLC of that audit event, since until then the site's clock runs ahead because of it; it is
 worked out from the audit event, which is kept, and not from the change log, which is pruned. The
