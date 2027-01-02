@@ -212,6 +212,60 @@ public sealed class PeersRowArrivesDirectTests
                 row.LastReportedRuleVersion is not null, row.LastReportedHeads.Count != 0));
     }
 
+    /// <summary>What left rule versions, and no acknowledgement, on the row of a registered peer before the exchange that brings its <c>Site</c> row.</summary>
+    public enum VersionsFrom
+    {
+        AnEarlierHandshake,
+
+        /// <summary>A request of the peer that this site refused for its rule version.</summary>
+        ARefusedRequest,
+
+        /// <summary>An earlier handshake, since which the peer has refused this site as deregistered.</summary>
+        AnEarlierHandshakeUnderTheFence,
+    }
+
+    // The neighbour, where the peer was registered before the handshake. K-1: "Where no acknowledgement is kept, such a pull goes on
+    // counting", so the pull of the exchange that brings the row counts from then on, whatever wrote the versions that stood before it.
+    // Catches: the pull left off, or kept from counting, since the row held versions and no acknowledgement before it.
+    [Theory]
+    [InlineData(VersionsFrom.AnEarlierHandshake)]
+    [InlineData(VersionsFrom.ARefusedRequest)]
+    [InlineData(VersionsFrom.AnEarlierHandshakeUnderTheFence)]
+    public async Task The_pull_that_brings_the_row_of_a_peer_registered_before_counts_over_versions_without_an_acknowledgement(VersionsFrom from)
+    {
+        await using var s = await ApartSites.Create(registered: true, holdsTheRow: false);
+        if (from == VersionsFrom.ARefusedRequest)
+        {
+            s.A.Site.SetBuild(new BuildProfile(new RuleVersions(new RuleVersion(2), new RuleVersion(2))));
+            Assert.Equal(ExchangeOutcome.RefusedRuleVersion, (await s.B.PullFrom(s.A)).Outcome);
+            s.A.Site.SetBuild(BuildProfile.Current);
+        }
+        else
+        {
+            await s.Handshake(s.A, s.ToB);
+        }
+
+        if (from == VersionsFrom.AnEarlierHandshakeUnderTheFence)
+        {
+            await s.Handshake(s.A, s.Refuses(RefusalReason.Deregistered));
+            Assert.Equal((true, PeerError.Deregistered), await FenceAndError(s.A));
+        }
+
+        var before = Assert.Single(await s.A.Read(r => r.Peers(Cancel)));
+        Assert.Equal((1, null, from != VersionsFrom.ARefusedRequest), (before.LastReportedRuleVersion, before.WatermarksReportedBy, before.LastSuccessAt is not null));
+        s.A.Clock.Advance(TimeSpan.FromMinutes(1));
+        var at = s.A.Clock.GetUtcNow();
+        var handshake = await s.Handshake(s.A, s.ToB);
+
+        await s.BringsTheRow(s.A, handshake.Answer);
+
+        var row = Assert.Single(await s.A.Read(r => r.Peers(Cancel)));
+        Assert.Equal(
+            (at, s.Older, (await s.A.Read(r => r.Counter(Cancel)))!.Incarnation, 1, null),
+            (row.LastSuccessAt, row.LastSuccessAnsweredBy, row.LastSuccessIncarnation, row.LastReportedRuleVersion, row.WatermarksReportedBy));
+        Assert.Equal((false, null), await FenceAndError(s.A));
+    }
+
     // K-1: the answer "counts as of its handshake", on both clocks (G-7 reads the running time). The next handshake, which comes forty
     // seconds after the batch and so sixty after the first, gives the running time to measure by.
     // Catches: either time taken as the batch is applied.
