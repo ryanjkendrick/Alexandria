@@ -2560,8 +2560,8 @@ The hosted survey at the head of step 2b of part B of decision 122: 600 ran, 598
 
 | Seed | Step | Whose fault | The rule | What is to be done |
 |---|---|---|---|---|
-| 109,077 | 75 | the model's | N-3, D-7 | ruled (decision 170 (1)); the model is to follow |
-| 109,412 | 158 | the harness's, the ledger | I-10, K-1, I-7 | corrected, by a reading of the rules still to be reviewed |
+| 109,077 | 75 | the model's | N-2, N-3, D-7 | ruled (decision 170 (1)); the model is to follow |
+| 109,412 | 158 | the harness's, the ledger | I-10, K-1, I-7 | corrected |
 
 **109,077, a forged copy before the creation.** A, its clock 61 s ahead, writes the creation of a setting (step 13). B holds it for skew (18), is backed up, put back and restored from a backup that holds the buffer, as B#2. At 48 a forged copy of that creation reaches B#2: the same site, the same HLC, other coordinates (a
 sequence that A never gives). B#2 has no row of the setting, so both sides apply the copy, and the row records the copy's coordinates. At 75 the creation itself leaves the buffer. The product records `Applied`, the model `Replayed`.
@@ -2574,10 +2574,10 @@ sequence that A never gives). B#2 has no row of the setting, so both sides apply
   judgement is made of a profile's access row, a credential and a site's own row, so they should go as the setting does (read, not tried).
 - *Open.* The model follows by another piece of work. The ruling reaches further than a setting (generations and vectors, `ProjectIdOrigin`, an attachment's `DeletedOrigin`, the purge set); no history asks for those yet.
 
-**109,412, a parting below a log start that a seed brought.** Both sides agree, and by the reading below both are right. The first instance of A was replaced (26) and its machine started again (71), so it still runs, and answers. B#2 writes a label, number 40 of its stream (136), which only that older instance receives (137), holding it for skew. B#2 is put back to before it (138) and gives
+**109,412, a parting below a log start that a seed brought.** Both sides agree, and both are right. The first instance of A was replaced (26) and its machine started again (71), so it still runs, and answers. B#2 writes a label, number 40 of its stream (136), which only that older instance receives (137), holding it for skew. B#2 is put back to before it (138) and gives
 number 40 to a page and 41 to its revision (139). A#3, the newest of A, has received the stream to 24 and takes 25 to 41 (140): nothing shows it that B#2 went back. B is seeded from A#3 as B#3 (142) and B#2 stops, before the older instance of A has met it again. At the convergence point A#3 and B#3 have the page, the older instance alone the label.
 
-- *The reading.* It is not settled: it is to be reviewed beside the rules. K-1: a log start is "the last one pruned, or the one a seed's starting cursor names". B#3's is 41, and the older instance has received 40. I-10: "A side that has received a stream only to below the other's log start lacks changes that were pruned, and the alert of pruned history shows that (I-7). It does not show whether the two histories had parted as well, which nothing left can show:
+- *The rules.* This reading was checked against I-10, K-1 and I-7. K-1: a log start is "the last one pruned, or the one a seed's starting cursor names". B#3's is 41, and the older instance has received 40. I-10: "A side that has received a stream only to below the other's log start lacks changes that were pruned, and the alert of pruned history shows that (I-7). It does not show whether the two histories had parted as well, which nothing left can show:
   before the one is seeded from the other, what it alone holds is looked for, and carried over by hand." The older instance raises that alert, naming B, from step 154 on, on both sides. So no exchange owes the label to anyone.
 - *The ledger* has this case since 110,315, as a parting below the log start, but only where the writer itself pruned past the position while its peer was deregistered. Here the writer is stopped with its rows, and it is its replacement whose log starts above. The ledger asks for what the rules do not give.
 - The first instance of B, which also runs, does raise `StreamParted` for number 40, at the convergence point: it takes 26 to 41 from A#3 and then meets the older instance of A. So where such an instance runs something does show the parting. The ledger counts that alert only at the instance judged and at the newest of each site.
@@ -2587,13 +2587,26 @@ number 40 to a page and 41 to its revision (139). A#3, the newest of A, has rece
 - its writer lost it at a put back and never stopped as gone back, since its own alert would be the notice then (decision 100; without this the change of `s100403-written-before-going-back-and-two-after` was passed over with its `GoneBack` hidden, which `LedgerTests` showed), and the instance judged has the stream past its sequence;
 - its holder is an older instance of the other site that shows an active alert of pruned history naming the writer's site;
 - the newest instance of the writer's site is another than the writer, was seeded after the loss, and has its log start of the stream, by the seed's own starting cursor, above what the holder has received, with no row at or below that;
-- no answered exchange went before, between the holder and an instance of the writer's site that held another change there, that should have shown the parting and did not. Such an instance stops as gone back or raises `StreamParted`. As first proposed any such exchange spoiled it. In 109,412 itself the first instance of B has one and does raise the alert, which reports the loss twice and hides nothing.
+- no completed pull, whichever of the two asked, went before between the writer and any instance of the other site that should have stopped the writer and did not. I-10 has the writer stop whichever instance shows it, and its alert would be the notice of everything it lost there. First written for the holder alone, the condition passed over a change whose
+  writer should have been stopped by another instance, which held an earlier one that was lost with it;
+- nor one between the holder and an instance of the writer's site that held another change there, that should have shown the parting and did not. Such an instance stops as gone back or raises `StreamParted`. As first proposed any such exchange spoiled it. In 109,412 itself the first instance of B has one and does raise the alert, which reports the loss twice and hides nothing.
+
+The excuse of 110,315, a parting below a log start that the writer itself pruned to, asked for a missed stop with the holder alone too, and is narrowed in the same way.
 
 Counted as `Ledger written before going back, held by an older instance, the parting below a log start that a seed brought, reported by PrunedHistory`, floor 1, and printed with a survey's other counters. `LedgerTests` has a history of 22 steps with an older instance of B in it, as the seed has: clean as it stands, and the change owed again with the
-alert of pruned history hidden or naming another site, with `StreamParted` hidden at the older instance of B, and with a pull that found the writer out of reach shown as answered.
+alert of pruned history hidden or naming another site, with `StreamParted` hidden at the older instance of B, and with a pull that found the writer out of reach shown as answered. Another, of 26 steps, has a second instance of A that held the earlier of two lost changes, asked B out of its reach and was replaced: both changes are
+reported, and owed again with that pull shown as answered. So is the change of 110,315 with such a pull of a second instance of B. And `i10-parted-at-the-log-start-a-seed-brought`, with `StreamParted` hidden at the newest instance of B, is owed: the excuse does not take the place of that alert.
 
-What it could hide: a loss of such a change for another reason while that alert stands; a stop or an alert that both sides missed in an exchange whose two sides came to hold different changes within that same action, since what each holds is read before an action; and one missed in a pull that a restore, a seed or an enabling made of its own with an instance other than the writer, since no report names those.
-A seed loaded in a race is not followed, so there the change stays owed.
+What it could hide, on both sides alike:
+
+- a loss of such a change for another reason while that alert stands;
+- a stop or an alert missed in an exchange whose two sides came to hold different changes within that same action, since what each holds is read before an action;
+- an alert missed in a pull that a restore, a seed or an enabling made of its own, since no report names those (a stop missed there is noted where the writer's record of its peer changed by it);
+- a stop or an alert missed in a pull that was answered and not completed. One that ends with its puller stopped had its handshake answered and compared; one refused for the rule version may have been compared too, since I-10 compares before that refusal;
+- a parted-stream alert that names a wrong sequence. By the rule it is the lowest it was told of, so no higher than what the holder has received; only that the alert names the stream is asked;
+- an alert missed at an instance that has received less of the stream than the holder, which is not counted among those that should have been told.
+
+Where it is stricter than the rules, a false finding is to be expected and not a hidden one: the newest instance of the writer's site is a restore of a backup of the seeded one (K-1: a restore keeps the log start); its log start rose since by ordinary pruning; the writer's first instance held the change too; the instance that raised `StreamParted` was itself put back afterwards; the seed was loaded in a race, which is not followed.
 
 **The histories.** Each states what the rules give as a fact.
 
@@ -2601,15 +2614,15 @@ A seed loaded in a race is not followed, so there the change stays owed.
 |---|---|---|---|---|---|
 | `n3-a-forged-copy-of-a-setting-before-its-creation` (12257, 9 steps) | 109,077 | `KnownFindingTests` | as ruled | `Replayed` | 8: `Setting.Create`, released, is applied |
 | `n3-a-forged-copy-of-a-label-before-its-creation` (12258, 8) | its neighbour | the fixed set | as ruled | as ruled | 7: `Label.Create`, released, is applied |
-| `i10-parted-below-the-log-start-a-seed-brought` (12259, 14) | 109,412 | the fixed set since the correction; before it the ledger's finding, on both sides | as read | as read | 14: the older instance of A shows the alert of pruned history naming B |
+| `i10-parted-below-the-log-start-a-seed-brought` (12259, 14) | 109,412 | the fixed set since the correction; before it the ledger's finding, on both sides | as ruled | as ruled | 14: the older instance of A shows the alert of pruned history naming B |
 | `i10-parted-at-the-log-start-a-seed-brought` (12260, 13) | its neighbour, with one change fewer after the put back | the fixed set | as ruled | as ruled | 14: B shows the alert of a parted stream naming A |
 
 The fuzzer forges a copy only of a change that its receiver holds, so the two of N-3 need the creation waiting in the buffer, as the seed had it. First written without the wait, they skipped the forgery and were clean for nothing; each has a fact now that the copy was applied.
 
 *How the one left is switched on.* `KnownFindingTests` says so when both sides show its facts. Then its history goes to `FixedSeedRuns.Histories`, its facts to an entry of `FixedSeedRuns.Expected` with the steps it performs and skips (9 and 0), and its entry out. Where the sides agree on something else, the test says that instead.
 
-*Runs, on SQLite.* With the model on both sides: the four histories as above, and the fixed set, `LedgerTests` and `KnownFindingTests`, 710 passed and 7 failed. The seven are the facts of six histories with a race in them, which fall another way without a database, and the floors of two counters of races; the same seven fail without this work.
-With the product: 109,412 is clean and compared to its end, where the correction counts 2, one for each instance that had the finding; 109,077 differs at step 75 as before, until the model follows. The whole fuzzing project: 924 passed, none failed or skipped. Over the fixed set the correction counts 2, both in its own history (taken with the model on both sides).
+*Runs, on SQLite.* With the model on both sides: the four histories as above, and the fixed set, `LedgerTests` and `KnownFindingTests`, 714 passed and 7 failed. The seven are the facts of six histories with a race in them, which fall another way without a database, and the floors of two counters of races; the same seven fail without this work.
+With the product: 109,412 is clean and compared to its end, where the correction counts 2, one for each instance that had the finding; 109,077 differs at step 75 as before, until the model follows. The whole fuzzing project: 928 passed, none failed or skipped. These are the runs with the narrowed condition; 109,412 and the two histories of I-10 showed the same before it. Over the fixed set the correction counts 2, both in its own history (taken with the model on both sides).
 The rest of the range was not run again after the correction, nor were the seeded faults.
 
 ## Decision 122, part B, step 2b: nothing is allowed for any more
@@ -3065,8 +3078,8 @@ changes wait for something it neither holds nor was ever sent, where both sides 
 
 **F, the ledger** (`s110315-parted-below-the-log-start`). A site is put back, writes on, deregisters its peer, prunes past all of that, and registers the peer again. "Below the log start it is pruned history, which does not say that the site has gone back" (I-10). So no GoneBack is raised, and a change from before the
 put back that older instances alone hold is owed by no exchange. It is not settled by that: the alert "does not show whether the two histories had parted as well", and "what it alone holds is looked for, and carried over by hand". The ledger leaves it out where all of this holds: its writer lost it at a put back; the instance judged is past its sequence; its holder is neither the writer nor a
-newest instance; an instance of the other site that received it raises PrunedHistory naming the writer's site, its position in the stream below everything the writer's log still keeps; the writer pruned past that position while it held its peer deregistered, by age alone (K-4), since with a registered peer it may prune only what was acknowledged (K-1); and the writer had no answered exchange with that
-instance while the two could still be compared, since that should have stopped it. (Without the condition on the position the ledger also passed over the change of `s100403-written-before-going-back-and-two-after` with its GoneBack hidden, which `LedgerTests` showed.) What can be hidden: a loss of such a change for another reason while that alert stands; a stop that both sides missed in a pull which a restore, a seed or an
+newest instance; an instance of the other site that received it raises PrunedHistory naming the writer's site, its position in the stream below everything the writer's log still keeps; the writer pruned past that position while it held its peer deregistered, by age alone (K-4), since with a registered peer it may prune only what was acknowledged (K-1); and the writer had no answered exchange with any
+instance of the other site that should have stopped it (since 109,412; with that instance alone before). (Without the condition on the position the ledger also passed over the change of `s100403-written-before-going-back-and-two-after` with its GoneBack hidden, which `LedgerTests` showed.) What can be hidden: a loss of such a change for another reason while that alert stands; a stop that both sides missed in a pull which a restore, a seed or an
 enabling made of its own, where the answer left the writer's record of its peer as it was, since no report names those pulls; and a prune past an acknowledgement anywhere else, which nothing here judges (since step 3 of part A the oracle does, at every prune that ran by itself).
 
 **G, the convergence point** (`s110227-restored-below-what-the-peer-knows`). A restore whose rows hold the peer deregistered asks nothing, and takes its adoption from what those rows know and from the site's own clock. Where the peer knows a later adoption, it retires the new instance at the first exchange (I-5, I-8). Another restore of that backup loses in the same way while the site's clock is below that
